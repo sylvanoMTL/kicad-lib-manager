@@ -6,10 +6,10 @@ current_phase: 17
 current_phase_name: Library Catalog
 status: executing
 stopped_at: Completed 17-19-PLAN.md
-last_updated: "2026-11-29T14:56:07.580Z"
-last_activity: 2026-11-27
+last_updated: "2026-11-29T15:17:50.758Z"
+last_activity: 2026-11-29
 last_activity_desc: Phase 17 execution started
-state_head: a16a2cacfb4f9809ecb6792740494581d3b49088
+state_head: d44af1b1c3bf3d718d2638b9716a4d8289a67dea
 progress:
   total_phases: 8
   completed_phases: 3
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 Phase: 17 (Library Catalog) — EXECUTING
 Plan: 20 of 20
 Status: Ready to execute
-Last activity: 2026-11-27 — Phase 17 execution started
+Last activity: 2026-11-29 - Completed quick task 261129-kvy: Generate Tables keeps the settings of rewritten and moved entries
 
 Progress: [████░░░░░░] 38%
 
@@ -197,7 +197,7 @@ block Phase 17. Open, non-blocking:
 - [Phase 13]: UI review advisory items (13-UI-REVIEW.md, 16/24): accessible names on icon-only controls, User Guide wording, spacing of the new windows not rendered
 - [Backlog]: 999.1 regroup the main-window menus (now MENU-01..MENU-03, Phase 19); 999.3 re-test the KiCad-open question from the main checkout; 999.4 Finishing strip with a real kicad-cli rebuild
 - [From v1.0]: Phase 4 WR-04 deferred as REF-01 (split `build_plan`); Phase 4 IN-01/02/03/05 and Phase 5 IN-01..IN-06 not addressed. REVIEW-DISPOSITION files under `milestones/v1.0-phases/` and `milestones/v2.0-phases/`.
-- Before 17-20 (owner): the real sym-lib-table marks the 246 managed Wurth entries (disabled) and Generate Tables drops those flags, so the live run would enable them in KiCad; and the untracked REFLECTION.md in the main checkout makes the conversion script refuse
+- Before 17-20 (owner): commit the untracked REFLECTION.md in the main checkout first (owner decision 2026-11-29; the conversion script refuses on untracked files; written into the 17-20 steps). The dropped (disabled) flags half is resolved by quick task 261129-kvy (d44af1b; simulated on a copy of the real table: 246 of 246 stay disabled)
 
 ### Quick Tasks Completed
 
@@ -211,6 +211,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 4 | Catalog: stall window 60 s -> 600 s so large downloads survive GitHub's compression; plain stall message (45765f1) | 2026-11-29 | 45765f1 | — |
 | 5 | Wurth conversion: new upstream Wurth libraries are a note, not a check-1 refusal (d929451); report survives a cp1252 console (cc7dc5d, eea3899) | 2026-11-29 | eea3899 | — |
 | 6 | Wurth conversion way back no longer restores .gitignore, so ThirdParty stays ignored | 2026-11-29 | cf61aff | — |
+| 261129-kvy | Generate Tables keeps (disabled), (hidden), options and descriptions of rewritten entries, also after a move; moves are logged as moves | 2026-11-29 | d44af1b | [261129-kvy-generate-tables-keeps-the-settings-of-re](./quick/261129-kvy-generate-tables-keeps-the-settings-of-re/) |
 
 ## Deferred Items
 
