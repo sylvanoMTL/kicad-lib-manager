@@ -6,10 +6,10 @@ current_phase: 17
 current_phase_name: Library Catalog
 status: executing
 stopped_at: Completed 17-18-PLAN.md
-last_updated: "2026-11-27T18:24:43.068Z"
+last_updated: "2026-11-29T13:58:59.964Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 17 execution started
-state_head: 817c28208321b4ff047e8dc17fceb1ba249726a9
+state_head: 45765f13bf65d953495a7f41de44187038c39192
 progress:
   total_phases: 8
   completed_phases: 3
@@ -205,6 +205,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261123-lmx | Phase 15 owner-test fixes: Commit step visible without scrolling, New/Open Library Collection menu, clearer KiCad path question, override start in Recent | 2026-11-23 | 88056c4 | [261123-lmx-phase-15-owner-test-fixes-commit-step-vi](./quick/261123-lmx-phase-15-owner-test-fixes-commit-step-vi/) |
 | 261123-nws | Import result page two-column layout (owner screenshot review) | 2026-11-23 | 88e1a25 | [261123-nws-import-result-page-two-column-layout](./quick/261123-nws-import-result-page-two-column-layout/) |
 | 261124-c5m | Import result window shrinks to fit, Help in one place, Commit same height as Close | 2026-11-24 | daea4b2 | [261124-c5m-import-result-window-shrinks-to-fit-help](./quick/261124-c5m-import-result-window-shrinks-to-fit-help/) |
+| 4 | Catalog: stall window 60 s -> 600 s so large downloads survive GitHub's compression; plain stall message (45765f1) | 2026-11-29 | 45765f1 | — |
 
 ## Deferred Items
 
