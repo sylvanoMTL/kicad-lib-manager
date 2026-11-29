@@ -447,6 +447,26 @@ def _check_snapshots(before: dict, after: dict, entry, result: ConversionPlan) -
     had = {(row.get("table"), row.get("name")) for row in moved.get("entries", []) if isinstance(row, dict)}
     upstream = [row for row in new_rows if (row.get("table"), row.get("name")) not in had]
     kept = [row for row in after.get("entries", []) if not any(row is new for new in upstream)]
+    # 17-20 live run: Generate Tables removes a stale entry, one whose library file is gone. A Wurth entry the
+    # before snapshot already marks disabled with its file missing, and that the after snapshot no longer has,
+    # is listed, never a difference; a removed entry that was enabled or whose file existed still refuses
+    has_after = {(row.get("table"), row.get("name")) for row in after.get("entries", []) if isinstance(row, dict)}
+    stale = {
+        (row.get("table"), row.get("name")) for row in old_rows
+        if row.get("disabled") and row.get("expanded") and not row.get("exists")
+        and (row.get("table"), row.get("name")) not in has_after
+    }
+    if stale:
+        moved = {**moved, "entries": [
+            row for row in moved.get("entries", [])
+            if not (isinstance(row, dict) and (row.get("table"), row.get("name")) in stale)
+        ]}
+        names = sorted(f"{table} {name}" for table, name in stale)
+        noun = "entry" if len(stale) == 1 else "entries"
+        result.notes.append(
+            f"note: {len(stale)} {noun} under {OLD_PATH} removed by Generate Tables (disabled, file already gone "
+            f"before the Add): {_shown(names)}"
+        )
     differences = uri_diff.compare(moved, {**after, "entries": kept})
     if upstream:
         names = [f"{row.get('table')} {row.get('name')}" for row in upstream]

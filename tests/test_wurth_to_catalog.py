@@ -127,6 +127,44 @@ def test_a_new_upstream_wurth_library_is_listed_not_refused():
     assert any("passed" in note for note in result.notes)
 
 
+def test_a_stale_disabled_wurth_entry_removed_by_generate_is_listed_not_refused():
+    # 17-20 live run: 6 disabled entries whose files Wurth had deleted were removed by Generate Tables
+    old = "${KICAD_LIB_GITHUB}/WurthElektronik/KiCad-Library/symbols/"
+    new = "${KICAD_LIB_GITHUB}/ThirdParty/WurthElektronik/symbols/"
+    before = {"entries": [
+        _row("sym-lib-table", "WE_A", old + "A.kicad_sym", "<LIB>/WurthElektronik/KiCad-Library/symbols/A.kicad_sym",
+             disabled=True),
+        _row("sym-lib-table", "WE_Gone", old + "Gone.kicad_sym",
+             "<LIB>/WurthElektronik/KiCad-Library/symbols/Gone.kicad_sym", exists=False, disabled=True),
+    ]}
+    after = {"entries": [
+        _row("sym-lib-table", "WE_A", new + "A.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/A.kicad_sym",
+             disabled=True),
+    ]}
+    result = _check(before, after)
+    assert result.problems == []
+    assert any("1 entry under WurthElektronik/KiCad-Library removed by Generate Tables" in note
+               and "sym-lib-table WE_Gone" in note for note in result.notes), result.notes
+    assert any("passed" in note for note in result.notes)
+
+
+def test_a_removed_wurth_entry_still_refuses_unless_it_was_disabled_and_gone():
+    old = "${KICAD_LIB_GITHUB}/WurthElektronik/KiCad-Library/symbols/"
+    new = "${KICAD_LIB_GITHUB}/ThirdParty/WurthElektronik/symbols/"
+    after = {"entries": [
+        _row("sym-lib-table", "WE_A", new + "A.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/A.kicad_sym"),
+    ]}
+    keep = _row("sym-lib-table", "WE_A", old + "A.kicad_sym", "<LIB>/WurthElektronik/KiCad-Library/symbols/A.kicad_sym")
+    path = "<LIB>/WurthElektronik/KiCad-Library/symbols/B.kicad_sym"
+    for removed in (
+        _row("sym-lib-table", "WE_B", old + "B.kicad_sym", path),  # enabled, file there
+        _row("sym-lib-table", "WE_B", old + "B.kicad_sym", path, disabled=True),  # disabled, file there
+        _row("sym-lib-table", "WE_B", old + "B.kicad_sym", path, exists=False),  # enabled, file gone
+    ):
+        result = _check({"entries": [keep, removed]}, after)
+        assert any("check 1 failed" in problem for problem in result.problems), (removed, result.problems)
+
+
 def test_an_added_entry_outside_the_wurth_folder_is_still_refused():
     old = "${KICAD_LIB_GITHUB}/WurthElektronik/KiCad-Library/symbols/"
     new = "${KICAD_LIB_GITHUB}/ThirdParty/WurthElektronik/symbols/"
