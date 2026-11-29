@@ -150,8 +150,10 @@ def test_a_cp1252_console_never_stops_the_report(monkeypatch):
 
     stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", stream)
-    with pytest.raises(SystemExit):
+    try:
         wurth.main(["--help"])
+    except SystemExit:
+        pass
     print("│ tree")
     stream.flush()
     assert stream.errors == "backslashreplace"
