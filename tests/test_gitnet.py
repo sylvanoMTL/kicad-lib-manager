@@ -176,6 +176,35 @@ def test_fetch_failures_come_back_as_issues(tmp_path):
     assert parse_failed.code == "git.fetch_failed"
 
 
+STALL_LINES = (
+    "remote: Compressing objects:   0% (1/5465)",
+    "error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 600 seconds",
+    "fatal: early EOF",
+    "fatal: fetch-pack: invalid index-pack output",
+)
+
+
+def test_stall_window_outlasts_github_compressing_a_large_repository():
+    # Wurth Elektronik: GitHub compressed for about 105 s and sent next to nothing, which the old 60 s
+    # window stopped every time (17-19 rehearsal)
+    assert gitnet.LOW_SPEED_TIME >= 300
+    assert f"http.lowSpeedTime={gitnet.LOW_SPEED_TIME}" in gitnet._BASE_CONFIG
+    assert "http.lowSpeedLimit=1000" in gitnet._BASE_CONFIG
+
+
+def test_a_stall_is_named_in_plain_words(tmp_path):
+    cloned = gitnet.clone_shallow(make_net(Recorder(out(128, "", STALL_LINES))), URL, "main", tmp_path / "dest")
+    assert cloned.code == "git.clone_failed"
+    assert cloned.text == (
+        "The download failed: GitHub sent almost nothing for 10 minutes, so the download was stopped. Try again later."
+    )
+    clone = make_clone(tmp_path)
+    fetched = gitnet.fetch_shallow(make_net(Recorder(out(128, "", STALL_LINES))), clone, URL, "main")
+    assert fetched.code == "git.fetch_failed"
+    assert "GitHub sent almost nothing for 10 minutes" in fetched.text
+    assert "index-pack" not in cloned.text + fetched.text
+
+
 def test_reset_refuses_a_non_sha(tmp_path):
     clone = make_clone(tmp_path)
     rec = Recorder()

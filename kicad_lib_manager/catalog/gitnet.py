@@ -18,6 +18,8 @@ from ..models import Issue, Severity
 
 NET_SUBCOMMANDS = frozenset({"clone", "fetch", "ls-remote", "reset", "status", "rev-parse", "diff-tree", "ls-tree", "cat-file"})
 
+LOW_SPEED_TIME = 600  # seconds below http.lowSpeedLimit before git gives up
+
 # Passed as -c <item> on every call. credential.helper and core.askPass are cleared so no helper window
 # opens; protocol.allow=never plus an https allowance refuses every other transport; the rest switch off
 # what a downloaded repository could use to run a program.
@@ -32,7 +34,9 @@ _BASE_CONFIG = (
     "submodule.recurse=false",
     "http.sslVerify=true",
     "http.lowSpeedLimit=1000",
-    "http.lowSpeedTime=60",
+    # GitHub sends next to nothing while it compresses a large repository (Wurth: about 105 s), so the
+    # stall window must be far longer than that; CLONE_TIMEOUT still caps the whole download
+    f"http.lowSpeedTime={LOW_SPEED_TIME}",
     "filter.lfs.process=",
     "filter.lfs.smudge=",
     "filter.lfs.required=false",
@@ -182,7 +186,14 @@ def _execute(
 
 
 def _last_line(run: NetRun) -> str:
-    """The last stderr line git printed, without any user:password, or a fixed phrase when it printed none."""
+    """The last stderr line git printed, without any user:password, or a fixed phrase when it printed none.
+
+    A stall (curl's "Operation too slow") is named in plain words: git's own last line after it is only
+    "fetch-pack: invalid index-pack output", which does not say what went wrong.
+    """
+    if any("Operation too slow" in line for line in run.lines):
+        minutes = LOW_SPEED_TIME // 60
+        return f"GitHub sent almost nothing for {minutes} minutes, so the download was stopped. Try again later."
     return strip_userinfo(run.lines[-1]) if run.lines else "git gave no reason"
 
 
