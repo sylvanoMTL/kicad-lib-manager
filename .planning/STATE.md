@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-18-PLAN.md
-last_updated: "2026-11-29T14:54:12.179Z"
+stopped_at: Completed 17-19-PLAN.md
+last_updated: "2026-11-29T14:56:07.580Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 17 execution started
-state_head: cf61aff0edb5f5065383dfb00d1fbb093d0e4a7a
+state_head: a16a2cacfb4f9809ecb6792740494581d3b49088
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 67
-  completed_plans: 65
+  completed_plans: 66
   percent: 38
 ---
 
@@ -105,6 +105,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P27 | 17 min | 3 tasks | 10 files |
 | Phase 17 P26 | 22min | 2 tasks | 6 files |
 | Phase 17 P18 | 25 min | 2 tasks | 3 files |
+| Phase 17 P19 | 2 days (owner + automated) | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -171,6 +172,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-27: scratch switch --scratch-root / KICAD_LIBMGR_SCRATCH_ROOT (command line wins) puts settings, backups and KiCad's settings under PATH/settings, PATH/backups, PATH/kicad; bad value exits 2 with a reason, no fallback
 - [Phase 17]: 17-26: the guide's new section 'If a library cannot be added yet' follows 'Adding by web address'; the plain-language test refuses PCM not followed by an underscore and the word staging
 - [Phase 17]: 17-18: CURATED is Wurth and SparkFun; 4ms and Alternate come from KiCad's add-on list (D-33); Espressif is REJECTED (add-on folder variables, not in KiCad's list)
+- [Phase 17]: 17-19: the git stall window (http.lowSpeedTime) is 600 s; GitHub compresses Wurth for about 105 s with next to no data — 60 s stopped every Wurth download in the rehearsal; the 4-hour clone cap still bounds a download
 
 ### Pending Todos
 
@@ -182,7 +184,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 20]: `tests/test_isolation.py` imports `tomllib` at module level, so it cannot be collected on Python 3.10 (noted by the Phase 16 fixer); moot once 3.14 is the minimum.
 - [Phase 15]: D4 decided by the owner 2026-11-22: a new collection runs `git init -b main` inside `Custom/` (Custom is its own repo, the collection root is a plain folder, no parent option in the commit step).
 
-None block Phase 17. Open, non-blocking:
+block Phase 17. Open, non-blocking:
 
 - [Phase 16]: UI review (16-UI-REVIEW.md, 6/8 on the two touched pillars): the `set by --library-root` / `set by KICAD_LIBMGR_ROOT` tags are documented by design; `MainWindow(source=...)` defaults silently to `Source.CHOSEN`; no log line says why a checkout that is itself a collection now gets the first-run window.
 - [Phase 15]: Review IN-01, IN-03, IN-05, IN-06, IN-07 deferred with reasons (15-REVIEW-DISPOSITION.md)
@@ -195,6 +197,7 @@ None block Phase 17. Open, non-blocking:
 - [Phase 13]: UI review advisory items (13-UI-REVIEW.md, 16/24): accessible names on icon-only controls, User Guide wording, spacing of the new windows not rendered
 - [Backlog]: 999.1 regroup the main-window menus (now MENU-01..MENU-03, Phase 19); 999.3 re-test the KiCad-open question from the main checkout; 999.4 Finishing strip with a real kicad-cli rebuild
 - [From v1.0]: Phase 4 WR-04 deferred as REF-01 (split `build_plan`); Phase 4 IN-01/02/03/05 and Phase 5 IN-01..IN-06 not addressed. REVIEW-DISPOSITION files under `milestones/v1.0-phases/` and `milestones/v2.0-phases/`.
+- Before 17-20 (owner): the real sym-lib-table marks the 246 managed Wurth entries (disabled) and Generate Tables drops those flags, so the live run would enable them in KiCad; and the untracked REFLECTION.md in the main checkout makes the conversion script refuse
 
 ### Quick Tasks Completed
 
@@ -219,8 +222,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-27T18:24:42.030Z
-Stopped at: Completed 17-18-PLAN.md
+Last session: 2026-11-29T14:56:06.587Z
+Stopped at: Completed 17-19-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
