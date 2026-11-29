@@ -744,6 +744,12 @@ def _report(plan_: ConversionPlan, backup_dir: Path | None, tag: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The doc diffs hold box-drawing characters; a redirected Windows console is cp1252 (17-19 rehearsal)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(description="Replace the WurthElektronik submodule by the catalog entry (dry run unless --apply)")
     parser.add_argument("--repo", required=True, help="the top folder of the collection checkout")
     parser.add_argument("--before", required=True, help="uri_diff snapshot taken before Wurth was added to the catalog")

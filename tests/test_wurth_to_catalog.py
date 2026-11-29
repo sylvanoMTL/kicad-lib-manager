@@ -144,6 +144,20 @@ def test_an_added_entry_outside_the_wurth_folder_is_still_refused():
     assert any("check 1 failed" in problem for problem in _check(before, gone).problems)
 
 
+def test_a_cp1252_console_never_stops_the_report(monkeypatch):
+    # the README diff holds box-drawing characters; a redirected Windows console is cp1252 (17-19 rehearsal)
+    import io
+
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stream)
+    with pytest.raises(SystemExit):
+        wurth.main(["--help"])
+    print("│ tree")
+    stream.flush()
+    assert stream.errors == "backslashreplace"
+    assert b"\\u2502 tree" in stream.buffer.getvalue()
+
+
 def _kicad_common(folder: Path, value: str | None) -> bytes:
     folder.mkdir(parents=True)
     vars_ = {} if value is None else {"WE_3DMODEL_DIR": value}
