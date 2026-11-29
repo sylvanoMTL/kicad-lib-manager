@@ -105,6 +105,45 @@ def test_rewrite_then_compare_is_identical_only_when_nothing_else_moved():
     assert wurth.uri_diff.compare(wurth.rewrite_snapshot(before), after)
 
 
+def _check(before, after):
+    result = wurth.ConversionPlan()
+    wurth._check_snapshots(before, after, None, result)
+    return result
+
+
+def test_a_new_upstream_wurth_library_is_listed_not_refused():
+    # 17-19 rehearsal: the clone had Inductor_Wurth_WE-HCIM, the submodule did not, and the Add ticked it (D-18)
+    old = "${KICAD_LIB_GITHUB}/WurthElektronik/KiCad-Library/symbols/"
+    new = "${KICAD_LIB_GITHUB}/ThirdParty/WurthElektronik/symbols/"
+    before = {"entries": [_row("sym-lib-table", "WE_A", old + "A.kicad_sym", "<LIB>/WurthElektronik/KiCad-Library/symbols/A.kicad_sym")]}
+    after = {"entries": [
+        _row("sym-lib-table", "WE_A", new + "A.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/A.kicad_sym"),
+        _row("sym-lib-table", "WE_New", new + "New.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/New.kicad_sym"),
+    ]}
+    result = _check(before, after)
+    assert result.problems == []
+    assert any("1 new library under ThirdParty/WurthElektronik" in note and "sym-lib-table WE_New" in note
+               for note in result.notes), result.notes
+    assert any("passed" in note for note in result.notes)
+
+
+def test_an_added_entry_outside_the_wurth_folder_is_still_refused():
+    old = "${KICAD_LIB_GITHUB}/WurthElektronik/KiCad-Library/symbols/"
+    new = "${KICAD_LIB_GITHUB}/ThirdParty/WurthElektronik/symbols/"
+    before = {"entries": [_row("sym-lib-table", "WE_A", old + "A.kicad_sym", "<LIB>/WurthElektronik/KiCad-Library/symbols/A.kicad_sym")]}
+    after = {"entries": [
+        _row("sym-lib-table", "WE_A", new + "A.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/A.kicad_sym"),
+        _row("sym-lib-table", "Other", "${KICAD_LIB_GITHUB}/Custom/Symbols/Other.kicad_sym",
+             "<LIB>/Custom/Symbols/Other.kicad_sym"),
+    ]}
+    assert any("check 1 failed" in problem for problem in _check(before, after).problems)
+    # a Wurth library that is gone, or renamed, is still a difference
+    gone = {"entries": after["entries"][:0] + [
+        _row("sym-lib-table", "WE_B", new + "A.kicad_sym", "<LIB>/ThirdParty/WurthElektronik/symbols/A.kicad_sym"),
+    ]}
+    assert any("check 1 failed" in problem for problem in _check(before, gone).problems)
+
+
 def _kicad_common(folder: Path, value: str | None) -> bytes:
     folder.mkdir(parents=True)
     vars_ = {} if value is None else {"WE_3DMODEL_DIR": value}

@@ -438,8 +438,21 @@ def _check_snapshots(before: dict, after: dict, entry, result: ConversionPlan) -
         problems.append(f"the before snapshot holds no entry under {OLD_PATH}; take it before the Add")
     if not new_rows:
         problems.append(f"the after snapshot holds no entry under {NEW_PATH}; take it after Generate Tables")
-    # check 1: the same nicknames, only the Wurth paths moved, nothing missing
-    differences = uri_diff.compare(rewrite_snapshot(before), after)
+    # check 1: the same nicknames, only the Wurth paths moved, nothing missing. A library the clone has and
+    # the submodule did not (newer upstream) is ticked by the Add as a new library (D-18): an entry that
+    # only the after snapshot has and that lies under NEW_PATH is listed, never a difference
+    moved = rewrite_snapshot(before)
+    had = {(row.get("table"), row.get("name")) for row in moved.get("entries", []) if isinstance(row, dict)}
+    upstream = [row for row in new_rows if (row.get("table"), row.get("name")) not in had]
+    kept = [row for row in after.get("entries", []) if not any(row is new for new in upstream)]
+    differences = uri_diff.compare(moved, {**after, "entries": kept})
+    if upstream:
+        names = [f"{row.get('table')} {row.get('name')}" for row in upstream]
+        noun = "library" if len(upstream) == 1 else "libraries"
+        result.notes.append(
+            f"note: {len(upstream)} new {noun} under {NEW_PATH} that the submodule did not have "
+            f"(added by the catalog): {_shown(names)}"
+        )
     if differences:
         problems.append(
             f"check 1 failed: the before and after snapshots differ after the Wurth paths are moved "
