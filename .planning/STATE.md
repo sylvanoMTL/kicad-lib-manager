@@ -6,10 +6,10 @@ current_phase: 17
 current_phase_name: Library Catalog
 status: executing
 stopped_at: Completed 17-18-PLAN.md
-last_updated: "2026-11-29T14:48:07.072Z"
+last_updated: "2026-11-29T14:54:12.179Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 17 execution started
-state_head: eea3899dc26a56d304172d72ddc7b5d096fae5e1
+state_head: cf61aff0edb5f5065383dfb00d1fbb093d0e4a7a
 progress:
   total_phases: 8
   completed_phases: 3
@@ -207,6 +207,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261124-c5m | Import result window shrinks to fit, Help in one place, Commit same height as Close | 2026-11-24 | daea4b2 | [261124-c5m-import-result-window-shrinks-to-fit-help](./quick/261124-c5m-import-result-window-shrinks-to-fit-help/) |
 | 4 | Catalog: stall window 60 s -> 600 s so large downloads survive GitHub's compression; plain stall message (45765f1) | 2026-11-29 | 45765f1 | — |
 | 5 | Wurth conversion: new upstream Wurth libraries are a note, not a check-1 refusal (d929451); report survives a cp1252 console (cc7dc5d, eea3899) | 2026-11-29 | eea3899 | — |
+| 6 | Wurth conversion way back no longer restores .gitignore, so ThirdParty stays ignored | 2026-11-29 | cf61aff | — |
 
 ## Deferred Items
 
