@@ -256,7 +256,8 @@ def test_way_back_steps_name_the_tag_and_the_moved_data(tmp_path):
     steps = wurth.way_back(repo, module_dir, backup, TAG, include_move=True)
     assert steps[0] == ("move", backup / "wurth-modules", module_dir)
     git_steps = [step[1:] for step in steps if step[0] == "git"]
-    assert ("checkout", TAG, "--", ".gitmodules", ".gitignore", "README.md", "CLAUDE.md", OLD) in git_steps
+    assert ("checkout", TAG, "--", ".gitmodules", "README.md", "CLAUDE.md", OLD) in git_steps
+    assert not any(".gitignore" in step for step in git_steps)  # the /ThirdParty/ line stays
     assert ("submodule", "update", "--init", "--", OLD) in git_steps
     assert not any(step[0] == "move" for step in wurth.way_back(repo, module_dir, backup, TAG, include_move=False))
 
@@ -656,7 +657,10 @@ def test_apply_then_way_back_restores_the_submodule(tmp_path, monkeypatch, capsy
     assert status.startswith(old_tree[OLD][1]), status  # no '-' (not initialised) and no '+' (moved)
     assert (coll.parent / model).is_file()
     assert (coll.parent / ".gitmodules").read_bytes() == old_gitmodules
-    assert (coll.parent / ".gitignore").read_text("utf-8") == "old\n"
+    # the downloaded library stays ignored (17-19 rehearsal: restoring .gitignore showed it as untracked)
+    ignored = subprocess.run(["git", "-C", str(coll.parent), "check-ignore", "-q", "ThirdParty"], capture_output=True, env=coll.repos.env)
+    assert ignored.returncode == 0
+    assert "ThirdParty" not in coll.git("status", "--porcelain", "--untracked-files=all")
     assert (coll.parent / "CLAUDE.md").read_text("utf-8") == "old claude\n"
     assert _tree_modes(coll)["Custom"] == old_tree["Custom"]
 

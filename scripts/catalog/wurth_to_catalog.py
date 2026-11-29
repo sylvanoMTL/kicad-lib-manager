@@ -285,7 +285,9 @@ def way_back(repo: Path, module_dir: Path, backup_dir: Path, tag: str, *, includ
     steps: list[tuple] = []
     if include_move:
         steps.append(("move", Path(backup_dir) / MODULES_NAME, Path(module_dir)))
-    steps.append(("git", "checkout", tag, "--", ".gitmodules", ".gitignore", *DOCS, OLD_PATH))
+    # .gitignore stays: at the tag the app's /ThirdParty/ line was not committed yet, and without it the
+    # downloaded library (many GB) would show as untracked files (17-19 rehearsal)
+    steps.append(("git", "checkout", tag, "--", ".gitmodules", *DOCS, OLD_PATH))
     steps.append(("git", "submodule", "update", "--init", "--", OLD_PATH))
     return steps
 
