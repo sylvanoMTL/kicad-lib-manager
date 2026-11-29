@@ -186,6 +186,42 @@ def test_generate_splices_table_and_logs_issues(qtbot, make_window):
     assert "#007700" in w._log._text.toHtml()
 
 
+def test_generate_logs_a_moved_entry_as_moved_and_keeps_its_settings(qtbot, make_window):
+    old_rel = "WurthElektronik/KiCad-Library/Symbols/WE_LED.kicad_sym"
+    new_rel = "ThirdParty/WurthElektronik/Symbols/WE_LED.kicad_sym"
+    scan = ScanResult(
+        symbol_libs=[
+            SymbolLibrary("WE_LED", old_rel, "WurthElektronik"),
+            SymbolLibrary("WE_LED", new_rel, "WurthElektronik"),
+        ],
+        footprint_libs=[],
+    )
+    w = make_window([scan])
+    repo = make_window.repo
+    (repo / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n"
+        f'  (lib (name "WE_LED")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{old_rel}")'
+        '(options "")(descr "My LEDs")(disabled))\n)\n',
+        encoding="utf-8",
+    )
+
+    scan.symbol_libs[0].selected = False
+    scan.symbol_libs[1].selected = True
+    w._on_generate()
+    settle(qtbot, w)
+
+    data = (repo / "sym-lib-table").read_text(encoding="utf-8")
+    assert new_rel in data and old_rel not in data
+    assert "(disabled)" in data
+    log_text = w._log._text.toPlainText()
+    moved_text = "Moved 1 entry of sym-lib-table to its new folder: WE_LED"
+    assert moved_text in log_text
+    assert "Removed from sym-lib-table" not in log_text
+    line = next(ln for ln in w._log._text.toHtml().splitlines() if moved_text in ln)
+    assert COLORS["info"].lower() in line.lower()
+    assert COLORS["warning"].lower() not in line.lower()
+
+
 def test_generate_writes_atomic_description(qtbot, make_window):
     """TBL-01/D-20: Generate reads KiCad's stock description for an Atomic_ stem."""
     scan = ScanResult(

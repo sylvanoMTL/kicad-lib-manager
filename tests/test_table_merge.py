@@ -68,10 +68,11 @@ def test_flags_fixture_keeps_crlf_and_regenerates_managed_entries():
     assert result.content == (
         "(fp_lib_table\r\n"
         "  (version 7)\r\n"
-        f"  {_fp_entry('Disabled_Lib')}\r\n"
+        f"  {_fp_entry('Disabled_Lib')[:-1]}(disabled))\r\n"
         ")\r\n"
     )
     assert result.removed == ["Hidden_Lib", "Future_Lib"]
+    assert result.moved == []
 
 
 def test_reordered_fixture_replaces_two_line_managed_entry_and_keeps_external_bytes():
@@ -286,18 +287,20 @@ def test_stale_managed_entry_warns_and_deselected_one_is_listed_as_removed():
     assert "Fixture_A" not in issue.text
 
 
-def test_regenerated_managed_entries_that_carried_flags_warn_naming_them():
+def test_regenerated_managed_entries_keep_their_flags_and_extra_fields():
     result = tg.generate_fp_lib_table(
         [_fp("Disabled_Lib"), _fp("Hidden_Lib"), _fp("Future_Lib")],
         _load("flags.fp-lib-table"),
     )
-    assert _codes(result) == ["table.managed_flags_dropped"] * 3
-    assert all(i.severity is Severity.WARNING for i in result.issues)
-    texts = [i.text for i in result.issues]
-    assert "Disabled_Lib" in texts[0] and "disabled" in texts[0]
-    assert "Hidden_Lib" in texts[1] and "hidden" in texts[1]
-    assert "Future_Lib" in texts[2] and "future_field" in texts[2]
-    assert "(disabled)" not in result.content and "future_field" not in result.content
+    assert result.issues == []
+    assert result.content == (
+        "(fp_lib_table\r\n"
+        "  (version 7)\r\n"
+        f"  {_fp_entry('Disabled_Lib')[:-1]}(disabled))\r\n"
+        f"  {_fp_entry('Hidden_Lib')[:-1]}(hidden))\r\n"
+        f"  {_fp_entry('Future_Lib')[:-1]}(future_field \"x\"))\r\n"
+        ")\r\n"
+    )
 
 
 def test_file_without_a_lib_table_is_refused():
@@ -365,3 +368,116 @@ def test_block_lists_libraries_in_input_order_and_regeneration_is_byte_stable():
     second = tg.generate_sym_lib_table(libs, _parse(first.content))
     assert second.content == first.content
     assert second.issues == []
+
+
+# -- a managed entry keeps its KiCad settings, also when its library moved (quick 261129-kvy) --
+
+OLD_WE = "WurthElektronik/KiCad-Library/Symbols/WE_LED.kicad_sym"
+NEW_WE = "ThirdParty/WurthElektronik/Symbols/WE_LED.kicad_sym"
+
+
+def _we(rel: str, selected: bool) -> SymbolLibrary:
+    return SymbolLibrary("WE_LED", rel, "WurthElektronik", selected=selected)
+
+
+def _managed_line(name: str, rel: str, options: str, descr: str, carried: str = "") -> str:
+    return (
+        f'(lib (name "{name}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{rel}")'
+        f'(options "{options}")(descr "{descr}"){carried})'
+    )
+
+
+def test_moved_entry_keeps_its_settings_at_the_new_path():
+    old = _managed_line("WE_LED", OLD_WE, "x=1", "My LEDs", "(disabled)")
+    text = f"(sym_lib_table\n  (version 7)\n  {old}\n)\n"
+    result = tg.generate_sym_lib_table(
+        [_we(OLD_WE, False), _we(NEW_WE, True)], _parse(text)
+    )
+    assert result.content == (
+        "(sym_lib_table\n  (version 7)\n  "
+        + _managed_line("WE_LED", NEW_WE, "x=1", "My LEDs", "(disabled)")
+        + "\n)\n"
+    )
+    assert result.moved == ["WE_LED"]
+    assert result.removed == []
+    assert result.issues == []
+    table = kicad_files.lib_table(_parse(result.content).root)
+    (entry,) = table.entries
+    assert entry.flags == ("disabled",)
+    assert (entry.options, entry.descr) == ("x=1", "My LEDs")
+    assert entry.uri == f"${{KICAD_LIB_GITHUB}}/{NEW_WE}"
+
+
+def test_moved_entry_whose_old_path_is_gone_from_the_scan_is_still_a_move():
+    old = _managed_line("WE_LED", OLD_WE, "", "", "(hidden)")
+    text = f"(sym_lib_table\n  (version 7)\n  {old}\n)\n"
+    result = tg.generate_sym_lib_table([_we(NEW_WE, True)], _parse(text))
+    assert result.moved == ["WE_LED"]
+    assert "table.stale_managed" not in _codes(result)
+    assert result.removed == []
+    assert result.content.count("(hidden)") == 1 and NEW_WE in result.content
+    assert OLD_WE not in result.content
+
+
+def test_carried_fields_are_copied_verbatim_in_order_and_keep_crlf():
+    carried = '(disabled)(hidden)(future_field "a b")(future_list (x "1") (y "2"))'
+    rel = "Custom/Symbols/X.kicad_sym"
+    old = _managed_line("X", rel, "", "kept words", carried)
+    for eol in ("\n", "\r\n"):
+        text = f"(sym_lib_table{eol}  (version 7){eol}  {old}{eol}){eol}"
+        result = tg.generate_sym_lib_table([_sym("X")], _parse(text))
+        assert result.content == text
+        assert result.issues == []
+        assert eol == "\n" or "\n" not in result.content.replace("\r\n", "")
+
+
+def test_two_line_entry_is_regenerated_on_one_line_with_its_flag_carried():
+    rel = "Custom/Symbols/X.kicad_sym"
+    text = (
+        "(sym_lib_table\n  (version 7)\n"
+        f'  (lib (name "X")(type "KiCad")\n       (uri "${{KICAD_LIB_GITHUB}}/{rel}")\n'
+        '       (options "")(descr "two lines")\n       (disabled))\n)\n'
+    )
+    result = tg.generate_sym_lib_table([_sym("X")], _parse(text))
+    assert result.content == (
+        "(sym_lib_table\n  (version 7)\n  "
+        + _managed_line("X", rel, "", "two lines", "(disabled)")
+        + "\n)\n"
+    )
+
+
+def test_an_old_entry_is_never_used_twice_and_the_path_match_wins():
+    custom = _managed_line("X", "Custom/Symbols/X.kicad_sym", "", "", "(hidden)")
+    old = _managed_line("X", "Old/Symbols/X.kicad_sym", "", "", "(disabled)")
+    text = f"(sym_lib_table\n  (version 7)\n  {old}\n  {custom}\n)\n"
+    scanned_old = SymbolLibrary("X", "Old/Symbols/X.kicad_sym", "Old", selected=False)
+    result = tg.generate_sym_lib_table([_sym("X"), scanned_old], _parse(text))
+    assert result.content.count('(name "X")') == 1
+    assert "(hidden)" in result.content and "(disabled)" not in result.content
+    assert result.moved == []
+    assert result.removed == ["X"]
+    # With the old path not scanned at all the leftover is stale, as before
+    stale = tg.generate_sym_lib_table([_sym("X")], _parse(text))
+    assert stale.moved == []
+    assert _codes(stale) == ["table.stale_managed"]
+    assert "(hidden)" in stale.content and "(disabled)" not in stale.content
+
+
+def test_an_external_entry_blocks_a_move():
+    old = _managed_line("Dup", "Old/Symbols/Dup.kicad_sym", "", "", "(disabled)")
+    text = f"(sym_lib_table\n  (version 7)\n  {EXT_DUP}\n  {old}\n)\n"
+    new = SymbolLibrary("Dup", "ThirdParty/Z/Symbols/Dup.kicad_sym", "Z", selected=True)
+    result = tg.generate_sym_lib_table([new], _parse(text))
+    assert _codes(result) == ["table.external_clash", "table.stale_managed"]
+    assert result.moved == []
+    assert result.content == f"(sym_lib_table\n  (version 7)\n  {EXT_DUP}\n)\n"
+    assert (result.preserved, result.added) == (1, 0)
+
+
+def test_a_deselected_library_without_a_selected_namesake_is_removed_not_moved():
+    old = _managed_line("Gone", "Custom/Symbols/Gone.kicad_sym", "", "", "(disabled)")
+    text = f"(sym_lib_table\n  (version 7)\n  {old}\n)\n"
+    result = tg.generate_sym_lib_table([_sym("Gone", selected=False)], _parse(text))
+    assert result.removed == ["Gone"]
+    assert result.moved == []
+    assert result.content == "(sym_lib_table\n  (version 7)\n)\n"

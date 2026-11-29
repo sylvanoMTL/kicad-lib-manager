@@ -20,11 +20,39 @@ ATOMIC_FOOTPRINTS_DESCRIPTION = "Atomic part footprints (own and vendor)"
 ATOMIC_DESCRIPTION_PREFIX = "Atomic parts: "
 
 
-def _entry_text(name: str, uri: str, descr: str = "") -> str:
+_MOVED_NAMES_SHOWN = 5  # names in the "Moved ..." log line
+
+
+def capped_names(names: list[str], limit: int) -> str:
+    """The first limit names, then 'and {n} more', so a log line stays readable."""
+    shown = ", ".join(names[:limit])
+    if len(names) > limit:
+        shown += f" and {len(names) - limit} more"
+    return shown
+
+
+def _entry_text(name: str, uri: str, descr: str = "", *, options: str = "",
+                carried: str = "") -> str:
     return (
         f'(lib (name {quote(name)})(type {quote("KiCad")})'
-        f'(uri {quote(uri)})(options {quote("")})(descr {quote(descr)}))'
+        f'(uri {quote(uri)})(options {quote(options)})(descr {quote(descr)}){carried})'
     )
+
+
+def _carried_fields(text: str, entry: kicad_files.LibEntry) -> str:
+    """Source text of every flag and extra field of an entry, in order.
+
+    Only whole parsed child nodes are copied, never the text between them.
+    """
+    parts: list[str] = []
+    for child in entry.node.children[1:]:
+        if child.head is None:
+            continue
+        if (child.head in entry.value_nodes and len(child.children) >= 2
+                and child.children[1] is entry.value_nodes[child.head]):
+            continue  # a regenerated value field
+        parts.append(text[child.start:child.end])
+    return "".join(parts)
 
 
 def stock_descriptions(template_table: Path | None) -> dict[str, str]:
@@ -82,16 +110,18 @@ def _whole_line(text: str, start: int, end: int) -> tuple[int, int] | None:
 
 class MergeResult:
     """Result of a table merge operation."""
-    __slots__ = ("content", "preserved", "added", "removed", "issues")
+    __slots__ = ("content", "preserved", "added", "removed", "issues", "moved")
 
     def __init__(self, content: str, preserved: int, added: int,
                  removed: list[str] | None = None,
-                 issues: list[Issue] | None = None):
+                 issues: list[Issue] | None = None,
+                 moved: list[str] | None = None):
         self.content = content
         self.preserved = preserved
         self.added = added
         self.removed = removed or []
         self.issues = issues or []
+        self.moved = moved or []
 
 
 def _is_managed(entry: kicad_files.LibEntry) -> bool:
@@ -199,19 +229,43 @@ def _merge_table(tag: str, existing: LoadedFile | None,
             f"{filename}: '{lib.nickname}' is already defined by an external entry "
             f"({clash.uri}); kept it and did not add {_MANAGED_MARKER}{lib.rel_path}",
         ))
-    # D-20: a description already present in an existing managed entry is kept as it is
-    kept = {
-        _tail(entry): entry.descr for entry in managed if entry.descr and entry.descr.strip()
-    }
-    block = "".join(
-        f"  {_entry_text(lib.nickname, f'{_MANAGED_MARKER}{lib.rel_path}', kept.get(lib.rel_path) or library_description(lib.nickname, lib.rel_path, stock))}{eol}"
-        for lib in generated
-    )
+    # Match each old managed entry to the library it becomes: by path first, then by
+    # nickname for a library that moved; an old entry is used at most once
+    generated_paths = {lib.rel_path for lib in generated}
+    matched: dict[str, kicad_files.LibEntry] = {}
+    for entry in managed:
+        matched.setdefault(_tail(entry), entry)
+    moved_entries: set[int] = set()
+    moved: list[str] = []
+    by_nickname = {lib.nickname: lib for lib in generated}
+    for entry in managed:
+        if _tail(entry) in generated_paths:
+            continue
+        lib = by_nickname.get(entry.name)
+        if lib is None or lib.rel_path in matched:
+            continue
+        matched[lib.rel_path] = entry
+        moved_entries.add(id(entry))
+        moved.append(entry.name)
+
+    def _line(lib) -> str:
+        old = matched.get(lib.rel_path)
+        uri = f"{_MANAGED_MARKER}{lib.rel_path}"
+        if old is None:
+            return _entry_text(lib.nickname, uri, library_description(lib.nickname, lib.rel_path, stock))
+        # D-20: a non-blank description of the old entry is kept as it is
+        descr = old.descr if old.descr and old.descr.strip() else library_description(
+            lib.nickname, lib.rel_path, stock)
+        return _entry_text(lib.nickname, uri, descr, options=old.options or "",
+                           carried=_carried_fields(text, old))
+
+    block = "".join(f"  {_line(lib)}{eol}" for lib in generated)
 
     scanned_paths = {lib.rel_path for lib in libs}
-    generated_paths = {lib.rel_path for lib in generated}
     removed: list[str] = []
     for entry in managed:
+        if id(entry) in moved_entries:
+            continue
         tail = _tail(entry)
         if tail not in scanned_paths:
             issues.append(Issue(
@@ -222,14 +276,6 @@ def _merge_table(tag: str, existing: LoadedFile | None,
             ))
         elif tail not in generated_paths:
             removed.append(entry.name)
-        elif entry.flags or entry.extras:
-            settings = [*entry.flags, *(x.head for x in entry.extras)]
-            issues.append(Issue(
-                Severity.WARNING,
-                "table.managed_flags_dropped",
-                f"{filename}: '{entry.name}' was regenerated without its "
-                f"{', '.join(settings)} setting(s)",
-            ))
 
     edits: list[Edit] = []
     placed = False
@@ -251,6 +297,7 @@ def _merge_table(tag: str, existing: LoadedFile | None,
         len(generated),
         removed,
         issues,
+        moved,
     )
 
 
@@ -339,6 +386,15 @@ def write_tables(dest_folder: Path,
             f"Written {filename}: preserved {result.preserved} external | "
             f"added {result.added} from selection",
         ))
+        if result.moved:
+            if len(result.moved) == 1:
+                text = f"Moved 1 entry of {filename} to its new folder: {result.moved[0]}"
+            else:
+                text = (
+                    f"Moved {len(result.moved)} entries of {filename} to their new folder: "
+                    f"{capped_names(result.moved, _MOVED_NAMES_SHOWN)}"
+                )
+            issues.append(Issue(Severity.INFO, "table.moved", text))
         if result.removed:
             issues.append(Issue(
                 Severity.INFO, "table.removed",

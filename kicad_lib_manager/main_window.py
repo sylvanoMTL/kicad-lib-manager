@@ -35,7 +35,7 @@ from .library_scanner import (
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
-    add_library_entries, write_tables, restore_backup_pair, stock_descriptions,
+    add_library_entries, capped_names, write_tables, restore_backup_pair, stock_descriptions,
     table_info, TableInfo,
 )
 from .models import Issue, ScanResult, Severity
@@ -263,14 +263,6 @@ _MOVED_LINE = (
 _CLASH_LINE = (
     "{n} libraries of {name} have the same name as libraries you already have and start unticked: {names}."
 )
-
-
-def _capped_names(names: list[str], limit: int) -> str:
-    """The first limit names, then 'and {n} more', so a log line stays readable."""
-    shown = ", ".join(names[:limit])
-    if len(names) > limit:
-        shown += f" and {len(names) - limit} more"
-    return shown
 
 
 @dataclass
@@ -3036,7 +3028,7 @@ class MainWindow(QMainWindow):
                 self._log.log(
                     _CLASH_LINE.format(
                         n=len(change.unticked), name=followup.name,
-                        names=_capped_names(list(change.unticked), _CLASH_NAMES_SHOWN),
+                        names=capped_names(list(change.unticked), _CLASH_NAMES_SHOWN),
                     ),
                     "warning",
                 )
@@ -3044,7 +3036,7 @@ class MainWindow(QMainWindow):
         if followup.kind == "update" and missing:
             self._log.log(
                 f"Dropped {len(missing)} selections for libraries no longer found: "
-                f"{_capped_names(sorted(missing), _CLASH_NAMES_SHOWN)}",
+                f"{capped_names(sorted(missing), _CLASH_NAMES_SHOWN)}",
                 "info",
             )
 

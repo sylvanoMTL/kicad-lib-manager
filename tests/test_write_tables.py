@@ -275,3 +275,58 @@ def test_destination_that_is_a_file_gives_one_error_and_no_exception(tmp_path):
 def test_table_generator_has_no_leftover_direct_file_writes():
     assert not hasattr(tg, "backup_existing")
     assert not hasattr(tg, "shutil")
+
+
+def _moved_line(name, rel, carried=""):
+    return (
+        f'(lib (name "{name}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{rel}")'
+        f'(options "")(descr "Kept"){carried})'
+    )
+
+
+def _old_new(name):
+    old = f"WurthElektronik/KiCad-Library/Symbols/{name}.kicad_sym"
+    new = f"ThirdParty/WurthElektronik/Symbols/{name}.kicad_sym"
+    return (
+        SymbolLibrary(name, old, "WurthElektronik", selected=False),
+        SymbolLibrary(name, new, "WurthElektronik", selected=True),
+    )
+
+
+def test_a_moved_entry_is_reported_as_moved_not_removed(tmp_path):
+    old_lib, new_lib = _old_new("WE_LED")
+    entry = _moved_line("WE_LED", old_lib.rel_path, "(disabled)")
+    (tmp_path / "sym-lib-table").write_text(
+        f"(sym_lib_table\n  (version 7)\n  {entry}\n)\n", encoding="utf-8"
+    )
+
+    issues = tg.write_tables(tmp_path, [old_lib, new_lib], [])
+
+    moved = [i for i in issues if i.code == "table.moved"]
+    assert [(i.severity, i.text) for i in moved] == [
+        (Severity.INFO, "Moved 1 entry of sym-lib-table to its new folder: WE_LED")
+    ]
+    codes = [i.code for i in issues]
+    assert "table.removed" not in codes and "table.stale_managed" not in codes
+    data = (tmp_path / "sym-lib-table").read_text(encoding="utf-8")
+    assert new_lib.rel_path in data and old_lib.rel_path not in data and "(disabled)" in data
+    assert (tmp_path / "sym-lib-table_backup_1").exists()
+
+
+def test_the_moved_line_names_five_entries_then_counts_the_rest(tmp_path):
+    names = [f"L{i}" for i in range(7)]
+    pairs = [_old_new(n) for n in names]
+    entries = "\n".join(
+        f"  {_moved_line(n, old.rel_path, '(disabled)')}" for n, (old, _) in zip(names, pairs)
+    )
+    (tmp_path / "sym-lib-table").write_text(
+        f"(sym_lib_table\n  (version 7)\n{entries}\n)\n", encoding="utf-8"
+    )
+
+    issues = tg.write_tables(tmp_path, [lib for pair in pairs for lib in pair], [])
+
+    (line,) = [i for i in issues if i.code == "table.moved"]
+    assert line.text == (
+        "Moved 7 entries of sym-lib-table to their new folder: L0, L1, L2, L3, L4 and 2 more"
+    )
+    assert (tmp_path / "sym-lib-table").read_text(encoding="utf-8").count("(disabled)") == 7
