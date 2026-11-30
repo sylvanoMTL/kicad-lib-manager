@@ -613,10 +613,17 @@ def test_catalog_page_names_the_window_and_the_buttons():
         assert text in page, text
 
 
-def test_catalog_page_says_what_the_catalog_leaves_alone():
+def test_catalog_page_says_where_kicads_list_installs():
+    """D-45 (plan 17-37): KiCad's list installs the KiCad way, where KiCad's manager sees it; the rest stays KiCad's."""
     intro = _catalog_section("What the catalog is")
-    for claim in ("ThirdParty", "catalog.json", "Plugin and Content Manager", "never touches", "does not commit"):
+    for claim in (
+        "ThirdParty", "catalog.json", "does not commit",
+        "KiCad's add-on folder", "KiCad's list of installed add-ons", "Plugin and Content Manager",
+        "plugins", "colour themes",
+    ):
         assert claim in intro, claim
+    assert "never touches" not in intro  # the D-33 claim is superseded: the app now writes KiCad's record
+    assert "installed_packages.json" not in _page_text("catalog")  # plain words, no file name of KiCad's
     assert "Git 2.32" in intro  # the version the catalog needs for its downloads
     assert "3D model" in intro and "warning" in intro  # a missing upstream model is a warning, not a problem
 

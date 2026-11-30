@@ -278,12 +278,31 @@ def test_docs_name_kicads_add_on_list_and_keep_its_manager_untouched():
         "one warning line",
         "on disk",
         "Libraries that leave your scan",
-        "KiCad's own Plugin and Content Manager is never touched",
     ):
         assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
     readme = _section(_read("README.md"), "## Libraries and licences", *README_HEADINGS)
-    for token in ("KiCad's add-on list", "own Plugin and Content Manager is left alone"):
-        assert token in readme, f"Libraries and licences is missing {token!r}"
+    assert "KiCad's add-on list" in readme, "Libraries and licences is missing \"KiCad's add-on list\""
+
+
+def test_docs_install_kicads_list_the_kicad_way():
+    """Plan 17-37 (D-45, CAT-09, CAT-10 as reworded 2026-11-30): KiCad's list installs where KiCad's manager sees it."""
+    text = _read("CLAUDE.md")
+    gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
+    for token in (
+        "installed_packages.json",
+        "3rdparty",
+        "KICAD<n>_3RD_PARTY",
+        "Installed in KiCad",
+        "Problem: second copy",
+        "KiCad add-ons",
+        "plugins, colour themes",
+    ):
+        assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
+    readme = _section(_read("README.md"), "## Libraries and licences", *README_HEADINGS)
+    assert "KiCad's add-on folder" in readme, "Libraries and licences is missing \"KiCad's add-on folder\""
+    for old in ("Plugin and Content Manager is never touched", "Plugin and Content Manager is left alone"):
+        assert old not in text, f"CLAUDE.md still says {old!r}"
+        assert old not in _read("README.md"), f"README.md still says {old!r}"
 
 
 def test_docs_name_the_scratch_switch_where_library_root_is():
