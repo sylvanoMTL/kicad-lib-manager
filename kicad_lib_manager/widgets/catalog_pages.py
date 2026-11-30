@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..catalog import kicad_pcm, licences, manifest, status
+from ..catalog import kicad_pcm, licences, manifest, pcm_ops, status
 from ..catalog.licences import LicenceClass
 from ..models import Issue
 from . import theme
@@ -1280,19 +1280,9 @@ class UpdatePreviewPage(ReviewPage):
         version = plain_label(f"{old}  ->  {version_text(plan.install.version, plan.install.version_status)}")
         mono(version)
         self._add(_row(VERSION_LABEL, version))
-        prefix = plan.install.setup.lib_prefix if plan.install.setup is not None else ""
-
-        def named(stems) -> set[str]:
-            return {prefix + stem for stem in stems}
-
-        old_names = named(plan.old_symbols) | named(plan.old_footprints)
-        new_names = named(staged.symbol_names) | named(staged.footprint_names)
-
-        def ordered(names) -> list[str]:
-            return sorted(names, key=lambda n: (n.casefold(), n))
-
-        self._added = self._name_section(ADDED_TITLE, ordered(new_names - old_names), removed=False)
-        self._removed = self._name_section(REMOVED_TITLE, ordered(old_names - new_names), removed=True)
+        changes = pcm_ops.update_changes(plan, staged)  # KiCad's names, one per name across both kinds
+        self._added = self._name_section(ADDED_TITLE, changes.added, removed=False)
+        self._removed = self._name_section(REMOVED_TITLE, changes.removed, removed=True)
         for issue in staged.warnings:
             self._add(status_line(WARNING_GLYPH, issue.text, theme.AMBER))
         closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
