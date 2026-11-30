@@ -25,7 +25,7 @@ from PySide6.QtCore import QEvent, QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QTreeWidget,
+    QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -143,17 +143,17 @@ UPDATES_NEVER_TEXT = "Not checked yet"
 UPDATES_OFFLINE_TEXT = "Could not check for updates (GitHub could not be reached)"
 UPDATES_BRANCH_GONE_TEXT = "Could not check for updates (the repository no longer has this branch)"
 FOLDER_MISSING_STRIP = (
-    "✖ The folder {folder} is missing. It may have been deleted, or this collection was copied from another "
+    "The folder {folder} is missing. It may have been deleted, or this collection was copied from another "
     "computer without it. Reinstall This Library downloads it again from {repository}."
 )
 NOT_IN_CATALOG_STRIP = (
-    "⚠ This folder is in ThirdParty but is not in the catalog, so the app does not know where it came from. "
+    "This folder is in ThirdParty but is not in the catalog, so the app does not know where it came from. "
     "Its libraries are still scanned like any other. The app never deletes it by itself; Remove This Library "
     "deletes it after you confirm."
 )
-UPDATE_STRIP = "⚠ A newer version is available ({installed} -> {available})."
+UPDATE_STRIP = "A newer version is available ({installed} -> {available})."
 SECOND_COPY_STRIP = (
-    "⚠ This folder is a copy of {name} that an earlier version of this app downloaded into ThirdParty. "
+    "This folder is a copy of {name} that an earlier version of this app downloaded into ThirdParty. "
     "{name} now installs into KiCad's add-on folder, so this copy is a second one. Remove This Library deletes it "
     "after you confirm; then add {name} from its own row."
 )
@@ -698,29 +698,35 @@ class CatalogDialog(QDialog):
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(theme.SP_MD, theme.SP_MD, theme.SP_MD, theme.SP_MD)
         layout.setSpacing(theme.SP_SM)
+        self._pane = pane
 
-        self._scroll = QScrollArea()
-        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.viewport().setAutoFillBackground(False)
+        # Rule A (owner layout 2026-11-30): no scroll around the pages; each page scrolls its own data above its fixed
+        # bottom bar (a line, the one message area, the buttons)
         self._pages = QStackedWidget()
-        self._scroll.setWidget(self._pages)
-        self._pages.setAutoFillBackground(False)  # QScrollArea.setWidget turns it on
 
         self._empty_page = QWidget()
         empty = QVBoxLayout(self._empty_page)
         empty.setContentsMargins(0, 0, 0, 0)
         empty.setSpacing(theme.SP_SM)
-        # the result of a Remove whose row left the list has no Details page to sit on: it shows here
-        self._gone_result_strip, self._gone_lines_box, self._gone_note, self._gone_generate_btn = self._make_result_strip(
-            "goneResultStrip"
-        )
-        empty.addWidget(self._gone_result_strip)
+        self._empty_scroll = catalog_pages.page_scroll("emptyScroll")
+        self._empty_scroll.setMinimumHeight(0)  # the strips may squeeze the empty pane; its line scrolls
+        content = QWidget()
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, 0, 0, 0)
         self._empty_label = _plain_label(EMPTY_PANE_TEXT, wrap=True)
         _muted(self._empty_label)
-        empty.addWidget(self._empty_label)
-        empty.addStretch(1)
+        column.addWidget(self._empty_label)
+        column.addStretch(1)
+        self._empty_scroll.setWidget(content)
+        content.setAutoFillBackground(False)  # QScrollArea.setWidget turns it on
+        empty.addWidget(self._empty_scroll, 1)
+        # the result of a Remove whose row left the list has no Details page to sit on: it shows in this bar
+        self._empty_bar = catalog_pages.BottomBar()
+        self._empty_message = self._empty_bar.message_area()
+        self._empty_generate_btn = self._generate_button()
+        self._empty_bar.button_row().addWidget(self._empty_generate_btn)
+        empty.addWidget(self._empty_bar)
+        self._empty_bar.hide()
         self._pages.addWidget(self._empty_page)
 
         self._details_page = self._build_details()
@@ -746,13 +752,18 @@ class CatalogDialog(QDialog):
         self._remove_page.primary_pressed.connect(self._on_remove_primary)
         self._remove_page.back_pressed.connect(self._on_page_back)
         self._show_page(self._empty_page)
-        layout.addWidget(self._scroll, 1)
+        layout.addWidget(self._pages, 1)
         return pane
 
     def _build_details(self) -> QWidget:
-        """The Details page: heading, description, result strip, problem strip, the labelled rows and a button row."""
+        """The Details page: heading, description and the labelled rows scroll above a fixed bar (message, buttons)."""
         page = QWidget()
-        layout = QVBoxLayout(page)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(theme.SP_SM)
+        self._details_scroll = catalog_pages.page_scroll("detailsScroll")
+        content = QWidget()
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.SP_SM)
         self._detail_heading = ElidedLabel("", mode=Qt.TextElideMode.ElideRight, full_tooltip=True)
@@ -761,31 +772,13 @@ class CatalogDialog(QDialog):
         self._detail_description = _plain_label(wrap=True)
         _muted(self._detail_description)
         layout.addWidget(self._detail_description)
-        self._detail_reason = _plain_label(wrap=True)  # why a library of KiCad's list cannot be added yet
-        _muted(self._detail_reason)
-        layout.addWidget(self._detail_reason)
-
-        # The result strip: shown after a job ends, kept until another row is selected (D-03, D-18)
-        self._result_strip, self._result_lines_box, self._result_note, self._result_generate_btn = self._make_result_strip(
-            "resultStrip"
-        )
-        layout.addWidget(self._result_strip)
+        # The result of the last job: shown in the message area, kept until another row is selected (D-03, D-18)
         self._result: tuple[list[tuple[str, str]], bool, bool] | None = None
-
-        # The problem and update strip (folder missing, not in the catalog, a newer version)
-        self._problem_strip = QFrame()
-        self._problem_strip.setObjectName("problemStrip")
-        problem = QHBoxLayout(self._problem_strip)
-        problem.setContentsMargins(theme.SP_SM, theme.SP_SM, theme.SP_SM, theme.SP_SM)
-        self._problem_label = _plain_label(wrap=True)
-        problem.addWidget(self._problem_label, 1)
-        self._problem_strip.hide()
-        layout.addWidget(self._problem_strip)
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(theme.SP_SM)
-        grid.setVerticalSpacing(theme.SP_XS)
+        grid.setVerticalSpacing(catalog_pages.ROW_SPACING)
         grid.setColumnMinimumWidth(0, LABEL_COLUMN_WIDTH)
         grid.setColumnStretch(1, 1)
         self._field_rows: dict[str, tuple[QLabel, QWidget]] = {}
@@ -797,18 +790,24 @@ class CatalogDialog(QDialog):
             grid.addWidget(value, index, 1)
             self._field_rows[key] = (label, value)
         layout.addLayout(grid)
+        layout.addStretch(1)
+        self._details_scroll.setWidget(content)
+        content.setAutoFillBackground(False)  # QScrollArea.setWidget turns it on
+        root.addWidget(self._details_scroll, 1)
 
-        # The buttons of the page, left to right: the plain ones, then the one primary of the row's status
-        self._button_row = QHBoxLayout()
-        self._button_row.setSpacing(theme.SP_SM)
-        self._button_row.addStretch(1)
+        # The fixed bar: the row's message (or the last job's result), then the buttons, left to right: Generate
+        # Tables, the plain ones, then the one primary of the row's status, rightmost
+        self._details_bar = catalog_pages.BottomBar()
+        self._detail_message = self._details_bar.message_area()
+        self._button_row = self._details_bar.button_row()
+        self._result_generate_btn = self._generate_button()
+        self._button_row.addWidget(self._result_generate_btn)
         self._vars_btn = self._details_plain_button(SET_VARS_TEXT, self._on_vars_clicked)
         self._remove_btn = self._details_plain_button(REMOVE_THIS_TEXT, self._on_remove_clicked)
         self._update_btn = self._details_plain_button(UPDATE_THIS_TEXT, self._on_update_clicked)
         self._add_btn = self._details_primary_button(ADD_THIS_TEXT, self._on_add_clicked)
         self._reinstall_btn = self._details_primary_button(REINSTALL_THIS_TEXT, self._on_reinstall_clicked)
-        layout.addLayout(self._button_row)
-        layout.addStretch(1)
+        root.addWidget(self._details_bar)
         return page
 
     def _all_review_pages(self) -> tuple[ReviewPage, ...]:
@@ -817,32 +816,24 @@ class CatalogDialog(QDialog):
             self._remove_page,
         )
 
-    def _make_result_strip(self, name: str) -> tuple[QFrame, QVBoxLayout, QLabel, QPushButton]:
-        """A hidden result strip: the lines, the catalog.json note and the Generate Tables button."""
-        frame = QFrame()
-        frame.setObjectName(name)
-        frame.setStyleSheet(
-            f"QFrame#{name} {{ background-color: {theme.SURFACE_HEADER}; border: 1px solid {theme.BORDER}; }}"
-        )
-        strip = QHBoxLayout(frame)
-        strip.setContentsMargins(theme.SP_SM, theme.SP_SM, theme.SP_SM, theme.SP_SM)
-        strip.setSpacing(theme.SP_SM)
-        text = QVBoxLayout()
-        text.setSpacing(theme.SP_XS)
-        lines = QVBoxLayout()
-        lines.setSpacing(theme.SP_XS)
-        text.addLayout(lines)
-        note = _plain_label(wrap=True)
-        _muted(note)
-        text.addWidget(note)
-        strip.addLayout(text, 1)
+    def _generate_button(self) -> QPushButton:
+        """A hidden plain Generate Tables button of a bottom bar, shown with a result that asks for it."""
         button = QPushButton(GENERATE_TEXT)
         button.setAutoDefault(False)
+        button.setDefault(False)
         button.setMinimumHeight(CONTROL_HEIGHT)
         button.clicked.connect(self.generate_requested)
-        strip.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
-        frame.hide()
-        return frame, lines, note, button
+        button.hide()
+        return button
+
+    def message_area(self) -> catalog_pages.MessageArea:
+        """The message area of the page shown: the Details page's, the empty page's or the open review page's."""
+        current = self._pages.currentWidget()
+        if current is self._details_page:
+            return self._detail_message
+        if current is self._empty_page:
+            return self._empty_message
+        return current.message_area()
 
     def _details_plain_button(self, text: str, slot) -> QPushButton:
         """A plain button of the Details page (Remove This Library, Set Path Variables..., a disabled Update This Library)."""
@@ -893,9 +884,28 @@ class CatalogDialog(QDialog):
         self._pages.setCurrentWidget(page)
         self._fit_timer.start()
 
+    def _page_bar(self, page: QWidget) -> QWidget | None:
+        if page is self._details_page:
+            return self._details_bar
+        if page is self._empty_page:
+            return self._empty_bar
+        return page.bottom_bar() if isinstance(page, ReviewPage) else None
+
     def _fit_detail(self) -> None:
+        """Keep the shown page's bottom bar whole: the pane never gets shorter than its margins, the bar and one control.
+
+        The data above the bar scrolls instead (Rule B, owner layout 2026-11-30).
+        """
         self._pages.updateGeometry()
-        self._scroll.updateGeometry()
+        bar = self._page_bar(self._pages.currentWidget())
+        minimum = 0  # no bar shown (the empty page without a result): the strips may squeeze the pane as before
+        if bar is not None and not bar.isHidden():
+            bar.layout().activate()
+            bar_height = max(bar.sizeHint().height(), bar.minimumSizeHint().height()) + theme.SP_SM
+            margins = self._pane.layout().contentsMargins()
+            minimum = margins.top() + margins.bottom() + bar_height + CONTROL_HEIGHT
+        if self._pane.minimumHeight() != minimum:
+            self._pane.setMinimumHeight(minimum)
 
     # ── The splitter ──────────────────────────────────────────────────────────────────────────
 
@@ -1280,10 +1290,12 @@ class CatalogDialog(QDialog):
             return
         row = self.current_row()
         if row is None:
-            self._render_result(self._result, self._gone_result_strip, self._gone_lines_box, self._gone_note, self._gone_generate_btn)
+            self._render_result(self._result, self._empty_message, self._empty_generate_btn)
+            self._empty_bar.setVisible(self._result is not None)
             self._show_page(self._empty_page)
             return
-        self._gone_result_strip.hide()
+        self._render_result(None, self._empty_message, self._empty_generate_btn)  # a row is shown: the empty page's result goes
+        self._empty_bar.hide()
         self._fill_details(row)
         self._show_page(self._details_page)
 
@@ -1298,11 +1310,6 @@ class CatalogDialog(QDialog):
         description = self._description(row)
         self._detail_description.setText(description)
         self._detail_description.setVisible(bool(description))
-        reason = row.reason if not row.addable else ""
-        self._detail_reason.setText(reason)
-        self._detail_reason.setVisible(bool(reason))
-        self._fill_problem_strip(row)
-        self._fill_result()
 
         url = self._repository_url(row)
         self._set_repository(url)
@@ -1338,6 +1345,7 @@ class CatalogDialog(QDialog):
             ((installed or row.state is State.FOLDER_MISSING) and managed) or row.state in (State.NOT_IN_CATALOG, State.SECOND_COPY)
         )
         self._vars_btn.setVisible(installed and self._vars_differ)
+        self._fill_message(row)
         self._refresh_detail_buttons()
 
     # -- the rows --
@@ -1590,37 +1598,37 @@ class CatalogDialog(QDialog):
         outcome = "an update is available" if update.check is Check.AVAILABLE else "up to date"
         return f"Checked{when}: {outcome}"
 
-    def _fill_problem_strip(self, row: status.Row) -> None:
-        text, token, amber = "", theme.ERROR, False
+    def _state_message(self, row: status.Row) -> list[tuple[str, str]]:
+        """The row's own message for the Details message area, as (text, level) lines; [] when its state needs none."""
         if row.state is State.FOLDER_MISSING:
-            text = FOLDER_MISSING_STRIP.format(folder=row.folder.as_posix(), repository=self._repository_url(row))
-        elif row.state is State.NOT_IN_CATALOG:
-            text, token, amber = NOT_IN_CATALOG_STRIP, theme.AMBER, True
-        elif row.state is State.SECOND_COPY:  # D-44: an old clone of a library of KiCad's list; only Remove applies
+            return [(FOLDER_MISSING_STRIP.format(folder=row.folder.as_posix(), repository=self._repository_url(row)), "error")]
+        if row.state is State.NOT_IN_CATALOG:
+            return [(NOT_IN_CATALOG_STRIP, "warning")]
+        if row.state is State.SECOND_COPY:  # D-44: an old clone of a library of KiCad's list; only Remove applies
             name = row.listing.name if row.listing is not None else row.name
-            text, token, amber = SECOND_COPY_STRIP.format(name=name), theme.AMBER, True
-        elif row.state is State.UPDATE_AVAILABLE and row.entry is not None and row.update is not None:
+            return [(SECOND_COPY_STRIP.format(name=name), "warning")]
+        if row.state is State.UPDATE_AVAILABLE and row.entry is not None and row.update is not None:
             text = UPDATE_STRIP.format(installed=row.entry.commit[:7], available=(row.update.remote_sha or "")[:7])
-            token, amber = theme.AMBER, True
-        elif row.state is State.UPDATE_AVAILABLE and row.kicad is not None:  # the versions of KiCad's record and list
+            return [(text, "warning")]
+        if row.state is State.UPDATE_AVAILABLE and row.kicad is not None:  # the versions of KiCad's record and list
             available = getattr(getattr(row.offer, "version", None), "version", "") or UNKNOWN_TEXT
             text = UPDATE_STRIP.format(installed=getattr(row.kicad, "version", "") or UNKNOWN_TEXT, available=available)
-            token, amber = theme.AMBER, True
-        elif row.state is State.INSTALLED_IN_KICAD:  # D-40: the catalog leaves it to KiCad
+            return [(text, "warning")]
+        if row.state is State.INSTALLED_IN_KICAD:  # D-40: the catalog leaves it to KiCad
             repository = getattr(row.kicad, "repository_name", "") or OTHER_LIST_TEXT
-            text, token = INSTALLED_IN_KICAD_STRIP.format(repository=repository), theme.MUTED
-        if not text:
-            self._problem_strip.hide()
-            return
-        self._problem_strip.setStyleSheet(
-            f"QFrame#problemStrip {{ background-color: {theme.AMBER_TINT}; border-left: 2px solid {theme.AMBER}; }}"
-            if amber
-            else f"QFrame#problemStrip {{ border: 1px solid {theme.BORDER}; }}"
-        )
-        self._problem_label.setStyleSheet(f"color: {token};")
-        self._problem_label.setText(text)
-        self._problem_label.setAccessibleName(text)
-        self._problem_strip.show()
+            return [(INSTALLED_IN_KICAD_STRIP.format(repository=repository), "info")]
+        if not row.addable and row.reason:  # why a library of KiCad's list cannot be added yet
+            return [(row.reason, "info")]
+        return []
+
+    def _fill_message(self, row: status.Row) -> None:
+        """The Details message area: the last job's result while it stands (newest wins), else the row's own message."""
+        if self._result is not None:
+            self._render_result(self._result, self._detail_message, self._result_generate_btn)
+        else:
+            self._detail_message.set_message(self._state_message(row))
+            self._result_generate_btn.hide()
+        self._fit_timer.start()
 
     @staticmethod
     def _clear_layout(layout) -> None:
@@ -1644,27 +1652,24 @@ class CatalogDialog(QDialog):
         self._fill_result()
 
     def _fill_result(self) -> None:
-        self._render_result(self._result, self._result_strip, self._result_lines_box, self._result_note, self._result_generate_btn)
+        row = self.current_row()
+        if row is not None and self._page_kind is None:
+            self._fill_message(row)
+        else:
+            self._refresh_details()
 
-    def _render_result(self, result, frame: QFrame, box: QVBoxLayout, note_label: QLabel, button: QPushButton) -> None:
-        """Fill one result strip (the Details page's, or the empty page's for a row that left the list) from a result."""
-        self._clear_layout(box)
+    def _render_result(self, result, area: catalog_pages.MessageArea, button: QPushButton) -> None:
+        """Show a result in a message area (the Details page's, or the empty page's for a row that left the list)."""
         if result is None:
-            frame.hide()
+            area.clear()
+            button.hide()
             return
         lines, generate, note = result
-        for text, level in lines:
-            glyph, token = ("✓ ", theme.SUCCESS) if level == "success" else ("⚠ ", theme.AMBER)
-            label = _plain_label(glyph + text, wrap=True)
-            label.setObjectName("resultLine")
-            label.setStyleSheet(f"color: {token};")
-            label.setAccessibleName(label.text())
-            box.addWidget(label)
         is_git = (self._root / ".git").exists()
-        note_label.setText(MANIFEST_NOTE_TEXT.format(collection=self._root.as_posix()) if note and is_git else "")
-        note_label.setVisible(bool(note and is_git))
+        shown = [(text, "success" if level == "success" else "warning") for text, level in lines]
+        area.set_message(shown, note=MANIFEST_NOTE_TEXT.format(collection=self._root.as_posix()) if note and is_git else "")
         button.setVisible(generate)
-        frame.show()
+        self._fit_timer.start()
 
     # ── Strips and actions ────────────────────────────────────────────────────────────────────
 

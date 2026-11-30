@@ -14,8 +14,8 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
-    QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
+    QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..catalog import kicad_pcm, licences, manifest, pcm_ops, status
@@ -226,6 +226,8 @@ CONTROL_HEIGHT = 28
 LIST_MAX_ROWS = 6
 LICENCE_BOX_LINES = 8
 SECTION_SPACING = theme.SP_MD
+ROW_SPACING = theme.SP_XS  # between the data rows of a page: the Details grid's row spacing (owner layout 2026-11-30)
+MESSAGE_MAX_LINES = 4  # the message area grows to this many lines of its font, then scrolls
 
 
 # ── Small helpers (the window imports them, so each is written once) ────────────────────────────────────
@@ -458,6 +460,203 @@ class CollapsibleList(QWidget):
         return self._heading.text()
 
 
+# ── The fixed bottom bar of every page: one message area above the buttons (owner layout 2026-11-30) ─────────
+
+# level -> (glyph, colour) of a message line; "info" has no glyph and reads muted
+MESSAGE_LEVELS = {
+    "error": (ERROR_GLYPH, theme.ERROR),
+    "warning": (WARNING_GLYPH, theme.AMBER),
+    "success": (SUCCESS_GLYPH, theme.SUCCESS),
+    "info": ("", theme.MUTED),
+}
+BUSY_BAR_WIDTH = 160
+
+
+class _MessageScroll(QScrollArea):
+    """The scroll of a message area's lines: as tall as the lines need for its width, up to MESSAGE_MAX_LINES lines."""
+
+    def cap(self) -> int:
+        metrics = self.fontMetrics()
+        return MESSAGE_MAX_LINES * metrics.lineSpacing() + (MESSAGE_MAX_LINES - 1) * theme.SP_XS
+
+    def _content_height(self) -> int:
+        content = self.widget()
+        if content is None:
+            return 0
+        layout = content.layout()
+        width = max(1, self.width() - 2 * self.frameWidth())
+        if layout is not None and layout.hasHeightForWidth():
+            return layout.totalHeightForWidth(width)
+        return content.sizeHint().height()
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, min(self._content_height(), self.cap()) + 2 * self.frameWidth())
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()  # the lines wrap differently: the height follows
+
+
+class MessageArea(QWidget):
+    """The one message area of a page, just above its buttons: the newest message replaces the older one.
+
+    set_message(lines, note=...) shows (text, level) lines, level "error", "warning", "success" or "info"; the area
+    adds the glyph and colour of the level. The note is one muted line under them (the catalog.json line). set_busy
+    shows a muted waiting line with an indeterminate bar under the lines. The lines scroll inside the area once
+    they are taller than MESSAGE_MAX_LINES lines; the area hides itself when it shows nothing.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("messageArea")
+        self._lines: list[QLabel] = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.SP_XS)
+        self._scroll = _MessageScroll()
+        self._scroll.setObjectName("messageScroll")
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.viewport().setAutoFillBackground(False)
+        content = QWidget()
+        self._column = QVBoxLayout(content)
+        self._column.setContentsMargins(0, 0, 0, 0)
+        self._column.setSpacing(theme.SP_XS)
+        self._note = plain_label(wrap=True)
+        self._note.setObjectName("messageNote")
+        muted(self._note)
+        self._note.hide()
+        self._column.addWidget(self._note)
+        self._column.addStretch(1)
+        self._scroll.setWidget(content)
+        content.setAutoFillBackground(False)  # QScrollArea.setWidget turns it on
+        layout.addWidget(self._scroll)
+
+        self._busy_row = QWidget()
+        busy = QHBoxLayout(self._busy_row)
+        busy.setContentsMargins(0, 0, 0, 0)
+        busy.setSpacing(theme.SP_SM)
+        self._busy_label = plain_label(wrap=True)
+        self._busy_label.setObjectName("busyLine")
+        muted(self._busy_label)
+        self._busy_bar = QProgressBar()
+        self._busy_bar.setObjectName("busyBar")
+        self._busy_bar.setRange(0, 0)  # indeterminate: nothing here can count
+        self._busy_bar.setTextVisible(False)
+        self._busy_bar.setFixedWidth(BUSY_BAR_WIDTH)
+        self._busy_bar.setStyleSheet(
+            f"QProgressBar {{ border: 1px solid {theme.BORDER}; background-color: {theme.SURFACE_BASE}; height: 10px; }}"
+            f"QProgressBar::chunk {{ background-color: {theme.ACCENT}; }}"
+        )
+        busy.addWidget(self._busy_label, 1)
+        busy.addWidget(self._busy_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._busy_row.hide()
+        layout.addWidget(self._busy_row)
+        self._sync()
+
+    def set_message(self, lines, *, note: str = "") -> None:
+        """Show these (text, level) lines and the note, replacing whatever the area showed."""
+        for label in self._lines:
+            self._column.removeWidget(label)
+            label.setParent(None)
+            label.deleteLater()
+        self._lines = []
+        for index, (text, level) in enumerate(lines):
+            glyph, token = MESSAGE_LEVELS.get(level, MESSAGE_LEVELS["warning"])
+            label = plain_label(glyph + text, wrap=True)
+            label.setObjectName("messageLine")
+            label.setStyleSheet(f"color: {token};")
+            label.setAccessibleName(label.text())
+            self._column.insertWidget(index, label)
+            label.setVisible(True)  # shown now, not at the next turn of the event loop, so the height is right at once
+            self._lines.append(label)
+        self._note.setText(note)
+        self._note.setAccessibleName(note)
+        self._note.setVisible(bool(note))
+        self._sync()
+
+    def clear(self) -> None:
+        self.set_message([])
+
+    def lines(self) -> list[str]:
+        """The shown lines, each with its glyph."""
+        return [label.text() for label in self._lines]
+
+    def note_text(self) -> str:
+        return self._note.text() if not self._note.isHidden() else ""
+
+    def set_busy(self, text: str | None) -> None:
+        """Show a waiting line with an indeterminate bar (None or '' takes it away)."""
+        self._busy_label.setText(text or "")
+        self._busy_label.setAccessibleName(text or "")
+        self._busy_row.setVisible(bool(text))
+        self._sync()
+
+    def busy_text(self) -> str:
+        return self._busy_label.text() if not self._busy_row.isHidden() else ""
+
+    def busy_bar(self) -> QProgressBar:
+        return self._busy_bar
+
+    def is_empty(self) -> bool:
+        return not self._lines and self._note.isHidden() and self._busy_row.isHidden()
+
+    def lines_scroll(self) -> QScrollArea:
+        return self._scroll
+
+    def _sync(self) -> None:
+        self._scroll.setVisible(bool(self._lines) or not self._note.isHidden())
+        self.setVisible(not self.is_empty())
+        self._scroll.updateGeometry()
+        self.updateGeometry()
+
+
+class BottomBar(QWidget):
+    """The fixed bottom of a page, outside its scroll: a thin line, the message area, then the buttons (right-aligned)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("pageBottomBar")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)  # never squeezed: the data scrolls
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.SP_SM)
+        line = QFrame()
+        line.setObjectName("bottomBarLine")
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"QFrame#bottomBarLine {{ background-color: {theme.BORDER}; border: none; }}")
+        layout.addWidget(line)
+        self._message = MessageArea()
+        layout.addWidget(self._message)
+        self._buttons = QHBoxLayout()
+        self._buttons.setSpacing(theme.SP_SM)
+        self._buttons.addStretch(1)
+        layout.addLayout(self._buttons)
+
+    def message_area(self) -> MessageArea:
+        return self._message
+
+    def button_row(self) -> QHBoxLayout:
+        return self._buttons
+
+
+def page_scroll(name: str) -> QScrollArea:
+    """The scroll of a page's data: no frame, no horizontal bar, see-through; it may shrink to one control's height."""
+    scroll = QScrollArea()
+    scroll.setObjectName(name)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.viewport().setAutoFillBackground(False)
+    scroll.setMinimumHeight(CONTROL_HEIGHT)
+    return scroll
+
+
 # ── The common page ─────────────────────────────────────────────────────────────────────────────────────
 
 class ReviewPage(QWidget):
@@ -478,15 +677,10 @@ class ReviewPage(QWidget):
         self._primary_shown = True
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(SECTION_SPACING)
-        # The heading and the sections scroll on their own; the button row below stays in view however short the
-        # pane is (an owner on a 1080 p display could not see Download and Check under the licence page's rows)
-        self._content_scroll = QScrollArea()
-        self._content_scroll.setObjectName("reviewContentScroll")
-        self._content_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._content_scroll.setWidgetResizable(True)
-        self._content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._content_scroll.viewport().setAutoFillBackground(False)
+        root.setSpacing(theme.SP_SM)
+        # Rule A (owner layout 2026-11-30): the heading and the data scroll on their own; the bottom bar (a line, the
+        # one message area, the buttons) stays fixed under them however short the pane is
+        self._content_scroll = page_scroll("reviewContentScroll")
         content = QWidget()
         content.setAutoFillBackground(False)
         column = QVBoxLayout(content)
@@ -504,9 +698,8 @@ class ReviewPage(QWidget):
         self._content_scroll.setWidget(content)
         content.setAutoFillBackground(False)  # QScrollArea.setWidget turns it on
         root.addWidget(self._content_scroll, 1)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(theme.SP_SM)
-        buttons.addStretch(1)
+        self._bar = BottomBar()
+        buttons = self._bar.button_row()
         self._back = QPushButton(BACK_TEXT)
         self._primary = QPushButton()
         self._primary.setStyleSheet(theme.PRIMARY_BUTTON_QSS)
@@ -517,8 +710,23 @@ class ReviewPage(QWidget):
         self._back.clicked.connect(self.back_pressed)
         self._primary.clicked.connect(self.primary_pressed)
         buttons.addWidget(self._back)
-        buttons.addWidget(self._primary)
-        root.addLayout(buttons)
+        buttons.addWidget(self._primary)  # the primary sits rightmost
+        root.addWidget(self._bar)
+
+    # -- the bottom bar --
+
+    def bottom_bar(self) -> BottomBar:
+        return self._bar
+
+    def message_area(self) -> MessageArea:
+        return self._bar.message_area()
+
+    def show_message(self, lines, *, note: str = "") -> None:
+        """Replace the page's message (the newest wins): (text, level) lines, see MessageArea."""
+        self._bar.message_area().set_message(lines, note=note)
+
+    def clear_message(self) -> None:
+        self._bar.message_area().clear()
 
     # -- buttons --
 

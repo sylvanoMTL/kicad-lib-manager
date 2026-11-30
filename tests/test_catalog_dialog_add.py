@@ -16,7 +16,7 @@ import pytest
 from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QScrollArea
 
 from kicad_lib_manager.catalog import addons, curated, manifest, ops, validate
 from kicad_lib_manager.catalog.githubapi import RepoInfo
@@ -303,7 +303,7 @@ def test_curated_add_three_presses(qtbot, tmp_path, fakes):
 
     assert dialog._pages.currentWidget() is dialog._details_page
     assert by_name(dialog)["SparkFun"].text(1) == "✓ Installed"
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    result = dialog.message_area().lines()
     assert result == ["✓ Added SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan."]
     assert not dialog._result_generate_btn.isHidden()
     assert logs == [("success", "Added SparkFun to the catalog: 2 symbol libraries, 1 footprint libraries.")]
@@ -394,7 +394,7 @@ def test_clashes_are_reported_in_the_result_and_the_log(qtbot, tmp_path, fakes):
     assert dialog._preview_page.clash_list().row_count() == 2
     dialog._preview_page.primary_button().click()
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    result = dialog.message_area().lines()
     assert result == [
         "✓ Added SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan.",
         "⚠ 2 of them share a name with a library you already have and are unticked.",
@@ -759,7 +759,7 @@ def test_reinstall_flow(qtbot, tmp_path, fakes):
     preview.primary_button().click()
     qtbot.waitUntil(lambda: bool(outcomes and idle(dialog)), timeout=10000)
     assert ("success", "Reinstalled SparkFun: 2 symbol libraries, 1 footprint libraries.") in logs
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    result = dialog.message_area().lines()
     assert result == ["✓ Reinstalled SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan."]
     assert outcomes[0].kind == "reinstall" and outcomes[0].ok
 
@@ -1064,8 +1064,8 @@ def test_web_address_long_text(qtbot, tmp_path, fakes):
     link = dialog._licence_page.findChild(cd.catalog_pages.LinkLabel)
     assert link.url() == long and link.toolTip() == long and link.font().family() == theme.MONO_FAMILY
     assert dialog.width() == width
-    assert dialog._pages.width() <= dialog._scroll.viewport().width()
-    assert dialog._scroll.horizontalScrollBar().maximum() == 0
+    assert dialog._pages.width() <= dialog._pane.width()
+    assert dialog._licence_page._content_scroll.horizontalScrollBar().maximum() == 0
 
 
 def test_step_label_elides(qtbot, tmp_path, fakes):
@@ -1127,11 +1127,17 @@ def test_kicad_open_line_on_the_licence_page(qtbot, tmp_path, fakes):
 
 
 def _fully_visible_in_pane(dialog, button):
-    """True when the whole button lies inside the detail pane's visible area (not scrolled out of it)."""
-    viewport = dialog._scroll.viewport()
-    top_left = button.mapTo(viewport, button.rect().topLeft())
-    bottom_right = button.mapTo(viewport, button.rect().bottomRight())
-    return viewport.rect().contains(top_left) and viewport.rect().contains(bottom_right)
+    """True when the whole button lies inside the detail pane, outside every scroll area, and is not clipped."""
+    pane = dialog._pane
+    parent = button.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            return False
+        parent = parent.parentWidget()
+    top_left = button.mapTo(pane, button.rect().topLeft())
+    bottom_right = button.mapTo(pane, button.rect().bottomRight())
+    whole = button.visibleRegion().boundingRect().size() == button.size()
+    return pane.rect().contains(top_left) and pane.rect().contains(bottom_right) and whole
 
 
 @pytest.mark.parametrize("size", [(1030, 660), (760, 520)])
@@ -1150,7 +1156,6 @@ def test_review_page_buttons_stay_in_view_in_a_short_pane(qtbot, tmp_path, fakes
     page = dialog._licence_page
     for button in (page.primary_button(), page.back_button()):
         assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
-    assert dialog._scroll.verticalScrollBar().maximum() == 0  # the pane itself does not scroll on a review page
     # the preview page, with more rows, keeps its buttons in view too
     page.primary_button().click()
     qtbot.waitUntil(lambda: bool(dialog._page_kind == "preview"), timeout=10000)

@@ -545,7 +545,7 @@ def test_details_buttons_per_state(qtbot, tmp_path, fakes):
     assert buttons() == [dialog._remove_btn, dialog._update_btn]
     assert dialog._update_btn.isEnabled() and dialog._update_btn.toolTip() == ""
     assert accent(dialog) == [dialog._update_btn]
-    assert dialog._problem_label.text() == f"⚠ A newer version is available ({SHA[:7]} -> {NEW[:7]})."
+    assert dialog.message_area().lines() == [f"⚠ A newer version is available ({SHA[:7]} -> {NEW[:7]})."]
 
     select(dialog, "Third One")  # folder missing
     assert buttons() == [dialog._remove_btn, dialog._reinstall_btn] and accent(dialog) == [dialog._reinstall_btn]
@@ -613,7 +613,7 @@ def test_update_flow(qtbot, tmp_path, fakes):
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
     assert len(fakes.apply_calls) == 1 and fakes.apply_calls[0].new == NEW
     assert by_name(dialog)["SparkFun"].text(1) == "✓ Installed"
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    result = dialog.message_area().lines()
     assert result == ["✓ Updated SparkFun to 7654321: 2 libraries added, 1 removed."]
     assert not dialog._result_generate_btn.isHidden()
     assert ("success", "Updated SparkFun to 7654321: 2 libraries added, 1 removed.") in logs
@@ -760,7 +760,7 @@ def test_remove_flow(qtbot, tmp_path, fakes):
     assert not folder.exists() and manifest.load(dialog._root).find("SparkFun") is None
     assert by_name(dialog)["SparkFun"].text(1) == "Not installed"  # a curated row returns
     assert dialog.selected_id() == "SparkFun" and dialog._pages.currentWidget() is dialog._details_page
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    result = dialog.message_area().lines()
     assert result == ["✓ Removed SparkFun. Press Generate Tables to drop its libraries from your KiCad library tables."]
     assert not dialog._result_generate_btn.isHidden()
     done = "Removed SparkFun from the catalog. Generate Tables drops its libraries from your KiCad library tables."
@@ -809,7 +809,7 @@ def test_failed_remove_keeps_the_entry(qtbot, tmp_path, fakes):
     assert len(outcomes) == 1 and not outcomes[0].ok and outcomes[0].kind == "remove"
     page.back_button().click()
     assert dialog._page_kind is None and dialog._pages.currentWidget() is dialog._details_page
-    assert dialog._result_strip.isHidden()
+    assert dialog.message_area().lines() == []
 
 
 def test_remove_not_in_catalog_folder(qtbot, tmp_path, fakes):
@@ -825,12 +825,12 @@ def test_remove_not_in_catalog_folder(qtbot, tmp_path, fakes):
     qtbot.waitUntil(lambda: bool(idle(dialog) and dialog._page_kind is None), timeout=10000)
     assert not folder.exists() and "Stray" not in by_name(dialog)  # the row disappears
     assert dialog._pages.currentWidget() is dialog._empty_page
-    assert dialog._gone_result_strip.isVisibleTo(dialog._empty_page)
-    gone = [label.text() for label in dialog._gone_result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    assert dialog.message_area() is dialog._empty_message and dialog._empty_bar.isVisibleTo(dialog._empty_page)
+    gone = dialog.message_area().lines()
     assert gone == ["✓ Removed Stray. Press Generate Tables to drop its libraries from your KiCad library tables."]
     assert len(outcomes) == 1 and outcomes[0].ok and outcomes[0].kind == "remove" and outcomes[0].id == "Stray"
     select(dialog, "SparkFun")  # another row: the line goes
-    assert dialog._gone_result_strip.isHidden()
+    assert dialog._empty_message.lines() == [] and dialog.message_area().lines() == []
 
 
 def test_remove_lists_the_scan_libraries(qtbot, tmp_path, fakes):

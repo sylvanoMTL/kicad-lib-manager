@@ -18,7 +18,7 @@ import pytest
 from catalogfixtures import make_third_party
 from collectionfixtures import make_collection
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
 
 from kicad_lib_manager.catalog import addons, kicad_pcm, manifest, pcm_ops
 from kicad_lib_manager.catalog import curated as curated_list
@@ -167,7 +167,7 @@ def to_package(qtbot, dialog, name=NAME):
 
 
 def result_lines(dialog):
-    return [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    return dialog.message_area().lines()
 
 
 # -- The tracer (D-38) -------------------------------------------------------------------------------
@@ -217,7 +217,7 @@ def test_tracer_add_the_kicad_way(qtbot, tmp_path):
     assert len(success) == 1 and success[0].startswith("Added Demo Library 1.0 to KiCad's add-on folder.")
     assert [level for level, _ in logs] == ["success"]
     assert result_lines(dialog) == ["✓ " + success[0]]
-    assert not dialog._result_generate_btn.isVisibleTo(dialog) and not dialog._result_note.isVisibleTo(dialog)
+    assert not dialog._result_generate_btn.isVisibleTo(dialog) and dialog.message_area().note_text() == ""
     outcome = outcomes[-1]
     assert (outcome.kind, outcome.id, outcome.name, outcome.ok, outcome.where) == ("add", IDENTIFIER, NAME, True, "kicad")
     assert (world.third / "symbols" / FOLDER_ID / "Demo.kicad_sym").is_file()
@@ -284,9 +284,8 @@ def test_tracer_second_copy(qtbot, tmp_path):
     dialog._tree.setCurrentItem(rows[CLONE_ID])
     rows[CLONE_ID].setSelected(True)
     assert dialog.selected_id() == CLONE_ID
-    strip = dialog._problem_label.text()
-    assert strip == cd.SECOND_COPY_STRIP.format(name=FOUR_MS.name)
-    assert dialog._problem_strip.isVisibleTo(dialog._details_page)
+    assert strip_text(dialog) == "⚠ " + cd.SECOND_COPY_STRIP.format(name=FOUR_MS.name)
+    assert dialog.message_area().isVisibleTo(dialog._details_page)
     page = dialog._details_page
     shown = [b.text() for b in (dialog._add_btn, dialog._reinstall_btn, dialog._update_btn, dialog._remove_btn, dialog._vars_btn)
              if b.isVisibleTo(page)]
@@ -358,7 +357,8 @@ def buttons(dialog):
 
 
 def strip_text(dialog):
-    return dialog._problem_label.text() if dialog._problem_strip.isVisibleTo(dialog._details_page) else ""
+    """The Details message area's lines as one text ('' when it shows none)."""
+    return "\n".join(dialog.message_area().lines())
 
 
 def installed_world(tmp_path, *, listed="1.0", installed="1.0", pinned=False, repository=None, extra=()):
@@ -464,7 +464,7 @@ def test_cannot_be_added_yet_details(qtbot, tmp_path):
     item = by_name(dialog)[NAME]
     assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == kicad_pcm.NO_VERSION_TEXT
     select(dialog)
-    assert dialog._detail_reason.text() == kicad_pcm.NO_VERSION_TEXT and dialog._detail_reason.isVisibleTo(dialog._details_page)
+    assert strip_text(dialog) == kicad_pcm.NO_VERSION_TEXT and dialog.message_area().isVisibleTo(dialog._details_page)
     assert buttons(dialog) == []
     assert value(dialog, "libraries") == cd.LIBRARIES_UNKNOWN_TEXT and value(dialog, "vars") == cd.KICAD_VARS_TEXT
 
@@ -480,7 +480,7 @@ def test_kicad_settings_not_found(qtbot, tmp_path):
     item = by_name(dialog)[NAME]
     assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == reason
     select(dialog)
-    assert dialog._detail_reason.text() == reason and buttons(dialog) == []
+    assert strip_text(dialog) == reason and buttons(dialog) == []
     select(dialog, wurth.name)
     assert buttons(dialog) == ["Add This Library"] and dialog._add_btn.isEnabled()
     assert dialog._add_url_btn.isEnabled()
@@ -788,11 +788,17 @@ def test_kicad_way_clashes_are_listed(qtbot, tmp_path):
 
 
 def _fully_visible_in_pane(dialog, button):
-    """True when the whole button lies inside the detail pane's visible area (not scrolled out of it)."""
-    viewport = dialog._scroll.viewport()
-    top_left = button.mapTo(viewport, button.rect().topLeft())
-    bottom_right = button.mapTo(viewport, button.rect().bottomRight())
-    return viewport.rect().contains(top_left) and viewport.rect().contains(bottom_right)
+    """True when the whole button lies inside the detail pane, outside every scroll area, and is not clipped."""
+    pane = dialog._pane
+    parent = button.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            return False
+        parent = parent.parentWidget()
+    top_left = button.mapTo(pane, button.rect().topLeft())
+    bottom_right = button.mapTo(pane, button.rect().bottomRight())
+    whole = button.visibleRegion().boundingRect().size() == button.size()
+    return pane.rect().contains(top_left) and pane.rect().contains(bottom_right) and whole
 
 
 def test_pages_keep_their_buttons_in_view_at_the_window_minimum(qtbot, tmp_path):
@@ -805,7 +811,6 @@ def test_pages_keep_their_buttons_in_view_at_the_window_minimum(qtbot, tmp_path)
     qtbot.wait(100)
     for button in (licence.primary_button(), licence.back_button()):
         assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
-    assert dialog._scroll.verticalScrollBar().maximum() == 0  # the page scrolls inside, the pane does not
     package = to_package(qtbot, dialog)
     qtbot.wait(100)
     for button in (package.primary_button(), package.back_button()):
@@ -888,7 +893,7 @@ def test_tracer_update_the_kicad_way(qtbot, tmp_path):
     qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
     text = f"Updated {NAME} to 1.1: 1 library added, 1 removed. KiCad sees the new version the next time it starts."
     assert result_lines(dialog) == ["✓ " + text]
-    assert not dialog._result_generate_btn.isVisibleTo(dialog) and not dialog._result_note.isVisibleTo(dialog)
+    assert not dialog._result_generate_btn.isVisibleTo(dialog) and dialog.message_area().note_text() == ""
     assert ("success", text) in logs and [level for level, _ in logs] == ["success"]
     assert dialog.selected_id() == IDENTIFIER
     qtbot.waitUntil(lambda: value(dialog, "version").startswith("1.1 "), timeout=10000)
@@ -977,7 +982,7 @@ def test_remove_the_kicad_way(qtbot, tmp_path):
     qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Not installed", timeout=10000)
     text = f"Removed {NAME} from KiCad's add-on folder. {pcm_ops.AUTO_REMOVE_TEXT}"
     assert result_lines(dialog) == ["✓ " + text] and ("success", text) in logs
-    assert not dialog._result_generate_btn.isVisibleTo(dialog) and not dialog._result_note.isVisibleTo(dialog)
+    assert not dialog._result_generate_btn.isVisibleTo(dialog) and dialog.message_area().note_text() == ""
     outcome = outcomes[-1]
     assert (outcome.kind, outcome.id, outcome.ok, outcome.where) == ("remove", IDENTIFIER, True, "kicad")
     assert not symbols.exists() and not footprints.exists() and world.record()["packages"] == []

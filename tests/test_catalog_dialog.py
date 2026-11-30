@@ -570,7 +570,7 @@ def test_details_for_a_curated_library_that_is_not_installed(qtbot, tmp_path):
     assert value(dialog, "size") == "about 69 MB"
     assert value(dialog, "libraries") == "30 symbol libraries, 21 footprint libraries"
     assert not shown(dialog, "version") and not shown(dialog, "updates") and not shown(dialog, "folder")
-    assert dialog._problem_strip.isHidden()
+    assert dialog.message_area().lines() == []
 
 
 def test_details_for_an_installed_library(qtbot, tmp_path):
@@ -722,31 +722,30 @@ def test_updates_row_texts(qtbot, tmp_path):
 def test_update_available_strip(qtbot, tmp_path):
     dialog = details(qtbot, tmp_path, "acme/alpha")
     dialog.apply_update_states({"alpha": status.UpdateState("alpha", status.Check.AVAILABLE, OTHER, EARLIER)})
-    assert not dialog._problem_strip.isHidden()
-    assert dialog._problem_label.text() == "⚠ A newer version is available (aaaaaaa -> ddddddd)."
+    assert dialog.message_area().lines() == ["⚠ A newer version is available (aaaaaaa -> ddddddd)."]
 
 
 def test_problem_strips_read_as_the_spec(qtbot, tmp_path):
     dialog = details(qtbot, tmp_path, "Würth Elektronik")
     folder = (dialog._root / "ThirdParty" / "WurthElektronik").as_posix()
-    assert dialog._problem_label.text() == (
+    assert dialog.message_area().lines() == [
         f"✖ The folder {folder} is missing. It may have been deleted, or this collection was copied from another "
         "computer without it. Reinstall This Library downloads it again from "
         "https://github.com/WurthElektronik/KiCad-Library."
-    )
-    assert not dialog._problem_strip.isHidden()
-    assert theme.ERROR in dialog._problem_label.styleSheet()
+    ]
+    assert dialog.message_area().isVisibleTo(dialog)
+    assert theme.ERROR in message_labels(dialog)[0].styleSheet()
     select(dialog, "Stray")
-    assert dialog._problem_label.text() == (
+    assert dialog.message_area().lines() == [
         "⚠ This folder is in ThirdParty but is not in the catalog, so the app does not know where it came from. "
         "Its libraries are still scanned like any other. The app never deletes it by itself; Remove This Library "
         "deletes it after you confirm."
-    )
-    assert theme.AMBER in dialog._problem_label.styleSheet()
+    ]
+    assert theme.AMBER in message_labels(dialog)[0].styleSheet()
     assert not shown(dialog, "repository")  # a folder the record does not list has no repository
     assert shown(dialog, "folder")
     select(dialog, "SparkFun")
-    assert dialog._problem_strip.isHidden()
+    assert dialog.message_area().lines() == [] and not dialog.message_area().isVisibleTo(dialog)
 
 
 def test_licence_row_with_acknowledgement(qtbot, tmp_path):
@@ -780,7 +779,8 @@ def test_empty_pane_text_when_nothing_is_selected(qtbot, tmp_path):
     dialog = build(qtbot, tmp_path)
     assert dialog._pages.currentWidget() is dialog._empty_page
     assert dialog._empty_label.text() == "Select a library to see its details."
-    assert not dialog._result_strip.isVisibleTo(dialog)
+    assert dialog.message_area() is dialog._empty_message and dialog._empty_message.lines() == []
+    assert not dialog._empty_bar.isVisibleTo(dialog)
 
 
 def test_details_heading_shows_markup_as_typed(qtbot, tmp_path):
@@ -958,39 +958,42 @@ def test_set_check_running_shows_checking(qtbot, tmp_path):
 
 
 def result_lines(dialog):
-    return [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
+    return dialog.message_area().lines()
+
+
+def message_labels(dialog):
+    return [label for label in dialog.message_area().findChildren(QLabel) if label.objectName() == "messageLine"]
 
 
 def test_show_result_strip(qtbot, tmp_path):
     dialog = details(qtbot, tmp_path, "SparkFun")
-    assert dialog._result_strip.isHidden()
+    assert result_lines(dialog) == []
     lines = [
         ("Added SparkFun: 30 symbol libraries and 21 footprint libraries are in your scan.", "success"),
         ("2 of them share a name with a library you already have and are unticked.", "warning"),
     ]
     dialog.show_result(lines, generate=True, manifest_note=True)
-    assert not dialog._result_strip.isHidden()
+    assert dialog.message_area().isVisibleTo(dialog)
     assert result_lines(dialog) == [
         "✓ Added SparkFun: 30 symbol libraries and 21 footprint libraries are in your scan.",
         "⚠ 2 of them share a name with a library you already have and are unticked.",
     ]
-    assert dialog._result_note.isHidden()  # the collection root is a plain folder, not a git repository
+    assert dialog.message_area().note_text() == ""  # the collection root is a plain folder, not a git repository
     assert not dialog._result_generate_btn.isHidden()
     with qtbot.waitSignal(dialog.generate_requested, timeout=1000):
         dialog._result_generate_btn.click()
     select(dialog, "acme/demo-lib")  # another row clears it
-    assert dialog._result_strip.isHidden()
+    assert result_lines(dialog) == [] and dialog._result_generate_btn.isHidden()
 
 
 def test_result_strip_note_only_for_a_git_root(qtbot, tmp_path):
     dialog = details(qtbot, tmp_path, "SparkFun")
     (dialog._root / ".git").mkdir()
     dialog.show_result([("Removed SparkFun.", "success")], generate=False, manifest_note=True)
-    assert not dialog._result_note.isHidden()
-    assert dialog._result_note.text() == f"catalog.json in {dialog._root.as_posix()} changed. The app does not commit it for you."
+    assert dialog.message_area().note_text() == f"catalog.json in {dialog._root.as_posix()} changed. The app does not commit it for you."
     assert dialog._result_generate_btn.isHidden()
     dialog.show_result([("Removed SparkFun.", "success")], generate=False, manifest_note=False)
-    assert dialog._result_note.isHidden()
+    assert dialog.message_area().note_text() == ""
 
 
 # -- closing, reopening and switching collection ----------------------------------------------------
@@ -1203,12 +1206,12 @@ def test_not_addable_rows(qtbot, tmp_path):
     assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == reason
     assert colour(item, 1) == hex_of(theme.MUTED)
     select(dialog, "KiKit Library")
-    assert dialog._detail_reason.text() == reason and not dialog._detail_reason.isHidden()
-    assert dialog._detail_reason.textFormat() == Qt.TextFormat.PlainText
+    assert dialog.message_area().lines() == [reason] and dialog.message_area().isVisibleTo(dialog)
+    assert message_labels(dialog)[0].textFormat() == Qt.TextFormat.PlainText
     assert dialog._add_btn.isHidden() and dialog._reinstall_btn.isHidden()
     assert dialog._field_rows["repository"][1].url() == KIKIT.page
     select(dialog, "4ms Kicad Libraries")
-    assert dialog._detail_reason.isHidden() and not dialog._add_btn.isHidden()
+    assert dialog.message_area().lines() == [] and not dialog._add_btn.isHidden()
     assert dialog.selected_id() == FOUR_MS.identifier  # keyed by KiCad's identifier
 
 
@@ -1226,7 +1229,7 @@ def test_rows_of_kicads_list_wait_for_kicads_settings(qtbot, tmp_path):
     assert dialog._kicad_view is None
     assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == "Reading KiCad's settings..." == status.READING_KICAD_TEXT
     select(dialog, "4ms Kicad Libraries")
-    assert dialog._add_btn.isHidden() and dialog._detail_reason.text() == status.READING_KICAD_TEXT
+    assert dialog._add_btn.isHidden() and dialog.message_area().lines() == [status.READING_KICAD_TEXT]
     gate.set()
     qtbot.waitUntil(lambda: by_name(dialog)["4ms Kicad Libraries"].text(1) == "Not installed", timeout=10000)
     assert not dialog._add_btn.isHidden() and dialog._add_btn.isEnabled()
@@ -1294,7 +1297,7 @@ def test_listing_details(qtbot, tmp_path):
     select(dialog, "4ms Kicad Libraries")
     assert dialog._detail_heading.text() == "4ms Kicad Libraries"
     assert dialog._detail_description.text() == FOUR_MS.description and not dialog._detail_description.isHidden()
-    assert dialog._detail_reason.isHidden()
+    assert dialog.message_area().lines() == []
     assert dialog._field_rows["repository"][1].url() == "https://github.com/4ms/4ms-kicad-lib"
     assert value(dialog, "licence") == "Unlicense" and value(dialog, "size") == "about 222 MB"
     assert value(dialog, "libraries") == "Known after it is added"

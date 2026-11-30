@@ -89,11 +89,21 @@ def inside(widget: QWidget, window: QWidget) -> bool:
     return window.rect().contains(top_left) and window.rect().contains(bottom_right)
 
 
+def page_scroll(dialog):
+    """The scroll of the page shown (each page scrolls its own data; the pane itself has no scroll)."""
+    page = dialog._pages.currentWidget()
+    if page is dialog._details_page:
+        return dialog._details_scroll
+    return getattr(page, "_content_scroll", None)
+
+
 def no_horizontal_scroll(dialog):
     assert not dialog._tree.horizontalScrollBar().isVisible()
-    assert not dialog._scroll.horizontalScrollBar().isVisible()
-    page = dialog._pages
-    assert page.width() <= dialog._scroll.viewport().width()
+    scroll = page_scroll(dialog)
+    if scroll is not None:
+        assert not scroll.horizontalScrollBar().isVisible()
+        assert scroll.widget().width() <= scroll.viewport().width()
+    assert dialog._pages.width() <= dialog._pane.width()
 
 
 # -- the minimum size and the default -----------------------------------------------------------
@@ -118,7 +128,7 @@ def test_minimum_size_keeps_everything_reachable(qtbot, tmp_path, size):
     for key, (label, value) in dialog._field_rows.items():
         if not label.isHidden():
             assert value.mapTo(dialog, value.rect().topRight()).x() <= dialog.width(), key
-    assert inside(dialog._result_generate_btn, dialog) or dialog._scroll.verticalScrollBar().maximum() > 0
+    assert inside(dialog._result_generate_btn, dialog) and dialog.message_area().isVisible()
     no_horizontal_scroll(dialog)
     assert gf.overlapping_children(dialog) == []
     assert gf.clipped_wrapped_labels(dialog) == []
@@ -128,7 +138,7 @@ def test_minimum_size_keeps_everything_reachable(qtbot, tmp_path, size):
 def test_list_and_pane_keep_their_minimums(qtbot, tmp_path, size):
     dialog = make(qtbot, tmp_path, size=size)
     assert dialog._list_stack.height() >= cd.LIST_MINIMUM_HEIGHT
-    assert dialog._scroll.parentWidget().height() >= cd.PANE_MINIMUM_HEIGHT
+    assert dialog._pane.height() >= cd.PANE_MINIMUM_HEIGHT
 
 
 def test_tall_details_scroll_inside_the_pane(qtbot, tmp_path):
@@ -302,7 +312,7 @@ def test_kicad_way_details_at_their_limits(qtbot, tmp_path):
         assert dialog._detail_heading.full_text() == name
         folder = dialog._field_rows["folder"][1]
         assert folder.full_text() == row.folder.as_posix() and "…" in folder.text() and folder.toolTip() == folder.full_text()
-        assert dialog._problem_label.text() == "⚠ A newer version is available (1.0 -> 1.1)."
+        assert dialog.message_area().lines() == ["⚠ A newer version is available (1.0 -> 1.1)."]
         for button in (dialog._update_btn, dialog._remove_btn):
             assert button.isVisibleTo(dialog._details_page), button.text()
             assert button.width() >= button.sizeHint().width(), button.text()
