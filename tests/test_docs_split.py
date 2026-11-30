@@ -259,25 +259,28 @@ def test_readme_names_the_catalog():
         assert token in libraries, f"Libraries and licences is missing {token!r}"
 
 
-def test_docs_name_kicads_add_on_list_and_keep_its_manager_untouched():
-    """Plans 17-22 to 17-25 (CAT-01, CAT-09, CAT-10, D-33, D-34, D-36): the catalog also lists KiCad's add-on list."""
+def test_docs_name_kicads_add_on_list():
+    """Plans 17-22 to 17-25 and 17-28 to 17-36 (CAT-01, CAT-09, CAT-10, D-33, D-36, D-38 to D-49): the catalog lists
+    KiCad's add-on list and installs it the KiCad way; CLAUDE.md says so with the texts as coded."""
     text = _read("CLAUDE.md")
     gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
     for token in (
         "KiCad's add-on list",
         "repository.kicad.org",
         "SHA-256",
-        "Cannot be added yet",
         "Listed in",
         "Names in KiCad",
-        "`PCM_`",
-        "KICAD<n>_3RD_PARTY",
         "Reading KiCad's add-on list...",
         "Showing KiCad's add-on list from",
         "Refreshing the library list",
-        "one warning line",
         "on disk",
         "Libraries that leave your scan",
+        "Libraries that leave KiCad",
+        "install size",
+        "pinned",
+        "newest KiCad",
+        "lib_auto_add",
+        "KiCad adds",
     ):
         assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
     readme = _section(_read("README.md"), "## Libraries and licences", *README_HEADINGS)
@@ -309,8 +312,9 @@ def test_docs_name_the_scratch_switch_where_library_root_is():
     """Plan 17-27 (D-35): the scratch switch is documented beside --library-root, and the owner checks use it."""
     text = _read("CLAUDE.md")
     running = _section(text, "## Running the GUI", "### GUI Behavior")
-    for token in ("--scratch-root", "KICAD_LIBMGR_SCRATCH_ROOT", "exit code 2", "first log line"):
+    for token in ("--scratch-root", "KICAD_LIBMGR_SCRATCH_ROOT", "exit code 2", "first log line", "documents"):
         assert token in running, f"Running the GUI is missing {token!r}"
+    assert "documents" in _read("README.md"), "README.md does not say the scratch folder holds documents"
     workflow = _section(text, "## Dev Workflow", *CLAUDE_HEADINGS[CLAUDE_HEADINGS.index("## Dev Workflow") + 1:])
     assert "--scratch-root" in workflow and "$env:APPDATA" in workflow
     readme = _read("README.md")
