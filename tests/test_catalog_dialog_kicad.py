@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pcmfixtures
 import pytest
@@ -240,6 +241,7 @@ ADDON_LISTINGS = {item.identifier: item for item in addons.parse_packages(ADDON_
 FOUR_MS = ADDON_LISTINGS["com.github.4ms.4ms-kicad-lib"]
 NET_OK = NetStatus(object(), (2, 50, 0), None, None)
 CLONE_ID = "4ms-4ms-kicad-lib"
+NET_URL = NetStatus(SimpleNamespace(allow_file=False), (2, 50, 0), None, None)  # the real address check reads allow_file
 
 
 def build_clone(qtbot, tmp_path):
@@ -311,7 +313,7 @@ def test_url_page_points_at_the_row(qtbot, tmp_path):
     asked = []
     world = World(tmp_path)
     dialog = build(
-        qtbot, tmp_path, world, net_status=lambda root: NET_OK, repo_info=lambda owner, repo: asked.append((owner, repo)),
+        qtbot, tmp_path, world, net_status=lambda root: NET_URL, repo_info=lambda owner, repo: asked.append((owner, repo)),
         read_index=lambda: addons.IndexRead((FOUR_MS,), None, False, ""),
     )
     logs, outcomes = record(dialog)

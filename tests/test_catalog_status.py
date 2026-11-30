@@ -418,9 +418,12 @@ def test_listing_rows_can_be_added_only_by_kicads_offer(tmp_path):
         row = by_id[item.identifier]
         offer = view.offers[item.identifier]
         assert row.offer == offer and (row.addable, row.reason) == (offer.reason == "", offer.reason), item.identifier
-    kikit = by_id["com.github.yaqwsx.kikit-library"]  # not addable by a git clone (plan 17-25), installable the KiCad way
-    kikit_listing = next(item for item in LISTINGS if item.identifier == "com.github.yaqwsx.kikit-library")
-    assert kikit_listing.addable is False and kikit.addable is (view.offers[kikit.id].reason == "")
+    # a listing's own addable is never read: flipped to False, the rows still follow the offers only
+    flipped = tuple(replace(item, addable=False, reason="not read") for item in LISTINGS)
+    again = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=flipped, kicad=view))
+    for item in flipped:
+        offer = view.offers[item.identifier]
+        assert (again[item.identifier].addable, again[item.identifier].reason) == (offer.reason == "", offer.reason)
     # a view read before the listings has no offer for them: they wait for the next read
     stale = _kicad(tmp_path / "stale", listings=())
     row = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=stale))[FOUR_MS_ID]

@@ -2354,7 +2354,7 @@ class CatalogDialog(QDialog):
         self._start_job("discard", flow.kind, flow.name, discard, self._on_discarded)
 
     def _check_function(self, text: str) -> Callable:
-        """The job of the repository check and the plan that follows it, for a typed address or a listing's address."""
+        """The job of the repository check and the plan that follows it, for a typed address (one of KiCad's list is refused, D-44)."""
         mf, net, services, root = self._mf, self._net_status, self._services, self._root
         git, listings = net.net, self._listings
 

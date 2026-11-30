@@ -45,7 +45,6 @@ MB = 1024 * 1024
 SPACE_FLOOR_MB = 500  # the smallest safety margin (D-15)
 SPACE_MARGIN_PERCENT = 25  # the margin is the larger of the floor and this share of the space the library needs
 SPACE_FACTOR = 6  # an Add by URL needs this many times GitHub's packed size plus the floor (RESEARCH C9)
-LISTING_SPACE_FACTOR = 2  # a library of KiCad's list needs this many times the install size KiCad gives, plus the floor (GitHub not answering)
 _RENAME_TRIES = 10
 _RENAME_DELAY = 0.1
 _LICENCE_SETTLED = (LicenceClass.OPEN, LicenceClass.SHARE_ALIKE, LicenceClass.PROPRIETARY)
@@ -95,15 +94,13 @@ class CheckedRepo:
     """A repository typed by address that passed the address, duplicate and GitHub checks (D-23, D-04).
 
     info is GitHub's answer, or None when it could not be read (info_issue says why); branch is the one to clone.
-    listing is the library of KiCad's add-on list that has this repository (None for any other address, D-33): it
-    names the library, gives its licence when GitHub names none, and decides the add-on name rule and id.
+    A repository of KiCad's add-on list never gets here: it is installed the KiCad way from its own row (D-44).
     """
 
     ref: RepoRef
     info: RepoInfo | None
     branch: str
     info_issue: Issue | None = None
-    listing: object = None
 
 
 @dataclass(frozen=True)
@@ -289,9 +286,17 @@ def net_status(
     return NetStatus(None if refusal is not None else NetGit(exe), found, refusal, warning)
 
 
+# D-44: a library of KiCad's add-on list is installed the way KiCad installs it, from its own row, never cloned by address
+ON_KICAD_LIST_TEXT = (
+    "This library is on KiCad's add-on list, so it is installed the way KiCad installs it. "
+    "Select {name} in the list to add it."
+)
+
+
 def _listing_keys(listing) -> tuple[str, ...]:
-    """The repository keys of a listing of KiCad's add-on list: its git address and its page (either may be empty)."""
-    return tuple(urls.repo_key(text) for text in (listing.url, listing.page) if text)
+    """The repository keys of a listing of KiCad's add-on list: its repo_keys (GitHub links and download addresses), its git address and its page."""
+    own = tuple(urls.repo_key(text) for text in (listing.url, listing.page) if text)
+    return (*getattr(listing, "repo_keys", ()), *own)
 
 
 def check_repository(
@@ -306,8 +311,10 @@ def check_repository(
 ) -> CheckedRepo | Issue:
     """Check a typed address before the licence page: the address, a repository already known, GitHub's answer.
 
-    listings are the libraries of KiCad's add-on list: the one that has this repository is attached to the answer
-    (D-33). This module reads their attributes and never imports the network module that reads the list.
+    listings are the libraries of KiCad's add-on list: an address one of them is known by (its repository keys,
+    letter case and a .git ending or a /tree/<branch> tail ignored) is refused with catalog.on_kicad_list before
+    GitHub is asked, pointing to the listing's row (D-44). This module reads their attributes and never imports the
+    network module that reads the list.
 
     The curated list and the catalog are compared by repository (letter case ignored), so the same library under
     another spelling is refused. GitHub saying not found or private is refused; GitHub not answering is not (D-04):
@@ -325,8 +332,8 @@ def check_repository(
         if urls.repo_key(known.url) == key:
             return _already_listed(known.name)
     listing = next((item for item in listings if key in _listing_keys(item)), None)
-    if listing is not None and not listing.addable:  # KiCad's list holds it, but the catalog cannot add it yet (D-33)
-        return Issue(Severity.ERROR, "catalog.not_addable", listing.reason)
+    if listing is not None:  # installed the KiCad way from its own row, never a second copy by address (D-44)
+        return Issue(Severity.ERROR, "catalog.on_kicad_list", ON_KICAD_LIST_TEXT.format(name=listing.name))
     info: RepoInfo | None = None
     info_issue: Issue | None = None
     if ref.owner:  # a file:// address (tests) has no GitHub page to ask
@@ -349,7 +356,7 @@ def check_repository(
         branch = found[0]
         if not urls.valid_branch(branch):
             return Issue(Severity.ERROR, "catalog.bad_branch", "This repository's default branch has a name the catalog cannot use.")
-    return CheckedRepo(ref, info, branch, info_issue, listing)
+    return CheckedRepo(ref, info, branch, info_issue)
 
 
 # ── Plan ─────────────────────────────────────────────────────────────
@@ -363,22 +370,7 @@ def _curated_source(entry: CuratedEntry) -> AddSource:
 
 def _checked_source(checked: CheckedRepo) -> AddSource:
     """The source of a checked address: the folder name is the id, the name is owner/repo (the id for a file:// address)."""
-    info, listing = checked.info, checked.listing
-    if listing is not None:  # KiCad's name, KiCad's licence when GitHub names none, the add-on names unless the links say otherwise
-        github = info.spdx if info is not None and licences.licence_class(info.spdx) is not LicenceClass.NOT_STATED else None
-        return AddSource(
-            checked.ref.default_id,
-            listing.name,
-            checked.ref.https_url,
-            checked.branch,
-            {},
-            github or listing.licence,
-            licence_known=True,  # KiCad's review counts as the check (D-22, D-33)
-            detect_vars=True,
-            nickname_prefix=None,
-            default_prefix=manifest.PCM_PREFIX,
-            addon_id=listing.identifier,
-        )
+    info = checked.info
     return AddSource(
         checked.ref.default_id,
         display_name(checked.ref.default_id, url=checked.ref.https_url),
@@ -461,18 +453,13 @@ def plan_add(
     """The plan for adding a curated library or a checked repository; refusals stop it before any download.
 
     The space a library needs is its measured install size when curated, else 6 x GitHub's size (rounded up to
-    whole MB) + 500 MB; for a library of KiCad's list with no answer from GitHub it is 2 x KiCad's install size +
-    500 MB. The margin kept free is the larger of 500 MB and 25 % of that (D-15). An unknown size makes no space check. KiCad running only fills kicad_open (D-14).
+    whole MB) + 500 MB. The margin kept free is the larger of 500 MB and 25 % of that (D-15). An unknown size makes
+    no space check. KiCad running only fills kicad_open (D-14).
     """
     if isinstance(source, CheckedRepo):
-        info, listing = source.info, source.listing
+        info = source.info
         size = math.ceil(info.size_kb / 1024) if info is not None else None
         needs = None if size is None else SPACE_FACTOR * size + SPACE_FLOOR_MB
-        if listing is not None:  # the size shown is KiCad's; the room needed is GitHub's size when it answered, else KiCad's, doubled (D-15, D-33)
-            listed = listing.install_mb
-            if size is None and listed is not None:
-                needs = LISTING_SPACE_FACTOR * listed + SPACE_FLOOR_MB
-            size = listed if listed is not None else size
         return _plan(
             root, mf, _checked_source(source),
             size_mb=size, needs_mb=needs,

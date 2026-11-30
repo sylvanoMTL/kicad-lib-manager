@@ -1,4 +1,4 @@
-"""KiCad's official add-on list as catalog listings (Phase 17; D-33, D-36, CAT-01, CAT-09, CAT-11).
+"""KiCad's official add-on list as catalog listings (Phase 17; D-33, D-36, D-38, D-44, CAT-01, CAT-09, CAT-11).
 
 read_index asks https://repository.kicad.org/repository.json for the address and SHA-256 of the packages
 file, reads that file (or reuses the copy kept beside settings.ini when its SHA-256 is the published one)
@@ -6,6 +6,11 @@ and turns its library packages into Listing values. Never raises. Imports models
 catalog.licences and catalog.kicad_pcm (the parser of a package's versions) only; Qt-free. The package zip a
 version names (download_url) is never requested here: catalog/pcm_download fetches it when the user adds the
 library, never read_index.
+
+A listing is installed the KiCad way from the zip KiCad publishes (D-38), so where its repository is kept does
+not decide whether it can be added: only a package with no version is not addable here, and every other rule is
+KiCad's own (kicad_pcm.kicad_view). Its repository link (url, page) and repo_keys are kept for the Details page
+and for pointing an Add by URL of the same repository to the listing's row (D-44).
 """
 
 import hashlib
@@ -42,20 +47,6 @@ _ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA_RE = re.compile(r"[0-9A-Fa-f]{64}")
 # the order the links of a package are tried in (letter case ignored); a Website link is never taken
 LINK_KEYS = ("git", "github", "gitlab", "repository", "homepage", "source")
-# The library is a subfolder of a program's repository, so that repository is not a library repository.
-PROGRAM_REPOSITORIES = frozenset({"com.github.yaqwsx.kikit-library", "com.github.buganini.kikakuka-footprints"})
-
-_INSTEAD = "Install it with KiCad's Plugin and Content Manager instead."
-PROGRAM_TEXT = (
-    "This library is part of the repository of a program, not a library repository of its own, "
-    f"so the catalog cannot add it yet. {_INSTEAD}"
-)
-OTHER_HOST_TEXT = "This library is kept on {host}, and the catalog only downloads from GitHub so far. " + _INSTEAD
-PACKED_TEXT = (
-    "This library is kept in its repository as a packed file, not as library files, "
-    f"so the catalog cannot add it yet. {_INSTEAD}"
-)
-NO_LINK_TEXT = f"KiCad's add-on list names no repository for this library, so the catalog cannot add it. {_INSTEAD}"
 _UNREADABLE = "KiCad's add-on list could not be read: "
 OFFLINE_TEXT = _UNREADABLE + "the server could not be reached."
 SLOW_TEXT = _UNREADABLE + "the server took too long to answer."
@@ -69,11 +60,11 @@ class Listing:
     name: str
     description: str
     licence: str | None  # KiCad's licence name as it stands in the list
-    url: str  # the git address the catalog downloads; '' when the listing cannot be added
+    url: str  # the git address of its GitHub repository (shown and matched, never cloned, D-38); '' for none on GitHub
     page: str  # the library's own page without .git, '' when the list gives none
     install_mb: int | None  # the newest version's size on disk in whole decimal MB
-    addable: bool
-    reason: str  # the plain reason a listing cannot be added yet; '' when it can
+    addable: bool  # False only for a package with no version (D-38); KiCad's rules decide the rest (kicad_pcm.kicad_view)
+    reason: str  # kicad_pcm.NO_VERSION_TEXT when addable is False; '' when it can
     package_json: str = ""  # the package as the list gives it, as JSON text (a dict would not hash inside a frozen value)
     versions: tuple = ()  # its versions as kicad_pcm.PackageVersion values, in the list's order
     repo_keys: tuple[str, ...] = ()  # the repository key of every GitHub link and of a GitHub download address
@@ -130,40 +121,21 @@ def _find_link(resources: dict) -> tuple[urls.RepoRef | None, tuple[str, str] | 
     return None
 
 
-def _packed(ref: urls.RepoRef, download) -> bool:
-    """True when download names a file stored inside the same repository (compared as text, never requested)."""
-    if not isinstance(download, str):
-        return False
-    try:
-        parts = urlsplit(download)
-    except ValueError:
-        return False
-    segments = parts.path.strip("/").split("/")
-    if len(segments) < 3:
-        return False
-    in_repository = parts.hostname == urls.GITHUB_HOST and segments[2] == "raw"
-    if not in_repository and parts.hostname != "raw.githubusercontent.com":
-        return False
-    return urls.repo_key(f"https://{urls.GITHUB_HOST}/{segments[0]}/{segments[1]}") == urls.repo_key(ref.https_url)
+def _classify(resources: dict, versions: tuple) -> tuple[str, str, bool, str]:
+    """(url, page, addable, reason) of one library package (D-38).
 
-
-def _classify(identifier: str, resources: dict, download) -> tuple[str, str, bool, str]:
-    """(url, page, addable, reason) of one library package (D-33)."""
+    url and page come from the first usable repository link (shown on the Details page and matched for D-44);
+    the package is addable unless it has no version, the one thing that stops it before KiCad's own rules.
+    """
     found = _find_link(resources)
     ref, other = found if found is not None else (None, None)
     if ref is not None:
-        page = f"https://{urls.GITHUB_HOST}/{ref.owner}/{ref.repo}"
+        url, page = ref.https_url, f"https://{urls.GITHUB_HOST}/{ref.owner}/{ref.repo}"
     else:
-        page = other[1] if other is not None else ""
-    if identifier in PROGRAM_REPOSITORIES:
-        return "", page, False, PROGRAM_TEXT
-    if found is None:
-        return "", "", False, NO_LINK_TEXT
-    if ref is None:
-        return "", page, False, OTHER_HOST_TEXT.format(host=other[0])
-    if _packed(ref, download):
-        return "", page, False, PACKED_TEXT
-    return ref.https_url, page, True, ""
+        url, page = "", other[1] if other is not None else ""
+    if not versions:
+        return url, page, False, kicad_pcm.NO_VERSION_TEXT
+    return url, page, True, ""
 
 
 def _download_key(download) -> str | None:
@@ -227,7 +199,7 @@ def _listing(package: dict) -> Listing | None:
     newest = versions[0] if versions and isinstance(versions[0], dict) else {}
     size = newest.get("install_size")
     install_mb = -(-size // 1_000_000) if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None
-    url, page, addable, reason = _classify(identifier, resources, newest.get("download_url"))
+    url, page, addable, reason = _classify(resources, parsed)
     return Listing(
         identifier,
         name,
