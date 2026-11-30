@@ -15,6 +15,7 @@ from pathlib import Path
 import pcmfixtures
 import pytest
 from collectionfixtures import make_collection
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from kicad_lib_manager.catalog import addons, kicad_pcm, pcm_ops
@@ -525,3 +526,47 @@ def test_kicad_way_clashes_are_listed(qtbot, tmp_path):
     package.primary_button().click()
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
     assert outcomes[-1].ok and (world.third / "footprints" / FOLDER_ID / "Demo.pretty").is_dir()
+
+
+# -- Backstops: the window minimum and a name with markup -------------------------------------------------
+
+
+def _fully_visible_in_pane(dialog, button):
+    """True when the whole button lies inside the detail pane's visible area (not scrolled out of it)."""
+    viewport = dialog._scroll.viewport()
+    top_left = button.mapTo(viewport, button.rect().topLeft())
+    bottom_right = button.mapTo(viewport, button.rect().bottomRight())
+    return viewport.rect().contains(top_left) and viewport.rect().contains(bottom_right)
+
+
+def test_pages_keep_their_buttons_in_view_at_the_window_minimum(qtbot, tmp_path):
+    world = World(tmp_path, license="CC-BY-SA-4.0")  # the licence page with its note and tick
+    dialog = build(qtbot, tmp_path, world)
+    dialog.resize(760, 520)
+    qtbot.wait(50)
+    assert (dialog.width(), dialog.height()) == (760, 520)
+    licence = open_licence(qtbot, dialog)
+    qtbot.wait(100)
+    for button in (licence.primary_button(), licence.back_button()):
+        assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
+    assert dialog._scroll.verticalScrollBar().maximum() == 0  # the page scrolls inside, the pane does not
+    package = to_package(qtbot, dialog)
+    qtbot.wait(100)
+    for button in (package.primary_button(), package.back_button()):
+        assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
+    assert (dialog.width(), dialog.height()) == (760, 520)
+
+
+def test_a_name_with_markup_shows_as_typed(qtbot, tmp_path):
+    name = "R&D <Parts>"
+    world = World(tmp_path, name=name)
+    dialog = build(qtbot, tmp_path, world)
+    logs, outcomes = record(dialog)
+    licence = open_licence(qtbot, dialog, name)
+    assert licence.heading_text() == f"Add {name}" and licence._heading.textFormat() == Qt.TextFormat.PlainText
+    package = to_package(qtbot, dialog, name)
+    assert package.heading_text() == f"Add {name}" and package._heading.textFormat() == Qt.TextFormat.PlainText
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    assert any(text.startswith(f"Added {name} 1.0") for level, text in logs if level == "success")
+    assert by_name(dialog)[name].text(0) == name

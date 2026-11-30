@@ -220,6 +220,8 @@ JOB_BAR_WIDTH = 240
 RETRY_CODES = frozenset({
     "git.clone_failed", "git.timeout", "git.unreachable", "git.not_started", "git.no_commit", "git.read_failed",
     "git.branch_missing", "catalog.step_failed",
+    # a download of KiCad's list that could not reach the server, was too slow or got an HTTP error (D-38)
+    "catalog.download_offline", "catalog.download_slow", "catalog.download_http",
 })
 
 
