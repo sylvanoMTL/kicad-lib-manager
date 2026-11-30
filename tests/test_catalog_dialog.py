@@ -1263,9 +1263,11 @@ def test_kicad_way_status_cells(qtbot, tmp_path):
     assert copy.text(0) == alternate.name
     assert copy.text(1) == "⚠ Problem: second copy" == cd.SECOND_COPY_TEXT and colour(copy, 1) == hex_of(theme.AMBER)
     assert items[alternate.identifier].text(1) == "Not installed"  # the listing keeps its own row
-    # an installed KiCad-way row: its version is KiCad's, no Add, no folder size of its own
+    # an installed KiCad-way row: its version and updates are KiCad's, no Add, no folder size of its own (D-40)
     select(dialog, "4ms Kicad Libraries")
-    assert value(dialog, "version") == "1.0.0" and not shown(dialog, "updates") and not shown(dialog, "libraries")
+    added = datetime.fromtimestamp(1700000000).strftime("%Y-%m-%d")
+    assert value(dialog, "version") == f"1.0.0 (added {added})" and value(dialog, "updates") == cd.KICAD_UPDATES_CURRENT_TEXT
+    assert value(dialog, "libraries") == "Known after it is added"  # this stand-in view counts no libraries
     assert dialog._add_btn.isHidden() and four.text(3) != "Calculating..."
     # until KiCad's list is read (live or the kept copy), an installed row reads plain Installed
     item = cd._status_cell(dialog.current_row(), list_read=False)
@@ -1295,7 +1297,8 @@ def test_listing_details(qtbot, tmp_path):
     assert dialog._detail_reason.isHidden()
     assert dialog._field_rows["repository"][1].url() == "https://github.com/4ms/4ms-kicad-lib"
     assert value(dialog, "licence") == "Unlicense" and value(dialog, "size") == "about 222 MB"
-    assert value(dialog, "libraries") == "Known after it is added" and value(dialog, "vars") == "Known after it is added"
+    assert value(dialog, "libraries") == "Known after it is added"
+    assert value(dialog, "vars") == "None needed: KiCad finds the 3D models of its add-ons itself."  # D-39
     assert not shown(dialog, "version") and not shown(dialog, "updates") and not shown(dialog, "folder")
 
 

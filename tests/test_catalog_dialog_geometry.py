@@ -15,7 +15,7 @@ from collectionfixtures import make_collection
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QWidget
 
-from kicad_lib_manager.catalog import addons, curated, gitnet, manifest, status
+from kicad_lib_manager.catalog import addons, curated, gitnet, kicad_pcm, manifest, status
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import Issue, Severity
@@ -186,6 +186,53 @@ def test_long_names_elide_without_widening(qtbot, tmp_path):
     assert dialog._check_btn.width() >= dialog._check_btn.sizeHint().width()
     assert gf.clipped_wrapped_labels(dialog) == []
     assert dialog.width() <= 900
+
+
+def _kicad_way_row(tmp_path: Path, name: str) -> status.Row:
+    """An installed library of KiCad's list with an update, a 60-character name and a long add-on folder (D-40)."""
+    stem = tmp_path / "addons"
+    folder = stem / ("k" * max(1, 151 - len(stem.as_posix())))
+    identifier = "com.github.acme." + "x" * 40
+    listing = addons.Listing(identifier, name, "A library of KiCad's list.", "MIT", "", "https://github.com/acme/lib", 3, True, "")
+    record = kicad_pcm.InstalledPackage(
+        identifier, name, "library", "1.0", False, "official", "KiCad official repository", 1792608291, True, True, "MIT", 3_000_000,
+    )
+    newer = kicad_pcm.PackageVersion("1.1", "stable", "6.0")
+    return status.Row(
+        id=identifier, name=name, state=status.State.UPDATE_AVAILABLE, licence_label="MIT",
+        licence_class=status.LicenceClass.OPEN, size_mb=3, size_text="3 MB", entry=None, curated=None, folder=folder,
+        update=None, listing=listing, description=listing.description, origin="addon", kicad=record,
+        offer=kicad_pcm.Offer(newer, ""),
+    )
+
+
+def test_kicad_way_details_at_their_limits(qtbot, tmp_path):
+    """Backstop (D-40): a 60-character name and a 150-character add-on folder wrap or elide; the buttons stay whole."""
+    name = "K" * 60
+    row = _kicad_way_row(tmp_path, name)
+    assert len(row.folder.as_posix()) >= 150
+
+    def rows(root, mf, *, curated=(), updates=None, listings=(), kicad=None):
+        return [row]
+
+    missing = Issue(Severity.ERROR, "kicad.not_found", "KiCad's settings were not found.")
+    for size in ((760, 520), (900, 640)):
+        dialog = make(
+            qtbot, tmp_path / f"{size[0]}", size=size, row_statuses=rows, read_index=LIST_READ, kicad_setup=lambda: missing,
+        )
+        select(dialog, name)
+        qtbot.wait(100)
+        assert dialog.width() <= 900 and dialog.size() == QSize(*size)
+        assert dialog._detail_heading.full_text() == name
+        folder = dialog._field_rows["folder"][1]
+        assert folder.full_text() == row.folder.as_posix() and "…" in folder.text() and folder.toolTip() == folder.full_text()
+        assert dialog._problem_label.text() == "⚠ A newer version is available (1.0 -> 1.1)."
+        for button in (dialog._update_btn, dialog._remove_btn):
+            assert button.isVisibleTo(dialog._details_page), button.text()
+            assert button.width() >= button.sizeHint().width(), button.text()
+            assert button.mapTo(dialog, button.rect().topRight()).x() <= dialog.width(), button.text()
+        no_horizontal_scroll(dialog)
+        assert gf.clipped_wrapped_labels(dialog) == []
 
 
 def test_markup_names_show_as_typed(qtbot, tmp_path):

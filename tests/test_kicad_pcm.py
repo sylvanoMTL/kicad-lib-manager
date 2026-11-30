@@ -371,6 +371,23 @@ def test_kicad_view_marks_present_and_official(tmp_path):
     assert refused.issue is not None and dict(refused.installed) == {}
 
 
+def test_kicad_view_counts_the_libraries_of_installed_library_packages(tmp_path):
+    """D-40: the Details page counts what KiCad installed in its add-on folder (symbol libraries, footprint libraries)."""
+    plugin = _entry("com.github.acme.plugin")
+    plugin["package"]["type"] = "plugin"
+    setup = _setup(
+        tmp_path, installed=[_entry("com.github.acme.demo-lib"), _entry("com.github.acme.many"), _entry("com.github.acme.gone"), plugin],
+    )
+    pcmfixtures.place_folders(setup.third_party, "com.github.acme.demo-lib", pcmfixtures.library_files("com.github.acme.demo-lib"))
+    many = pcmfixtures.library_files("com.github.acme.many", symbols=("Alpha", "Beta"), footprints=("F1", "F2", "F3"))
+    pcmfixtures.place_folders(setup.third_party, "com.github.acme.many", many)
+    pcmfixtures.place_folders(setup.third_party, "com.github.acme.plugin", {"plugins/main.py": b"print()"})
+    view = kicad_pcm.kicad_view(setup, kicad_pcm.read_installed(setup))
+    assert dict(view.libraries) == {"com.github.acme.demo-lib": (1, 1), "com.github.acme.many": (2, 3)}
+    # a package whose folders are gone, and one that is no library, are not counted
+    assert kicad_pcm.kicad_view(setup, Issue(Severity.ERROR, "kicad.installed_unknown", "x")).libraries == {}
+
+
 # -- KiCad's rules for choosing a version (plan 17-32; D-47) --------------------------------------------------
 
 KICAD10 = (10, 0, 0)

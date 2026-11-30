@@ -9,7 +9,7 @@ import json
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pcmfixtures
@@ -20,6 +20,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from kicad_lib_manager.catalog import addons, kicad_pcm, manifest, pcm_ops
+from kicad_lib_manager.catalog import curated as curated_list
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import FootprintLibrary, Issue, ScanResult, Severity
@@ -303,6 +304,161 @@ def test_tracer_second_copy(qtbot, tmp_path):
     assert CLONE_ID not in rows  # the clone's row leaves the list
     assert rows[FOUR_MS.identifier].text(1) == "Not installed"
     assert not (dialog._kicad_view.setup.third_party / "symbols").exists()  # nothing went into KiCad's add-on folder
+
+
+# -- The Details page and buttons of KiCad-way rows (plan 17-35; D-39, D-40) ----------------------------------
+
+ADDED_ON = int(datetime(2026, 10, 21, 12, 0, tzinfo=timezone.utc).timestamp())
+OTHER_ID = "com.github.acme.many"
+OTHER_NAME = "Many Library"
+
+
+def value(dialog, key):
+    widget = dialog._field_rows[key][1]
+    if isinstance(widget, cd.ElidedLabel):
+        return widget.full_text()
+    if isinstance(widget, QLabel):
+        return widget.text()
+    return " ".join(label.text() for label in widget.findChildren(QLabel))
+
+
+def field_shown(dialog, key):
+    return dialog._field_rows[key][0].isVisibleTo(dialog._details_page)
+
+
+def buttons(dialog):
+    page = dialog._details_page
+    found = (dialog._add_btn, dialog._reinstall_btn, dialog._update_btn, dialog._remove_btn, dialog._vars_btn)
+    return [button.text() for button in found if button.isVisibleTo(page)]
+
+
+def strip_text(dialog):
+    return dialog._problem_label.text() if dialog._problem_strip.isVisibleTo(dialog._details_page) else ""
+
+
+def installed_world(tmp_path, *, listed="1.0", installed="1.0", pinned=False, repository=None, extra=()):
+    """A world whose KiCad record holds the demo package at installed, its folders in place; the list offers listed."""
+    world = World(tmp_path, version=listed)
+    record = pcmfixtures.make_package(IDENTIFIER, name=NAME, version=installed, sha256="0" * 64)
+    kw = {"pinned": pinned, "timestamp": ADDED_ON}
+    if repository is not None:
+        kw.update(repository_id="0123456789abcdef", repository_name=repository)
+    entries = [pcmfixtures.installed_entry(record, installed, **kw)]
+    pcmfixtures.place_folders(world.third, IDENTIFIER, pcmfixtures.library_files(IDENTIFIER))
+    for identifier, symbols, footprints in extra:
+        package = pcmfixtures.make_package(identifier, name=OTHER_NAME, version="2.0", sha256="0" * 64)
+        entries.append(pcmfixtures.installed_entry(package, "2.0", timestamp=ADDED_ON))
+        pcmfixtures.place_folders(world.third, identifier, pcmfixtures.library_files(identifier, symbols, footprints))
+        world.extra_packages = [*getattr(world, "extra_packages", []), package]
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(json.dumps({"packages": entries}), encoding="utf-8")
+    return world
+
+
+def index_of(world, *, copy_date=""):
+    packages = [world.package, *getattr(world, "extra_packages", [])]
+    listings = addons.parse_packages(json.dumps({"packages": packages}).encode("utf-8"))
+    issue = Issue(Severity.ERROR, "addons.unreadable", addons.OFFLINE_TEXT) if copy_date else None
+    return lambda: addons.IndexRead(tuple(listings), issue, bool(copy_date), copy_date)
+
+
+def test_details_of_an_installed_kicad_way_library(qtbot, tmp_path):
+    world = installed_world(tmp_path, extra=((OTHER_ID, ("Alpha", "Beta"), ("F1", "F2", "F3")),))
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    item = select(dialog)
+    assert value(dialog, "listed") == "KiCad's add-on list (reviewed by the KiCad team)"
+    assert value(dialog, "size") == "about 1 MB" and item.text(3) == "1 MB" and item.text(3) != "Calculating..."
+    assert dialog._size_queue == [] and dialog._size_running is None  # KiCad's install size: nothing is measured
+    assert value(dialog, "libraries") == "1 symbol library, 1 footprint library"
+    assert value(dialog, "vars") == cd.KICAD_VARS_TEXT == "None needed: KiCad finds the 3D models of its add-ons itself."
+    assert value(dialog, "version") == "1.0 (added 2026-10-21)"
+    assert value(dialog, "updates") == cd.KICAD_UPDATES_CURRENT_TEXT == "Up to date with KiCad's add-on list"
+    assert value(dialog, "folder") == world.third.as_posix()
+    for key in ("listed", "licence", "size", "libraries", "vars", "version", "updates", "folder"):
+        assert field_shown(dialog, key), key
+    assert buttons(dialog) == ["Update This Library", "Remove This Library"]
+    assert not dialog._update_btn.isEnabled() and dialog._update_btn.toolTip() == cd.UPDATE_CURRENT_TIP
+    assert dialog._remove_btn.isEnabled()  # Git is missing, and the KiCad way does not need it
+    assert strip_text(dialog) == ""
+    select(dialog, OTHER_NAME)
+    assert value(dialog, "libraries") == "2 symbol libraries, 3 footprint libraries"
+
+    copy = installed_world(tmp_path / "copy")  # the kept copy of KiCad's list is shown offline
+    other = build(qtbot, tmp_path / "copy", copy, read_index=index_of(copy, copy_date="2026-11-20"))
+    qtbot.waitUntil(lambda: by_name(other)[NAME].text(1) == "✓ Installed", timeout=10000)
+    select(other)
+    assert value(other, "updates") == "KiCad's add-on list from 2026-11-20: up to date"
+
+
+def test_update_available_details(qtbot, tmp_path):
+    world = installed_world(tmp_path, listed="1.1", installed="1.0")
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    select(dialog)
+    assert strip_text(dialog) == "⚠ A newer version is available (1.0 -> 1.1)."
+    assert value(dialog, "updates") == "KiCad's add-on list has version 1.1"
+    assert value(dialog, "version") == "1.0 (added 2026-10-21)"
+    assert buttons(dialog) == ["Update This Library", "Remove This Library"]
+    assert dialog._update_btn.isEnabled() and "background" in dialog._update_btn.styleSheet()  # the primary button
+    assert dialog._remove_btn.isEnabled()
+
+
+def test_pinned_details(qtbot, tmp_path):
+    world = installed_world(tmp_path, listed="1.1", installed="1.0", pinned=True)
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].toolTip(1) == cd.PINNED_TIP, timeout=10000)
+    select(dialog)
+    assert value(dialog, "updates") == cd.KICAD_PINNED_TEXT == (
+        "Pinned in KiCad, so the app does not update it. Unpin it in KiCad's Plugin and Content Manager to update it here."
+    )
+    assert buttons(dialog) == ["Update This Library", "Remove This Library"]
+    assert not dialog._update_btn.isEnabled() and dialog._update_btn.toolTip() == cd.PINNED_TIP
+    assert dialog._remove_btn.isEnabled()
+    assert strip_text(dialog) == ""
+
+
+def test_installed_in_kicad_details(qtbot, tmp_path):
+    world = installed_world(tmp_path, repository="Acme Add-ons")
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Installed in KiCad", timeout=10000)
+    select(dialog)
+    assert strip_text(dialog) == cd.INSTALLED_IN_KICAD_STRIP.format(repository="Acme Add-ons") == (
+        "This library was installed with KiCad's Plugin and Content Manager from Acme Add-ons. "
+        "The catalog leaves it to KiCad: update or remove it there."
+    )
+    assert buttons(dialog) == []
+    assert value(dialog, "vars") == cd.KICAD_VARS_TEXT and value(dialog, "libraries") == "1 symbol library, 1 footprint library"
+    assert value(dialog, "version") == "1.0 (added 2026-10-21)" and not field_shown(dialog, "updates")
+
+
+def test_cannot_be_added_yet_details(qtbot, tmp_path):
+    world = World(tmp_path)
+    bare = pcmfixtures.make_package(IDENTIFIER, name=NAME, versions=[])
+    listing = addons.parse_packages(json.dumps({"packages": [bare]}).encode("utf-8"))[0]
+    dialog = build(qtbot, tmp_path, world, read_index=lambda: addons.IndexRead((listing,), None, False, ""))
+    item = by_name(dialog)[NAME]
+    assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == kicad_pcm.NO_VERSION_TEXT
+    select(dialog)
+    assert dialog._detail_reason.text() == kicad_pcm.NO_VERSION_TEXT and dialog._detail_reason.isVisibleTo(dialog._details_page)
+    assert buttons(dialog) == []
+    assert value(dialog, "libraries") == cd.LIBRARIES_UNKNOWN_TEXT and value(dialog, "vars") == cd.KICAD_VARS_TEXT
+
+
+def test_kicad_settings_not_found(qtbot, tmp_path):
+    world = World(tmp_path)
+    wurth = curated_list.curated_by_id("WurthElektronik")
+    dialog = build(
+        qtbot, tmp_path, world, kicad_setup=lambda: kicad_pcm.locate(config_base=tmp_path / "no-kicad"),
+        curated=(wurth,), net_status=lambda root: NET_OK,
+    )
+    reason = "KiCad's settings were not found. Start KiCad once, then reopen the catalog."
+    item = by_name(dialog)[NAME]
+    assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == reason
+    select(dialog)
+    assert dialog._detail_reason.text() == reason and buttons(dialog) == []
+    select(dialog, wurth.name)
+    assert buttons(dialog) == ["Add This Library"] and dialog._add_btn.isEnabled()
+    assert dialog._add_url_btn.isEnabled()
 
 
 # -- Refusals and edges (D-43, CAT-02, CAT-08) ------------------------------------------------------------
