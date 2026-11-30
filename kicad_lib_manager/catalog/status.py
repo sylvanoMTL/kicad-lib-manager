@@ -124,7 +124,7 @@ def row_statuses(
     root: Path,
     mf: "Manifest | Issue",
     *,
-    curated: Iterable[CuratedEntry] = curated_list.CURATED,
+    curated: Iterable[CuratedEntry] | None = None,
     updates: Mapping[str, UpdateState] | None = None,
     listings: Iterable = (),
     kicad=None,
@@ -152,7 +152,7 @@ def row_statuses(
     readable = not isinstance(mf, Issue)
     entries: tuple[CatalogEntry, ...] = mf.libraries if readable else ()
     updates = updates or {}
-    curated = tuple(curated)
+    curated = tuple(curated_list.CURATED if curated is None else curated)  # the list as it is when this runs (D-44)
     curated_keys = {urls.repo_key(known.url) for known in curated}
     free = [item for item in listings if curated_keys.isdisjoint(_listing_keys(item))]
     used: set[str] = set()  # identifiers of the listings a recorded library took

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from catalogfixtures import make_third_party
+from catalogfixtures import SAMPLE_CURATED, WURTH, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 
 from kicad_lib_manager.catalog import addons, curated, licences, manifest, status
@@ -23,9 +23,13 @@ from kicad_lib_manager.procs import StreamOutcome
 SHA = "a" * 40
 OTHER = "d" * 40
 NOW = datetime(2026, 11, 27, 12, 0, 0)
-SPARKFUN = curated.curated_by_id("SparkFun")
-WURTH = curated.curated_by_id("WurthElektronik")
+SPARKFUN = SAMPLE_CURATED  # D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample
 THIRD = replace(SPARKFUN, id="ThirdOne", name="Third One", url="https://github.com/x/third.git")
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    use_sample_curated(monkeypatch)
 
 
 def _entry(id, *, url=None, branch="main", commit=SHA, spdx="MIT", vars=None):

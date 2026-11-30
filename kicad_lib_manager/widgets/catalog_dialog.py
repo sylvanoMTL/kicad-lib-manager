@@ -299,7 +299,7 @@ class CatalogServices:
     """
 
     load_manifest: Callable = manifest.load
-    curated: tuple = curated_list.CURATED
+    curated: tuple | None = None  # None: the curated list as it is when the window asks (D-44)
     row_statuses: Callable = status.row_statuses
     check_updates: Callable = status.check_updates
     net_status: Callable = ops.net_status
@@ -1042,10 +1042,9 @@ class CatalogDialog(QDialog):
 
     def _rebuild_rows(self) -> None:
         keep = self.selected_id()
+        known = self._services.curated if self._services.curated is not None else curated_list.CURATED
         self._rows = list(
-            self._services.row_statuses(
-                self._root, self._mf, curated=self._services.curated, updates=self._updates, listings=self._listings
-            )
+            self._services.row_statuses(self._root, self._mf, curated=known, updates=self._updates, listings=self._listings)
         )
         tree = self._tree
         tree.blockSignals(True)
