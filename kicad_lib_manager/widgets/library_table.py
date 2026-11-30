@@ -9,13 +9,22 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 
 from ..models import (
-    STATUS_CHANGED, STATUS_NEW, ChangedFootprint, Finding, ScanResult, SymbolEntry,
+    STATUS_CHANGED, STATUS_NEW, AddonScan, ChangedFootprint, Finding, ScanResult, SymbolEntry,
     SymbolLibrary, FootprintLibrary, Violation,
 )
 from .theme import ACCENT, AMBER, HEADING_PT
 
 # The source key of a group header (its text is the name shown, which a catalog source takes from the catalog)
 _SOURCE_ROLE = Qt.ItemDataRole.UserRole + 1
+# True on every item of the read-only KiCad add-ons group (the group, its packages and their libraries)
+_ADDON_ROLE = Qt.ItemDataRole.UserRole + 2
+
+# The last top-level group of both trees (D-41): the libraries in KiCad's add-on folder, shown and never ticked
+ADDONS_GROUP_TEXT = "KiCad add-ons"
+_ADDON_TIP = (
+    "Installed in KiCad's add-on folder. KiCad adds these libraries to its library lists itself, "
+    "so they have no tick box."
+)
 
 _STATUS_WORD = {STATUS_NEW: "New", STATUS_CHANGED: "Changed"}
 _STATUS_TIP = {
@@ -93,6 +102,7 @@ class LibraryTableWidget(QWidget):
         self._sym_items: dict[str, QTreeWidgetItem] = {}  # rel_path -> item
         self._fp_items: dict[str, QTreeWidgetItem] = {}  # rel_path -> item
         self._updating = False
+        self._addons: AddonScan | None = None  # the read-only group, kept across populate
 
         self._sym_tree.itemChanged.connect(self._on_sym_item_changed)
         self._sym_tree.itemDoubleClicked.connect(self._on_sym_item_double_clicked)
@@ -254,6 +264,83 @@ class LibraryTableWidget(QWidget):
             group.setExpanded(True)
 
         # Render the selected flags as given; footprint selection is never recomputed here
+        self._append_addons()
+
+    def set_addons(self, scan: AddonScan | None):
+        """Show the libraries of KiCad's add-on folder as the last group of both trees, or take the group away.
+
+        Only that group is rebuilt; the rows of the scan result, their check boxes and the selection stay as they
+        are. The group is read-only (D-41): no item of it can be ticked and no selection code reads it.
+        """
+        self._addons = scan
+        previous = self._updating
+        self._updating = True
+        try:
+            for tree in (self._sym_tree, self._fp_tree):
+                for index in reversed(range(tree.topLevelItemCount())):
+                    if tree.topLevelItem(index).data(0, _ADDON_ROLE):
+                        tree.takeTopLevelItem(index)
+            self._append_addons()
+        finally:
+            self._updating = previous
+
+    def _append_addons(self):
+        """Append the stored add-on group to both trees (a tree gets it only when a package holds a library of its kind)."""
+        scan = self._addons
+        if scan is None:
+            return
+        warn_icon = self.style().standardIcon(self.style().StandardPixmap.SP_MessageBoxWarning)
+        bold_font = self._sym_tree.font()
+        bold_font.setBold(True)
+        for tree, kind in ((self._sym_tree, "symbol"), (self._fp_tree, "footprint")):
+            packages = [
+                (package, package.symbol_libs if kind == "symbol" else package.footprint_libs)
+                for package in scan.packages
+            ]
+            packages = [(package, libs) for package, libs in packages if libs]
+            if not packages:
+                continue
+            group = self._addon_item([ADDONS_GROUP_TEXT], bold_font)
+            tree.addTopLevelItem(group)
+            for package, libs in packages:
+                package_item = self._addon_item([package.name], bold_font)
+                group.addChild(package_item)
+                for lib in libs:
+                    package_item.addChild(self._addon_library_row(lib, package.name, kind, warn_icon))
+                package_item.setExpanded(True)
+            group.setExpanded(True)
+
+    @staticmethod
+    def _addon_item(texts: list[str], font: QFont | None = None) -> QTreeWidgetItem:
+        """An item of the add-on group: marked as such, with no check box and no check state."""
+        item = QTreeWidgetItem(texts)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable & ~Qt.ItemFlag.ItemIsAutoTristate)
+        item.setData(0, _ADDON_ROLE, True)
+        item.setToolTip(0, _ADDON_TIP)
+        if font is not None:
+            item.setFont(0, font)
+        return item
+
+    @staticmethod
+    def _addon_library_row(lib, package_name: str, kind: str, warn_icon) -> QTreeWidgetItem:
+        """One library of the add-on group, shown like a normal row: its links and its status, amber when a link is broken."""
+        if kind == "symbol":
+            fp_text = ", ".join(f"{r.library_name}:{r.footprint_name}" for r in lib.footprint_refs)
+            has_missing = any(not r.found_in_repo for r in lib.footprint_refs)
+            status = "Missing FP" if has_missing else "OK"
+            item = LibraryTableWidget._addon_item([lib.nickname, package_name, fp_text, status])
+            status_column = 3
+        else:
+            has_missing = False
+            status = "OK"
+            item = LibraryTableWidget._addon_item([lib.nickname, package_name, status])
+            status_column = 2
+        item.setData(0, Qt.ItemDataRole.UserRole, lib)
+        item.setToolTip(status_column, status)
+        if has_missing:
+            item.setIcon(status_column, warn_icon)
+            LibraryTableWidget._colour_row(item, AMBER)
+        return item
 
     @staticmethod
     def _make_symbol_row(entry: SymbolEntry, warn_icon, info_icon) -> QTreeWidgetItem:
@@ -350,7 +437,7 @@ class LibraryTableWidget(QWidget):
             self._updating = previous
 
     def _on_sym_item_changed(self, item: QTreeWidgetItem, column: int):
-        if self._updating or column != 0:
+        if self._updating or column != 0 or item.data(0, _ADDON_ROLE):
             return
 
         # Update selected state for the changed item (and children if group)
@@ -476,7 +563,7 @@ class LibraryTableWidget(QWidget):
             self._updating = previous
 
     def _on_fp_item_changed(self, item: QTreeWidgetItem, column: int):
-        if self._updating or column != 0:
+        if self._updating or column != 0 or item.data(0, _ADDON_ROLE):
             return
         lib = item.data(0, Qt.ItemDataRole.UserRole)
         if isinstance(lib, FootprintLibrary):
@@ -493,8 +580,9 @@ class LibraryTableWidget(QWidget):
         menu.addAction("Expand All", tree.expandAll)
         menu.addAction("Collapse All", tree.collapseAll)
         lib = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
-        # Library rows only: source group rows, symbol rows and problem rows hold other data
-        if isinstance(lib, (SymbolLibrary, FootprintLibrary)):
+        # Library rows only: source group rows, symbol rows and problem rows hold other data; the add-on
+        # group is read-only, so its libraries are never rescanned from here
+        if isinstance(lib, (SymbolLibrary, FootprintLibrary)) and not item.data(0, _ADDON_ROLE):
             kind = "symbol" if isinstance(lib, SymbolLibrary) else "footprint"
             rel_path = lib.rel_path
             menu.addSeparator()
@@ -526,6 +614,8 @@ class LibraryTableWidget(QWidget):
             # Start from a clean slate so the outcome never depends on the old selection
             for i in range(self._sym_tree.topLevelItemCount()):
                 group = self._sym_tree.topLevelItem(i)
+                if group.data(0, _ADDON_ROLE):
+                    continue
                 group.setCheckState(0, Qt.CheckState.Unchecked)
                 for j in range(group.childCount()):
                     child = group.child(j)
@@ -544,6 +634,8 @@ class LibraryTableWidget(QWidget):
             if selected:
                 for i in range(self._sym_tree.topLevelItemCount()):
                     group = self._sym_tree.topLevelItem(i)
+                    if group.data(0, _ADDON_ROLE):
+                        continue
                     for j in range(group.childCount()):
                         child = group.child(j)
                         lib = child.data(0, Qt.ItemDataRole.UserRole)

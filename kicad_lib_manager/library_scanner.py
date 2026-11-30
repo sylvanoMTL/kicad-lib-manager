@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -16,6 +16,8 @@ from .collection import MODELS_DIR, OWN_DIR, STAGING_DIR, THIRD_PARTY_DIR, sourc
 from .changes import mark_changes
 from .kicad_process import kicad_running
 from .models import (
+    AddonPackage,
+    AddonScan,
     FootprintLibrary,
     FootprintRef,
     Issue,
@@ -1471,3 +1473,62 @@ def remove_source(previous: ScanResult, source_dir: str, kicad_fp_dir: Path | No
         kicad_fp_dir = find_kicad_footprint_dir()
     _replace_source(merged, source_dir, [], [], [], kicad_fp_dir, None)
     return merged
+
+
+# ── KiCad's add-on folder (D-41) ─────────────────────────────────────
+
+_ADDON_SYMBOLS = "symbols"
+_ADDON_FOOTPRINTS = "footprints"
+
+
+def _addon_package_folders(third_party: Path, kind: str) -> list[str]:
+    """The names of the package folders under <third_party>/<kind>: no dot folder (the staging folder), no link."""
+    try:
+        return sorted(
+            d.name for d in (third_party / kind).iterdir()
+            if d.is_dir() and not d.is_symlink() and not d.name.startswith(".")
+        )
+    except OSError:
+        return []
+
+
+def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | None = None,
+                known_fp: Collection[str] = (), progress: Callable | None = None) -> AddonScan:
+    """The libraries KiCad's manager put in its add-on folder, with KiCad's names for them (D-41).
+
+    One package per folder name under third_party/symbols or third_party/footprints; a folder with no library is
+    no package, and a name that is only under 3dmodels is none either. Dot folders (the staging folder) are never
+    entered, and neither are the plugins, colors, templates and scripts folders. A library is named prefix + the
+    file or folder stem, as KiCad names it. names maps a folder name to KiCad's name of the package. The result
+    stays beside a ScanResult, never inside it: these libraries are read-only for the app.
+    """
+    names = names or {}
+    third_party = Path(third_party)
+    scan = AddonScan(third_party=third_party, prefix=prefix)
+    folder_ids = sorted(set(
+        _addon_package_folders(third_party, _ADDON_SYMBOLS) + _addon_package_folders(third_party, _ADDON_FOOTPRINTS)
+    ))
+    for folder_id in folder_ids:
+        sym_files = _walk_matches(third_party / _ADDON_SYMBOLS / folder_id, "*.kicad_sym", skip_top=False)
+        pretty_dirs = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.pretty", dirs=True, skip_top=False)
+        if not sym_files and not pretty_dirs:
+            continue
+        package = AddonPackage(folder_id=folder_id, name=names.get(folder_id) or folder_id)
+        for sym_file in sym_files:
+            refs, holds_symbol = _symbol_file_facts(sym_file)
+            package.symbol_libs.append(SymbolLibrary(
+                nickname=prefix + sym_file.stem,
+                rel_path=sym_file.relative_to(third_party).as_posix(),
+                source=folder_id,
+                footprint_refs=refs,
+                empty=not holds_symbol,
+            ))
+        for pretty in pretty_dirs:
+            package.footprint_libs.append(FootprintLibrary(
+                nickname=prefix + pretty.stem,
+                rel_path=pretty.relative_to(third_party).as_posix(),
+                source=folder_id,
+                empty=not _pretty_holds_footprint(pretty),
+            ))
+        scan.packages.append(package)
+    return scan

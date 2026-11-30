@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 
 class Severity(str, Enum):
@@ -135,3 +136,26 @@ class ScanResult:
     def holds_nothing(self) -> bool:
         """True when every library found is empty (or none was found): the window shows the empty-collection page."""
         return all(lib.empty for lib in self.symbol_libs) and all(lib.empty for lib in self.footprint_libs)
+
+
+@dataclass
+class AddonPackage:
+    """One package folder of KiCad's add-on folder: its libraries, named as KiCad names them."""
+    folder_id: str
+    # KiCad's name of the package (its record), else the folder name
+    name: str
+    symbol_libs: list[SymbolLibrary] = field(default_factory=list)
+    footprint_libs: list[FootprintLibrary] = field(default_factory=list)
+
+
+@dataclass
+class AddonScan:
+    """What is in KiCad's add-on folder (D-41): read-only, kept beside a ScanResult and never inside it.
+
+    A library's rel_path is taken against third_party. issues are the lines of the footprint-link and 3D model
+    checks of these libraries.
+    """
+    third_party: Path
+    prefix: str
+    packages: list[AddonPackage] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)

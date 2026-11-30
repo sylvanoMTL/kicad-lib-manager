@@ -15,6 +15,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QKeySeq
 from . import scan_cache
 from .atomic_check import is_atomic
 from .catalog import curated as catalog_curated
+from .catalog import kicad_pcm
 from .catalog import manifest as catalog_manifest
 from .catalog import names as catalog_names
 from .catalog import ops as catalog_ops
@@ -31,7 +32,8 @@ from .kicad_setup import (
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
-    ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, remove_source, rescan_library, scan_all, scan_source,
+    ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, remove_source, rescan_library, scan_addons, scan_all,
+    scan_source,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
@@ -578,6 +580,10 @@ class MainWindow(QMainWindow):
         self._catalog_workers: list[CatalogRescanWorker] = []
         self._catalog_finish_after_vars = False
         self._refreshing = False  # the refreshing overlay covers the trees while a catalog change is read again
+        # KiCad's add-on folder (D-41): read on a daemon thread after every full scan and shown read-only; only the
+        # newest read may answer (_addon_seq)
+        self._addon_read: BackgroundTask | None = None
+        self._addon_seq = 0
         self._saved_tips: dict = {}  # control -> (tooltip, status tip) while the catalog replaces them
         self.setAcceptDrops(True)
         self._build_menu()
@@ -1648,6 +1654,7 @@ class MainWindow(QMainWindow):
                     else "No warnings.",
                     "success",
                 )
+            self._start_addon_read()
         finally:
             self._finish_scan()
 
@@ -2262,6 +2269,57 @@ class MainWindow(QMainWindow):
     def _populate_tree(self, result: ScanResult):
         """Fill both library trees, naming a catalog source by its catalog name (CAT-01)."""
         self._tree.populate(result, source_names=catalog_source_names(self._root))
+
+    def _start_addon_read(self):
+        """Read KiCad's add-on folder off the GUI thread and show its libraries read-only (D-41).
+
+        The group is not part of the scan result: it never reaches the saved scan, the selection or Generate
+        Tables. With no KiCad settings folder there is no group and nothing is logged. Only the newest read
+        answers; a late answer, and any answer after close, is dropped.
+        """
+        if self._closing:
+            return
+        self._stop_addon_read()
+        seq = self._addon_seq
+
+        def work():
+            # Looked up at call time so tests can replace them; every folder read happens here, off the GUI thread
+            setup = kicad_pcm.locate()
+            if isinstance(setup, Issue):
+                return None
+            installed = kicad_pcm.read_installed(setup)
+            names = {} if isinstance(installed, Issue) else {
+                kicad_pcm.folder_id(item.identifier): item.name
+                for item in installed.packages if item.package_type == "library"
+            }
+            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names)
+
+        self._addon_read = run_in_background(
+            work,
+            lambda scan: self._on_addons_read(seq, scan),
+            lambda text: self._on_addons_failed(seq, text),
+            name="addon-folder-read",
+        )
+
+    def _stop_addon_read(self):
+        """Drop the answer of a read that is still running and number the next one."""
+        self._addon_seq += 1
+        if self._addon_read is not None:
+            self._addon_read.cancel()
+            self._addon_read = None
+
+    def _on_addons_read(self, seq: int, scan):
+        if seq != self._addon_seq or self._closing:
+            return
+        self._addon_read = None
+        self._tree.set_addons(scan)
+
+    def _on_addons_failed(self, seq: int, text: str):
+        if seq != self._addon_seq or self._closing:
+            return
+        self._addon_read = None
+        # A bug in the read itself, not a missing folder (that gives no group): say so once
+        self._log.log(f"Reading KiCad's add-on folder failed: {text}", "warning")
 
     def _check_checkout(self, after: str) -> str | None:
         """D-26: compare the library folder with the folder KiCad's KICAD_LIB_GITHUB names.
@@ -3219,6 +3277,7 @@ class MainWindow(QMainWindow):
         # An update check still asking GitHub is ended through its cancel event (its git process with it), never
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
+        self._stop_addon_read()
         if self._catalog is not None:
             self._catalog.close()
         # A visible parentless window would keep the app running after this one closes
