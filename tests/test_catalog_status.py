@@ -4,16 +4,18 @@ Quick tests on synthetic collections. The update check runs through a starter th
 address, so no process starts and no network is touched.
 """
 
+import json
 import threading
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+import pcmfixtures
 import pytest
 from catalogfixtures import SAMPLE_CURATED, WURTH, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 
-from kicad_lib_manager.catalog import addons, curated, licences, manifest, status
+from kicad_lib_manager.catalog import addons, curated, kicad_pcm, licences, manifest, status
 from kicad_lib_manager.catalog.gitnet import NetGit
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.library_scanner import scan_all
@@ -435,3 +437,98 @@ def test_origins_without_listings(tmp_path):
     rows = _by_id(status.row_statuses(root, Manifest((_entry("demo", url="https://github.com/acme/demo-lib.git"),)), curated=(SPARKFUN,)))
     assert rows["demo"].origin == "url" and rows["SparkFun"].origin == "curated"
     assert rows["demo"].description == "" and rows["demo"].addable
+
+
+# -- KiCad's own record and version rules (plan 17-32; D-38, D-40, D-44, D-47) ---------------------------------
+
+SPARKFUN_ID = "com.github.sparkfun.SparkFun-KiCad-Libraries"
+CB_ID = "com.github.circuitbreakersrobotics.CB-KiCAD-Libraries"
+FOUR_MS_KEY = "4ms/4ms-kicad-lib"
+
+
+def _record(
+    identifier,
+    current,
+    *,
+    versions=None,
+    pinned=False,
+    repository_id=None,
+    package_type="library",
+    name=None,
+    license="MIT",
+    install_size=1_500_000,
+):
+    """An entry of KiCad's installed_packages.json (the six keys of KiCad) for a package that is not in any file."""
+    if versions is None:
+        versions = [{"version": current, "status": "stable", "kicad_version": "6.0", "install_size": install_size}]
+    return {
+        "current_version": current,
+        "install_timestamp": 1792608291,
+        "package": {
+            "identifier": identifier,
+            "name": name or identifier,
+            "type": package_type,
+            "license": license,
+            "versions": versions,
+        },
+        "pinned": pinned,
+        "repository_id": repository_id or kicad_pcm.repository_id(kicad_pcm.OFFICIAL_URL),
+        "repository_name": "KiCad official repository",
+    }
+
+
+def _kicad(tmp_path, records=(), *, folders=(), listings=LISTINGS, version="10.0"):
+    """KiCad's settings and add-on folder in tmp_path: the view of the records, with a folder for every identifier in folders."""
+    third = tmp_path / "3rdparty"
+    pcmfixtures.make_kicad_config(tmp_path / "kicad", version, third_party=third, installed=list(records), pcm={})
+    for identifier in folders:
+        (third / "symbols" / kicad_pcm.folder_id(identifier)).mkdir(parents=True, exist_ok=True)
+    setup = kicad_pcm.locate(config_base=tmp_path / "kicad")
+    assert not isinstance(setup, Issue)
+    return kicad_pcm.kicad_view(setup, kicad_pcm.read_installed(setup), listings)
+
+
+def test_every_fixture_listing_carries_what_the_kicad_way_needs():
+    assert len(LISTINGS) == 11
+    for item in LISTINGS:
+        assert json.loads(item.package_json)["identifier"] == item.identifier
+        assert isinstance(item.versions, tuple) and isinstance(item.repo_keys, tuple)
+    sparkfun = next(item for item in LISTINGS if item.identifier == SPARKFUN_ID)
+    assert "sparkfun/sparkfun-kicad-libraries" in sparkfun.repo_keys
+    assert [v.version for v in sparkfun.versions] == ["10.0.0"] and sparkfun.versions[0].status == "stable"
+    assert next(item for item in LISTINGS if item.identifier == CB_ID).versions == ()
+
+
+def test_tracer_rows_from_kicads_record(tmp_path):
+    root = _collection(tmp_path)
+    view = _kicad(tmp_path, [_record(SPARKFUN_ID, "9.0.0")], folders=[SPARKFUN_ID])
+    assert view.issue is None and view.setup.version == (10, 0)
+
+    rows = status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view)
+    by_id = _by_id(rows)
+
+    spark = by_id[SPARKFUN_ID]  # installed at an older stable version: the list has a newer one
+    assert spark.state is status.State.UPDATE_AVAILABLE and spark.origin == "addon"
+    assert spark.kicad.version == "9.0.0" and spark.offer.version.version == "10.0.0"
+    assert spark.entry is None and spark.curated is None and spark.listing.identifier == SPARKFUN_ID
+    assert spark.folder == tmp_path / "3rdparty"
+
+    four = by_id["com.github.4ms.4ms-kicad-lib"]  # not installed, installable
+    assert four.state is status.State.NOT_INSTALLED and four.addable is True and four.reason == ""
+    assert four.offer.version.version == "1.1.0" and four.kicad is None
+
+    cb = by_id[CB_ID]  # no version in the list
+    assert cb.state is status.State.NOT_INSTALLED and cb.addable is False
+    assert cb.reason == kicad_pcm.NO_VERSION_TEXT and cb.offer.version is None
+
+    # every listing is keyed by KiCad's identifier, and the curated library keeps its own row
+    assert {item.identifier for item in LISTINGS} <= set(by_id)
+    assert by_id["WurthElektronik"].origin == "curated"
+    assert len({row.id.casefold() for row in rows}) == len(rows)
+
+
+def test_without_a_view_the_listing_rows_are_as_before(tmp_path):
+    root = _collection(tmp_path)
+    rows = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS))
+    assert SPARKFUN_ID not in rows and "sparkfun-SparkFun-KiCad-Libraries" in rows
+    assert all(row.offer is None and row.kicad is None for row in rows.values())

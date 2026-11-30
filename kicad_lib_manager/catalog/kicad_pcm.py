@@ -3,17 +3,21 @@
 Reads KiCad's newest settings folder (kicad_common.json, kicad.json) and the list of installed add-ons
 (installed_packages.json), and writes only that list, in KiCad's own layout, behind a backup. It never writes
 KiCad's library tables, kicad_common.json or kicad.json: KiCad adds and removes its library-list rows itself the
-next time it starts (D-46). Qt-free; every function returns a value or an Issue and never raises for a file problem.
+next time it starts (D-46). It also holds KiCad's rules for choosing a version of a listed package: the order of
+versions, which are compatible, which one is installed and which one an update goes to (D-47), and the plain reason
+a listing cannot be installed. Qt-free; every function returns a value or an Issue and never raises for a file problem.
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .. import fsutil, library_scanner, userdirs
 from ..models import Issue, Severity
@@ -52,6 +56,257 @@ _REQUIRED_AUTHOR = ("name", "contact")
 _REQUIRED_VERSION = ("version", "status", "kicad_version")
 
 UNKNOWN_LAYOUT_TEXT = "KiCad's list of installed add-ons has a layout this app does not know, so the app does not change it."
+
+# Why a listed library cannot be installed (D-47)
+NO_VERSION_TEXT = "KiCad's add-on list names no version of this library, so there is nothing to install."
+NEEDS_KICAD_TEXT = "Every version of this library needs a newer KiCad than {version}."
+NOT_FOR_KICAD_TEXT = "No version of this library works with KiCad {version}."
+NOT_FOR_SYSTEM_TEXT = "No version of this library is made for this system."
+NO_ADDRESS_TEXT = "KiCad's add-on list gives no safe download address for this library, so it cannot be installed."
+NO_CHECK_TEXT = (
+    "KiCad's add-on list gives no check value (SHA-256) for this library's download, so the app cannot be sure "
+    "the file is the right one and does not install it."
+)
+MAX_TEXT = 300  # the longest text of a version field that is kept
+_MAX_PLATFORMS = 20
+_SHA_RE = re.compile(r"[0-9A-Fa-f]{64}")
+_LEADING_DIGITS = re.compile(r"\s*(\d+)")
+
+
+def _cleaned(text: str) -> str:
+    """text with every control character dropped; a tab or line break becomes a space."""
+    return "".join(" " if ch in "\t\n\r" else ch for ch in text if ch in "\t\n\r" or ch.isprintable()).strip()
+
+
+def _text(value, *, required: bool) -> str | None:
+    """The cleaned text of a field; None when it is no text, longer than MAX_TEXT or, if required, empty."""
+    if value is None and not required:
+        return ""
+    if not isinstance(value, str):
+        return None
+    text = _cleaned(value)
+    if len(text) > MAX_TEXT or (required and not text):
+        return None
+    return text
+
+
+def _size(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+@dataclass(frozen=True)
+class PackageVersion:
+    """One version of a package of KiCad's add-on list, with the fields the install and update rules read (D-47)."""
+
+    version: str
+    status: str  # stable, testing, development or deprecated
+    kicad_version: str  # the oldest KiCad it works with
+    kicad_version_max: str = ""  # the newest KiCad it works with, '' for no limit
+    platforms: tuple[str, ...] = ()  # lower case; empty for every system
+    download_url: str = ""
+    download_sha256: str = ""  # lower case, '' when the list gives none (or one that is not 64 hex characters)
+    download_size: int | None = None
+    install_size: int | None = None
+    version_epoch: int = 0
+    keep_on_update: bool = False
+
+
+def _parse_version(item) -> PackageVersion | None:
+    if not isinstance(item, Mapping):
+        return None
+    version = _text(item.get("version"), required=True)
+    status = _text(item.get("status"), required=True)
+    minimum = _text(item.get("kicad_version"), required=True)
+    maximum = _text(item.get("kicad_version_max"), required=False)
+    if version is None or status is None or minimum is None or maximum is None or status not in STATUS_ORDER:
+        return None
+    platforms = item.get("platforms")
+    if platforms is None:
+        platforms = ()
+    if not isinstance(platforms, (list, tuple)) or len(platforms) > _MAX_PLATFORMS:
+        return None
+    if not all(isinstance(entry, str) and len(entry) <= 30 for entry in platforms):
+        return None  # a restriction that cannot be read is never read as "every system"
+    url = _text(item.get("download_url"), required=False)
+    if url is None or " " in url:
+        url = ""
+    sha = item.get("download_sha256")
+    sha = sha.lower() if isinstance(sha, str) and _SHA_RE.fullmatch(sha) else ""
+    epoch = _size(item.get("version_epoch")) or 0
+    keep = item.get("keep_on_update")
+    return PackageVersion(
+        version=version,
+        status=status,
+        kicad_version=minimum,
+        kicad_version_max=maximum,
+        platforms=tuple(_cleaned(entry).casefold() for entry in platforms),
+        download_url=url,
+        download_sha256=sha,
+        download_size=_size(item.get("download_size")),
+        install_size=_size(item.get("install_size")),
+        version_epoch=epoch,
+        keep_on_update=keep is True or (isinstance(keep, (list, dict)) and bool(keep)),
+    )
+
+
+def parse_versions(raw) -> tuple[PackageVersion, ...]:
+    """The versions of a package as read from the list or from KiCad's record, in their order.
+
+    A version without a text version, status or kicad_version, with a status KiCad does not know or with a
+    platform list that cannot be read is skipped; sizes must be whole numbers of at least 0; texts are cleaned
+    and kept to MAX_TEXT characters (a download address or check value that is too long or odd reads as missing).
+    """
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(found for found in (_parse_version(item) for item in raw) if found is not None)
+
+
+def _dotted(text: str, fill: int) -> tuple[int, int, int]:
+    """major, minor and patch of a dotted version, each read like wxAtoi (leading digits, else 0); a missing part is fill."""
+    parts = str(text).split(".")
+    numbers = []
+    for index in range(3):
+        if index < len(parts):
+            found = _LEADING_DIGITS.match(parts[index])
+            numbers.append(int(found.group(1)) if found else 0)
+        else:
+            numbers.append(fill)
+    return numbers[0], numbers[1], numbers[2]
+
+
+def version_key(version: str, epoch: int = 0) -> tuple[int, int, int, int]:
+    """KiCad's order of versions: (epoch, major, minor, patch), a part that is not a number counting as 0."""
+    return (epoch, *_dotted(version, 0))
+
+
+def _sort_key(version: PackageVersion) -> tuple[int, int, int, int]:
+    return version_key(version.version, version.version_epoch)
+
+
+def _newest_first(versions: Iterable[PackageVersion]) -> list[PackageVersion]:
+    return sorted(versions, key=_sort_key, reverse=True)
+
+
+def _fits_kicad(version: PackageVersion, kicad: tuple[int, int, int]) -> bool:
+    if _dotted(version.kicad_version, 0) > tuple(kicad):
+        return False  # needs a newer KiCad (a missing minor or patch of the minimum counts as 0)
+    return not version.kicad_version_max or _dotted(version.kicad_version_max, 999) >= tuple(kicad)
+
+
+def _fits_system(version: PackageVersion, platform: str) -> bool:
+    return not version.platforms or platform.casefold() in {entry.casefold() for entry in version.platforms}
+
+
+def compatible(version: PackageVersion, kicad: tuple[int, int, int], platform: str) -> bool:
+    """KiCad's compatibility rule: the KiCad version is inside the version's range and the system is one it lists (or none)."""
+    return _fits_kicad(version, kicad) and _fits_system(version, platform)
+
+
+def preferred_version(versions: Iterable[PackageVersion], kicad: tuple[int, int, int], platform: str) -> PackageVersion | None:
+    """The version to install (D-47): the newest compatible stable one, else the newest compatible testing or development one.
+
+    A deprecated version is never chosen (stricter than KiCad). None when no version is usable.
+    """
+    usable = [v for v in _newest_first(versions) if v.status != "deprecated" and compatible(v, kicad, platform)]
+    return next((v for v in usable if v.status == "stable"), usable[0] if usable else None)
+
+
+def find_version(current: str, *version_sets: Iterable[PackageVersion]) -> PackageVersion | None:
+    """The version called current in the first of version_sets that holds it (the record's own versions come first)."""
+    for versions in version_sets:
+        found = next((v for v in versions if v.version == current), None)
+        if found is not None:
+            return found
+    return None
+
+
+def update_version(
+    installed_status: str | None,
+    current: str,
+    versions: Iterable[PackageVersion],
+    kicad: tuple[int, int, int],
+    platform: str,
+    *,
+    epoch: int = 0,
+) -> PackageVersion | None:
+    """The version an update goes to (KiCad's rule), or None for no update.
+
+    The first version, newest first, that is compatible, not deprecated, at least as stable as the installed one
+    (installed_status) and newer than current (read with its epoch). None when installed_status is None: the
+    installed version is in neither the record nor the list, so nothing is known (D-40).
+    """
+    if installed_status not in STATUS_ORDER:
+        return None
+    installed_key = version_key(current, epoch)
+    for candidate in _newest_first(versions):
+        if (
+            candidate.status != "deprecated"
+            and STATUS_ORDER[candidate.status] <= STATUS_ORDER[installed_status]
+            and compatible(candidate, kicad, platform)
+            and _sort_key(candidate) > installed_key
+        ):
+            return candidate
+    return None
+
+
+def version_label(version: PackageVersion) -> str:
+    """'' for a stable version, else what to say next to it: 'testing version' or 'development version'."""
+    return "" if version.status == "stable" else f"{version.status} version"
+
+
+def _safe_https(url: str) -> bool:
+    """True for an https address with a DNS host name and no user name, port or odd character (pcm_download checks it again)."""
+    if not isinstance(url, str) or any(ord(ch) <= 32 or ord(ch) == 127 or ch == "\\" for ch in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    if parts.scheme != "https" or not host or "@" in parts.netloc or port is not None or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return True
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the catalog can do with a listed library: the version it would install and why it cannot ('' when it can)."""
+
+    version: PackageVersion | None
+    reason: str
+
+
+def install_reason(versions: Iterable[PackageVersion], setup, installed) -> str:
+    """The plain reason a listed library cannot be installed, or '' when it can (D-38, D-47).
+
+    setup and installed are what locate and read_installed gave: an Issue in either is the reason (its text).
+    """
+    if isinstance(setup, Issue):
+        return setup.text
+    if isinstance(installed, Issue):
+        return installed.text
+    kicad = (setup.version[0], setup.version[1], 0)
+    shown = f"{setup.version[0]}.{setup.version[1]}"
+    usable = [v for v in versions if v.status != "deprecated"]
+    if not usable:
+        return NO_VERSION_TEXT
+    fitting = [v for v in usable if _fits_kicad(v, kicad)]
+    if not fitting:
+        newer = all(_dotted(v.kicad_version, 0) > kicad for v in usable)
+        return (NEEDS_KICAD_TEXT if newer else NOT_FOR_KICAD_TEXT).format(version=shown)
+    chosen = preferred_version(fitting, kicad, setup.platform)
+    if chosen is None:
+        return NOT_FOR_SYSTEM_TEXT
+    if not _safe_https(chosen.download_url):
+        return NO_ADDRESS_TEXT
+    if not chosen.download_sha256:
+        return NO_CHECK_TEXT
+    return ""
 
 
 def folder_id(identifier: str) -> str:
@@ -282,6 +537,9 @@ class InstalledPackage:
     install_timestamp: int
     official: bool
     present: bool
+    license: str = ""  # the package's licence as KiCad recorded it
+    install_size: int | None = None  # the installed version's size on disk in bytes, when the record says
+    versions: tuple[PackageVersion, ...] = field(default=(), compare=False)  # the versions the record itself holds
 
 
 @dataclass(frozen=True)
@@ -313,6 +571,9 @@ def _entry_package(entry) -> InstalledPackage | None:
     identifier, version = package.get("identifier"), entry.get("current_version")
     if not isinstance(identifier, str) or not identifier or not isinstance(version, str) or not version:
         return None
+    versions = parse_versions(package.get("versions"))
+    own = find_version(version, versions)
+    licence = package.get("license")
     return InstalledPackage(
         identifier=identifier,
         name=str(package.get("name", identifier)),
@@ -324,6 +585,9 @@ def _entry_package(entry) -> InstalledPackage | None:
         install_timestamp=entry["install_timestamp"] if isinstance(entry.get("install_timestamp"), int) else 0,
         official=False,
         present=False,
+        license=_cleaned(licence)[:64] if isinstance(licence, str) else "",
+        install_size=own.install_size if own is not None else None,
+        versions=versions,
     )
 
 
@@ -448,21 +712,51 @@ def write_installed(installed: InstalledFile, entries: list[dict]) -> Issue | No
 
 @dataclass(frozen=True)
 class KicadView:
-    """What the catalog status reads about KiCad: its setup, the Issue that stopped reading it, the installed entries by identifier."""
+    """What the catalog status reads about KiCad.
+
+    setup is where KiCad's settings are (None when they were not found), issue the Issue that stopped reading them,
+    installed the entries of KiCad's record by identifier, offers what can be installed of each listed library
+    (by identifier) and updates the version each installed, listed library can be updated to (by identifier).
+    """
 
     setup: KicadSetup | None
     issue: Issue | None
     installed: Mapping[str, InstalledPackage]
+    offers: Mapping[str, Offer] = field(default_factory=dict)
+    updates: Mapping[str, PackageVersion] = field(default_factory=dict)
 
 
-def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue) -> KicadView:
-    """Combine a located setup and a read record into the view the status reads; an Issue in either gives an empty view."""
+def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, listings: Iterable = ()) -> KicadView:
+    """Combine a located setup and a read record, and the listings of KiCad's add-on list, into the view the status reads.
+
+    An Issue in either gives an empty installed mapping; every listing then has an offer whose reason is that
+    Issue's text. An update is known for an installed library package of KiCad's official repository that is not
+    pinned and whose installed version is in the record or in the list (D-40). listings are read by attribute
+    (identifier, versions), so any object with the fields of addons.Listing will do.
+    """
+    listings = tuple(listings)
     if isinstance(setup, Issue):
-        return KicadView(None, setup, {})
+        return KicadView(None, setup, {}, {item.identifier: Offer(None, setup.text) for item in listings}, {})
+    kicad = (setup.version[0], setup.version[1], 0)
+    offers = {
+        item.identifier: Offer(
+            preferred_version(getattr(item, "versions", ()), kicad, setup.platform),
+            install_reason(getattr(item, "versions", ()), setup, installed),
+        )
+        for item in listings
+    }
     if isinstance(installed, Issue):
-        return KicadView(setup, installed, {})
-    return KicadView(
-        setup,
-        None,
-        {item.identifier: replace(item, present=_present(setup, item.identifier)) for item in installed.packages},
-    )
+        return KicadView(setup, installed, {}, offers, {})
+    records = {item.identifier: replace(item, present=_present(setup, item.identifier)) for item in installed.packages}
+    listed = {item.identifier: getattr(item, "versions", ()) for item in listings}
+    updates: dict[str, PackageVersion] = {}
+    for identifier, record in records.items():
+        if identifier not in listed or not record.official or record.pinned or record.package_type != "library":
+            continue
+        own = find_version(record.version, record.versions, listed[identifier])  # the record's versions are searched first
+        if own is None:
+            continue  # the installed version is in neither: no update is known
+        found = update_version(own.status, own.version, listed[identifier], kicad, setup.platform, epoch=own.version_epoch)
+        if found is not None:
+            updates[identifier] = found
+    return KicadView(setup, None, records, offers, updates)

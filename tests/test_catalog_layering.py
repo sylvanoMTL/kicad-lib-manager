@@ -39,7 +39,8 @@ ALLOWED: dict[str, set[str]] = {
     "catalog.gitnet": {"models", "procs"},
     "catalog.githubapi": {"models"},
     # reads KiCad's add-on list over the network: a network module, so the commit path never imports it
-    "catalog.addons": {"models", "fsutil", "catalog.urls", "catalog.licences"},
+    # catalog.kicad_pcm parses the versions of a package (D-47); it is no network module and imports nothing of the network side
+    "catalog.addons": {"models", "fsutil", "catalog.urls", "catalog.licences", "catalog.kicad_pcm"},
     "catalog.manifest": {"models", "fsutil", "collection", "catalog.urls"},
     "catalog.curated": {"models", "catalog.licences"},
     "catalog.names": {"models", "catalog.curated", "catalog.manifest", "catalog.urls"},  # the one name rule of a library

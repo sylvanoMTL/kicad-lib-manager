@@ -2,9 +2,10 @@
 
 read_index asks https://repository.kicad.org/repository.json for the address and SHA-256 of the packages
 file, reads that file (or reuses the copy kept beside settings.ini when its SHA-256 is the published one)
-and turns its library packages into Listing values. Never raises. Imports models, fsutil and catalog.urls
-only; Qt-free. The package zip a version names (download_url) is never requested: the catalog downloads the
-git repository named in the package's links instead.
+and turns its library packages into Listing values. Never raises. Imports models, fsutil, catalog.urls,
+catalog.licences and catalog.kicad_pcm (the parser of a package's versions) only; Qt-free. The package zip a
+version names (download_url) is never requested here: catalog/pcm_download fetches it when the user adds the
+library, never read_index.
 """
 
 import hashlib
@@ -23,7 +24,7 @@ from urllib.parse import SplitResult, urlsplit
 
 from .. import fsutil
 from ..models import Issue, Severity
-from . import urls
+from . import kicad_pcm, urls
 
 REPOSITORY_URL = "https://repository.kicad.org/repository.json"
 ALLOWED_HOSTS = ("repository.kicad.org", "gitlab.com")  # the only hosts a request or a redirect may reach
@@ -73,6 +74,9 @@ class Listing:
     install_mb: int | None  # the newest version's size on disk in whole decimal MB
     addable: bool
     reason: str  # the plain reason a listing cannot be added yet; '' when it can
+    package_json: str = ""  # the package as the list gives it, as JSON text (a dict would not hash inside a frozen value)
+    versions: tuple = ()  # its versions as kicad_pcm.PackageVersion values, in the list's order
+    repo_keys: tuple[str, ...] = ()  # the repository key of every GitHub link and of a GitHub download address
 
 
 @dataclass(frozen=True)
@@ -162,6 +166,35 @@ def _classify(identifier: str, resources: dict, download) -> tuple[str, str, boo
     return ref.https_url, page, True, ""
 
 
+def _download_key(download) -> str | None:
+    """The repository key of a github.com/<owner>/<repo>/releases/... download address, else None."""
+    if not isinstance(download, str):
+        return None
+    try:
+        parts = urlsplit(download)
+    except ValueError:
+        return None
+    segments = parts.path.strip("/").split("/")
+    if parts.scheme != "https" or parts.hostname != urls.GITHUB_HOST or len(segments) < 3 or segments[2] != "releases":
+        return None
+    address = f"https://{urls.GITHUB_HOST}/{segments[0]}/{segments[1]}"
+    return None if isinstance(urls.parse_github_url(address), Issue) else urls.repo_key(address)
+
+
+def _repo_keys(resources: dict, versions: tuple) -> tuple[str, ...]:
+    """The repository keys a package is known by (D-44): its GitHub links in LINK_KEYS order, then its download addresses."""
+    by_key: dict[str, str] = {}
+    for key, value in resources.items():
+        by_key.setdefault(key.casefold(), value)
+    found: list[str] = []
+    for key in LINK_KEYS:
+        link = by_key.get(key)
+        if _usable_link(link) is not None and not isinstance(urls.parse_github_url(link), Issue):
+            found.append(urls.repo_key(link))
+    found.extend(key for key in (_download_key(v.download_url) for v in versions) if key is not None)
+    return tuple(dict.fromkeys(found))
+
+
 def _text_field(package: dict, key: str, limit: int, *, required: bool) -> str | None:
     """The cleaned text of a field; None (the package is skipped) when it is no text, too long or, if required, empty."""
     value = package.get(key)
@@ -190,11 +223,25 @@ def _listing(package: dict) -> Listing | None:
         return None
     if not all(isinstance(v, str) and len(v) <= MAX_LINK for v in resources.values()):
         return None
+    parsed = kicad_pcm.parse_versions(versions)
     newest = versions[0] if versions and isinstance(versions[0], dict) else {}
     size = newest.get("install_size")
     install_mb = -(-size // 1_000_000) if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None
     url, page, addable, reason = _classify(identifier, resources, newest.get("download_url"))
-    return Listing(identifier, name, description, licence or None, url, page, install_mb, addable, reason)
+    return Listing(
+        identifier,
+        name,
+        description,
+        licence or None,
+        url,
+        page,
+        install_mb,
+        addable,
+        reason,
+        package_json=json.dumps(package, ensure_ascii=False, sort_keys=True),
+        versions=parsed,
+        repo_keys=_repo_keys(resources, parsed),
+    )
 
 
 def parse_packages(data: bytes) -> tuple[Listing, ...] | Issue:
