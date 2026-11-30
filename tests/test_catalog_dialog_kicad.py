@@ -14,11 +14,13 @@ from pathlib import Path
 
 import pcmfixtures
 import pytest
+from catalogfixtures import make_third_party
 from collectionfixtures import make_collection
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMessageBox
 
-from kicad_lib_manager.catalog import addons, kicad_pcm, pcm_ops
+from kicad_lib_manager.catalog import addons, kicad_pcm, manifest, pcm_ops
+from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import FootprintLibrary, Issue, ScanResult, Severity
 from kicad_lib_manager.widgets import catalog_dialog as cd
@@ -228,6 +230,79 @@ def test_counts_take_the_number_form():
     assert cp.kind_count(1, "footprint") == "1 footprint library"
     assert cp.kind_count(2, "symbol") == "2 symbol libraries"
     assert cp.kind_count(0, "footprint") == "0 footprint libraries"
+
+
+# -- An old clone of a library of KiCad's list (plan 17-35; D-44) -------------------------------------------
+
+ADDON_FIXTURE = Path(__file__).parent / "fixtures" / "addons" / "packages.json"
+ADDON_LISTINGS = {item.identifier: item for item in addons.parse_packages(ADDON_FIXTURE.read_bytes())}
+FOUR_MS = ADDON_LISTINGS["com.github.4ms.4ms-kicad-lib"]
+NET_OK = NetStatus(object(), (2, 50, 0), None, None)
+CLONE_ID = "4ms-4ms-kicad-lib"
+
+
+def build_clone(qtbot, tmp_path):
+    """A collection whose catalog.json lists an old ThirdParty clone of 4ms (an earlier build's D-33 Add), and KiCad's list."""
+    world = World(tmp_path)
+    root = make_collection(tmp_path / "col")
+    make_third_party(root, CLONE_ID, {"4ms.kicad_sym": "(kicad_symbol_lib)"})
+    clone = CatalogEntry(
+        id=CLONE_ID, url="https://github.com/4ms/4ms-kicad-lib.git", branch="main", commit="a" * 40,
+        licence_spdx="Unlicense", added_on="2026-11-20", name=FOUR_MS.name,
+    )
+    assert manifest.save(root, Manifest((clone,))) is None
+    found = services(world, net_status=lambda root: NET_OK, read_index=lambda: addons.IndexRead((FOUR_MS,), None, False, ""))
+    dialog = cd.CatalogDialog(root, services=found, show_guide=lambda topic: None, clock=lambda: NOW)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    qtbot.waitUntil(
+        lambda: bool(
+            dialog._index_state == "ok" and dialog._net_status is not None and dialog._kicad_view is not None
+            and dialog._kicad_view.offers
+        ),
+        timeout=10000,
+    )
+    return dialog, root
+
+
+def rows_by_id(dialog):
+    tree = dialog._tree
+    return {tree.topLevelItem(i).data(0, cd._ROW_ID): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
+
+
+def test_tracer_second_copy(qtbot, tmp_path):
+    dialog, root = build_clone(qtbot, tmp_path)
+    logs, outcomes = record(dialog)
+    rows = rows_by_id(dialog)
+    assert rows[CLONE_ID].text(1) == "⚠ Problem: second copy"
+    assert rows[FOUR_MS.identifier].text(1) == "Not installed"  # the row of KiCad's list stays beside it
+
+    dialog._tree.setCurrentItem(rows[CLONE_ID])
+    rows[CLONE_ID].setSelected(True)
+    assert dialog.selected_id() == CLONE_ID
+    strip = dialog._problem_label.text()
+    assert strip == cd.SECOND_COPY_STRIP.format(name=FOUR_MS.name)
+    assert dialog._problem_strip.isVisibleTo(dialog._details_page)
+    page = dialog._details_page
+    shown = [b.text() for b in (dialog._add_btn, dialog._reinstall_btn, dialog._update_btn, dialog._remove_btn, dialog._vars_btn)
+             if b.isVisibleTo(page)]
+    assert shown == ["Remove This Library"] and dialog._remove_btn.isEnabled(), dialog._remove_btn.toolTip()
+
+    folder = root / "ThirdParty" / CLONE_ID
+    dialog._remove_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "remove" and idle(dialog)), timeout=10000)
+    assert dialog._remove_page.heading_text() == f"Remove {FOUR_MS.name}?"
+    assert folder.is_dir()  # nothing is deleted before the confirmation, and nothing is moved (D-44)
+    dialog._remove_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+
+    assert not folder.exists() and manifest.load(root).find(CLONE_ID) is None
+    assert outcomes[-1].ok and (outcomes[-1].kind, outcomes[-1].id, outcomes[-1].where) == ("remove", CLONE_ID, "collection")
+    rows = rows_by_id(dialog)
+    assert CLONE_ID not in rows  # the clone's row leaves the list
+    assert rows[FOUR_MS.identifier].text(1) == "Not installed"
+    assert not (dialog._kicad_view.setup.third_party / "symbols").exists()  # nothing went into KiCad's add-on folder
 
 
 # -- Refusals and edges (D-43, CAT-02, CAT-08) ------------------------------------------------------------
