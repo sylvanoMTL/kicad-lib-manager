@@ -3,7 +3,9 @@ import fnmatch
 import json
 import os
 import re
+import stat
 import sys
+import threading
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -1523,19 +1525,179 @@ def _addon_model_missing(rest: str, third_party: Path, cache: dict[str, set[str]
     return "/".join(folders[_ADDON_MODEL_FOLDER_PARTS:] + [name]) not in cache[key]
 
 
-def _check_addon_models(third_party: Path, mod_files: list[Path], scan: AddonScan, cache: dict[str, set[str]],
-                        progress: Callable | None, done: int, total: int) -> int:
-    """The 3D model lines of one package's footprint files, added to scan.issues; returns the files counted so far."""
+@dataclass(frozen=True)
+class _AddonSymbolFacts:
+    """What one symbol file of an add-on package gave: its place, name, footprint links and whether it holds a symbol."""
+    rel_path: str
+    stem: str
+    refs: tuple[tuple[str, str], ...]
+    holds_symbol: bool
+
+
+@dataclass(frozen=True)
+class _AddonPrettyFacts:
+    rel_path: str
+    stem: str
+    holds_footprint: bool
+
+
+@dataclass(frozen=True)
+class _AddonModelFacts:
+    """What one footprint file gave: its place and either the scan.unreadable line or its 3D model paths."""
+    rel: str
+    unreadable: str | None
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _AddonPackageFacts:
+    """Everything read from one add-on package's files, with the fingerprint of the folders it was read from."""
+    fingerprint: tuple | None
+    symbols: tuple[_AddonSymbolFacts, ...]
+    pretties: tuple[_AddonPrettyFacts, ...]
+    models: tuple[_AddonModelFacts, ...]
+
+
+class AddonReadCache:
+    """The facts read from KiCad's add-on packages, kept between reads while a package's folders are unchanged (memory only)."""
+
+    def __init__(self) -> None:
+        # A cancelled read keeps running beside the next one, so two reads can use the store at once
+        self._lock = threading.Lock()
+        self._packages: dict[tuple[str, str], _AddonPackageFacts] = {}
+
+    def get(self, third_party: Path, folder_id: str) -> _AddonPackageFacts | None:
+        with self._lock:
+            return self._packages.get((str(third_party), folder_id))
+
+    def put(self, third_party: Path, folder_id: str, facts: _AddonPackageFacts) -> None:
+        with self._lock:
+            self._packages[(str(third_party), folder_id)] = facts
+
+    def retain(self, third_party: Path, folder_ids: Collection[str]) -> None:
+        """Drop the packages of third_party that are not in folder_ids (their folders are gone)."""
+        key = str(third_party)
+        with self._lock:
+            for stale in [k for k in self._packages if k[0] == key and k[1] not in folder_ids]:
+                del self._packages[stale]
+
+
+_ADDON_ABSENT = ("absent",)
+
+
+def _is_link_stat(st: os.stat_result) -> bool:
+    """True for a symbolic link or a Windows junction (a mount point)."""
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
+def _addon_folder_entries(top: Path) -> tuple | None:
+    """The sorted entries (folders by name, files by name, size and times) under top, or None when they cannot be trusted.
+
+    Only names and stat data are read, never file content. A link or junction anywhere, or any error, gives
+    None: the folder is then read again every time, so the fingerprint always sees what the walks read.
+    """
+    try:
+        top_stat = os.lstat(top)
+    except (FileNotFoundError, NotADirectoryError):
+        return _ADDON_ABSENT
+    except OSError:
+        return None
+    if _is_link_stat(top_stat) or not stat.S_ISDIR(top_stat.st_mode):
+        return None
+    entries: list[tuple] = []
+    stack = [(top, "")]
+    try:
+        while stack:
+            folder, rel = stack.pop()
+            with os.scandir(folder) as scanned:
+                for entry in scanned:
+                    entry_stat = entry.stat(follow_symlinks=False)
+                    if _is_link_stat(entry_stat):
+                        return None
+                    name = rel + entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name == ".git":
+                            continue
+                        entries.append(("d", name))
+                        stack.append((entry.path, name + "/"))
+                    else:
+                        born = getattr(entry_stat, "st_birthtime_ns", None)
+                        if born is None:
+                            born = getattr(entry_stat, "st_birthtime", None)
+                        entries.append(("f", name, entry_stat.st_size, entry_stat.st_mtime_ns, born))
+    except OSError:
+        return None
+    entries.sort()
+    return tuple(entries)
+
+
+def _addon_fingerprint(third_party: Path, folder_id: str) -> tuple | None:
+    """A stat-only fingerprint of a package's symbols/ and footprints/ folders, or None when it cannot be trusted.
+
+    3dmodels/ is not part of it: the 3D model lines are worked out from a fresh listing at every read.
+    """
+    parts = []
+    for kind in (_ADDON_SYMBOLS, _ADDON_FOOTPRINTS):
+        entries = _addon_folder_entries(third_party / kind / folder_id)
+        if entries is None:
+            return None
+        parts.append(entries)
+    return tuple(parts)
+
+
+def _addon_package_files(third_party: Path, folder_id: str) -> tuple[list[Path], list[Path], list[Path]]:
+    """The symbol files, .pretty folders and footprint files of a package; nothing to read when it has no library."""
+    sym_files = _walk_matches(third_party / _ADDON_SYMBOLS / folder_id, "*.kicad_sym", skip_top=False)
+    pretty_dirs = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.pretty", dirs=True, skip_top=False)
+    if not (sym_files or pretty_dirs):
+        return [], [], []
+    mod_files = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.kicad_mod", skip_top=False)
+    return sym_files, pretty_dirs, mod_files
+
+
+def _read_addon_package(third_party: Path, fingerprint: tuple | None, files: tuple[list[Path], list[Path], list[Path]],
+                        progress: Callable | None, done: int, total: int) -> tuple[_AddonPackageFacts, int]:
+    """Read one package's files into facts; returns them with the files counted so far."""
+    sym_files, pretty_dirs, mod_files = files
+    symbols = []
+    for sym_file in sym_files:
+        if progress:
+            progress(f"Parsing symbol: {sym_file.stem}", done, total)
+        done += 1
+        refs, holds_symbol = _symbol_file_facts(sym_file)
+        symbols.append(_AddonSymbolFacts(
+            rel_path=sym_file.relative_to(third_party).as_posix(),
+            stem=sym_file.stem,
+            refs=tuple((ref.library_name, ref.footprint_name) for ref in refs),
+            holds_symbol=holds_symbol,
+        ))
+    pretties = tuple(
+        _AddonPrettyFacts(pretty.relative_to(third_party).as_posix(), pretty.stem, _pretty_holds_footprint(pretty))
+        for pretty in pretty_dirs
+    )
+    models = []
     for mod_file in mod_files:
         if progress:
             progress(f"Checking 3D paths: {mod_file.stem}", done, total)
         done += 1
         rel = mod_file.relative_to(third_party).as_posix()
-        models = kicad_files.read_footprint_models(mod_file)
-        if isinstance(models, Issue):
-            scan.issues.append(Issue(Severity.WARNING, "scan.unreadable", f"[{rel}] {models.text}"))
+        read = kicad_files.read_footprint_models(mod_file)
+        if isinstance(read, Issue):
+            models.append(_AddonModelFacts(rel, f"[{rel}] {read.text}", ()))
+        else:
+            models.append(_AddonModelFacts(rel, None, read.paths))
+    return _AddonPackageFacts(fingerprint, tuple(symbols), pretties, tuple(models)), done
+
+
+def _check_addon_models(third_party: Path, models: Sequence[_AddonModelFacts], scan: AddonScan,
+                        cache: dict[str, set[str]]) -> None:
+    """The 3D model lines of one package's footprint files, added to scan.issues."""
+    for model_facts in models:
+        rel = model_facts.rel
+        if model_facts.unreadable is not None:
+            scan.issues.append(Issue(Severity.WARNING, "scan.unreadable", model_facts.unreadable))
             continue
-        for path in models.paths:
+        for path in model_facts.paths:
             if path.startswith(EMBEDDED_MODEL_PREFIX):
                 continue
             match = _ADDON_VAR_RE.match(path)
@@ -1550,11 +1712,11 @@ def _check_addon_models(third_party: Path, mod_files: list[Path], scan: AddonSca
                 scan.issues.append(Issue(
                     Severity.WARNING, "scan.model_absolute", f"[{rel}] Absolute/non-variable 3D model path: {path}",
                 ))
-    return done
 
 
 def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | None = None,
-                known_fp: Collection[str] = (), progress: Callable | None = None) -> AddonScan:
+                known_fp: Collection[str] = (), progress: Callable | None = None,
+                cache: AddonReadCache | None = None) -> AddonScan:
     """The libraries KiCad's manager put in its add-on folder, with KiCad's names for them and the two checks (D-41).
 
     One package per folder name under third_party/symbols or third_party/footprints; a folder with no library is
@@ -1567,6 +1729,10 @@ def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | No
     line). The 3D model check looks a ${KICAD<n>_3RD_PARTY}/... path up by exact name in the add-on folder;
     KiCad's other variables are not checked. The result stays beside a ScanResult, never inside it: these
     libraries are read-only for the app.
+
+    With a cache, a package whose symbols/ and footprints/ folders are unchanged since the cache last read it is
+    not read again; the link and 3D model checks run from the kept facts at every read, so they always see the
+    current names, known_fp and 3dmodels/ files. Without a cache every file is read.
     """
     names = names or {}
     third_party = Path(third_party)
@@ -1574,35 +1740,47 @@ def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | No
     folder_ids = sorted(set(
         _addon_package_folders(third_party, _ADDON_SYMBOLS) + _addon_package_folders(third_party, _ADDON_FOOTPRINTS)
     ))
-    found: list[tuple[str, list[Path], list[Path], list[Path]]] = []
+    facts: dict[str, _AddonPackageFacts] = {}
+    pending = []
     for folder_id in folder_ids:
-        sym_files = _walk_matches(third_party / _ADDON_SYMBOLS / folder_id, "*.kicad_sym", skip_top=False)
-        pretty_dirs = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.pretty", dirs=True, skip_top=False)
-        mod_files = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.kicad_mod", skip_top=False)
-        if sym_files or pretty_dirs:
-            found.append((folder_id, sym_files, pretty_dirs, mod_files))
-    total = sum(len(sym_files) + len(mod_files) for _id, sym_files, _pretty, mod_files in found)
+        # Taken before the read: a file that changes during it shows as changed at the next read
+        fingerprint = _addon_fingerprint(third_party, folder_id) if cache is not None else None
+        kept = cache.get(third_party, folder_id) if cache is not None and fingerprint is not None else None
+        if kept is not None and kept.fingerprint == fingerprint:
+            facts[folder_id] = kept
+        else:
+            pending.append((folder_id, fingerprint, _addon_package_files(third_party, folder_id)))
+    total = sum(len(sym_files) + len(mod_files) for _id, _fingerprint, (sym_files, _pretty, mod_files) in pending)
     done = 0
-    for folder_id, sym_files, pretty_dirs, _mod_files in found:
+    for folder_id, fingerprint, files in pending:
+        read, done = _read_addon_package(third_party, fingerprint, files, progress, done, total)
+        facts[folder_id] = read
+        if cache is not None and fingerprint is not None:
+            cache.put(third_party, folder_id, read)
+    if cache is not None:
+        cache.retain(third_party, folder_ids)
+
+    found: list[_AddonPackageFacts] = []
+    for folder_id in folder_ids:
+        package_facts = facts[folder_id]
+        if not (package_facts.symbols or package_facts.pretties):
+            continue
+        found.append(package_facts)
         package = AddonPackage(folder_id=folder_id, name=names.get(folder_id) or folder_id)
-        for sym_file in sym_files:
-            if progress:
-                progress(f"Parsing symbol: {sym_file.stem}", done, total)
-            done += 1
-            refs, holds_symbol = _symbol_file_facts(sym_file)
+        for symbol in package_facts.symbols:
             package.symbol_libs.append(SymbolLibrary(
-                nickname=prefix + sym_file.stem,
-                rel_path=sym_file.relative_to(third_party).as_posix(),
+                nickname=prefix + symbol.stem,
+                rel_path=symbol.rel_path,
                 source=folder_id,
-                footprint_refs=refs,
-                empty=not holds_symbol,
+                footprint_refs=[FootprintRef(library_name=lib, footprint_name=fp) for lib, fp in symbol.refs],
+                empty=not symbol.holds_symbol,
             ))
-        for pretty in pretty_dirs:
+        for pretty in package_facts.pretties:
             package.footprint_libs.append(FootprintLibrary(
                 nickname=prefix + pretty.stem,
-                rel_path=pretty.relative_to(third_party).as_posix(),
+                rel_path=pretty.rel_path,
                 source=folder_id,
-                empty=not _pretty_holds_footprint(pretty),
+                empty=not pretty.holds_footprint,
             ))
         scan.packages.append(package)
 
@@ -1618,9 +1796,9 @@ def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | No
                         f"[{lib.nickname}] Footprint library '{ref.library_name}' not found in KiCad's add-on "
                         f"folder, the collection or KiCad defaults (referenced by {ref.footprint_name})",
                     ))
-    cache: dict[str, set[str]] = {}
-    for _id, _sym_files, _pretty_dirs, mod_files in found:
-        done = _check_addon_models(third_party, mod_files, scan, cache, progress, done, total)
+    listings: dict[str, set[str]] = {}
+    for package_facts in found:
+        _check_addon_models(third_party, package_facts.models, scan, listings)
     return scan
 
 

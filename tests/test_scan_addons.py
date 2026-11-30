@@ -4,11 +4,16 @@ Every test builds a fake add-on folder under tmp_path; nothing real is read. The
 (plan 17-05), so these tests drive library_scanner.scan_addons and summarize_addon_lines directly.
 """
 
+import os
+import shutil
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 
-from kicad_lib_manager.library_scanner import scan_addons, summarize_addon_lines
+from kicad_lib_manager import kicad_files, library_scanner
+from kicad_lib_manager.library_scanner import AddonReadCache, scan_addons, summarize_addon_lines
 from kicad_lib_manager.models import Severity
 
 FOLDER = "com_github_acme_demo-lib"
@@ -158,3 +163,261 @@ def test_summary_lines(tmp_path):
     assert sum(1 for t in texts if t.startswith("One:") and "footprint link" in t) == 1
     # one line per package and kind
     assert len(texts) == 4
+
+
+# ── Reuse between reads (quick task 261130-to4) ───────────────────────────────────────────────────────────────
+
+OTHER = "com_github_acme_other"
+
+
+class Reads:
+    """Counts of the file reads and full parses a scan makes."""
+
+    def __init__(self, monkeypatch):
+        self.footprints = 0
+        self.symbols = 0
+        self.parses = 0
+        real_source, real_parse, real_symbol = kicad_files.read_source, kicad_files.parse, library_scanner._symbol_file_facts
+
+        def source(path):
+            self.footprints += 1
+            return real_source(path)
+
+        def parse(*args, **kwargs):
+            self.parses += 1
+            return real_parse(*args, **kwargs)
+
+        def symbol(path):
+            self.symbols += 1
+            return real_symbol(path)
+
+        monkeypatch.setattr(kicad_files, "read_source", source)
+        monkeypatch.setattr(kicad_files, "parse", parse)
+        monkeypatch.setattr(library_scanner, "_symbol_file_facts", symbol)
+
+    def reset(self):
+        self.footprints = self.symbols = self.parses = 0
+
+    def counts(self):
+        return (self.symbols, self.footprints, self.parses)
+
+
+def base(third: Path) -> None:
+    """Two packages: the first links to the second's library and to one nobody has, and points a model into the second."""
+    package(
+        third, links=("PCM_Demo:R_0603", "PCM_Other:R_0603", "Gone:X"),
+        models=(
+            f"${{KICAD10_3RD_PARTY}}/3dmodels/{FOLDER}/R_0603.step",
+            f"${{KICAD10_3RD_PARTY}}/3dmodels/{OTHER}/Shared.step",
+            "${KICAD10_3RD_PARTY}/3dmodels/nowhere/x.step",
+            "C:/models/x.step",
+        ),
+    )
+    package(
+        third, OTHER, stem="Other", links=("PCM_Other:R_0603",),
+        models=(f"${{KICAD9_3RD_PARTY}}/3dmodels/{OTHER}/R_0603.step",), model_files=("R_0603.step", "Shared.step"),
+    )
+
+
+def later(path: Path, seconds: int = 7) -> None:
+    """Give a file a distinct, later modification time: two writes in one clock tick can share st_mtime_ns."""
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + seconds * 1_000_000_000))
+
+
+def scan_with(third: Path, cache, **kwargs):
+    return scan_addons(third, prefix=kwargs.pop("prefix", PREFIX), cache=cache, **kwargs)
+
+
+def scan_without(third: Path, **kwargs):
+    return scan_addons(third, prefix=kwargs.pop("prefix", PREFIX), **kwargs)
+
+
+def edit_footprint(third: Path) -> None:
+    write(third / "footprints" / FOLDER / "Demo.pretty" / "R_0603.kicad_mod", footprint_text("C:/other/longer-path.step"))
+
+
+def edit_same_size(third: Path) -> None:
+    path = third / "footprints" / OTHER / "Other.pretty" / "R_0603.kicad_mod"
+    text = path.read_text(encoding="utf-8")
+    assert "R_0603.step" in text
+    path.write_text(text.replace("R_0603.step", "R_0604.step"), encoding="utf-8")
+    later(path)
+
+
+def add_footprint(third: Path) -> None:
+    write(third / "footprints" / OTHER / "Other.pretty" / "New.kicad_mod", footprint_text("C:/new/x.step"))
+
+
+def remove_footprint(third: Path) -> None:
+    write(third / "footprints" / OTHER / "Other.pretty" / "Extra.kicad_mod", footprint_text("C:/extra/x.step"))
+    (third / "footprints" / FOLDER / "Demo.pretty" / "R_0603.kicad_mod").unlink()
+
+
+def add_empty_pretty(third: Path) -> None:
+    (third / "footprints" / OTHER / "Empty.pretty").mkdir()
+
+
+def change_link(third: Path) -> None:
+    write(third / "symbols" / FOLDER / "Demo.kicad_sym", symbol_text("PCM_Demo:R_0603", "Elsewhere:Y"))
+
+
+def new_package(third: Path) -> None:
+    package(third, "com_github_acme_third", stem="Third", links=("Nowhere:Z",), models=("C:/t/z.step",))
+
+
+def delete_package(third: Path) -> None:
+    shutil.rmtree(third / "symbols" / OTHER)
+    shutil.rmtree(third / "footprints" / OTHER)
+
+
+def add_model_file(third: Path) -> None:
+    write(third / "3dmodels" / "nowhere" / "x.step", "ISO-10303-21;")
+
+
+def remove_shared_model(third: Path) -> None:
+    (third / "3dmodels" / OTHER / "Shared.step").unlink()
+
+
+# name: (change to the folder, scan arguments before it, scan arguments after it)
+CHANGES = {
+    "footprint_resized": (edit_footprint, {}, {}),
+    "footprint_same_size_later_time": (edit_same_size, {}, {}),
+    "footprint_added": (add_footprint, {}, {}),
+    "footprint_removed": (remove_footprint, {}, {}),
+    "empty_pretty_added": (add_empty_pretty, {}, {}),
+    "symbol_link_changed": (change_link, {}, {}),
+    "package_added": (new_package, {}, {}),
+    "package_deleted": (delete_package, {}, {}),
+    "model_file_added": (add_model_file, {}, {}),
+    "model_file_of_another_package_removed": (remove_shared_model, {}, {}),
+    "known_fp_gains_the_link": (None, {"known_fp": set()}, {"known_fp": {"Gone"}}),
+    "known_fp_loses_the_link": (None, {"known_fp": {"Gone"}}, {"known_fp": set()}),
+    "names_changed": (None, {"names": {}}, {"names": {FOLDER: "Demo Library"}}),
+    "prefix_changed": (None, {}, {"prefix": "X_"}),
+}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_cached_read_equals_an_uncached_read_after_every_change(tmp_path, name):
+    mutate, before, after = CHANGES[name]
+    base(tmp_path)
+    cache = AddonReadCache()
+    first = scan_with(tmp_path, cache, **before)
+    assert first == scan_without(tmp_path, **before)
+    if mutate is not None:
+        mutate(tmp_path)
+    arguments = {**before, **after}
+    second = scan_with(tmp_path, cache, **arguments)
+    assert second == scan_without(tmp_path, **arguments)
+    assert second != first
+
+
+@pytest.mark.parametrize("name", [
+    "known_fp_gains_the_link", "known_fp_loses_the_link", "names_changed", "prefix_changed",
+    "model_file_added", "model_file_of_another_package_removed",
+])
+def test_a_change_outside_the_library_files_reads_no_file_again(tmp_path, monkeypatch, name):
+    mutate, before, after = CHANGES[name]
+    base(tmp_path)
+    cache = AddonReadCache()
+    scan_with(tmp_path, cache, **before)
+    reads = Reads(monkeypatch)
+    if mutate is not None:
+        mutate(tmp_path)
+    scan_with(tmp_path, cache, **{**before, **after})
+    assert reads.counts() == (0, 0, 0)
+
+
+def test_a_removed_package_leaves_the_reuse_store(tmp_path, monkeypatch):
+    base(tmp_path)
+    cache = AddonReadCache()
+    scan_with(tmp_path, cache)
+    delete_package(tmp_path)
+    scan_with(tmp_path, cache)
+    package(tmp_path, OTHER, stem="Other", links=("PCM_Other:R_0603",))
+    reads = Reads(monkeypatch)
+    scan_with(tmp_path, cache)
+    # Brought back with the same files, it is read again: nothing of it was kept
+    assert reads.counts() == (1, 1, 0)
+
+
+def big_folder(third: Path) -> None:
+    """Package big with 1,990 footprint files in three .pretty folders, package small with 10; one symbol file each."""
+    for kind, count in (("big", 1990), ("small", 10)):
+        write(third / "symbols" / kind / f"{kind.title()}.kicad_sym", symbol_text(f"PCM_{kind.title()}0:F0"))
+        text = footprint_text(f"${{KICAD10_3RD_PARTY}}/3dmodels/{kind}/R.step")
+        write(third / "3dmodels" / kind / "R.step", "x")
+        for index in range(count):
+            write(third / "footprints" / kind / f"{kind.title()}{index % 3}.pretty" / f"F{index}.kicad_mod", text)
+
+
+def test_a_2000_file_folder_is_read_once_and_only_a_changed_package_again(tmp_path, monkeypatch):
+    big_folder(tmp_path)
+    cache = AddonReadCache()
+    reads = Reads(monkeypatch)
+    first = scan_with(tmp_path, cache)
+    assert reads.counts() == (2, 2000, 0)
+    reads.reset()
+    assert scan_with(tmp_path, cache) == first
+    assert reads.counts() == (0, 0, 0)
+
+    small = tmp_path / "footprints" / "small" / "Small0.pretty" / "F0.kicad_mod"
+    small.write_text(footprint_text("C:/a/much/longer/path/than/before.step"), encoding="utf-8")
+    reads.reset()
+    third = scan_with(tmp_path, cache)
+    assert reads.counts() == (1, 10, 0)
+    assert third == scan_without(tmp_path)
+
+    small.write_text('(footprint "X" (unclosed', encoding="utf-8")
+    reads.reset()
+    fourth = scan_with(tmp_path, cache)
+    assert reads.counts() == (1, 10, 1)
+    assert fourth == scan_without(tmp_path)
+    assert [issue.code for issue in fourth.issues].count("scan.unreadable") == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows folder link")
+def test_a_package_folder_holding_a_junction_is_read_at_every_cached_read(tmp_path, monkeypatch):
+    import _winapi
+
+    third = tmp_path / "third"
+    linked = tmp_path / "linked"
+    base(third)
+    write(linked / "Linked.pretty" / "L.kicad_mod", footprint_text("C:/l/x.step"))
+    _winapi.CreateJunction(str(linked), str(third / "footprints" / FOLDER / "Link"))
+    cache = AddonReadCache()
+    reads = Reads(monkeypatch)
+    first = scan_with(third, cache)
+    assert first == scan_without(third)
+    reads.reset()
+    second = scan_with(third, cache)
+    assert second == first
+    # The package with the junction is read again, the other one is not
+    assert reads.counts()[1] >= 1
+    assert reads.counts()[1] < 3
+
+
+def test_concurrent_reads_share_the_store_and_give_the_uncached_result(tmp_path, monkeypatch):
+    base(tmp_path)
+    cache = AddonReadCache()
+    expected = scan_without(tmp_path)
+    results = []
+    failures = []
+
+    def run():
+        try:
+            results.append(scan_with(tmp_path, cache))
+        except BaseException as e:  # reported below
+            failures.append(e)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert failures == []
+    assert results == [expected] * 4
+    reads = Reads(monkeypatch)
+    assert scan_with(tmp_path, cache) == expected
+    assert reads.counts() == (0, 0, 0)
