@@ -899,3 +899,286 @@ def test_tracer_update_the_kicad_way(qtbot, tmp_path):
     assert (outcome.kind, outcome.id, outcome.name, outcome.ok, outcome.where) == ("update", IDENTIFIER, NAME, True, "kicad")
     assert world.staging() == [] and not dialog.holds_download()
     assert world.loose_calls == 0 and world.strict_calls >= 2  # the plan and Update Library ask the strict check
+
+
+def remove_plan(**kw):
+    """A pcm_ops.RemovePlan for the page alone (no window, no disk)."""
+    base = dict(
+        identifier=IDENTIFIER, folder_id=FOLDER_ID, name=NAME, version="1.0", folders=(Path("addons/symbols") / FOLDER_ID,),
+        symbol_names=("PCM_Demo",), footprint_names=("PCM_Demo",), size_bytes=1_500_000, auto_remove=True, refusals=(),
+        kicad_open=(), setup=None,
+    )
+    base.update(kw)
+    return pcm_ops.RemovePlan(**base)
+
+
+def leave_rows(page):
+    tree = page.nickname_list().tree()
+    return [(tree.topLevelItem(i).text(0), tree.topLevelItem(i).text(1)) for i in range(tree.topLevelItemCount())]
+
+
+def open_remove(qtbot, dialog):
+    select(dialog)
+    assert dialog._remove_btn.isVisibleTo(dialog._details_page) and dialog._remove_btn.isEnabled(), dialog._remove_btn.toolTip()
+    dialog._remove_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "remove" and idle(dialog)), timeout=10000)
+    return dialog._remove_page
+
+
+def test_remove_the_kicad_way(qtbot, tmp_path):
+    world = installed_world(tmp_path)
+    gate, started = threading.Event(), threading.Event()
+
+    def slow_remove(plan, *, running):
+        started.set()
+        gate.wait(10)
+        return pcm_ops.apply_remove(plan, running=running)
+
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_apply_remove=slow_remove)
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    symbols, footprints = world.third / "symbols" / FOLDER_ID, world.third / "footprints" / FOLDER_ID
+
+    page = open_remove(qtbot, dialog)
+    assert page.heading_text() == f"Remove {NAME}?"
+    lead = (
+        f"This deletes the folders of {NAME} in KiCad's add-on folder (1 MB) and its entry in KiCad's list of "
+        "installed add-ons."
+    )
+    shown = texts(page)
+    assert page.line_text() == lead and lead in shown
+    assert symbols.as_posix() in elided(page) and footprints.as_posix() in elided(page)  # the folders, named
+    assert page.nickname_list().heading_text() == "Libraries that leave KiCad: 1 symbol and 1 footprint library"
+    assert page.nickname_list().tree().headerItem().text(1) == "Kind"
+    assert leave_rows(page) == [("PCM_Demo", "Footprint"), ("PCM_Demo", "Symbol")]
+    assert cp.KICAD_LEAVE_AUTO_TEXT == "KiCad drops them from its library lists the next time it starts."
+    assert cp.KICAD_LEAVE_AUTO_TEXT in shown and cp.KICAD_CLOSED_TEXT in shown and cp.LEAVE_NOTE not in shown
+    keep, remove = page.back_button(), page.primary_button()
+    assert keep.text() == "Keep Library" and keep.isDefault() and not remove.isDefault()
+    assert remove.text() == "Remove Library"
+    qtbot.keyClick(dialog, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)  # Ctrl+Return never removes
+    assert dialog._page_kind == "remove" and not started.is_set()
+    qtbot.keyClick(dialog, Qt.Key.Key_Escape)  # Esc is Keep Library
+    assert dialog._page_kind is None and not started.is_set() and symbols.is_dir()
+    assert recorded_version(world) == ["1.0"]
+
+    page = open_remove(qtbot, dialog)
+    page.focus_first()
+    assert page.focusWidget() is page.back_button()  # the first focus is Keep Library, never the destructive button
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    assert dialog._job_label.full_text() == f"Removing {NAME}..." and dialog._job_bar.maximum() == 0
+    assert dialog._job_cancel.text() == "Cancel Removing" and not dialog._job_cancel.isEnabled()
+    assert dialog._job_cancel.toolTip() == cd.REMOVE_CANCEL_TIP
+    dialog.close()  # ignored while the Remove runs
+    assert dialog.isVisible() and dialog._job_label.full_text() == cd.REMOVE_CLOSE_TEXT
+    gate.set()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Not installed", timeout=10000)
+    text = f"Removed {NAME} from KiCad's add-on folder. {pcm_ops.AUTO_REMOVE_TEXT}"
+    assert result_lines(dialog) == ["✓ " + text] and ("success", text) in logs
+    assert not dialog._result_generate_btn.isVisibleTo(dialog) and not dialog._result_note.isVisibleTo(dialog)
+    outcome = outcomes[-1]
+    assert (outcome.kind, outcome.id, outcome.ok, outcome.where) == ("remove", IDENTIFIER, True, "kicad")
+    assert not symbols.exists() and not footprints.exists() and world.record()["packages"] == []
+    assert world.loose_calls == 0
+
+    # the page's counts take the number's form, and its line follows KiCad's setting that drops the rows (D-39, D-46)
+    page.show_package_plan(remove_plan(symbol_names=("A", "B"), footprint_names=("F1", "F2", "F3"), auto_remove=False), name=NAME)
+    assert page.nickname_list().heading_text() == "Libraries that leave KiCad: 2 symbol and 3 footprint libraries"
+    assert cp.KICAD_LEAVE_MANUAL_TEXT == (
+        "Your KiCad setting keeps their rows in KiCad's library lists; remove them there yourself."
+    )
+    assert cp.KICAD_LEAVE_MANUAL_TEXT in texts(page) and cp.KICAD_LEAVE_AUTO_TEXT not in texts(page)
+    page.show_package_plan(remove_plan(footprint_names=()), name=NAME)
+    assert page.nickname_list().heading_text() == "Libraries that leave KiCad: 1 symbol library"
+
+
+def test_remove_failure_keeps_the_record(qtbot, tmp_path):
+    world = installed_world(tmp_path)
+    failure = Issue(
+        Severity.ERROR, "catalog.kicad_remove_failed",
+        pcm_ops.REMOVE_FAILED_TEXT.format(name=NAME, reason="a file is in use", folder="addons"),
+    )
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_apply_remove=lambda plan, *, running: [failure])
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    page = open_remove(qtbot, dialog)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and outcomes), timeout=10000)
+    assert dialog._page_kind == "remove" and "✖ " + failure.text in texts(page)
+    assert failure.text.endswith("KiCad's record of it was kept.")
+    assert page.back_button().text() == "Back to List" and not page.primary_button().isVisibleTo(page)
+    assert logs == [("error", failure.text)] and outcomes[-1].ok is False and outcomes[-1].where == "kicad"
+    assert recorded_version(world) == ["1.0"] and (world.third / "symbols" / FOLDER_ID).is_dir()
+    page.back_button().click()
+    assert dialog._page_kind is None and by_name(dialog)[NAME].text(1) == "✓ Installed"
+
+
+def start_update(qtbot, dialog, *, forced=False):
+    select(dialog)
+    if forced:  # the button is disabled (pinned) or hidden: the flow itself still refuses
+        dialog._begin_kicad_flow("update", dialog.current_row())
+    else:
+        assert dialog._update_btn.isEnabled(), dialog._update_btn.toolTip()
+        dialog._update_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "update" and idle(dialog)), timeout=10000)
+    return dialog._update_page
+
+
+def refused_on_the_update_page(dialog, page, text):
+    assert dialog._page_kind == "update" and page.heading_text() == f"Update {NAME}"
+    assert "✖ " + text in texts(page)
+    assert page.back_button().text() == "Back to List" and not page.primary_button().isVisibleTo(page)
+    assert not dialog.holds_download()
+
+
+def test_update_refusals_in_the_window(qtbot, tmp_path):
+    # pinned: the button is disabled, and a forced call is refused too (D-40)
+    world = update_world(tmp_path / "pinned", pinned=True)
+    dialog = build(qtbot, tmp_path / "pinned", world, read_index=index_of(world))
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].toolTip(1) == cd.PINNED_TIP, timeout=10000)
+    select(dialog)
+    assert not dialog._update_btn.isEnabled()
+    page = start_update(qtbot, dialog, forced=True)
+    refused_on_the_update_page(dialog, page, pcm_ops.PINNED_TEXT.format(name=NAME))
+    assert world.fetch.calls == [] and ("error", f"Could not update {NAME}: {pcm_ops.PINNED_TEXT.format(name=NAME)}") in logs
+    assert outcomes[-1].ok is False and outcomes[-1].where == "kicad"
+    page.back_button().click()
+    assert dialog._page_kind is None and dialog._tree.isEnabled()
+
+    # KiCad's record changed to another repository after the list was read: the plan reads it again and refuses
+    world = update_world(tmp_path / "other")
+    dialog = build(qtbot, tmp_path / "other", world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    saved = pcmfixtures.make_package(IDENTIFIER, name=NAME, version="1.0", sha256="0" * 64)
+    entry = pcmfixtures.installed_entry(saved, "1.0", repository_id="0123456789abcdef", repository_name="Acme Add-ons")
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(json.dumps({"packages": [entry]}), encoding="utf-8")
+    page = start_update(qtbot, dialog)
+    refused_on_the_update_page(
+        dialog, page, f"{NAME} was installed from Acme Add-ons. Update it with KiCad's Plugin and Content Manager.",
+    )
+
+    # a library that asks KiCad to keep files on update
+    world = update_world(tmp_path / "keep", keep_on_update=["footprints"])
+    dialog = build(qtbot, tmp_path / "keep", world, read_index=index_of(world))
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    refused_on_the_update_page(dialog, start_update(qtbot, dialog), pcm_ops.KEEPS_FILES_TEXT)
+    assert world.fetch.calls == []
+
+    # KiCad open, or its state unknown, when the update is planned (D-43, fail closed)
+    for folder, answers, text in (
+        ("open", [["kicad"]], pcm_ops.KICAD_RUNNING_TEXT.format(names="kicad")),
+        ("unknown", [None], pcm_ops.KICAD_UNKNOWN_TEXT),
+    ):
+        world = update_world(tmp_path / folder)
+        world.answers = answers
+        dialog = build(qtbot, tmp_path / folder, world, read_index=index_of(world))
+        qtbot.waitUntil(lambda d=dialog: by_name(d)[NAME].text(1) == "⚠ Update available", timeout=10000)
+        refused_on_the_update_page(dialog, start_update(qtbot, dialog), text)
+        assert world.fetch.calls == [] and world.loose_calls == 0
+
+    # KiCad started during the preview: Update Library is refused, the download waits, the button stays
+    world = update_world(tmp_path / "started")
+    world.answers = [[], ["kicad"], []]
+    dialog = build(qtbot, tmp_path / "started", world, read_index=index_of(world))
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    page = start_update(qtbot, dialog)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and logs), timeout=10000)
+    reason = pcm_ops.KICAD_RUNNING_TEXT.format(names="kicad")
+    assert page.notice_text() == "✖ " + reason and logs == [("error", f"Could not update {NAME}: {reason}")]
+    assert dialog._page_kind == "update" and dialog.holds_download() and len(world.staging()) == 1
+    assert page.primary_button().isEnabled() and page.back_button().text() == "Keep Current Version"
+    assert recorded_version(world) == ["1.0"] and outcomes == []
+    page.primary_button().click()  # KiCad was closed again
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    assert outcomes[-1].ok and recorded_version(world) == ["1.1"] and world.staging() == []
+
+    # KiCad's state cannot be read at Remove Library: the page says so, nothing is removed
+    world = installed_world(tmp_path / "remove")
+    world.answers = [[], None]
+    dialog = build(qtbot, tmp_path / "remove", world, read_index=index_of(world))
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    page = open_remove(qtbot, dialog)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and outcomes), timeout=10000)
+    assert dialog._page_kind == "remove" and "✖ " + pcm_ops.KICAD_UNKNOWN_TEXT in texts(page)
+    assert logs == [("error", f"Could not remove {NAME}: {pcm_ops.KICAD_UNKNOWN_TEXT}")]
+    assert recorded_version(world) == ["1.0"] and (world.third / "symbols" / FOLDER_ID).is_dir()
+
+
+def test_update_close_rules(qtbot, tmp_path, monkeypatch):
+    world = update_world(tmp_path)
+    fetch, release, started = waiting_fetch(world)
+    gate = threading.Event()
+
+    def slow_apply(staged, plan, *, running):
+        gate.wait(10)
+        return pcm_ops.apply_update(staged, plan, running=running)
+
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_fetch=fetch, pcm_apply_update=slow_apply)
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    stopped = ("info", f"Stopped updating {NAME}. It stays on its current version.")
+
+    # 1. Cancel Updating stops the download and deletes it
+    select(dialog)
+    dialog._update_btn.click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    dialog._job_cancel.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert stopped in logs and world.staging() == [] and recorded_version(world) == ["1.0"]
+    assert outcomes[-1].ok is False and outcomes[-1].where == "kicad"
+
+    # 2. closing during the look asks, with the update's consequence; Stop and Close stops it and deletes it
+    logs.clear()
+    started.clear()
+    select(dialog)
+    dialog._update_btn.click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    seen = answer(monkeypatch, "Keep Working")
+    dialog.close()
+    assert seen and seen[0].windowTitle() == "Stop the current job?" and dialog.isVisible() and dialog.is_job_running()
+    assert cd.CONSEQUENCE_UPDATE.format(name=NAME) in seen[0].text()
+    answer(monkeypatch, "Stop and Close")
+    dialog.close()
+    qtbot.waitUntil(lambda: bool(not dialog.isVisible() and idle(dialog)), timeout=10000)
+    assert stopped in logs and world.staging() == [] and recorded_version(world) == ["1.0"]
+
+    # 3. Keep Current Version deletes the waiting download and changes nothing
+    release.set()
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    page = start_update(qtbot, dialog)
+    assert len(world.staging()) == 1
+    page.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert world.staging() == [] and not dialog.holds_download() and recorded_version(world) == ["1.0"]
+
+    # 4. closing during Update Library is ignored: the write cannot be stopped halfway
+    page = start_update(qtbot, dialog)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog.is_job_running() and dialog._job.phase == "apply"), timeout=10000)
+    assert dialog._job_label.full_text() == f"Updating {NAME}..." and not dialog._job_cancel.isEnabled()
+    assert dialog._job_cancel.text() == "Cancel Updating" and dialog._job_cancel.toolTip() == cd.UPDATE_CANCEL_TIP
+    dialog.close()
+    assert dialog.isVisible() and dialog._job_label.full_text() == cd.UPDATE_CLOSE_TEXT
+    gate.set()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and outcomes and outcomes[-1].ok), timeout=10000)
+    assert recorded_version(world) == ["1.1"]
+
+    # 5. closing with the new version waiting on the preview deletes it and says the library stays as it is
+    world2 = update_world(tmp_path / "second")
+    other = build(qtbot, tmp_path / "second", world2, read_index=index_of(world2))
+    logs2, _ = record(other)
+    qtbot.waitUntil(lambda: by_name(other)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    start_update(qtbot, other)
+    assert len(world2.staging()) == 1
+    other.close()
+    qtbot.waitUntil(lambda: bool(not other.isVisible()), timeout=10000)
+    assert world2.staging() == [] and stopped in logs2 and recorded_version(world2) == ["1.0"]
