@@ -461,8 +461,20 @@ def licence_link(dialog):
     return dialog._licence_page.findChild(cd.catalog_pages.LinkLabel, "licenceLink")
 
 
-def body_widgets(page):
-    return [page._body.itemAt(i).widget() for i in range(page._body.count())]
+def body_rows(page):
+    """The page's data in order as (row title, value widget): '' for a line under a row, None outside a data grid."""
+    rows = []
+    for index in range(page._body.count()):
+        widget = page._body.itemAt(index).widget()
+        if isinstance(widget, cd.catalog_pages.DataGrid):
+            grid = widget.grid()
+            for row in range(grid.rowCount()):
+                label, value = grid.itemAtPosition(row, 0), grid.itemAtPosition(row, 1)
+                if value is not None:
+                    rows.append((label.widget().text() if label is not None else "", value.widget()))
+        elif widget is not None:
+            rows.append((None, widget))
+    return rows
 
 
 def test_curated_licence_page_opening_line_link_and_size_on_the_button(qtbot, tmp_path, fakes):
@@ -492,12 +504,13 @@ def test_proprietary_licence_page_puts_the_tick_under_the_licence_link(qtbot, tm
     link = licence_link(dialog)
     assert link.link_text() == LINK_TEXT and link.url() == WURTH_LICENCE_URL
     assert page.primary_button().text() == "Download and Check (about 2.7 GB)"
-    widgets = body_widgets(page)
-    link_row = next(i for i, w in enumerate(widgets) if w.findChild(cd.catalog_pages.LinkLabel, "licenceLink") is not None)
-    licence_row = next(i for i, w in enumerate(widgets) if cd.catalog_pages.LICENCE_LABEL in [x.text() for x in w.findChildren(QLabel)])
-    assert link_row == licence_row + 1
-    assert widgets[link_row + 1].text().startswith("⚠ Proprietary licence")
-    assert widgets[link_row + 2] is page.tick()
+    rows = body_rows(page)
+    licence_row = [title for title, _widget in rows].index(cd.catalog_pages.LICENCE_LABEL)
+    under = [(title, widget) for title, widget in rows[licence_row + 1:licence_row + 4]]
+    assert [title for title, _widget in under] == ["", "", ""]  # in the value column, under Licence
+    assert under[0][1].objectName() == "licenceLink"
+    assert under[1][1].text().startswith("⚠ Proprietary licence")
+    assert under[2][1] is page.tick()
     page.show()
     qtbot.wait(20)
     page.focus_first()

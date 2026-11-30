@@ -229,25 +229,39 @@ def licence_link(page):
     return page.findChild(cp.LinkLabel, "licenceLink")
 
 
-def body_kinds(page):
-    """The kinds of the page's body widgets in layout order (only the ones the order tests name)."""
-    kinds = []
+def body_rows(page):
+    """The page's data in order as (row title, value widget): '' for a line under a row, None outside a data grid."""
+    rows = []
     for index in range(page._body.count()):
         widget = page._body.itemAt(index).widget()
-        row_texts = [label.text() for label in widget.findChildren(QLabel)]
+        if isinstance(widget, cp.DataGrid):
+            grid = widget.grid()
+            for row in range(grid.rowCount()):
+                label, value = grid.itemAtPosition(row, 0), grid.itemAtPosition(row, 1)
+                if value is not None:
+                    rows.append((label.widget().text() if label is not None else "", value.widget()))
+        elif widget is not None:
+            rows.append((None, widget))
+    return rows
+
+
+def body_kinds(page):
+    """The kinds of the page's data rows in layout order (only the ones the order tests name)."""
+    kinds = []
+    for title, widget in body_rows(page):
         if isinstance(widget, QCheckBox):
             kinds.append("tick")
-        elif widget.findChild(cp.LinkLabel, "licenceLink") is not None:
+        elif isinstance(widget, cp.LinkLabel) and widget.objectName() == "licenceLink":
             kinds.append("link")
         elif isinstance(widget, QLabel) and widget.text().startswith("⚠"):
             kinds.append("note")
         elif isinstance(widget, QLabel) and widget.text().startswith("You confirmed"):
             kinds.append("confirmed")
-        elif cp.LICENCE_LABEL in row_texts:
+        elif title == cp.LICENCE_LABEL:
             kinds.append("licence")
-        elif cp.SIZE_LABEL in row_texts:
+        elif title == cp.SIZE_LABEL:
             kinds.append("size")
-        elif cp.INSTALLED_IN_LABEL in row_texts:
+        elif title == cp.INSTALLED_IN_LABEL:
             kinds.append("installed")
     return kinds
 

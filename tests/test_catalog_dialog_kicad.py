@@ -926,7 +926,8 @@ def test_remove_the_kicad_way(qtbot, tmp_path):
     assert page.nickname_list().tree().headerItem().text(1) == "Kind"
     assert leave_rows(page) == [("PCM_Demo", "Footprint"), ("PCM_Demo", "Symbol")]
     assert cp.KICAD_LEAVE_AUTO_TEXT == "KiCad drops them from its library lists the next time it starts."
-    assert cp.KICAD_LEAVE_AUTO_TEXT in shown and cp.KICAD_CLOSED_TEXT in shown and cp.LEAVE_NOTE not in shown
+    assert cp.KICAD_LEAVE_AUTO_TEXT in shown and cp.LEAVE_NOTE not in shown
+    assert page.message_area().lines() == ["⚠ " + cp.KICAD_CLOSED_TEXT]
     keep, remove = page.back_button(), page.primary_button()
     assert keep.text() == "Keep Library" and keep.isDefault() and not remove.isDefault()
     assert remove.text() == "Remove Library"

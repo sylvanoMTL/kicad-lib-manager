@@ -56,6 +56,7 @@ class Extracted:
     files: int
     bytes: int
     warnings: tuple[Issue, ...]
+    ignored: tuple[str, ...] = ()  # the other top-level entries, left out (the preview's Left out row, finding 11)
 
 
 def _refused(reason: str) -> Issue:
@@ -240,4 +241,4 @@ def extract_checked(
     warnings: tuple[Issue, ...] = ()
     if report.ignored:
         warnings = (Issue(Severity.WARNING, "catalog.zip_ignored", _ignored_text(report.ignored)),)
-    return Extracted(report.kinds, files, total, warnings)
+    return Extracted(report.kinds, files, total, warnings, tuple(report.ignored))

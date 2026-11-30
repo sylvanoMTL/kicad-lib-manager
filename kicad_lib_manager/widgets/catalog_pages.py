@@ -198,6 +198,18 @@ NAMES_KICAD_OFF_TEXT = (
     "lists. Add them in KiCad's library tables yourself."
 )
 KICAD_CLOSED_TEXT = "Keep KiCad closed until this ends: KiCad keeps its own list of installed add-ons."
+# The package preview as the owner's mockup (plan 17-39, finding 11)
+SUMMARY_TEXT = "Version {version} · Licence {licence} · {size}"
+WHAT_ICON_TEXT = "Icon for KiCad"
+WHAT_RECORD_TEXT = "KiCad's record"
+SAME_NAMES_LABEL = "Same names"
+SAME_NAMES_NONE_TEXT = "None"
+LEFT_OUT_LABEL = "Left out"
+LEFT_OUT_TEXT = "{names} (KiCad does not read it)"
+PACKAGE_READY_TEXT = "Downloaded and checked. Keep KiCad closed until this ends."
+NAMES_SHOWN = 6  # KiCad's names on the Names in KiCad row, then "and {n} more"
+LEFT_OUT_SHOWN = 5
+ZIP_IGNORED_CODE = "catalog.zip_ignored"  # the left-out files: a muted row of the preview, not a warning
 # The git Add's CLASH_NOTE says the libraries start unticked; a KiCad add-on has no tick box (D-41)
 KICAD_CLASH_NOTE = (
     "KiCad adds a number to a name its library lists already use, and Generate Tables keeps KiCad's row and leaves "
@@ -226,6 +238,7 @@ CONTROL_HEIGHT = 28
 LIST_MAX_ROWS = 6
 LICENCE_BOX_LINES = 8
 SECTION_SPACING = theme.SP_MD
+LABEL_WIDTH = 120  # the label column of a page's data rows
 ROW_SPACING = theme.SP_XS  # between the data rows of a page: the Details grid's row spacing (owner layout 2026-11-30)
 MESSAGE_MAX_LINES = 4  # the message area grows to this many lines of its font, then scrolls
 
@@ -498,7 +511,11 @@ class _MessageScroll(QScrollArea):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if event.size().width() != event.oldSize().width():
-            self.updateGeometry()  # the lines wrap differently: the height follows
+            # the lines wrap differently: the height follows, up to the page, so the bar is laid out again whole
+            widget = self
+            while widget is not None and not widget.isWindow():
+                widget.updateGeometry()
+                widget = widget.parentWidget()
 
 
 class MessageArea(QWidget):
@@ -643,6 +660,41 @@ class BottomBar(QWidget):
 
     def button_row(self) -> QHBoxLayout:
         return self._buttons
+
+
+class DataGrid(QWidget):
+    """One block of a page's data rows: the label in a 120 px column, the value right of it, ROW_SPACING apart.
+
+    add_under puts a line in the value column with no label (the licence link, its note and the tick under Licence).
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("dataGrid")
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(theme.SP_SM)
+        self._grid.setVerticalSpacing(ROW_SPACING)
+        self._grid.setColumnMinimumWidth(0, LABEL_WIDTH)
+        self._grid.setColumnStretch(1, 1)
+        self._rows = 0
+
+    def add_row(self, title: str, value: QWidget) -> QWidget:
+        label = plain_label(title)
+        label.setMinimumWidth(LABEL_WIDTH)
+        label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self._grid.addWidget(label, self._rows, 0, Qt.AlignmentFlag.AlignTop)
+        self._grid.addWidget(value, self._rows, 1)
+        self._rows += 1
+        return value
+
+    def add_under(self, widget: QWidget) -> QWidget:
+        self._grid.addWidget(widget, self._rows, 1)
+        self._rows += 1
+        return widget
+
+    def grid(self) -> QGridLayout:
+        return self._grid
 
 
 def page_scroll(name: str) -> QScrollArea:
@@ -800,6 +852,10 @@ class ReviewPage(QWidget):
         self._body.addWidget(widget)
         return widget
 
+    def _data_grid(self) -> DataGrid:
+        """A new block of data rows at the end of the page's data (one per run of consecutive rows)."""
+        return self._add(DataGrid())
+
     def focus_first(self) -> None:
         """Focus the page's first input: the field, else the tick, else the primary when enabled, else back."""
         target = self._first_input()
@@ -814,18 +870,36 @@ class ReviewPage(QWidget):
         return None
 
 
-def _row(title: str, value: QWidget) -> QWidget:
-    """A labelled row of a page: the label in a 120 px column, the value to its right."""
-    box = QWidget()
-    lay = QHBoxLayout(box)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(theme.SP_SM)
-    label = plain_label(title)
-    label.setMinimumWidth(120)
-    label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-    lay.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
-    lay.addWidget(value, 1)
-    return box
+def _issue_text(issue) -> str:
+    return issue.text if isinstance(issue, Issue) else str(issue)
+
+
+def _kicad_open(template: str, names) -> tuple[str, str]:
+    """The git flows' KiCad-open line as a warning of the message area (D-14: a warning, never a refusal)."""
+    return template.format(names=", ".join(names)), "warning"
+
+
+def _package_messages(staged) -> list[tuple[str, str]]:
+    """The message of a checked package: its warnings (not the left-out files, a row of their own), then the ready line."""
+    lines = [(issue.text, "warning") for issue in staged.warnings if issue.code != ZIP_IGNORED_CODE]
+    return [*lines, (PACKAGE_READY_TEXT, "success")]
+
+
+def _left_out_text(names) -> str:
+    names = list(names)
+    shown = ", ".join(names[:LEFT_OUT_SHOWN])
+    if len(names) > LEFT_OUT_SHOWN:
+        shown += " " + MORE_TEXT.format(n=len(names) - LEFT_OUT_SHOWN)
+    return LEFT_OUT_TEXT.format(names=shown)
+
+
+def _left_out_row(grid: DataGrid, staged) -> None:
+    """The Left out row: the package's top-level files KiCad does not read, as a plain muted line (finding 11)."""
+    left_out = getattr(staged, "left_out", ())
+    if left_out:
+        label = plain_label(_left_out_text(left_out), wrap=True)
+        muted(label)
+        grid.add_row(LEFT_OUT_LABEL, label)
 
 
 # ── Add by URL ──────────────────────────────────────────────────────────────────────────────────────────
@@ -846,11 +920,7 @@ class AddByUrlPage(ReviewPage):
         self._field.setMinimumHeight(CONTROL_HEIGHT)
         self._field.textChanged.connect(self._on_text)
         self._field.returnPressed.connect(self._on_return)
-        self._add(_row(URL_LABEL, self._field))
-        self._refusals = QVBoxLayout()
-        self._refusals.setContentsMargins(0, 0, 0, 0)
-        self._refusals.setSpacing(theme.SP_XS)
-        self._body.addLayout(self._refusals)
+        self._data_grid().add_row(URL_LABEL, self._field)
         self._checking = False
         self.refresh_buttons()
 
@@ -868,19 +938,11 @@ class AddByUrlPage(ReviewPage):
         self.set_checking(False)
 
     def show_refusals(self, issues) -> None:
-        """One ✖ row under the field for each issue (an Issue or a plain text); the field stays editable."""
-        clear_layout(self._refusals)
-        for issue in issues:
-            text = issue.text if isinstance(issue, Issue) else str(issue)
-            self._refusals.addWidget(status_line(ERROR_GLYPH, text, theme.ERROR))
+        """One ✖ line in the message area for each issue (an Issue or a plain text); the field stays editable."""
+        self.show_message([(_issue_text(issue), "error") for issue in issues])
 
     def refusal_texts(self) -> list[str]:
-        out = []
-        for index in range(self._refusals.count()):
-            widget = self._refusals.itemAt(index).widget()
-            if widget is not None:
-                out.append(widget.text())
-        return out
+        return self.message_area().lines()
 
     def set_checking(self, on: bool) -> None:
         """While the check runs the field and Check Repository are disabled (the job strip shows the step)."""
@@ -935,16 +997,17 @@ class LicencePage(ReviewPage):
         self._add(body)
 
         repository = address or source.url.removesuffix(".git").rstrip("/")
+        grid = self._data_grid()  # every fact of the page is one compact grid (owner layout 2026-11-30)
         link = LinkLabel()
         mono(link)
         link.set_url(repository)
-        self._add(_row(REPOSITORY_LABEL, link))
+        grid.add_row(REPOSITORY_LABEL, link)
         if reinstall:
             branch = plain_label(source.branch)
             mono(branch)
-            self._add(_row(BRANCH_LABEL, branch))
+            grid.add_row(BRANCH_LABEL, branch)
         licence = plain_label(licence_display(source), wrap=True)
-        self._add(_row(LICENCE_LABEL, licence))
+        grid.add_row(LICENCE_LABEL, licence)
 
         # The licence link, the note and the tick sit together right under the Licence row, so the tick is under the link
         licence_link = LinkLabel()
@@ -955,7 +1018,7 @@ class LicencePage(ReviewPage):
             link_text, link_target = LICENCE_LINK_FALLBACK_TEXT, repository
         licence_link.set_url(link_target, link_text)
         licence_link.setAccessibleName(link_text)
-        self._add(_row("", licence_link))
+        grid.add_under(licence_link)
 
         cls = plan.licence
         note = {
@@ -966,28 +1029,28 @@ class LicencePage(ReviewPage):
             LicenceClass.UNKNOWN: UNREADABLE_NOTE,
         }.get(cls)
         if note:
-            self._add(status_line(WARNING_GLYPH, note, theme.AMBER))
+            grid.add_under(status_line(WARNING_GLYPH, note, theme.AMBER))
 
         confirmed = reinstall and plan.acknowledged
         if confirmed:
             date = acknowledged_on or plan.acknowledged_on
-            self._add(plain_label(CONFIRMED_ON_TEXT.format(date=date) if date else CONFIRMED_TEXT, wrap=True))
+            grid.add_under(plain_label(CONFIRMED_ON_TEXT.format(date=date) if date else CONFIRMED_TEXT, wrap=True))
         elif cls in (LicenceClass.SHARE_ALIKE, LicenceClass.PROPRIETARY):
             self._tick = QCheckBox(TICK_TEXT)
             self._tick.setAccessibleName(TICK_TEXT)
             self._tick.toggled.connect(lambda _on: self.refresh_buttons())
-            self._add(self._tick)
+            grid.add_under(self._tick)
 
-        self._add(_row(SIZE_LABEL, plain_label(size_phrase(plan.size_mb))))
+        grid.add_row(SIZE_LABEL, plain_label(size_phrase(plan.size_mb)))
         where = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
         mono(where)
         where.set_full_text(plan.folder.as_posix())
-        self._add(_row(INSTALLED_IN_LABEL, where))
+        grid.add_row(INSTALLED_IN_LABEL, where)
 
-        for issue in plan.refusals:
-            self._add(status_line(ERROR_GLYPH, issue.text, theme.ERROR))
+        messages = [(issue.text, "error") for issue in plan.refusals]
         if plan.kicad_open:
-            self._add(status_line(WARNING_GLYPH, KICAD_OPEN_TEXT.format(names=", ".join(plan.kicad_open)), theme.AMBER))
+            messages.append(_kicad_open(KICAD_OPEN_TEXT, plan.kicad_open))
+        self.show_message(messages)
         self._refused = bool(plan.refusals)
         self.set_primary_shown(not self._refused)  # a refusal leaves only Back to List
         self.refresh_buttons()
@@ -1010,42 +1073,40 @@ class LicencePage(ReviewPage):
         muted(body)
         self._add(body)
 
+        grid = self._data_grid()
         if page_url:
             link = LinkLabel()
             mono(link)
             link.set_url(page_url)
-            self._add(_row(REPOSITORY_LABEL, link))
-        self._add(_row(LICENCE_LABEL, plain_label(licence_label, wrap=True)))
+            grid.add_row(REPOSITORY_LABEL, link)
+        grid.add_row(LICENCE_LABEL, plain_label(licence_label, wrap=True))
         if page_url:
             licence_link = LinkLabel()
             licence_link.setObjectName("licenceLink")
             licence_link.set_url(page_url, LICENCE_LINK_FALLBACK_TEXT)
             licence_link.setAccessibleName(LICENCE_LINK_FALLBACK_TEXT)
-            self._add(_row("", licence_link))
+            grid.add_under(licence_link)
         note = {LicenceClass.SHARE_ALIKE: SHARE_ALIKE_NOTE, LicenceClass.PROPRIETARY: PROPRIETARY_NOTE}.get(licence_class)
         if note:
-            self._add(status_line(WARNING_GLYPH, note, theme.AMBER))
+            grid.add_under(status_line(WARNING_GLYPH, note, theme.AMBER))
             self._tick = QCheckBox(TICK_TEXT)
             self._tick.setAccessibleName(TICK_TEXT)
             self._tick.toggled.connect(lambda _on: self.refresh_buttons())
-            self._add(self._tick)
+            grid.add_under(self._tick)
 
         if plan.version:
-            self._add(_row(VERSION_LABEL, plain_label(version_text(plan.version, plan.version_status))))
-        self._add(_row(SIZE_LABEL, plain_label(size_phrase(_whole_mb(plan.install_size)))))
+            grid.add_row(VERSION_LABEL, plain_label(version_text(plan.version, plan.version_status)))
+        grid.add_row(SIZE_LABEL, plain_label(size_phrase(_whole_mb(plan.install_size))))
         if plan.setup is not None:
-            box, lay = _section()
             where = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
             mono(where)
             where.set_full_text(plan.setup.third_party.as_posix())
-            lay.addWidget(where)
+            grid.add_row(INSTALLED_IN_LABEL, where)
             folder_note = plain_label(KICAD_FOLDER_NOTE, wrap=True)
             muted(folder_note)
-            lay.addWidget(folder_note)
-            self._add(_row(INSTALLED_IN_LABEL, box))
+            grid.add_under(folder_note)
 
-        for issue in plan.refusals:
-            self._add(status_line(ERROR_GLYPH, issue.text, theme.ERROR))
+        self.show_message([(issue.text, "error") for issue in plan.refusals])
         self._refused = bool(plan.refusals)
         self.set_primary_shown(not self._refused)  # a refusal leaves only Back to List
         self.refresh_buttons()
@@ -1057,8 +1118,7 @@ class LicencePage(ReviewPage):
         self._reinstall = False
         self.set_heading(ADD_HEADING.format(name=name))
         self.set_primary(DOWNLOAD_TEXT)
-        text = issue.text if isinstance(issue, Issue) else str(issue)
-        self._add(status_line(ERROR_GLYPH, text, theme.ERROR))
+        self.show_message([(_issue_text(issue), "error")])
         self._refused = True
         self.set_primary_shown(False)
         self.refresh_buttons()
@@ -1120,7 +1180,10 @@ class AddPreviewPage(ReviewPage):
         report = staged.report
         symbols = len(report.symbol_libs) if report is not None else 0
         footprints = len(report.footprint_libs) if report is not None else 0
-        self._add(status_line(SUCCESS_GLYPH, DOWNLOADED_TEXT.format(s=symbols, f=footprints), theme.SUCCESS))
+        messages = [(DOWNLOADED_TEXT.format(s=symbols, f=footprints), "success")]
+        if plan.kicad_open:
+            messages.append(_kicad_open(KICAD_OPEN_TEXT, plan.kicad_open))
+        self.show_message(messages)
 
         # What will be added
         collection = plan.folder.parent.parent.as_posix()
@@ -1225,9 +1288,6 @@ class AddPreviewPage(ReviewPage):
             self._tick.toggled.connect(lambda _on: self.refresh_buttons())
             lay.addWidget(self._tick)
         self._add(section)
-
-        if plan.kicad_open:
-            self._add(status_line(WARNING_GLYPH, KICAD_OPEN_TEXT.format(names=", ".join(plan.kicad_open)), theme.AMBER))
         self.refresh_buttons()
 
     @staticmethod
@@ -1254,18 +1314,15 @@ class AddPreviewPage(ReviewPage):
         self._refusal = True
         if heading:
             self.set_heading(heading)
-        text = issue.text if isinstance(issue, Issue) else str(issue)
-        self._add(status_line(ERROR_GLYPH, text, theme.ERROR))
-        self._add(plain_label(NOTHING_ADDED_TEXT, wrap=True))
+        self.show_message([(_issue_text(issue), "error"), (NOTHING_ADDED_TEXT, "info")])
         self.set_back(BACK_TEXT)
         self.set_primary(TRY_AGAIN_TEXT)
         self.set_primary_shown(can_retry)
         self.refresh_buttons()
 
     def show_notice(self, text: str) -> None:
-        """A ✖ row at the top of the preview (an Add that failed after the download, which is still waiting)."""
-        row = status_line(ERROR_GLYPH, text, theme.ERROR)
-        self._body.insertWidget(0, row)
+        """An Add that failed after the download (which is still waiting): one ✖ line replaces the page's message."""
+        self.show_message([(text, "error")])
 
     def acknowledged(self) -> bool:
         """True when the tick on the preview is ticked (False when it is not shown)."""
@@ -1316,70 +1373,88 @@ class PackagePreviewPage(ReviewPage):
         super().__init__(parent)
         self._what_rows: list[tuple[str, str]] = []
         self._clashes: CollapsibleList | None = None
-        self._notice: QLabel | None = None
 
-    def show_package(self, staged, *, name: str, reinstall: bool = False, licence_line: str) -> None:
-        """Fill the preview from a pcm_ops.Staged; licence_line is the licence sentence the window chose."""
+    def show_package(self, staged, *, name: str, reinstall: bool = False, licence_label: str) -> None:
+        """Fill the preview from a pcm_ops.Staged as the owner's mockup (finding 11); licence_label names the licence.
+
+        A muted first line (version, licence, size); What will be added as a what | where table; Names in KiCad,
+        Same names and Left out as one grid of rows; the message area says the download was checked and to keep
+        KiCad closed.
+        """
         self._clear_body()
         self._clashes = None
-        self._notice = None
         self._what_rows = []
         plan = staged.plan
         self.set_heading((REINSTALL_HEADING if reinstall else ADD_HEADING).format(name=name))
         self.set_primary(REINSTALL_LIBRARY_TEXT if reinstall else ADD_LIBRARY_TEXT)
         self.set_back(DISCARD_TEXT, DISCARD_TIP)
         self.set_primary_shown(True)
-        symbols = kind_count(len(staged.symbol_names), "symbol")
-        footprints = kind_count(len(staged.footprint_names), "footprint")
-        self._add(status_line(SUCCESS_GLYPH, PACKAGE_DOWNLOADED_TEXT.format(symbols=symbols, footprints=footprints), theme.SUCCESS))
+        summary = plain_label(
+            SUMMARY_TEXT.format(
+                version=version_text(plan.version, plan.version_status), licence=licence_label,
+                size=size_phrase(_whole_mb(plan.install_size)),
+            ),
+            wrap=True,
+        )
+        muted(summary)
+        self._add(summary)
 
         # What will be added: one folder per kind the package has, then KiCad's record of installed add-ons
         third = plan.setup.third_party
-        details = {
-            "symbols": symbols, "footprints": footprints, "3dmodels": FOLDER_MODELS_TEXT, "resources": FOLDER_RESOURCES_TEXT,
+        whats = {
+            "symbols": kind_count(len(staged.symbol_names), "symbol"),
+            "footprints": kind_count(len(staged.footprint_names), "footprint"),
+            "3dmodels": FOLDER_MODELS_TEXT,
+            "resources": WHAT_ICON_TEXT,
         }
-        rows = [((third / kind / plan.folder_id).as_posix() + "/", details.get(kind, kind)) for kind in staged.kinds]
-        rows.append((
-            (plan.setup.config_dir / kicad_pcm.INSTALLED_FILE).as_posix(),
-            KICAD_RECORD_TEXT.format(name=name, version=plan.version),
-        ))
+        rows = [((third / kind / plan.folder_id).as_posix() + "/", whats.get(kind, kind)) for kind in staged.kinds]
+        record = (plan.setup.config_dir / kicad_pcm.INSTALLED_FILE).as_posix()
+        rows.append((record, WHAT_RECORD_TEXT))
         self._what_rows = rows
         section, lay = _section()
         lay.addWidget(plain_label(WHAT_HEADING))
-        for path, text in rows:
-            line = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
-            mono(line)
-            line.set_full_text(path)
-            lay.addWidget(line)
-            detail = plain_label(text, wrap=True)
-            muted(detail)
-            lay.addWidget(detail)
+        table = QWidget()
+        grid = QGridLayout(table)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(theme.SP_MD)
+        grid.setVerticalSpacing(ROW_SPACING)
+        grid.setColumnStretch(1, 1)
+        for index, (path, what) in enumerate(rows):
+            what_label = plain_label(what)
+            if path == record:
+                what_label.setToolTip(KICAD_RECORD_TEXT.format(name=name, version=plan.version))
+            where = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+            mono(where)
+            where.set_full_text(path)
+            grid.addWidget(what_label, index, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(where, index, 1)
+        lay.addWidget(table)
         self._add(section)
 
-        self._add(_row(VERSION_LABEL, plain_label(version_text(plan.version, plan.version_status))))
-
+        rows_grid = self._data_grid()
         # Names in KiCad: lib_prefix + stem, added by KiCad itself when its setting says so (D-39, D-46)
         names = staged.names
         if names is not None:
-            section, lay = _section()
-            lay.addWidget(plain_label(NAMES_HEADING))
+            every = sorted(set(names.symbols) | set(names.footprints), key=lambda n: (n.casefold(), n))
+            shown = ", ".join(every[:NAMES_SHOWN])
+            if len(every) > NAMES_SHOWN:
+                shown += " " + MORE_TEXT.format(n=len(every) - NAMES_SHOWN)
             example = (names.footprints or names.symbols or ("",))[0]
-            if names.auto_add:
-                lay.addWidget(plain_label(NAMES_KICAD_TEXT.format(example=example), wrap=True))
-                if names.taken:
-                    taken = NAMES_TAKEN_TEXT.format(n=len(names.taken), names=", ".join(names.taken))
-                    lay.addWidget(status_line(WARNING_GLYPH, taken, theme.AMBER))
-            else:
-                lay.addWidget(status_line(WARNING_GLYPH, NAMES_KICAD_OFF_TEXT, theme.AMBER))
-            self._add(section)
+            value = plain_label(shown, wrap=True)
+            value.setToolTip(NAMES_KICAD_TEXT.format(example=example))
+            rows_grid.add_row(NAMES_HEADING, value)
+            if not names.auto_add:
+                rows_grid.add_under(status_line(WARNING_GLYPH, NAMES_KICAD_OFF_TEXT, theme.AMBER))
+            elif names.taken:
+                taken = NAMES_TAKEN_TEXT.format(n=len(names.taken), names=", ".join(names.taken))
+                rows_grid.add_under(status_line(WARNING_GLYPH, taken, theme.AMBER))
 
-        # Libraries with the same name (CAT-08, D-20): listed, never renamed, Add Library not blocked
+        # Same names (CAT-08, D-20): listed, never renamed, Add Library not blocked
         collisions = list(names.collisions) if names is not None else []
-        section, lay = _section()
-        lay.addWidget(plain_label(CLASH_HEADING))
         if not collisions:
-            lay.addWidget(status_line(SUCCESS_GLYPH, NO_CLASH_TEXT, theme.SUCCESS))
+            rows_grid.add_row(SAME_NAMES_LABEL, status_line(SUCCESS_GLYPH, SAME_NAMES_NONE_TEXT, theme.SUCCESS))
         else:
+            box, lay = _section()
             sentence = CLASH_ONE_TEXT if len(collisions) == 1 else CLASH_MANY_TEXT.format(n=len(collisions))
             lay.addWidget(status_line(WARNING_GLYPH, sentence, theme.AMBER))
             self._clashes = CollapsibleList("", CLASH_COLUMNS, collapse=False)
@@ -1388,27 +1463,19 @@ class PackagePreviewPage(ReviewPage):
             note = plain_label(KICAD_CLASH_NOTE, wrap=True)
             muted(note)
             lay.addWidget(note)
-        self._add(section)
+            rows_grid.add_row(SAME_NAMES_LABEL, box)
 
-        self._add(plain_label(licence_line, wrap=True))
-        for issue in staged.warnings:
-            self._add(status_line(WARNING_GLYPH, issue.text, theme.AMBER))
-        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
-        closed.setStyleSheet(f"color: {theme.AMBER};")
-        self._add(closed)
+        _left_out_row(rows_grid, staged)  # a plain muted row, never an amber warning (finding 11)
+        self.show_message(_package_messages(staged))
         self.refresh_buttons()
 
     def show_notice(self, text: str) -> None:
-        """A ✖ row at the top of the preview (Add Library was refused or failed; the download still waits)."""
-        if self._notice is not None:
-            self._body.removeWidget(self._notice)
-            self._notice.setParent(None)
-            self._notice.deleteLater()
-        self._notice = status_line(ERROR_GLYPH, text, theme.ERROR)
-        self._body.insertWidget(0, self._notice)
+        """Add Library was refused or failed (the download still waits): one ✖ line replaces the page's message."""
+        self.show_message([(text, "error")])
 
     def notice_text(self) -> str:
-        return self._notice.text() if self._notice is not None else ""
+        """The ✖ line of the message area, or ''."""
+        return next((line for line in self.message_area().lines() if line.startswith(ERROR_GLYPH)), "")
 
     def clash_list(self) -> CollapsibleList | None:
         return self._clashes
@@ -1431,10 +1498,6 @@ def _section() -> tuple[QWidget, QVBoxLayout]:
     return box, lay
 
 
-def _kicad_open_line(template: str, names) -> QLabel:
-    return status_line(WARNING_GLYPH, template.format(names=", ".join(names)), theme.AMBER)
-
-
 class UpdatePreviewPage(ReviewPage):
     """`Update {name}`: the version change, the files changed and the libraries added and removed; also its refusals.
 
@@ -1447,12 +1510,11 @@ class UpdatePreviewPage(ReviewPage):
         self._added: CollapsibleList | None = None
         self._removed: CollapsibleList | None = None
         self._dirty: CollapsibleList | None = None
-        self._notice: QLabel | None = None
 
     def _begin(self, heading: str) -> None:
         self._clear_body()
+        self.clear_message()
         self._added = self._removed = self._dirty = None
-        self._notice = None
         self.set_heading(heading)
         self.set_back(BACK_TEXT)
         self.set_primary(UPDATE_LIBRARY_TEXT)
@@ -1465,12 +1527,13 @@ class UpdatePreviewPage(ReviewPage):
         self.set_primary_shown(True)
         version = plain_label(f"{plan.old[:SHORT_ID]}  ->  {plan.new[:SHORT_ID]}")
         mono(version)
-        self._add(_row(VERSION_LABEL, version))
-        self._add(_row(FILES_LABEL, plain_label(FILES_TEXT.format(n=plan.files_changed))))
+        grid = self._data_grid()
+        grid.add_row(VERSION_LABEL, version)
+        grid.add_row(FILES_LABEL, plain_label(FILES_TEXT.format(n=plan.files_changed)))
         self._added = self._name_section(ADDED_TITLE, plan.added, removed=False)
         self._removed = self._name_section(REMOVED_TITLE, plan.removed, removed=True)
         if plan.kicad_open:
-            self._add(_kicad_open_line(KICAD_OPEN_UPDATED_TEXT, plan.kicad_open))
+            self.show_message([_kicad_open(KICAD_OPEN_UPDATED_TEXT, plan.kicad_open)])
         self.refresh_buttons()
 
     def show_package_plan(self, plan, staged, *, name: str | None = None) -> None:
@@ -1487,15 +1550,13 @@ class UpdatePreviewPage(ReviewPage):
         old = plan.installed.version if plan.installed is not None else ""
         version = plain_label(f"{old}  ->  {version_text(plan.install.version, plan.install.version_status)}")
         mono(version)
-        self._add(_row(VERSION_LABEL, version))
+        grid = self._data_grid()
+        grid.add_row(VERSION_LABEL, version)
+        _left_out_row(grid, staged)
         changes = pcm_ops.update_changes(plan, staged)  # KiCad's names, one per name across both kinds
         self._added = self._name_section(ADDED_TITLE, changes.added, removed=False)
         self._removed = self._name_section(REMOVED_TITLE, changes.removed, removed=True)
-        for issue in staged.warnings:
-            self._add(status_line(WARNING_GLYPH, issue.text, theme.AMBER))
-        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
-        closed.setStyleSheet(f"color: {theme.AMBER};")
-        self._add(closed)
+        self.show_message(_package_messages(staged))
         self.refresh_buttons()
 
     def _name_section(self, title: str, names, *, removed: bool) -> CollapsibleList | None:
@@ -1521,14 +1582,14 @@ class UpdatePreviewPage(ReviewPage):
     def show_current(self, name: str) -> None:
         """The fetched version is the one installed: `✓ {name} is already up to date.` and Back to List."""
         self._begin(UPDATE_HEADING.format(name=name))
-        self._add(status_line(SUCCESS_GLYPH, UP_TO_DATE_TEXT.format(name=name), theme.SUCCESS))
+        self.show_message([(UP_TO_DATE_TEXT.format(name=name), "success")])
         self.refresh_buttons()
 
     def show_dirty(self, plan, *, name: str | None = None) -> None:
         """Changed files block the update: the refusal, then the changed files in Mono (8 rows, then `and {n} more`)."""
         self._begin(UPDATE_HEADING.format(name=name or plan.name))
         if plan.refusal is not None:
-            self._add(status_line(ERROR_GLYPH, plan.refusal.text, theme.ERROR))
+            self.show_message([(plan.refusal.text, "error")])
         files = list(plan.dirty)
         if files:
             self._dirty = CollapsibleList("", collapse=False)
@@ -1544,21 +1605,16 @@ class UpdatePreviewPage(ReviewPage):
     def show_refusal(self, issue, *, heading: str = "") -> None:
         """Any other refusal or failure (GitHub unreachable, Git LFS in the new version, a missing folder): ✖ row, Back to List."""
         self._begin(heading or self.heading_text())
-        text = issue.text if isinstance(issue, Issue) else str(issue)
-        self._add(status_line(ERROR_GLYPH, text, theme.ERROR))
+        self.show_message([(_issue_text(issue), "error")])
         self.refresh_buttons()
 
     def show_notice(self, text: str) -> None:
-        """A ✖ row at the top of the preview (an update that failed after the preview, which stays open); replaces the last one."""
-        if self._notice is not None:
-            self._body.removeWidget(self._notice)
-            self._notice.setParent(None)
-            self._notice.deleteLater()
-        self._notice = status_line(ERROR_GLYPH, text, theme.ERROR)
-        self._body.insertWidget(0, self._notice)
+        """An update that failed after the preview (which stays open): one ✖ line replaces the page's message."""
+        self.show_message([(text, "error")])
 
     def notice_text(self) -> str:
-        return self._notice.text() if self._notice is not None else ""
+        """The ✖ line of the message area, or ''."""
+        return next((line for line in self.message_area().lines() if line.startswith(ERROR_GLYPH)), "")
 
     def added_list(self) -> CollapsibleList | None:
         return self._added
@@ -1649,8 +1705,7 @@ class RemovePage(ReviewPage):
             muted(note)
             lay.addWidget(note)
             self._add(box)
-        if plan.kicad_open:
-            self._add(_kicad_open_line(KICAD_OPEN_REMOVED_TEXT, plan.kicad_open))
+        self.show_message([_kicad_open(KICAD_OPEN_REMOVED_TEXT, plan.kicad_open)] if plan.kicad_open else [])
         self.refresh_buttons()
 
     def show_package_plan(self, plan, *, name: str | None = None) -> None:
@@ -1702,9 +1757,7 @@ class RemovePage(ReviewPage):
             muted(note)
             lay.addWidget(note)
             self._add(box)
-        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
-        closed.setStyleSheet(f"color: {theme.AMBER};")
-        self._add(closed)
+        self.show_message([(KICAD_CLOSED_TEXT, "warning")])
         self.refresh_buttons()
 
     def show_refusal(self, issue) -> None:
@@ -1712,8 +1765,7 @@ class RemovePage(ReviewPage):
         self._clear_body()
         self._folder = self._leave = None
         self._line = ""
-        text = issue.text if isinstance(issue, Issue) else str(issue)
-        self._add(status_line(ERROR_GLYPH, text, theme.ERROR))
+        self.show_message([(_issue_text(issue), "error")])
         self.set_back(BACK_TEXT)
         self.set_primary_shown(False)
         self.refresh_buttons()

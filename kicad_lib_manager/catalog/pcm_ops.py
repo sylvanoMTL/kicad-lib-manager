@@ -106,6 +106,7 @@ class Staged:
     footprint_names: tuple[str, ...]
     warnings: tuple[Issue, ...]
     names: kicad_pcm.NamesPreview | None = None  # KiCad's names, the names taken in its tables, the clashes (D-39, CAT-08)
+    left_out: tuple[str, ...] = ()  # the package's other top-level entries, never unpacked (KiCad does not read them)
 
 
 # ── Space ────────────────────────────────────────────────────────────
@@ -376,7 +377,10 @@ def stage_install(
         other_catalog=other_catalog,
         folder=plan.folder_id,
     )
-    return Staged(plan, folder, tree, extracted.kinds, symbols, footprints, (*extracted.warnings, *cleaned), names)
+    return Staged(
+        plan, folder, tree, extracted.kinds, symbols, footprints, (*extracted.warnings, *cleaned), names,
+        left_out=extracted.ignored,
+    )
 
 
 # ── Apply ────────────────────────────────────────────────────────────

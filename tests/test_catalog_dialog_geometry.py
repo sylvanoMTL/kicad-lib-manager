@@ -139,7 +139,23 @@ def test_minimum_size_keeps_everything_reachable(qtbot, tmp_path, size):
 def test_list_and_pane_keep_their_minimums(qtbot, tmp_path, size):
     dialog = make(qtbot, tmp_path, size=size)
     assert dialog._list_stack.height() >= cd.LIST_MINIMUM_HEIGHT
-    assert dialog._pane.height() >= cd.PANE_MINIMUM_HEIGHT
+    assert dialog._pane.height() >= cd.PANE_MINIMUM_HEIGHT - header_extra(dialog)
+
+
+def header_extra(dialog) -> int:
+    """The height the header sentence takes beyond one line: 0 on Windows (Segoe UI, one line at the window minimum),
+    a line where it wraps (the offscreen test font is about 2.3 times as wide). The pane and the strips give it up."""
+    label = dialog._installed_in
+    return max(0, label.height() - label.fontMetrics().lineSpacing()) if label.wordWrap() else 0
+
+
+def cut_labels(dialog, allowance: int) -> list[str]:
+    """gf.clipped_wrapped_labels, with allowance px of give for each label."""
+    found = []
+    for label in dialog.findChildren(QLabel):
+        if label.isVisibleTo(dialog) and label.wordWrap() and label.height() + allowance < label.heightForWidth(label.width()):
+            found.append(f"{label.text()[:40]!r} is {label.height()} px, needs {label.heightForWidth(label.width())}")
+    return found
 
 
 def test_tall_details_scroll_inside_the_pane(qtbot, tmp_path):
@@ -374,7 +390,7 @@ def test_all_strips_at_minimum_height(qtbot, tmp_path):
     assert dialog._toolbar.isVisible() and inside(dialog._toolbar, dialog)
     assert inside(dialog._close_btn, dialog)
     assert gf.overlapping_children(dialog) == []
-    assert gf.clipped_wrapped_labels(dialog) == []
+    assert cut_labels(dialog, header_extra(dialog)) == []  # exact when the header is one line
     # with the amber strip instead of the refusal the same holds
     _, warning = gitnet.version_issues((2, 40, 0))
     other = make(

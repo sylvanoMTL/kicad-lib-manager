@@ -140,11 +140,25 @@ def test_header_path_is_elided_mono_with_tooltip(qtbot, tmp_path):
     expected = f"{root.as_posix()}/ThirdParty"
     assert label.full_text() == expected
     assert label.toolTip() == expected
-    dialog.resize(760, 520)
-    dialog.show()
+    for size in ((760, 520), (1100, 720)):
+        dialog.resize(*size)
+        dialog.show()
+        qtbot.wait(50)
+        sentence = dialog._installed_in
+        # never cut: one whole line while the path keeps its room beside it, else the sentence wraps
+        if sentence.wordWrap():
+            assert sentence.height() >= sentence.heightForWidth(sentence.width())
+        else:
+            assert sentence.width() >= sentence.sizeHint().width()
+        assert label.isVisible() and label.width() >= cd.HEADER_PATH_MINIMUM
+    # a window with room for the whole sentence and the path's room beside it keeps one line (on Windows the
+    # sentence is about 440 px at 9 pt, so even the 760 px minimum does; the offscreen test font is wider)
+    sentence = dialog._installed_in
+    needed = sentence.fontMetrics().horizontalAdvance(cd.INSTALLED_IN_TEXT) + cd.HEADER_PATH_MINIMUM + 2 * 16 + 4 + 8
+    dialog.resize(max(needed, 760), 640)
     qtbot.wait(50)
-    assert dialog._installed_in.width() >= dialog._installed_in.sizeHint().width()  # the sentence is never cut
-    assert dialog._installed_in.isVisible() and label.isVisible()
+    assert not sentence.wordWrap() and sentence.width() >= sentence.sizeHint().width()
+    assert label.width() >= cd.HEADER_PATH_MINIMUM
 
 
 def test_long_collection_path_elides_in_the_middle(qtbot, tmp_path):
@@ -1258,9 +1272,9 @@ def test_kicad_way_status_cells(qtbot, tmp_path):
     rows = by_name(dialog)
     four = rows["4ms Kicad Libraries"]  # installed, no update, KiCad's list was read
     assert (four.text(1), four.toolTip(1), colour(four, 1)) == ("✓ Installed", "✓ Installed", hex_of(theme.SUCCESS))
-    kikit = rows["KiKit Library"]  # pinned in KiCad
+    kikit = rows["KiKit Library"]  # pinned in KiCad: the pin when a font draws it (finding 5)
     assert (kikit.text(1), kikit.toolTip(1), colour(kikit, 1)) == (
-        "Installed", "Pinned in KiCad: the app does not update it.", hex_of(theme.MUTED),
+        cd.pinned_prefix() + "Installed, pinned", "Pinned in KiCad: the app does not update it.", hex_of(theme.MUTED),
     )
     elsewhere = rows["Elsewhere Parts"]  # installed with KiCad's manager from another list
     assert elsewhere.text(1) == "Installed in KiCad" == cd.INSTALLED_IN_KICAD_TEXT and colour(elsewhere, 1) == hex_of(theme.MUTED)

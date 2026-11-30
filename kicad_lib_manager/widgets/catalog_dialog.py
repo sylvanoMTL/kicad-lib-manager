@@ -22,10 +22,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-    QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QTreeWidget,
+    QAbstractItemView, QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -57,7 +57,8 @@ CATALOG_TOPIC = "catalog"  # the User Guide page key
 
 HEADING_TEXT = "Library Catalog"
 HELP_TEXT = "Help"
-INSTALLED_IN_TEXT = "Libraries are installed in "
+# the header line (finding 7): a library of KiCad's list goes into KiCad's add-on folder, any other into ThirdParty
+INSTALLED_IN_TEXT = "Libraries from KiCad's add-on list go into KiCad's add-on folder; the others go into "
 SEARCH_TEXT = "Search libraries"
 CHECK_TEXT = "Check for Updates"
 CHECKING_TEXT = "Checking..."
@@ -84,6 +85,33 @@ INSTALLED_IN_KICAD_TIP = (
 )
 SECOND_COPY_TEXT = "⚠ Problem: second copy"
 PINNED_TIP = "Pinned in KiCad: the app does not update it."
+PINNED_TEXT = "Installed, pinned"  # the Status cell of a pinned package (finding 5), after the pin when a font draws it
+PIN_GLYPH = "\U0001F4CC "  # the pushpin, drawn by Segoe UI Emoji or Segoe UI Symbol on Windows
+_PIN_CODE = 0x1F4CC
+_PIN_FONTS = ("Segoe UI Emoji", "Segoe UI Symbol")
+_pin_shown: bool | None = None
+
+
+def pin_glyph_shown() -> bool:
+    """True when an installed font draws the pin (Segoe UI Emoji or Symbol, or the app's own font); read once.
+
+    Without one the pinned cell reads the plain text, never an empty box.
+    """
+    global _pin_shown
+    if _pin_shown is None:
+        families = set(QFontDatabase.families())
+        found = any(
+            family in families and QFontMetrics(QFont(family)).inFontUcs4(_PIN_CODE) for family in _PIN_FONTS
+        )
+        if not found:
+            app = QApplication.instance()
+            found = QFontMetrics(app.font() if app is not None else QFont()).inFontUcs4(_PIN_CODE)
+        _pin_shown = bool(found)
+    return _pin_shown
+
+
+def pinned_prefix() -> str:
+    return PIN_GLYPH if pin_glyph_shown() else ""
 CANNOT_ADD_TEXT = "Cannot be added yet"  # the status of a library of KiCad's list that the catalog cannot add; its reason is the tooltip
 
 # The line under the strips about KiCad's add-on list (D-33, D-36); muted, never logged
@@ -339,6 +367,8 @@ LIST_MINIMUM_HEIGHT = 120
 PANE_MINIMUM_HEIGHT = 200  # kept while the window has room; strips may squeeze the pane (it scrolls), never the list
 STATUS_WIDTH, LICENCE_WIDTH, SIZE_WIDTH = 200, 120, 80
 CONTROL_HEIGHT = 28
+HEADER_PATH_MINIMUM = 160  # the collection path in the header keeps this much room; the sentence wraps first
+_NO_LIMIT = 16777215  # QWIDGETSIZE_MAX
 _LIST_SHARE = 0.45
 
 _ROW_ID = Qt.ItemDataRole.UserRole
@@ -413,8 +443,8 @@ def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str 
         return NOT_INSTALLED_TEXT, theme.MUTED, NOT_INSTALLED_TEXT
     if state is State.INSTALLED:
         if row.kicad is not None:  # a library of KiCad's list, installed in KiCad's add-on folder
-            if getattr(row.kicad, "pinned", False):  # D-40: KiCad keeps a pinned library at its version
-                return INSTALLED_TEXT, theme.MUTED, PINNED_TIP
+            if getattr(row.kicad, "pinned", False):  # D-40: KiCad keeps a pinned library at its version (finding 5)
+                return pinned_prefix() + PINNED_TEXT, theme.MUTED, PINNED_TIP
             if list_read:
                 return INSTALLED_CURRENT_TEXT, theme.SUCCESS, INSTALLED_CURRENT_TEXT
             return INSTALLED_TEXT, theme.MUTED, INSTALLED_TIP
@@ -520,6 +550,7 @@ class CatalogDialog(QDialog):
         self._focus_timer.timeout.connect(self._focus_page)
 
         self._build_ui()
+        self._fit_header()
         self._reload(reset=True)
 
     # ── Layout ────────────────────────────────────────────────────────────────────────────────
@@ -550,9 +581,10 @@ class CatalogDialog(QDialog):
         where.setSpacing(theme.SP_XS)
         self._installed_in = _plain_label(INSTALLED_IN_TEXT)
         self._path_label = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+        self._path_label.setMinimumWidth(HEADER_PATH_MINIMUM)
         _mono(self._path_label)
-        where.addWidget(self._installed_in)
-        where.addWidget(self._path_label, 1)
+        where.addWidget(self._installed_in, 0, Qt.AlignmentFlag.AlignTop)
+        where.addWidget(self._path_label, 1, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(where)
 
         # The notice strips, in the fixed order of UI-SPEC "Notice strips"; each is hidden when it does not apply
@@ -709,7 +741,7 @@ class CatalogDialog(QDialog):
         empty.setContentsMargins(0, 0, 0, 0)
         empty.setSpacing(theme.SP_SM)
         self._empty_scroll = catalog_pages.page_scroll("emptyScroll")
-        self._empty_scroll.setMinimumHeight(0)  # the strips may squeeze the empty pane; its line scrolls
+        self._empty_scroll.setMinimumHeight(1)  # (0 would mean "unset"): the strips may squeeze the empty pane; its line scrolls
         content = QWidget()
         column = QVBoxLayout(content)
         column.setContentsMargins(0, 0, 0, 0)
@@ -772,8 +804,12 @@ class CatalogDialog(QDialog):
         self._detail_description = _plain_label(wrap=True)
         _muted(self._detail_description)
         layout.addWidget(self._detail_description)
-        # The result of the last job: shown in the message area, kept until another row is selected (D-03, D-18)
+        # The result of the last job: shown in the message area until another row is selected, the window closes or
+        # the row's state moves on (D-03, D-18, finding 6)
         self._result: tuple[list[tuple[str, str]], bool, bool] | None = None
+        self._result_expect: State | None = None  # the state the job leaves its row in
+        self._result_from: State | None = None  # the row's state when the result was shown
+        self._result_settled = False  # the row reached the expected state: any later change drops the result
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -921,14 +957,38 @@ class CatalogDialog(QDialog):
             return
         list_height = round(total * _LIST_SHARE)
         pane_height = total - list_height
-        if pane_height < PANE_MINIMUM_HEIGHT and total >= LIST_MINIMUM_HEIGHT + PANE_MINIMUM_HEIGHT:
-            pane_height = PANE_MINIMUM_HEIGHT
+        if pane_height < PANE_MINIMUM_HEIGHT:  # short of room: the list keeps its 120 px, the pane (and its bar) the rest
+            pane_height = min(PANE_MINIMUM_HEIGHT, max(0, total - LIST_MINIMUM_HEIGHT))
         list_height = max(LIST_MINIMUM_HEIGHT, total - pane_height)
         self._splitter.setSizes([list_height, max(0, total - list_height)])
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._fit_header()
         self._apply_split()
+
+    def _fit_header(self) -> None:
+        """The header sentence stays one whole line while the path keeps its room beside it; else it takes two lines.
+
+        Wrapped, it is about half its one-line width (never so wide that the path gets less than its room), so the path
+        beside it keeps as much of its text as the row allows.
+        """
+        label = self._installed_in
+        metrics = label.fontMetrics()
+        margins = self.layout().contentsMargins()
+        row = self.width() - margins.left() - margins.right() - theme.SP_XS
+        one_line = metrics.horizontalAdvance(INSTALLED_IN_TEXT) + 2 * label.margin()
+        wrap = one_line > row - HEADER_PATH_MINIMUM
+        if wrap:
+            width = max(1, min(row - HEADER_PATH_MINIMUM, math.ceil(one_line / 2) + 4 * metrics.averageCharWidth()))
+            if label.width() != width or label.minimumWidth() != width:
+                label.setFixedWidth(width)
+        elif label.maximumWidth() != _NO_LIMIT:
+            label.setMinimumWidth(0)
+            label.setMaximumWidth(_NO_LIMIT)
+        if wrap != label.wordWrap():
+            label.setWordWrap(wrap)
+            label.updateGeometry()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -1572,7 +1632,7 @@ class CatalogDialog(QDialog):
     def _kicad_updates_text(self, row: status.Row) -> str:
         """The Updates row of a library installed the KiCad way: what KiCad's list says, or why the app leaves it (D-40)."""
         if getattr(row.kicad, "pinned", False):
-            return KICAD_PINNED_TEXT
+            return pinned_prefix() + KICAD_PINNED_TEXT
         if row.state is State.UPDATE_AVAILABLE:
             version = getattr(getattr(row.offer, "version", None), "version", "")
             return KICAD_UPDATES_NEWER_TEXT.format(version=version or UNKNOWN_TEXT)
@@ -1621,8 +1681,25 @@ class CatalogDialog(QDialog):
             return [(row.reason, "info")]
         return []
 
+    def _result_holds(self, row: status.Row) -> bool:
+        """True while the result still describes the row: its state is the one at the result, or the one the job left.
+
+        Once the row has reached the expected state (the job's own re-read answered) any other state drops it.
+        """
+        expect = self._result_expect
+        if expect is None:  # a result without an expected state follows the selection and close rules only
+            return True
+        if self._result_settled:
+            return row.state is expect
+        if row.state is expect:
+            self._result_settled = True
+            return True
+        return row.state is self._result_from
+
     def _fill_message(self, row: status.Row) -> None:
         """The Details message area: the last job's result while it stands (newest wins), else the row's own message."""
+        if self._result is not None and not self._result_holds(row):
+            self._result = None
         if self._result is not None:
             self._render_result(self._result, self._detail_message, self._result_generate_btn)
         else:
@@ -1641,14 +1718,22 @@ class CatalogDialog(QDialog):
 
     # -- the result strip --
 
-    def show_result(self, lines: list[tuple[str, str]], *, generate: bool, manifest_note: bool) -> None:
+    def show_result(
+        self, lines: list[tuple[str, str]], *, generate: bool, manifest_note: bool, expect: State | None = None,
+    ) -> None:
         """Show what a job did on the selected row's page, until another row is selected or another action starts.
 
         lines are (text, level) with level "success" or "warning"; the window adds the glyph. generate adds the
         Generate Tables button; manifest_note adds the catalog.json line (only when the root is a git repository, D-03).
+        expect is the state the job leaves its row in: the result leaves when the row's state moves on from it
+        (finding 6); every job passes it, a direct call without it keeps the selection and close rules only.
         """
         self._result = (list(lines), bool(generate), bool(manifest_note))
         self._shown_id = self.selected_id()
+        row = self.current_row()
+        self._result_expect = expect
+        self._result_from = row.state if row is not None else None
+        self._result_settled = expect is not None and self._result_from is expect
         self._fill_result()
 
     def _fill_result(self) -> None:
@@ -2341,9 +2426,8 @@ class CatalogDialog(QDialog):
             self._show_refusal(value)
             return
         self._staged = value
-        template = catalog_pages.LICENCE_LINE_CONFIRMED if self._licence_page.acknowledged() else catalog_pages.LICENCE_LINE
         self._package_page.show_package(
-            value, name=flow.name, reinstall=flow.kind == "reinstall", licence_line=template.format(name=self._licence_text(flow.row)),
+            value, name=flow.name, reinstall=flow.kind == "reinstall", licence_label=self._licence_text(flow.row),
         )
         self._enter_page("package")
 
@@ -2379,7 +2463,8 @@ class CatalogDialog(QDialog):
         self.refresh()
         self._select_row(flow.id)
         lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
-        self.show_result(lines, generate=False, manifest_note=False)  # nothing in the collection changed (D-46)
+        # nothing in the collection changed (D-46); the result stays until the row moves on from Installed
+        self.show_result(lines, generate=False, manifest_note=False, expect=State.INSTALLED)
         self._refresh_details()
         self._update_default_button()
         self._refresh_actions()
@@ -2594,7 +2679,7 @@ class CatalogDialog(QDialog):
         lines = [(template.format(name=flow.name, s=symbols, f=footprints), "success")]
         if collisions:
             lines.append((RESULT_CLASHES.format(n=len(collisions)), "warning"))
-        self.show_result(lines, generate=True, manifest_note=True)
+        self.show_result(lines, generate=True, manifest_note=True, expect=State.INSTALLED)
         self._refresh_details()
         self._update_default_button()
         self._refresh_actions()
@@ -2823,7 +2908,7 @@ class CatalogDialog(QDialog):
         lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
         outcome = CatalogOutcome("update", flow.id, flow.name, True, where="kicad")
         # nothing in the collection changed and KiCad adds the rows itself (D-46): no Generate Tables, no catalog.json note
-        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False)
+        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False, expect=State.INSTALLED)
 
     def _on_update_back(self) -> None:
         """Keep Current Version (or Back to List): a waiting new version of a library of KiCad's list is deleted first."""
@@ -2897,11 +2982,12 @@ class CatalogDialog(QDialog):
         self._updates[flow.id] = status.UpdateState(flow.id, Check.CURRENT, plan.new, self._clock())
         text = RESULT_UPDATED.format(name=flow.name, commit=plan.new[:7], a=len(plan.added), r=len(plan.removed))
         outcome = CatalogOutcome("update", flow.id, flow.name, True, root_is_repo=(self._root / ".git").exists())
-        self._finish_change(flow, [(text, "success")], manifest_note=True, outcome=outcome)
+        self._finish_change(flow, [(text, "success")], manifest_note=True, outcome=outcome, expect=State.INSTALLED)
         self.update_states_changed.emit(self._updates)
 
     def _finish_change(
         self, flow: _Flow, lines, *, manifest_note: bool, outcome: CatalogOutcome, generate: bool = True,
+        expect: State | None = None,
     ) -> None:
         """An Update or Remove ended: the page closes, the rows are read again, the result strip shows, the main window follows up.
 
@@ -2913,7 +2999,7 @@ class CatalogDialog(QDialog):
         self._forget_size(flow.id)
         self.refresh()
         self._select_row(flow.id)
-        self.show_result(lines, generate=generate, manifest_note=manifest_note)
+        self.show_result(lines, generate=generate, manifest_note=manifest_note, expect=expect)
         self._refresh_details()
         self._update_default_button()
         self._refresh_actions()
@@ -2989,7 +3075,8 @@ class CatalogDialog(QDialog):
         self._updates.pop(flow.id, None)
         outcome = CatalogOutcome("remove", flow.id, flow.name, True, root_is_repo=(self._root / ".git").exists())
         self._finish_change(
-            flow, [(RESULT_REMOVED.format(name=flow.name), "success")], manifest_note=plan.listed, outcome=outcome
+            flow, [(RESULT_REMOVED.format(name=flow.name), "success")], manifest_note=plan.listed, outcome=outcome,
+            expect=State.NOT_INSTALLED,
         )
 
     # -- Remove the KiCad way (D-43, D-46) --
@@ -3056,7 +3143,7 @@ class CatalogDialog(QDialog):
         lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
         outcome = CatalogOutcome("remove", flow.id, flow.name, True, where="kicad")
         # nothing in the collection changed and KiCad drops the rows itself (D-46): no Generate Tables, no catalog.json note
-        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False)
+        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False, expect=State.NOT_INSTALLED)
 
     # ── Closing ───────────────────────────────────────────────────────────────────────────────
 
@@ -3139,6 +3226,7 @@ class CatalogDialog(QDialog):
             if worker.isRunning():
                 worker.wait(2000)  # bounded: a worker that has answered is about to end
         self._emit_busy()
+        self._result = None  # a reopened window shows no old result (finding 6)
         self._refresh_details()  # before the background tasks are dropped: it may start a folder size read
         self._stop_background()
         self._fresh = False
