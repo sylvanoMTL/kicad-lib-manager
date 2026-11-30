@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-36-PLAN.md
-last_updated: "2026-11-30T17:14:14.935Z"
+stopped_at: Completed 17-37-PLAN.md
+last_updated: "2026-11-30T17:32:18.626Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: d7869cf25bd98140b6e5f7bce9f93337c7e1784e
+state_head: 8bebe767ac9b835e3125529907b7b924d966c5dc
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 76
+  completed_plans: 77
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 37 of 38
+Plan: 38 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -115,6 +115,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P34 | 21min | 3 tasks | 9 files |
 | Phase 17 P35 | 16 min | 3 tasks | 11 files |
 | Phase 17 P36 | 20 min | 3 tasks | 7 files |
+| Phase 17 P37 | 11min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -201,6 +202,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-36: the KiCad way's Update Library is a final write (_Job.final): Cancel Updating disabled, a close ignored with a strip line
 - [Phase 17]: 17-36: a KiCad-way outcome sets the catalog window's finishing state and ends it after the KiCad add-ons group was read again; no rescan, no path-variable question
 - [Phase 17]: 17-36: the startup check of KiCad's list reads it only when KiCad's record holds a library package; the menu counts git and KiCad-list updates together; the recount after a KiCad-way job and the window's Check for Updates is quiet
+- [Phase 17]: 17-37: the KiCad add-ons paragraph sits on the User Guide's Library Tree page without an h3, so the outline numbers and saved section keys stay; the PCM_ names rule (D-34) is documented for Add by URL only; the KiCad-way UI Considerations rows live inside the UI-SPEC addendum
 
 ### Pending Todos
 
@@ -252,8 +254,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T17:14:13.914Z
-Stopped at: Completed 17-36-PLAN.md
+Last session: 2026-11-30T17:32:17.726Z
+Stopped at: Completed 17-37-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
