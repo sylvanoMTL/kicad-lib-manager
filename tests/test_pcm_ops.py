@@ -390,3 +390,241 @@ def test_success_text_follows_lib_auto_add(tmp_path, auto_add, tail):
     assert [(i.severity, i.code, i.text) for i in issues] == [
         (Severity.SUCCESS, "catalog.kicad_added", f"Added Demo Library 1.0 to KiCad's add-on folder. {tail}")
     ]
+
+
+# -- plan 17-33: update the safe way (D-49) ------------------------------------
+
+RENAMED = "Official (renamed)"  # a repository name of the old entry that the update keeps
+
+
+def _addon_snapshot(third):
+    """The add-on folder without the app's staging folder."""
+    return {key: value for key, value in _snapshot(third).items() if not key.startswith(kicad_pcm.STAGING_FOLDER)}
+
+
+def _update_world(
+    tmp_path,
+    *,
+    old=("Demo",),
+    new=("Demo",),
+    pcm=None,
+    pinned=False,
+    repository_id=pcmfixtures.OFFICIAL_ID,
+    repository_name=RENAMED,
+    keep_package=None,
+    keep_new=None,
+    newest="1.1",
+    record=True,
+):
+    """Demo Library 1.0 installed (record and folders); KiCad's list offers newest, whose zip is new.zip."""
+    third = tmp_path / "3rdparty"
+    old_files = pcmfixtures.library_files(IDENTIFIER, old, ("Demo",), marker="1.0")
+    new_files = pcmfixtures.library_files(IDENTIFIER, new, ("Demo",), marker=newest)
+    sha, size, install_size = pcmfixtures.make_pcm_zip(tmp_path / "new.zip", IDENTIFIER, new_files)
+    versions = [pcmfixtures.version_entry("1.0", sha256="ab" * 32, size=10, install_size=10)]
+    if newest != "1.0":
+        extra = {"keep_on_update": keep_new} if keep_new else {}
+        versions.append(pcmfixtures.version_entry(newest, sha256=sha, size=size, install_size=install_size, **extra))
+    package = pcmfixtures.make_package(IDENTIFIER, versions=versions, keep_on_update=keep_package)
+    entries = []
+    if record:
+        entries.append(
+            pcmfixtures.installed_entry(
+                package, "1.0", pinned=pinned, repository_id=repository_id, repository_name=repository_name, timestamp=STAMP
+            )
+        )
+    config = pcmfixtures.make_kicad_config(
+        tmp_path / "kicad", "10.0", third_party=third, installed=entries, pcm={} if pcm is None else pcm
+    )
+    (config / "sym-lib-table").write_text("(sym_lib_table\n)\n", encoding="utf-8")
+    (config / "fp-lib-table").write_text("(fp_lib_table\n)\n", encoding="utf-8")
+    if record:
+        pcmfixtures.place_folders(third, IDENTIFIER, old_files)
+    return config, package, new_files
+
+
+def _planned_update(tmp_path, package, running=lambda: []):
+    setup, installed = _locate(tmp_path)
+    return pcm_ops.plan_update(setup, package, installed, running=running, free_space=PLENTY)
+
+
+def _staged_update(tmp_path, package):
+    plan = _planned_update(tmp_path, package)
+    assert plan.refusals == ()
+    staged = pcm_ops.stage_update(plan, fetch=pcmfixtures.fake_fetch(tmp_path / "new.zip"))
+    assert not isinstance(staged, Issue)
+    return plan, staged
+
+
+def test_update_end_to_end(tmp_path):
+    config, package, new_files = _update_world(tmp_path)
+    plan, staged = _staged_update(tmp_path, package)
+    assert plan.install.version == "1.1" and plan.installed.version == "1.0"
+    assert (plan.identifier, plan.folder_id, plan.name) == (IDENTIFIER, FOLDER, "Demo Library")
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP + 60)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.SUCCESS, "catalog.kicad_updated")]
+    third = tmp_path / "3rdparty"
+    expected = tmp_path / "expected"
+    pcmfixtures.place_folders(expected, IDENTIFIER, new_files)
+    for kind in kicad_pcm.LIBRARY_KINDS:
+        assert _snapshot(third / kind / FOLDER) == _snapshot(expected / kind / FOLDER), kind
+    (entry,) = json.loads((config / "installed_packages.json").read_bytes())["packages"]
+    assert entry["current_version"] == "1.1"
+    assert entry["pinned"] is False
+    assert entry["repository_id"] == pcmfixtures.OFFICIAL_ID
+    assert entry["repository_name"] == RENAMED
+    assert entry["install_timestamp"] == STAMP + 60
+    assert [p for p in (tmp_path / "backups").rglob("*") if p.is_file()]
+    assert list((third / kicad_pcm.STAGING_FOLDER).iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "new, added, removed, counts",
+    [
+        (("Demo", "New"), ("PCM_New",), ("PCM_Old",), "1 library added, 1 removed"),
+        (("Demo", "New", "Extra"), ("PCM_Extra", "PCM_New"), ("PCM_Old",), "2 libraries added, 1 removed"),
+        (("Demo", "Old"), (), (), "0 libraries added, 0 removed"),
+    ],
+)
+def test_update_lists_libraries_added_and_removed(tmp_path, new, added, removed, counts):
+    _, package, _ = _update_world(tmp_path, old=("Demo", "Old"), new=new)
+    plan, staged = _staged_update(tmp_path, package)
+    assert (plan.old_symbols, plan.old_footprints) == (("Demo", "Old"), ("Demo",))
+    changes = pcm_ops.update_changes(plan, staged)
+    assert (changes.added_symbols, changes.removed_symbols) == (added, removed)
+    assert (changes.added_footprints, changes.removed_footprints) == ((), ())
+    assert (changes.added, changes.removed) == (added, removed)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [i.text for i in issues] == [
+        f"Updated Demo Library to 1.1: {counts}. KiCad sees the new version the next time it starts."
+    ]
+
+
+KEEPS_FILES = (
+    "This library asks KiCad to keep some of your files when it updates, which the app does not do. "
+    "Update it with KiCad's Plugin and Content Manager."
+)
+UPDATE_REFUSALS = {
+    "not_recorded": (
+        {"record": False},
+        "catalog.kicad_not_installed",
+        "Demo Library is not installed in KiCad, so there is nothing to update.",
+    ),
+    "pinned": (
+        {"pinned": True},
+        "catalog.kicad_pinned",
+        "Demo Library is pinned in KiCad, so the app does not update it. "
+        "Unpin it in KiCad's Plugin and Content Manager to update it here.",
+    ),
+    "other_repository": (
+        {"repository_id": "0123456789abcdef", "repository_name": "Acme add-ons"},
+        "catalog.kicad_other_repository",
+        "Demo Library was installed from Acme add-ons. Update it with KiCad's Plugin and Content Manager.",
+    ),
+    "current": ({"newest": "1.0"}, "catalog.kicad_current", None),
+    "keep_package": ({"keep_package": ["^symbols/"]}, "catalog.kicad_keeps_files", KEEPS_FILES),
+    "keep_version": ({"keep_new": ["^footprints/"]}, "catalog.kicad_keeps_files", KEEPS_FILES),
+    "running": ({}, "catalog.kicad_running", pcm_ops.KICAD_RUNNING_TEXT.format(names="eeschema")),
+    "unknown": ({}, "catalog.kicad_unknown", pcm_ops.KICAD_UNKNOWN_TEXT),
+}
+
+
+@pytest.mark.parametrize("case", list(UPDATE_REFUSALS))
+def test_update_refusals(tmp_path, case):
+    world, code, text = UPDATE_REFUSALS[case]
+    config, package, _ = _update_world(tmp_path, **world)
+    running = {"running": lambda: ["eeschema"], "unknown": lambda: None}.get(case, lambda: [])
+    third = tmp_path / "3rdparty"
+    folders_before, record_before = _snapshot(third), _sha(config / "installed_packages.json")
+    plan = _planned_update(tmp_path, package, running=running)
+    assert [i.code for i in plan.refusals] == [code]
+    if text is not None:
+        assert plan.refusals[0].text == text
+    fetch = pcmfixtures.fake_fetch(tmp_path / "new.zip")
+    assert pcm_ops.stage_update(plan, fetch=fetch) == plan.refusals[0]
+    assert fetch.calls == []
+    assert _snapshot(third) == folders_before
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+@pytest.mark.parametrize("names, code", [(["kicad"], "catalog.kicad_running"), (None, "catalog.kicad_unknown")])
+def test_update_refused_when_kicad_runs_at_apply(tmp_path, names, code):
+    config, package, _ = _update_world(tmp_path)
+    plan, staged = _staged_update(tmp_path, package)
+    third = tmp_path / "3rdparty"
+    folders_before, record_before = _addon_snapshot(third), _sha(config / "installed_packages.json")
+    tree_before = _snapshot(staged.tree)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: names, backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, code)]
+    assert _addon_snapshot(third) == folders_before
+    assert _sha(config / "installed_packages.json") == record_before
+    assert _snapshot(staged.tree) == tree_before
+    assert not (tmp_path / "backups").exists()
+
+
+@pytest.mark.parametrize("failure", ["move", "record"])
+def test_update_rollback(tmp_path, monkeypatch, failure):
+    config, package, _ = _update_world(tmp_path, old=("Demo", "Old"), new=("Demo", "New"))
+    plan, staged = _staged_update(tmp_path, package)
+    third = tmp_path / "3rdparty"
+    folders_before = _addon_snapshot(third)
+    record_before = (config / "installed_packages.json").read_bytes()
+    tree_before = _snapshot(staged.tree)
+    if failure == "record":
+        written = _fail_write(monkeypatch)
+    else:
+        real = pcm_ops._try_move
+
+        def flaky(source, target):
+            if source == staged.tree / "footprints":  # the second kind moved in
+                return PermissionError(13, "The file is in use")
+            return real(source, target)
+
+        monkeypatch.setattr(pcm_ops, "_try_move", flaky)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    if failure == "record":
+        assert issues == [written]
+    else:
+        assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.move_failed")]
+    assert _addon_snapshot(third) == folders_before  # 1.0 exactly in place (D-49)
+    assert (config / "installed_packages.json").read_bytes() == record_before
+    assert staged.folder.parent == third / kicad_pcm.STAGING_FOLDER
+    assert _snapshot(staged.tree) == tree_before  # the staged 1.1 is kept for discard
+    assert [p.name for p in staged.folder.iterdir()] == ["tree"]
+
+
+def test_update_never_deletes_first(tmp_path, monkeypatch):
+    _, package, _ = _update_world(tmp_path)
+    plan, staged = _staged_update(tmp_path, package)
+    third = tmp_path / "3rdparty"
+    events = []
+    real_move, real_remove, real_write = pcm_ops._try_move, pcm_ops._remove, kicad_pcm.write_installed
+
+    def move(source, target):
+        if target.parent == staged.folder and target.name.startswith("old-"):
+            events.append(("aside", target.name))
+        elif source.parent == staged.tree:
+            events.append(("in", source.name))
+        else:
+            events.append(("other", str(target)))
+        return real_move(source, target)
+
+    def remove(folder, inside):
+        events.append(("delete", folder))
+        return real_remove(folder, inside)
+
+    def write(installed, entries):
+        events.append(("write", len(entries)))
+        return real_write(installed, entries)
+
+    monkeypatch.setattr(pcm_ops, "_try_move", move)
+    monkeypatch.setattr(pcm_ops, "_remove", remove)
+    monkeypatch.setattr(kicad_pcm, "write_installed", write)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [i.code for i in issues] == ["catalog.kicad_updated"]
+    kinds = [event[0] for event in events]
+    assert kinds == ["aside"] * 4 + ["in"] * 4 + ["write", "delete"]
+    assert sorted(name for kind, name in events if kind == "aside") == [f"old-{k}" for k in sorted(kicad_pcm.LIBRARY_KINDS)]
+    assert events[-1] == ("delete", staged.folder)
+    assert not staged.folder.exists()
+    assert (third / "resources" / FOLDER / "version.txt").read_text() == "1.1"
