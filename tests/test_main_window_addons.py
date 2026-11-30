@@ -266,3 +266,62 @@ def test_a_late_answer_is_dropped(make_window, tmp_path):
     window._closing = True
     window._on_addons_read(window._addon_seq, AddonScan(tmp_path, "PCM_"))
     assert group_of(window._tree._sym_tree) is before
+
+
+# -- After a KiCad-way job of the catalog window (plan 17-36; D-38, D-46) -------------------------------------
+
+
+def catalog_services():
+    """The catalog window's services without Git, network or KiCad's real folders (KiCad is read from the test's APPDATA)."""
+    from dataclasses import replace
+
+    from kicad_lib_manager.catalog.ops import NetStatus
+    from kicad_lib_manager.models import Issue, Severity
+    from kicad_lib_manager.widgets import catalog_dialog as cd
+
+    missing = NetStatus(None, None, Issue(Severity.ERROR, "git.not_found", "Git was not found."), None)
+    return replace(
+        cd.CatalogServices(),
+        net_status=lambda root: missing,
+        clean_staging=lambda root: [],
+        current_path_vars=lambda **kw: {},
+        size_on_disk=lambda folder: 1,
+        check_updates=lambda *a, **kw: {},
+    )
+
+
+def test_kicad_way_job_re_reads_the_group(make_window, tmp_path, qtbot, monkeypatch):
+    from kicad_lib_manager.widgets.catalog_dialog import CatalogOutcome
+
+    monkeypatch.setattr(main_window, "CATALOG_SERVICES", catalog_services(), raising=False)
+    third = make_kicad(tmp_path)
+    put_package(third)
+    window = make_window()
+    make_window.wait_read(window)
+    window._open_catalog()
+    dialog = window._catalog
+    seen, questions, rescans = [], [], []
+    real = dialog.set_finishing
+    monkeypatch.setattr(dialog, "set_finishing", lambda on: seen.append(bool(on)) or real(on))
+    monkeypatch.setattr(window, "_question", lambda *a: questions.append(a) or QMessageBox.StandardButton.No)
+    monkeypatch.setattr(window, "_start_catalog_rescan", lambda followup: rescans.append(followup))
+    monkeypatch.setattr(window, "_sync_path_vars", lambda *a, **kw: questions.append(("sync",)))
+    scans = make_window.scans
+
+    put_package(third, "com_github_acme_second")  # what KiCad's add-on folder holds after the job
+    dialog.job_finished.emit(CatalogOutcome("add", IDENTIFIER, "Demo Library", True, where="kicad"))
+    assert dialog.is_finishing() and not window._refreshing
+    qtbot.waitUntil(lambda: not dialog.is_finishing() and window._addon_read is None, timeout=30000)
+
+    group = group_of(window._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["com_github_acme_second", "Demo Library"]
+    assert seen == [True, False]
+    assert questions == [] and rescans == [] and make_window.scans == scans  # no question, no rescan of the collection
+    assert window._catalog_followup is None and not window._refreshing and not window._refresh_overlay.isVisible()
+
+    # a failed or stopped KiCad-way job changes nothing: no read, no finishing state
+    seen.clear()
+    reads = []
+    monkeypatch.setattr(window, "_start_addon_read", lambda *a, **kw: reads.append(a))
+    dialog.job_finished.emit(CatalogOutcome("update", IDENTIFIER, "Demo Library", False, where="kicad"))
+    assert seen == [] and reads == []

@@ -39,7 +39,7 @@ class World:
     """A KiCad settings folder, its add-on folder, one package of KiCad's list and the zip its version points at."""
 
     def __init__(self, tmp_path: Path, *, version="1.0", status="stable", license="CC-BY-4.0", files=None, pcm=None,
-                 installed=None, name=NAME):
+                 installed=None, name=NAME, **package_kw):
         self.tmp = tmp_path
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.base = tmp_path / "kicad"
@@ -49,7 +49,7 @@ class World:
         sha, size, install = pcmfixtures.make_pcm_zip(self.zip, IDENTIFIER, files)
         self.package = pcmfixtures.make_package(
             IDENTIFIER, name=name, sha256=sha, size=size, install_size=install, version=version, status=status,
-            license=license,
+            license=license, **package_kw,
         )
         self.config = pcmfixtures.make_kicad_config(self.base, pcm=pcm, installed=installed, third_party=self.third)
         listings = addons.parse_packages(json.dumps({"packages": [self.package]}).encode("utf-8"))
@@ -826,3 +826,76 @@ def test_a_name_with_markup_shows_as_typed(qtbot, tmp_path):
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
     assert any(text.startswith(f"Added {name} 1.0") for level, text in logs if level == "success")
     assert by_name(dialog)[name].text(0) == name
+
+
+# -- Update and Remove the KiCad way (plan 17-36; D-40, D-43, D-46, D-49) ------------------------------------
+
+
+def update_world(tmp_path, *, old=("Demo", "Old"), new=("Demo", "New"), installed="1.0", listed="1.1", pinned=False,
+                 repository=None, **package_kw):
+    """KiCad's record holds the demo package at installed with the libraries old; KiCad's list offers listed with new."""
+    files = pcmfixtures.library_files(IDENTIFIER, symbols=new, footprints=new, marker=listed)
+    world = World(tmp_path, version=listed, files=files, **package_kw)
+    saved = pcmfixtures.make_package(IDENTIFIER, name=NAME, version=installed, sha256="0" * 64)
+    kw = {"pinned": pinned, "timestamp": ADDED_ON}
+    if repository is not None:
+        kw.update(repository_id="0123456789abcdef", repository_name=repository)
+    entry = pcmfixtures.installed_entry(saved, installed, **kw)
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(json.dumps({"packages": [entry]}), encoding="utf-8")
+    pcmfixtures.place_folders(world.third, IDENTIFIER, pcmfixtures.library_files(IDENTIFIER, old, old, marker=installed))
+    return world
+
+
+def list_rows(listing):
+    tree = listing.tree()
+    return [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
+
+
+def recorded_version(world):
+    return [entry["current_version"] for entry in world.record()["packages"]]
+
+
+def test_tracer_update_the_kicad_way(qtbot, tmp_path):
+    world = update_world(tmp_path)
+    fetch, release, started = waiting_fetch(world)
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_fetch=fetch)
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    select(dialog)
+    assert dialog._update_btn.isEnabled(), dialog._update_btn.toolTip()
+
+    dialog._update_btn.click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    assert dialog._job_label.full_text() == f"Looking for changes in {NAME}..."
+    assert dialog._job_cancel.text() == "Cancel Updating" and dialog._job_cancel.isEnabled()
+    release.set()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "update" and idle(dialog)), timeout=10000)
+
+    page = dialog._update_page
+    assert page.heading_text() == f"Update {NAME}"
+    shown = texts(page)
+    assert "1.0  ->  1.1" in shown and cp.FILES_LABEL not in shown  # versions, and no file diff the KiCad way
+    assert page.added_list() is not None and list_rows(page.added_list()) == ["PCM_New"]
+    assert page.removed_list() is not None and list_rows(page.removed_list()) == ["⚠ PCM_Old"]
+    assert cp.REMOVED_NOTE in shown and cp.KICAD_CLOSED_TEXT in shown
+    assert page.primary_button().text() == "Update Library" and page.back_button().text() == "Keep Current Version"
+    # the new version waits in the staging folder; nothing in KiCad's folders or record changed yet (D-49)
+    assert dialog.holds_download() and len(world.staging()) == 1
+    assert (world.third / "symbols" / FOLDER_ID / "Old.kicad_sym").is_file() and recorded_version(world) == ["1.0"]
+
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    text = f"Updated {NAME} to 1.1: 1 library added, 1 removed. KiCad sees the new version the next time it starts."
+    assert result_lines(dialog) == ["✓ " + text]
+    assert not dialog._result_generate_btn.isVisibleTo(dialog) and not dialog._result_note.isVisibleTo(dialog)
+    assert ("success", text) in logs and [level for level, _ in logs] == ["success"]
+    assert dialog.selected_id() == IDENTIFIER
+    qtbot.waitUntil(lambda: value(dialog, "version").startswith("1.1 "), timeout=10000)
+    assert recorded_version(world) == ["1.1"]
+    assert (world.third / "symbols" / FOLDER_ID / "New.kicad_sym").is_file()
+    assert not (world.third / "symbols" / FOLDER_ID / "Old.kicad_sym").exists()
+    outcome = outcomes[-1]
+    assert (outcome.kind, outcome.id, outcome.name, outcome.ok, outcome.where) == ("update", IDENTIFIER, NAME, True, "kicad")
+    assert world.staging() == [] and not dialog.holds_download()
+    assert world.loose_calls == 0 and world.strict_calls >= 2  # the plan and Update Library ask the strict check
