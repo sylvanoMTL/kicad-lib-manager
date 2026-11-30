@@ -18,8 +18,12 @@ _KICAD_PROCESSES = frozenset(
 )
 
 
-def kicad_running(*, platform: str | None = None) -> list[str]:
-    """Names of running KiCad processes; empty when none or when detection fails."""
+def kicad_running_strict(*, platform: str | None = None) -> list[str] | None:
+    """Names of running KiCad processes; None when the process list could not be read.
+
+    None means the caller cannot know whether KiCad runs, so a write into KiCad's folders must not count it as
+    closed (D-43).
+    """
     platform = sys.platform if platform is None else platform
     try:
         if platform == "win32":
@@ -34,9 +38,14 @@ def kicad_running(*, platform: str | None = None) -> list[str]:
                 if line.strip()
             ]
     except (OSError, subprocess.SubprocessError):
-        return []
+        return None
     found = {
         n for n in (name.lower().removesuffix(".exe") for name in names)
         if n in _KICAD_PROCESSES
     }
     return sorted(found)
+
+
+def kicad_running(*, platform: str | None = None) -> list[str]:
+    """Names of running KiCad processes; empty when none or when detection fails."""
+    return kicad_running_strict(platform=platform) or []

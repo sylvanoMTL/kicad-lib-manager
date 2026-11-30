@@ -73,6 +73,7 @@ class Row:
     addable: bool = True  # False for a listing the catalog cannot add yet
     reason: str = ""  # the plain reason when addable is False
     origin: str = ""  # curated, addon, url or folder: where the library is listed
+    kicad: object = None  # KiCad's own record of this library (an InstalledPackage, read by attribute), None when it has none
 
 
 def size_text(mb: int | None) -> str:
@@ -126,6 +127,7 @@ def row_statuses(
     curated: Iterable[CuratedEntry] = curated_list.CURATED,
     updates: Mapping[str, UpdateState] | None = None,
     listings: Iterable = (),
+    kicad=None,
 ) -> list[Row]:
     """One row per curated library, per catalog entry that is not curated, per library of KiCad's add-on list and per stray ThirdParty folder.
 
@@ -140,6 +142,10 @@ def row_statuses(
     its description and the name KiCad gives it unless the record has its own. Every other listing is a row of its
     own: an addable one has the id an Add by address gives it (owner-repo), one that cannot be added yet has its
     identifier; it reads NOT_INSTALLED, or NOT_IN_CATALOG when a ThirdParty folder of that id exists.
+
+    kicad is the view of KiCad's own record (D-38, D-40; read by attribute: its installed mapping holds one
+    InstalledPackage per identifier, with a present flag). A listing whose identifier KiCad's record holds is a row
+    of its own with that identifier as id: INSTALLED when its folders exist, FOLDER_MISSING when they are gone.
     """
     third = Path(root) / THIRD_PARTY_DIR
     folders = _folders(root)
@@ -153,15 +159,19 @@ def row_statuses(
     rows: list[Row] = []
     seen: set[str] = set()
 
+    in_kicad = getattr(kicad, "installed", None) or {}
+
     def add(
         id: str, name: str, entry: CatalogEntry | None, known: CuratedEntry | None, *,
-        listing=None, origin: str,
+        listing=None, origin: str, recorded=None,
     ) -> None:
         key = id.casefold()
         seen.add(key)
         disk = folders.get(key)
         update = updates.get(id)
-        if not readable:
+        if recorded is not None:
+            state = State.INSTALLED if recorded.present else State.FOLDER_MISSING
+        elif not readable:
             state = State.UNKNOWN
         elif entry is None:
             state = State.NOT_IN_CATALOG if disk is not None else State.NOT_INSTALLED
@@ -197,13 +207,14 @@ def row_statuses(
                 size_text=size_text(size),
                 entry=entry,
                 curated=known,
-                folder=third / (disk or id),
+                folder=third / (disk or id) if recorded is None else getattr(getattr(kicad, "setup", None), "third_party", third),
                 update=update,
                 listing=listing,
                 description=description,
                 addable=listing.addable if listing is not None and entry is None else True,
                 reason=listing.reason if listing is not None and entry is None else "",
                 origin=origin,
+                kicad=recorded,
             )
         )
 
@@ -229,6 +240,10 @@ def row_statuses(
             origin = "addon" if listing is not None or entry.addon_id else "url"
             add(entry.id, name, entry, None, listing=listing, origin=origin)
     for item in free:
+        if item.identifier in in_kicad and item.identifier not in used:
+            used.add(item.identifier)
+            add(item.identifier, item.name, None, None, listing=item, origin="addon", recorded=in_kicad[item.identifier])
+            continue
         id = _listing_id(item)
         if item.identifier not in used and id.casefold() not in seen:
             add(id, item.name, None, None, listing=item, origin="addon")

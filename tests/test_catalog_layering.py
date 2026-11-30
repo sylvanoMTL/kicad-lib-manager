@@ -71,6 +71,12 @@ ALLOWED: dict[str, set[str]] = {
         "catalog.names",  # the row names come from the one name rule
     },
     "catalog.selection": {"models", "collection"},
+    # KiCad's settings, add-on folder and installed_packages.json (D-38, D-42, D-43); never writes KiCad's library tables
+    "catalog.kicad_pcm": {"models", "fsutil", "userdirs", "library_scanner"},
+    # unpacks the library folders of a package zip into a staging tree
+    "catalog.pcm_zip": {"models", "fsutil", "catalog.kicad_pcm"},
+    # plan, stage and apply an install of a listed library; starts no process itself (kicad_process does)
+    "catalog.pcm_ops": {"models", "fsutil", "kicad_process", "catalog.kicad_pcm", "catalog.pcm_zip"},
 }
 
 FORBIDDEN_TOP = ("PySide6", "shiboken6", "subprocess", "kicad_lib_manager")
