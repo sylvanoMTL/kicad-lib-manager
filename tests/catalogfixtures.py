@@ -3,6 +3,7 @@
 make_upstream builds a bare git repository with git plumbing only (no work tree), so a test can
 clone it through a file:// address. It starts git, so a test that calls it must be marked slow.
 make_third_party writes an installed library without git, for quick tests.
+SAMPLE_CURATED, WURTH and use_sample_curated give the tests a curated library of their own (D-44).
 """
 
 import os
@@ -10,6 +11,9 @@ import subprocess
 from pathlib import Path
 
 import gitfixtures
+
+from kicad_lib_manager.catalog import curated
+from kicad_lib_manager.catalog.curated import CuratedEntry
 
 SYMBOL_TEXT = """(kicad_symbol_lib
   (version 20231120)
@@ -40,6 +44,36 @@ FOOTPRINT_TEXT = """(footprint "R_0603"
   (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask"))
 )
 """
+
+WURTH = curated.curated_by_id("WurthElektronik")
+
+# The curated entry SparkFun had until D-44 (2026-11-30), when SparkFun left the app's own list because KiCad's
+# add-on list holds it. Kept as the tests' sample of a curated library, so their data and names stay valid.
+SAMPLE_CURATED = CuratedEntry(
+    id="SparkFun",
+    name="SparkFun",
+    description="Symbols, footprints and 3D models for SparkFun parts and boards.",
+    url="https://github.com/sparkfun/SparkFun-KiCad-Libraries.git",
+    branch="main",
+    licence_spdx="CC-BY-4.0",
+    proprietary=False,
+    size_mb=69,
+    install_mb=310,
+    vars={"SPARKFUN_KICAD_LIBRARY": ""},
+    symbol_libs=30,
+    footprint_libs=21,
+    licence_url="https://github.com/sparkfun/SparkFun-KiCad-Libraries#license",
+)
+
+
+def use_sample_curated(monkeypatch, *entries: CuratedEntry) -> None:
+    """Replace the app's curated list for one test: entries, or (WURTH, SAMPLE_CURATED) when none are given.
+
+    The readers (names, status, the catalog window and its services, ops, main window) take the list when they
+    run, so the replacement reaches every one of them.
+    """
+    monkeypatch.setattr(curated, "CURATED", tuple(entries) if entries else (WURTH, SAMPLE_CURATED))
+
 
 # A minimal library repository: one symbol library and one footprint library, no 3D model
 LIB_FILES = {

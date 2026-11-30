@@ -5,11 +5,17 @@ expects from CURATED, CANDIDATES and REJECTED, and no test is parametrized over 
 change of the verified list never turns a test into a skip.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from catalogfixtures import SAMPLE_CURATED, WURTH, use_sample_curated
+from collectionfixtures import make_collection
 
-from kicad_lib_manager.catalog import addons
+from kicad_lib_manager.catalog import addons, names, status
+from kicad_lib_manager.catalog.manifest import Manifest
+from kicad_lib_manager.catalog.ops import NetStatus
+from kicad_lib_manager.widgets import catalog_dialog as cd
 
 from kicad_lib_manager.catalog import curated
 from kicad_lib_manager.catalog.curated import CANDIDATES, CURATED, REJECTED, Candidate, CuratedEntry, curated_by_id
@@ -225,3 +231,60 @@ def test_the_module_documents_the_d22_rule_and_the_17_17_results():
     # the owner-run results of the two libraries that now come from KiCad's list
     assert "4ms" in doc and "325 MB" in doc and "25 / 29" in doc
     assert "Alternate" in doc and "39 / 63" in doc and "6,900" in doc and "CC-BY-SA" in doc
+
+
+# -- the sample curated entry of the tests (D-44, plan 17-29) -------------------------------------
+
+
+def _window(qtbot, tmp_path):
+    root = make_collection(tmp_path / "col")
+    services = replace(
+        cd.CatalogServices(),
+        net_status=lambda root: NetStatus(object(), (2, 50, 0), None, None),
+        clean_staging=lambda root: [],
+        current_path_vars=lambda **kw: {},
+        size_on_disk=lambda folder: 1,
+    )
+    dialog = cd.CatalogDialog(root, services=services, show_guide=lambda topic: None)
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog._net_status is not None and dialog._vars_read, timeout=10000)
+    return root, dialog
+
+
+def _names(dialog):
+    tree = dialog._tree
+    return [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
+
+
+def test_use_sample_curated_reaches_every_reader(qtbot, tmp_path, monkeypatch):
+    use_sample_curated(monkeypatch)
+    assert curated.CURATED == (WURTH, SAMPLE_CURATED)
+    assert curated.curated_by_id("SparkFun") is SAMPLE_CURATED
+    assert names.display_name("sparkfun") == "SparkFun"
+    assert names.source_names(Manifest(()))["SparkFun"] == "SparkFun"
+    root, dialog = _window(qtbot, tmp_path)
+    rows = {row.id: row for row in status.row_statuses(root, Manifest(()))}
+    assert rows["SparkFun"].origin == "curated" and rows["SparkFun"].curated is SAMPLE_CURATED
+    assert "SparkFun" in _names(dialog)
+
+    # a list without the sample: none of the readers knows SparkFun
+    use_sample_curated(monkeypatch, WURTH)
+    assert curated.curated_by_id("SparkFun") is None
+    assert names.display_name("sparkfun") == "sparkfun"
+    assert "SparkFun" not in names.source_names(Manifest(()))
+    assert "SparkFun" not in {row.id for row in status.row_statuses(root, Manifest(()))}
+    root, dialog = _window(qtbot, tmp_path / "again")
+    assert "SparkFun" not in _names(dialog)
+    assert "Würth Elektronik" in _names(dialog)
+
+
+def test_sample_is_the_old_entry():
+    entry = SAMPLE_CURATED
+    assert entry.id == "SparkFun" and entry.name == "SparkFun"
+    assert entry.url == "https://github.com/sparkfun/SparkFun-KiCad-Libraries.git"
+    assert entry.branch == "main" and entry.licence_spdx == "CC-BY-4.0" and entry.proprietary is False
+    assert (entry.size_mb, entry.install_mb) == (69, 310)
+    assert entry.vars == {"SPARKFUN_KICAD_LIBRARY": ""}
+    assert (entry.symbol_libs, entry.footprint_libs) == (30, 21)
+    assert entry.licence_url == "https://github.com/sparkfun/SparkFun-KiCad-Libraries#license"
+    assert entry.licence is LicenceClass.OPEN and entry.legacy_prefix is None
