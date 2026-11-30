@@ -207,7 +207,7 @@ Plans:
   5. Würth works end to end and forms the curated list; KiCad's reviewed libraries (such as 4ms, Alternate-KiCad-Library and SparkFun) are listed from KiCad's official add-on list, whose review counts as their verification, and are installed, updated and removed in KiCad's own add-on folder, where KiCad's manager sees them (D-38), and Espressif is rejected from the curated list with its reason (D-33, D-37); in the owner's collection WurthElektronik is a catalog entry with no missing library or 3D model afterwards.
 **Research flags**: Decide at plan time: D2 (clone location and Würth path: `ThirdParty/<id>/` with a one-time rewrite of about 89 `WurthElektronik/...` URIs, or `<Vendor>/<Repo>` with Würth kept in place; `source_of` handles both), D6 (minimum git: 2.49.1+ for CVE-2025-48384 with a warning below; this machine has 2.49.0), D7 (update by `fetch --depth 1 origin <ref>` + `reset --hard FETCH_HEAD` on a clean tree, recommended, or `merge --ff-only`), D11 (curated list and licence gate: refuse libraries with no licence, or warn and ask for acknowledgement; research leans to the latter). Research: Git LFS pointer detection during staging (`version https://git-lfs`) and the GitHub 304 / ETag cost of the startup check (60 requests per hour unauthenticated). Unverified: Git Credential Manager versus `GIT_TERMINAL_PROMPT=0` (test with a private URL, also set `GCM_INTERACTIVE=Never`); the 3D model paths of Espressif, 4ms and Alternate-KiCad-Library.
 **Notes**: Build order from research: (a) `catalog/gitnet.py` plus a `gitops.launch()` extraction, a layering test that commit-path modules cannot import gitnet, and a threat-model note; (b) manifest, curated list, `scan_source`, `sync_kicad_path_vars(extra_vars=...)`; (c) add / update / remove as plan, preview, apply, tested against local bare repos through `file://` (no network in tests); (d) catalog dialog with progress, Cancel and licence display; (e) the Würth conversion. Catalog Add and Remove change only the collection and its manifest; tables are written by Generate Tables (project-local from Phase 18). The update check runs automatically at startup (owner, 2026-11-22). The Würth conversion is a previewed transaction from the main checkout with a rollback tag: clone, verify the library set, define `WE_3DMODEL_DIR` (7,612 footprint model paths use it), Generate, rescan with zero missing, then remove the submodule (`deinit -f`, `git rm`, delete `.git/modules/...`). PITFALLS.md 6, 15-22.
-**Plans**: 30/38 plans executed in 28 waves: 27/27 executed in waves 1-19 (23 code plans, 3 owner checkpoints, 1 curated-list update), and 11 added on 2026-11-30 in waves 20-28 for D-38 to D-49 (KiCad-list libraries the KiCad way: 10 code and docs plans, 1 owner checkpoint); executors run sequentially on main this run. Plans 17-21 to 17-27 were inserted after the 17-17 owner check (its findings 1-6 and 8, decisions D-33 to D-37) and run before 17-18
+**Plans**: 31/38 plans executed in 28 waves: 27/27 executed in waves 1-19 (23 code plans, 3 owner checkpoints, 1 curated-list update), and 11 added on 2026-11-30 in waves 20-28 for D-38 to D-49 (KiCad-list libraries the KiCad way: 10 code and docs plans, 1 owner checkpoint); executors run sequentially on main this run. Plans 17-21 to 17-27 were inserted after the 17-17 owner check (its findings 1-6 and 8, decisions D-33 to D-37) and run before 17-18
 
 Plans:
 **Wave 1**
@@ -283,7 +283,7 @@ Plans:
 **Wave 21** *(blocked on Wave 20 completion)*
 - [x] 17-29-PLAN.md — D-44: SparkFun leaves the curated list, with the test migration to a sample curated entry first
 - [x] 17-30-PLAN.md — Checked download and unpack: `catalog/pcm_download.py` (SHA-256, safe hosts, caps, Cancel) and `catalog/pcm_zip.py` (zip rules, library packages only)
-- [ ] 17-31-PLAN.md — Main window: the read-only "KiCad add-ons" group with its link and `${KICAD<n>_3RD_PARTY}` 3D checks (D-41)
+- [x] 17-31-PLAN.md — Main window: the read-only "KiCad add-ons" group with its link and `${KICAD<n>_3RD_PARTY}` 3D checks (D-41)
 
 **Wave 22** *(blocked on Wave 21 completion)*
 - [ ] 17-32-PLAN.md — KiCad's list as installable packages and statuses from KiCad's record: versions, KiCad's version rules, Installed in KiCad, Problem: second copy (services)
@@ -383,7 +383,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 14. Test Suite Speed-Up | v3.0 | 6/6 | Complete    | 2026-11-23 |
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
-| 17. Library Catalog | v3.0 | 30/38 | In Progress | - |
+| 17. Library Catalog | v3.0 | 31/38 | In Progress | - |
 | 18. Project-Local Table Model | v3.0 | 0/TBD | Not started | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
