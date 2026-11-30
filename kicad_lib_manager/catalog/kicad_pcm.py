@@ -865,3 +865,23 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
             symbols, footprints = library_names(setup.third_party, folder_id(identifier))
             libraries[identifier] = (len(symbols), len(footprints))
     return KicadView(setup, None, records, offers, updates, libraries)
+
+
+_UPDATE_LINE_NAMES = 4  # the names the update line shows before "and {n} more" (as status.updates_line)
+
+
+def addon_updates_line(names) -> str | None:
+    """The one log line of the startup check of KiCad's add-on list (D-49), or None when no library has an update.
+
+    names are KiCad's names of the installed libraries with a newer version on KiCad's list: the first 4, then
+    "and {n} more".
+    """
+    names = list(names)
+    if not names:
+        return None
+    if len(names) == 1:
+        return f"1 library from KiCad's add-on list has an update: {names[0]}"
+    shown = ", ".join(names[:_UPDATE_LINE_NAMES])
+    if len(names) > _UPDATE_LINE_NAMES:
+        shown += f" and {len(names) - _UPDATE_LINE_NAMES} more"
+    return f"{len(names)} libraries from KiCad's add-on list have updates: {shown}"

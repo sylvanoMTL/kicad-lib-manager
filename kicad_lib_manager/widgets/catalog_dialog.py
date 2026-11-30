@@ -1787,6 +1787,10 @@ class CatalogDialog(QDialog):
         services, root, mf, net = self._services, self._root, self._mf, self._net_status.net
         cancel, gen = self._check_cancel, self._gen
         self._manual_check = True
+        # KiCad's add-on list is read again too (a live list read earlier is not kept over a check), and KiCad's view
+        # with it, so the rows of KiCad's list follow the new answer (D-40, D-49)
+        self._index_ok = False
+        self._start_index_read(gen)
         self._refresh_actions()
         self._refresh_details()
         self._track(

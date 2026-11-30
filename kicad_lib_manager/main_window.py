@@ -14,6 +14,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QKeySeq
 
 from . import scan_cache
 from .atomic_check import is_atomic
+from .catalog import addons as catalog_addons
 from .catalog import curated as catalog_curated
 from .catalog import kicad_pcm
 from .catalog import manifest as catalog_manifest
@@ -46,6 +47,7 @@ from .settings import (
     load_dest_history, add_dest_to_history,
     load_window_geometry, save_window_geometry, scan_cache_file,
     add_library_recent, clear_library_root, load_library_recent, save_library_root,
+    addon_index_file,
 )
 from .widgets.library_table import LibraryTableWidget
 from .widgets.log_panel import LogPanel
@@ -585,6 +587,11 @@ class MainWindow(QMainWindow):
         self._addon_read: BackgroundTask | None = None
         self._addon_seq = 0
         self._addon_then: list = []  # what waits for the newest read (the end of a KiCad-way catalog job's follow-up)
+        # The update check of KiCad's add-on list (D-49): the libraries KiCad installed that have a newer version on
+        # the list, by KiCad's name; read on a daemon thread, only the newest check may answer (_addon_check_seq)
+        self._addon_check: BackgroundTask | None = None
+        self._addon_check_seq = 0
+        self._addon_update_names: list[str] = []
         self._saved_tips: dict = {}  # control -> (tooltip, status tip) while the catalog replaces them
         self.setAcceptDrops(True)
         self._build_menu()
@@ -2842,6 +2849,69 @@ class MainWindow(QMainWindow):
         if self._catalog_check_due:
             self._catalog_check_due = False
             self._start_catalog_check()
+            self._start_addon_check()
+
+    def _start_addon_check(self, *, log: bool = True):
+        """The update check of KiCad's add-on list for the libraries KiCad installed (CAT-07, D-49); never blocking.
+
+        It reads KiCad's settings and record, then KiCad's list through addons.read_index with the copy kept beside
+        settings.ini (reused while its published SHA-256 is unchanged; that copy is the only file it may write), and
+        takes the updates of KiCad's view: official, not pinned library packages only. Nothing is read from the
+        network when KiCad has no library installed; the list that cannot be read with no copy kept gives nothing.
+        log is False for the quiet recount after a KiCad-way job and a Check for Updates.
+        """
+        if self._closing:
+            return
+        self._stop_addon_check()
+        seq = self._addon_check_seq
+
+        def work():
+            # Looked up at call time so tests can replace them; every read happens here, off the GUI thread
+            setup = kicad_pcm.locate()
+            if isinstance(setup, Issue):
+                return None
+            installed = kicad_pcm.read_installed(setup)
+            if isinstance(installed, Issue) or not any(item.package_type == "library" for item in installed.packages):
+                return None
+            index = catalog_addons.read_index(cache_file=addon_index_file())
+            if not index.listings:
+                return None  # KiCad's list could not be read and no copy is kept: silent
+            view = kicad_pcm.kicad_view(setup, installed, index.listings)
+            names = [view.installed[identifier].name for identifier in view.updates if identifier in view.installed]
+            return sorted(names, key=lambda name: (name.casefold(), name))
+
+        self._addon_check = run_in_background(
+            work,
+            lambda names: self._on_addon_check_done(seq, names, log=log),
+            lambda text: self._on_addon_check_failed(seq, text),
+            name="addon-update-check",
+        )
+
+    def _stop_addon_check(self):
+        """Drop the answer of a check of KiCad's list that is still running and number the next one."""
+        self._addon_check_seq += 1
+        if self._addon_check is not None:
+            self._addon_check.cancel()
+            self._addon_check = None
+
+    def _on_addon_check_done(self, seq: int, names, *, log: bool = True):
+        if seq != self._addon_check_seq or self._closing:
+            return
+        self._addon_check = None
+        if names is None:  # no KiCad settings, no library installed, or no list: nothing to say
+            names = []
+        self._addon_update_names = list(names)
+        line = kicad_pcm.addon_updates_line(self._addon_update_names)
+        if log and line is not None:
+            self._log.log(line, "info")
+        self._refresh_catalog_action()
+
+    def _on_addon_check_failed(self, seq: int, text: str):
+        if seq != self._addon_check_seq or self._closing:
+            return
+        self._addon_check = None
+        # A list that cannot be read is not a failure (it gives no listings); this is a bug in the check itself
+        self._log.log(STEP_FAILED.format(text=text), "warning")
 
     def _start_catalog_check(self):
         """The background update check of every start (CAT-07, D-12): never blocking, silent when GitHub is out of reach.
@@ -2904,6 +2974,7 @@ class MainWindow(QMainWindow):
     def _on_catalog_manual_check(self, states):
         """The catalog window's own Check for Updates ended: the window already shows the states."""
         self._apply_catalog_states(states, forward=False)
+        self._start_addon_check(log=False)  # the window read KiCad's list again: the menu count follows (D-49)
 
     def _apply_catalog_states(self, states, *, forward: bool = True):
         self._catalog_states = dict(states)
@@ -2920,12 +2991,17 @@ class MainWindow(QMainWindow):
         return [row.name for row in rows if row.state is catalog_status.State.UPDATE_AVAILABLE]
 
     def _refresh_catalog_action(self):
-        """The menu text and tip from the number of libraries confirmed to have an update (D-19); never a popup."""
+        """The menu text and tip from the number of libraries confirmed to have an update (D-19); never a popup.
+
+        The count joins the catalog libraries a git check found an update for and the libraries KiCad installed
+        that have a newer version on KiCad's add-on list (D-49).
+        """
         count = 0
         if self._catalog_states:
             mf = catalog_manifest.load(self._root)
             if not isinstance(mf, Issue):
                 count = catalog_status.update_count(self._catalog_states, mf)
+        count += len(self._addon_update_names)
         if count == 0:
             text, tip = CATALOG_TEXT, _CATALOG_TIP
         elif count == 1:
@@ -2990,6 +3066,7 @@ class MainWindow(QMainWindow):
                 return False
             self._catalog.set_finishing(True)
             self._start_addon_read(then=self._end_catalog_finishing)
+            self._start_addon_check(log=False)  # the menu's count follows KiCad's record (D-49)
             return True
         if (
             not getattr(outcome, "ok", False) or kind not in _CATALOG_FOLLOWUP_KINDS or self._catalog is None
@@ -3308,6 +3385,7 @@ class MainWindow(QMainWindow):
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
         self._stop_addon_read()
+        self._stop_addon_check()
         if self._catalog is not None:
             self._catalog.close()
         # A visible parentless window would keep the app running after this one closes
