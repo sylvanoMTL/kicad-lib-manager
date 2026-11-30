@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-35-PLAN.md
-last_updated: "2026-11-30T16:48:23.673Z"
+stopped_at: Completed 17-36-PLAN.md
+last_updated: "2026-11-30T17:14:14.935Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: ff34ff969df0562a2dc3de809f5fd508cfd21626
+state_head: d7869cf25bd98140b6e5f7bce9f93337c7e1784e
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 75
+  completed_plans: 76
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 36 of 38
+Plan: 37 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -114,6 +114,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P33 | 16 min | 3 tasks | 6 files |
 | Phase 17 P34 | 21min | 3 tasks | 9 files |
 | Phase 17 P35 | 16 min | 3 tasks | 11 files |
+| Phase 17 P36 | 20 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -197,6 +198,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-35: Add by URL of a repository on KiCad's list is refused with catalog.on_kicad_list before any GitHub lookup; CheckedRepo.listing and the D-33 listing path are removed (D-44)
 - [Phase 17]: 17-35: a listing is not addable only without a version (kicad_pcm.NO_VERSION_TEXT); the D-33 program, other-host, packed-file and no-link reasons are gone (D-38)
 - [Phase 17]: 17-35: Update and Remove show for rows KiCad's record holds but their clicks are wired in 17-36 (WINDOWS.md entry 3)
+- [Phase 17]: 17-36: the KiCad way's Update Library is a final write (_Job.final): Cancel Updating disabled, a close ignored with a strip line
+- [Phase 17]: 17-36: a KiCad-way outcome sets the catalog window's finishing state and ends it after the KiCad add-ons group was read again; no rescan, no path-variable question
+- [Phase 17]: 17-36: the startup check of KiCad's list reads it only when KiCad's record holds a library package; the menu counts git and KiCad-list updates together; the recount after a KiCad-way job and the window's Check for Updates is quiet
 
 ### Pending Todos
 
@@ -248,8 +252,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T16:48:22.799Z
-Stopped at: Completed 17-35-PLAN.md
+Last session: 2026-11-30T17:14:13.914Z
+Stopped at: Completed 17-36-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
