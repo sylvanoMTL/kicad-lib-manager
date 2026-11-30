@@ -116,27 +116,7 @@ def test_download_urls_are_never_requested(tmp_path):
     assert not set(net.asked) & _download_urls()
 
 
-# -- which listings can be added (Task 2) ------------------------------------------------------------
-
-PROGRAM_TEXT = (
-    "This library is part of the repository of a program, not a library repository of its own, "
-    "so the catalog cannot add it yet. Install it with KiCad's Plugin and Content Manager instead."
-)
-PACKED_TEXT = (
-    "This library is kept in its repository as a packed file, not as library files, "
-    "so the catalog cannot add it yet. Install it with KiCad's Plugin and Content Manager instead."
-)
-NO_LINK_TEXT = (
-    "KiCad's add-on list names no repository for this library, so the catalog cannot add it. "
-    "Install it with KiCad's Plugin and Content Manager instead."
-)
-
-
-def _other_host_text(host: str) -> str:
-    return (
-        f"This library is kept on {host}, and the catalog only downloads from GitHub so far. "
-        "Install it with KiCad's Plugin and Content Manager instead."
-    )
+# -- which listings can be added (plan 22; since plan 35 only a missing version stops one, D-38) -------------------
 
 
 def _fixture_listings() -> dict[str, Listing]:
@@ -168,54 +148,43 @@ def _parse_one(**changes) -> Listing | None:
     return result[0] if result else None
 
 
-def test_program_repositories_are_not_addable():
-    for identifier, page in (
-        ("com.github.yaqwsx.kikit-library", "https://github.com/yaqwsx/KiKit"),
-        ("com.github.buganini.kikakuka-footprints", "https://github.com/buganini/Kikakuka"),
-    ):
-        listing = _fixture_listings()[identifier]
-        assert listing.addable is False and listing.url == ""
-        assert listing.page == page
-        assert listing.reason == PROGRAM_TEXT
-
-
-def test_other_hosts_are_not_addable():
+def test_every_listing_with_a_version_is_addable():
+    """D-38: the zip KiCad publishes is what gets installed, so where the library is kept no longer matters."""
     listings = _fixture_listings()
-    for identifier, page, host in (
-        ("com.gitlab.franzee.kicad-addons.generic", "https://gitlab.com/franzee/kicad-addons/", "gitlab.com"),
+    for identifier, url, page in (
+        ("com.github.yaqwsx.kikit-library", "https://github.com/yaqwsx/KiKit.git", "https://github.com/yaqwsx/KiKit"),
         (
-            "org.fabcloud.gitlab.electronics.kicad",
-            "https://gitlab.fabcloud.org/pub/libraries/electronics/kicad",
-            "gitlab.fabcloud.org",
+            "com.github.buganini.kikakuka-footprints",
+            "https://github.com/buganini/Kikakuka.git",
+            "https://github.com/buganini/Kikakuka",
         ),
-        ("de.jaseg.kimesh.footprints", "https://git.jaseg.de/kimesh.git", "git.jaseg.de"),
+        (
+            "com.github.tormyvancool.NuovaElettronica",
+            "https://github.com/tormyvancool/NuovaElettronica.git",
+            "https://github.com/tormyvancool/NuovaElettronica",
+        ),
+        ("com.gitlab.franzee.kicad-addons.generic", "", "https://gitlab.com/franzee/kicad-addons/"),
+        ("org.fabcloud.gitlab.electronics.kicad", "", "https://gitlab.fabcloud.org/pub/libraries/electronics/kicad"),
+        ("de.jaseg.kimesh.footprints", "", "https://git.jaseg.de/kimesh.git"),
     ):
         listing = listings[identifier]
-        assert listing.addable is False and listing.url == ""
-        assert listing.page == page
-        assert listing.reason == _other_host_text(host)
+        assert (listing.addable, listing.reason) == (True, ""), identifier
+        assert (listing.url, listing.page) == (url, page), identifier  # still filled for the Details and for D-44
+    assert not hasattr(addons, "PROGRAM_REPOSITORIES") and not hasattr(addons, "PACKED_TEXT")
 
 
-def test_packed_file_in_the_repository_is_not_addable():
-    nuova = _fixture_listings()["com.github.tormyvancool.NuovaElettronica"]
-    assert nuova.addable is False and nuova.url == ""
-    assert nuova.page == "https://github.com/tormyvancool/NuovaElettronica"
-    assert nuova.reason == PACKED_TEXT
-    # a release download of the library's own repository is not a packed file
-    assert _fixture_listings()["com.github.4ms.4ms-kicad-lib"].addable is True
-
-
-def test_raw_file_links_of_the_same_repository_are_packed():
-    for download in (
-        "https://github.com/o/r/raw/main/lib.zip",
-        "https://raw.githubusercontent.com/O/R/main/lib.zip",
-    ):
-        listing = _parse_one(versions=[{"version": "1", "status": "stable", "download_url": download}])
-        assert listing.addable is False and listing.reason == PACKED_TEXT
-    other = _parse_one(
-        versions=[{"version": "1", "status": "stable", "download_url": "https://github.com/x/y/raw/m/a.zip"}]
-    )
-    assert other.addable is True
+def test_a_listing_without_a_version_is_not_addable():
+    cb = _fixture_listings()["com.github.circuitbreakersrobotics.CB-KiCAD-Libraries"]
+    assert cb.addable is False and cb.reason == kicad_pcm.NO_VERSION_TEXT
+    assert cb.page == "https://github.com/circuitbreakersrobotics/CB_KiCAD_Libraries"
+    assert cb.url == "https://github.com/circuitbreakersrobotics/CB_KiCAD_Libraries.git"
+    assert "org.example.broken" not in _fixture_listings()  # its name is a number: never listed at all
+    bare = _parse_one()
+    assert bare.addable is False and bare.reason == kicad_pcm.NO_VERSION_TEXT and bare.page == "https://github.com/o/r"
+    # a version stored as a file inside the repository is installable like any other (no packed-file rule any more)
+    for download in ("https://github.com/o/r/raw/main/lib.zip", "https://raw.githubusercontent.com/O/R/main/lib.zip"):
+        listing = _parse_one(versions=[{"version": "1", "status": "stable", "kicad_version": "6.0", "download_url": download}])
+        assert (listing.addable, listing.reason) == (True, ""), download
 
 
 def test_alternate_takes_its_github_link_and_the_licence_is_kept():
@@ -240,14 +209,13 @@ def test_link_rules():
         "https://github.com/o/r#readme",  # a fragment
     ):
         listing = _parse_one(resources={"github": link})
-        assert listing.addable is False and listing.url == "" and listing.page == "", link
-        assert listing.reason == NO_LINK_TEXT, link
-    assert _parse_one(resources={}).reason == NO_LINK_TEXT
+        assert listing.url == "" and listing.page == "", link
+    assert (_parse_one(resources={}).url, _parse_one(resources={}).page) == ("", "")
     # a link that is no repository page is skipped and the next key is tried
     skipped = _parse_one(resources={"github": "https://github.com/o", "homepage": "https://github.com/o/r"})
-    assert skipped.addable is True and skipped.url == "https://github.com/o/r.git"
+    assert skipped.url == "https://github.com/o/r.git"
     userinfo = _parse_one(resources={"git": f"https://user{AT}gitlab.com/x/y", "github": "https://github.com/o/r"})
-    assert userinfo.addable is True and userinfo.url == "https://github.com/o/r.git"
+    assert userinfo.url == "https://github.com/o/r.git"
     # the key order is git, github, gitlab, repository, homepage, source; letter case ignored
     assert _parse_one(resources={"homepage": "https://github.com/o/a", "git": "https://github.com/o/b"}).url.endswith(
         "/b.git"
@@ -258,7 +226,7 @@ def test_link_rules():
     assert _parse_one(resources={"Source": "https://github.com/o/s", "Website": "https://github.com/o/w"}).url.endswith(
         "/s.git"
     )
-    assert _parse_one(resources={"Website": "https://github.com/o/w"}).reason == NO_LINK_TEXT
+    assert _parse_one(resources={"Website": "https://github.com/o/w"}).url == ""
 
 
 def test_fields_are_checked():

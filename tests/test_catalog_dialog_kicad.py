@@ -306,6 +306,29 @@ def test_tracer_second_copy(qtbot, tmp_path):
     assert not (dialog._kicad_view.setup.third_party / "symbols").exists()  # nothing went into KiCad's add-on folder
 
 
+def test_url_page_points_at_the_row(qtbot, tmp_path):
+    """D-44: Add by URL of a repository on KiCad's list shows the pointer as its ✖ row; GitHub is never asked."""
+    asked = []
+    world = World(tmp_path)
+    dialog = build(
+        qtbot, tmp_path, world, net_status=lambda root: NET_OK, repo_info=lambda owner, repo: asked.append((owner, repo)),
+        read_index=lambda: addons.IndexRead((FOUR_MS,), None, False, ""),
+    )
+    logs, outcomes = record(dialog)
+    assert dialog._add_url_btn.isEnabled(), dialog._add_url_btn.toolTip()
+    dialog._add_url_btn.click()
+    page = dialog._url_page
+    page.field().setText("https://github.com/4ms/4ms-kicad-lib")
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(page.refusal_texts() and idle(dialog)), timeout=10000)
+    assert page.refusal_texts() == [
+        "✖ This library is on KiCad's add-on list, so it is installed the way KiCad installs it. "
+        "Select 4ms Kicad Libraries in the list to add it."
+    ]
+    assert dialog._page_kind == "url" and page.field().isEnabled() and page.field().text() == "https://github.com/4ms/4ms-kicad-lib"
+    assert asked == [] and world.fetch.calls == []
+
+
 # -- The Details page and buttons of KiCad-way rows (plan 17-35; D-39, D-40) ----------------------------------
 
 ADDED_ON = int(datetime(2026, 10, 21, 12, 0, tzinfo=timezone.utc).timestamp())
