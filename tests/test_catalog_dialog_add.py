@@ -1159,52 +1159,11 @@ def test_review_page_buttons_stay_in_view_in_a_short_pane(qtbot, tmp_path, fakes
     assert _fully_visible_in_pane(dialog, preview.primary_button()) and _fully_visible_in_pane(dialog, preview.back_button())
 
 
-# -- Add from KiCad's add-on list (plan 17-25, D-33) -------------------------------------------------
-
-ADDON_FIXTURE = Path(__file__).parent / "fixtures" / "addons" / "packages.json"
-ADDON_LISTINGS = {item.identifier: item for item in addons.parse_packages(ADDON_FIXTURE.read_bytes())}
-FOUR_MS = ADDON_LISTINGS["com.github.4ms.4ms-kicad-lib"]
-ALTERNATE = ADDON_LISTINGS["com.github.dawidcislo.alternate-kicad-library"]
-FOUR_MS_REF = RepoRef("4ms", "4ms-kicad-lib", FOUR_MS.url, "4ms-4ms-kicad-lib")
+# -- KiCad's add-on list beside the curated list (plan 17-25; adding from it is the KiCad way since 17-34, D-38) --
 
 
 def index_read(*listings, issue=None, from_cache=False, copy_date=""):
     return addons.IndexRead(tuple(listings), issue, from_cache, copy_date)
-
-
-def build_listed(qtbot, tmp_path, fakes, read=None, **kw):
-    """The window with a fake read of KiCad's list (the 4ms listing unless read says otherwise), waited until it answered."""
-    answer = read or (lambda: index_read(FOUR_MS))
-    dialog = build(qtbot, tmp_path, fakes, read_index=answer, **kw)
-    qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
-    return dialog
-
-
-def test_add_from_kicads_list(qtbot, tmp_path, fakes):
-    fakes.checks[FOUR_MS.url] = ops.CheckedRepo(FOUR_MS_REF, None, "master", None, listing=FOUR_MS)
-    dialog = build_listed(qtbot, tmp_path, fakes)
-    logs, _, _ = record(dialog)
-    item = by_name(dialog)["4ms Kicad Libraries"]
-    assert [item.text(1), item.text(2), item.text(3)] == ["Not installed", "Unlicense", "222 MB"]
-    select(dialog, "4ms Kicad Libraries")
-    assert dialog._add_btn.isVisibleTo(dialog._details_page) and dialog._add_btn.isEnabled()
-    fakes.check_release.clear()
-    dialog._add_btn.click()
-    qtbot.waitUntil(lambda: bool(fakes.check_started.is_set()), timeout=10000)
-    assert dialog._job_label.full_text() == "Checking the repository..." and dialog._job_cancel.text() == "Cancel Check"
-    assert not dialog._tree.isEnabled()
-    fakes.check_release.set()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind == "licence"), timeout=10000)
-    assert fakes.check_calls == [FOUR_MS.url] and fakes.check_listings == [(FOUR_MS,)]
-    licence = dialog._licence_page
-    assert licence.heading_text() == "Add 4ms Kicad Libraries"
-    assert licence.findChild(cd.catalog_pages.LinkLabel).url() == "https://github.com/4ms/4ms-kicad-lib"
-    assert any(label.full_text().endswith("ThirdParty/4ms-4ms-kicad-lib") for label in licence.findChildren(cd.ElidedLabel))
-    assert "Unlicense" in texts(licence)
-    licence.back_button().click()
-    assert dialog._page_kind is None and dialog._tree.isEnabled()
-    assert dialog.selected_id() == "4ms-4ms-kicad-lib"
-    assert logs == []
 
 
 def test_kicads_list_unread_keeps_the_curated_list(qtbot, tmp_path, fakes):
@@ -1214,50 +1173,3 @@ def test_kicads_list_unread_keeps_the_curated_list(qtbot, tmp_path, fakes):
     qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
     assert sorted(by_name(dialog)) == sorted([SPARKFUN.name, WURTH.name, THIRD.name])
     assert logs == []
-
-
-def test_refused_check_from_the_list(qtbot, tmp_path, fakes):
-    refusal = Issue(Severity.ERROR, "api.not_found", "GitHub has no such repository.")
-    fakes.checks[FOUR_MS.url] = refusal
-    dialog = build_listed(qtbot, tmp_path, fakes)
-    select(dialog, "4ms Kicad Libraries")
-    dialog._add_btn.click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind == "licence"), timeout=10000)
-    licence = dialog._licence_page
-    assert licence.heading_text() == "Add 4ms Kicad Libraries"
-    assert any("GitHub has no such repository." in text for text in texts(licence))
-    assert not licence.primary_button().isVisibleTo(licence) and licence.back_button().isVisibleTo(licence)
-    assert fakes.stage_calls == []
-    licence.back_button().click()
-    assert dialog._page_kind is None and dialog._tree.isEnabled() and dialog.selected_id() == "4ms-4ms-kicad-lib"
-
-
-def test_add_alternate_from_the_list(qtbot, tmp_path, fakes):
-    ref = RepoRef("DawidCislo", "Alternate-KiCad-Library", ALTERNATE.url, "DawidCislo-Alternate-KiCad-Library")
-    fakes.checks[ALTERNATE.url] = ops.CheckedRepo(ref, None, "master", None, listing=ALTERNATE)
-    dialog = build_listed(qtbot, tmp_path, fakes, read=lambda: index_read(ALTERNATE))
-    logs, outcomes, _ = record(dialog)
-    item = by_name(dialog)["Alternate Kicad Library"]
-    assert item.text(2) == "CC BY-SA"
-    select(dialog, "Alternate Kicad Library")
-    dialog._add_btn.click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind == "licence"), timeout=10000)
-    licence = dialog._licence_page
-    assert licence.heading_text() == "Add Alternate Kicad Library"
-    assert "CC BY-SA" in texts(licence) and any("Share-alike licence" in text for text in texts(licence))
-    assert licence.tick() is not None and not licence.tick().isChecked()
-    assert not licence.primary_button().isEnabled()
-    licence.tick().setChecked(True)
-    assert licence.primary_button().isEnabled()
-    licence.primary_button().click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind == "preview"), timeout=10000)
-    dialog._preview_page.primary_button().click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and fakes.register_calls), timeout=10000)
-    source = fakes.register_calls[0].staged.source
-    assert source.addon_id == "com.github.dawidcislo.alternate-kicad-library" and source.name == "Alternate Kicad Library"
-    assert source.default_prefix == "PCM_" and source.nickname_prefix is None
-    assert fakes.register_calls[0].acknowledged is True
-    assert outcomes[-1].ok and outcomes[-1].name == "Alternate Kicad Library"
-    result = [label.text() for label in dialog._result_strip.findChildren(QLabel) if label.objectName() == "resultLine"]
-    assert result == ["✓ Added Alternate Kicad Library: 2 symbol libraries and 1 footprint libraries are in your scan."]
-    assert by_name(dialog)["Alternate Kicad Library"].text(1) == "✓ Installed"

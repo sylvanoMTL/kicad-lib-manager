@@ -2969,6 +2969,12 @@ class MainWindow(QMainWindow):
 
     def _begin_catalog_followup(self, outcome) -> bool:
         kind = getattr(outcome, "kind", None)
+        if getattr(outcome, "where", "collection") == "kicad":
+            # A library of KiCad's list went into KiCad's add-on folder (D-38): nothing in the collection changed, so
+            # there is no source to rescan and no path variable to offer; the read-only KiCad add-ons group follows
+            if getattr(outcome, "ok", False) and not self._closing:
+                self._start_addon_read()
+            return False
         if (
             not getattr(outcome, "ok", False) or kind not in _CATALOG_FOLLOWUP_KINDS or self._catalog is None
             or self._catalog_followup is not None or self._closing

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..catalog import licences, manifest, status
+from ..catalog import kicad_pcm, licences, manifest, status
 from ..catalog.licences import LicenceClass
 from ..models import Issue
 from . import theme
@@ -172,6 +172,41 @@ def leave_counts(symbols: int, footprints: int) -> str:
     return f"{footprints} footprint {noun(footprints)}"
 VARS_USED_HEADING = "Path variables it used"
 VARS_STAY_NOTE = "They stay set in KiCad. Projects that still use this library's 3D models lose them."
+
+# A library of KiCad's add-on list, added the KiCad way (plan 17-34; D-38, D-39, D-43, D-46, D-47)
+KICAD_FOLDER_NOTE = "KiCad's add-on folder, where KiCad's Plugin and Content Manager installs add-ons too."
+PACKAGE_DOWNLOADED_TEXT = "Downloaded and checked: {symbols} and {footprints}."
+KICAD_RECORD_TEXT = "records {name} {version} as installed, so KiCad's Plugin and Content Manager lists it"
+FOLDER_MODELS_TEXT = "3D models"
+FOLDER_RESOURCES_TEXT = "the icon KiCad's Plugin and Content Manager shows"
+NAMES_KICAD_TEXT = "KiCad adds these libraries to its library lists the next time it starts, named like {example}."
+NAMES_TAKEN_TEXT = "{n} of these names are already used in KiCad's library lists, so KiCad adds a number to them: {names}."
+NAMES_KICAD_OFF_TEXT = (
+    "Your KiCad setting for adding add-on libraries automatically is off, so KiCad will not add them to its library "
+    "lists. Add them in KiCad's library tables yourself."
+)
+KICAD_CLOSED_TEXT = "Keep KiCad closed until this ends: KiCad keeps its own list of installed add-ons."
+# The git Add's CLASH_NOTE says the libraries start unticked; a KiCad add-on has no tick box (D-41)
+KICAD_CLASH_NOTE = (
+    "KiCad adds a number to a name its library lists already use, and Generate Tables keeps KiCad's row and leaves "
+    "out your library of the same name, with a warning. The app never changes a name."
+)
+
+
+def kind_count(n: int, kind: str) -> str:
+    """'1 symbol library', '3 footprint libraries': a count of one kind of library in the number's form (UI-SPEC)."""
+    return f"{n} {kind} library" if n == 1 else f"{n} {kind} libraries"
+
+
+def version_text(version: str, status_name: str) -> str:
+    """'1.2', or '1.2 (testing version)' / '1.2 (development version)' for a version that is not stable (D-47)."""
+    label = kicad_pcm.version_label(kicad_pcm.PackageVersion(version, status_name, ""))
+    return f"{version} ({label})" if label else version
+
+
+def _whole_mb(size_bytes: int | None) -> int | None:
+    """Bytes as whole decimal MB, rounded up; None when the size is not known (0 or less)."""
+    return math.ceil(size_bytes / 1_000_000) if size_bytes and size_bytes > 0 else None
 
 # ── Sizes ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -737,6 +772,64 @@ class LicencePage(ReviewPage):
         self.set_primary_shown(not self._refused)  # a refusal leaves only Back to List
         self.refresh_buttons()
 
+    def show_package_plan(
+        self, plan, *, name: str, licence_label: str, licence_class, page_url: str = "", reinstall: bool = False
+    ) -> None:
+        """Fill the page from a pcm_ops.InstallPlan: a library of KiCad's add-on list, added the KiCad way (D-38, D-47).
+
+        licence_label is KiCad's licence as the row names it and licence_class its class (the tick for share-alike
+        and proprietary licences); page_url is the library's own page from KiCad's list ('' leaves the Repository row
+        and the licence link out). The install folder is KiCad's add-on folder. A refusal leaves Back to List only.
+        """
+        self._clear_body()
+        self._tick = None
+        self._reinstall = bool(reinstall)
+        self.set_heading((REINSTALL_HEADING if reinstall else ADD_HEADING).format(name=name))
+        self.set_primary(download_text(_whole_mb(plan.download_size)))
+        body = plain_label(LICENCE_BODY_REINSTALL if reinstall else LICENCE_BODY, wrap=True)
+        muted(body)
+        self._add(body)
+
+        if page_url:
+            link = LinkLabel()
+            mono(link)
+            link.set_url(page_url)
+            self._add(_row(REPOSITORY_LABEL, link))
+        self._add(_row(LICENCE_LABEL, plain_label(licence_label, wrap=True)))
+        if page_url:
+            licence_link = LinkLabel()
+            licence_link.setObjectName("licenceLink")
+            licence_link.set_url(page_url, LICENCE_LINK_FALLBACK_TEXT)
+            licence_link.setAccessibleName(LICENCE_LINK_FALLBACK_TEXT)
+            self._add(_row("", licence_link))
+        note = {LicenceClass.SHARE_ALIKE: SHARE_ALIKE_NOTE, LicenceClass.PROPRIETARY: PROPRIETARY_NOTE}.get(licence_class)
+        if note:
+            self._add(status_line(WARNING_GLYPH, note, theme.AMBER))
+            self._tick = QCheckBox(TICK_TEXT)
+            self._tick.setAccessibleName(TICK_TEXT)
+            self._tick.toggled.connect(lambda _on: self.refresh_buttons())
+            self._add(self._tick)
+
+        if plan.version:
+            self._add(_row(VERSION_LABEL, plain_label(version_text(plan.version, plan.version_status))))
+        self._add(_row(SIZE_LABEL, plain_label(size_phrase(_whole_mb(plan.install_size)))))
+        if plan.setup is not None:
+            box, lay = _section()
+            where = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+            mono(where)
+            where.set_full_text(plan.setup.third_party.as_posix())
+            lay.addWidget(where)
+            folder_note = plain_label(KICAD_FOLDER_NOTE, wrap=True)
+            muted(folder_note)
+            lay.addWidget(folder_note)
+            self._add(_row(INSTALLED_IN_LABEL, box))
+
+        for issue in plan.refusals:
+            self._add(status_line(ERROR_GLYPH, issue.text, theme.ERROR))
+        self._refused = bool(plan.refusals)
+        self.set_primary_shown(not self._refused)  # a refusal leaves only Back to List
+        self.refresh_buttons()
+
     def show_refusal(self, issue, *, name: str) -> None:
         """The check of the repository was refused (or failed) before the page could be filled: the reason and Back to List only."""
         self._clear_body()
@@ -985,6 +1078,127 @@ class AddPreviewPage(ReviewPage):
 
     def _first_input(self) -> QWidget | None:
         return self._tick
+
+
+# ── The package preview (a library of KiCad's add-on list, added the KiCad way) ─────────────────────────
+
+class PackagePreviewPage(ReviewPage):
+    """The preview after a library of KiCad's list was downloaded and checked (D-39, D-43, D-46, CAT-08).
+
+    It says what lands in KiCad's add-on folder and in KiCad's record of installed add-ons, the version, the names
+    KiCad gives the libraries (and those its lists already use), the libraries with the same name as one you
+    already have (listed, never renamed, never blocking), the licence and the line to keep KiCad closed. Buttons:
+    Discard Download and Add Library (Reinstall Library for a Reinstall). A refused or failed download is shown by
+    AddPreviewPage.show_refusal, like the git Add's.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._what_rows: list[tuple[str, str]] = []
+        self._clashes: CollapsibleList | None = None
+        self._notice: QLabel | None = None
+
+    def show_package(self, staged, *, name: str, reinstall: bool = False, licence_line: str) -> None:
+        """Fill the preview from a pcm_ops.Staged; licence_line is the licence sentence the window chose."""
+        self._clear_body()
+        self._clashes = None
+        self._notice = None
+        self._what_rows = []
+        plan = staged.plan
+        self.set_heading((REINSTALL_HEADING if reinstall else ADD_HEADING).format(name=name))
+        self.set_primary(REINSTALL_LIBRARY_TEXT if reinstall else ADD_LIBRARY_TEXT)
+        self.set_back(DISCARD_TEXT, DISCARD_TIP)
+        self.set_primary_shown(True)
+        symbols = kind_count(len(staged.symbol_names), "symbol")
+        footprints = kind_count(len(staged.footprint_names), "footprint")
+        self._add(status_line(SUCCESS_GLYPH, PACKAGE_DOWNLOADED_TEXT.format(symbols=symbols, footprints=footprints), theme.SUCCESS))
+
+        # What will be added: one folder per kind the package has, then KiCad's record of installed add-ons
+        third = plan.setup.third_party
+        details = {
+            "symbols": symbols, "footprints": footprints, "3dmodels": FOLDER_MODELS_TEXT, "resources": FOLDER_RESOURCES_TEXT,
+        }
+        rows = [((third / kind / plan.folder_id).as_posix() + "/", details.get(kind, kind)) for kind in staged.kinds]
+        rows.append((
+            (plan.setup.config_dir / kicad_pcm.INSTALLED_FILE).as_posix(),
+            KICAD_RECORD_TEXT.format(name=name, version=plan.version),
+        ))
+        self._what_rows = rows
+        section, lay = _section()
+        lay.addWidget(plain_label(WHAT_HEADING))
+        for path, text in rows:
+            line = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+            mono(line)
+            line.set_full_text(path)
+            lay.addWidget(line)
+            detail = plain_label(text, wrap=True)
+            muted(detail)
+            lay.addWidget(detail)
+        self._add(section)
+
+        self._add(_row(VERSION_LABEL, plain_label(version_text(plan.version, plan.version_status))))
+
+        # Names in KiCad: lib_prefix + stem, added by KiCad itself when its setting says so (D-39, D-46)
+        names = staged.names
+        if names is not None:
+            section, lay = _section()
+            lay.addWidget(plain_label(NAMES_HEADING))
+            example = (names.footprints or names.symbols or ("",))[0]
+            if names.auto_add:
+                lay.addWidget(plain_label(NAMES_KICAD_TEXT.format(example=example), wrap=True))
+                if names.taken:
+                    taken = NAMES_TAKEN_TEXT.format(n=len(names.taken), names=", ".join(names.taken))
+                    lay.addWidget(status_line(WARNING_GLYPH, taken, theme.AMBER))
+            else:
+                lay.addWidget(status_line(WARNING_GLYPH, NAMES_KICAD_OFF_TEXT, theme.AMBER))
+            self._add(section)
+
+        # Libraries with the same name (CAT-08, D-20): listed, never renamed, Add Library not blocked
+        collisions = list(names.collisions) if names is not None else []
+        section, lay = _section()
+        lay.addWidget(plain_label(CLASH_HEADING))
+        if not collisions:
+            lay.addWidget(status_line(SUCCESS_GLYPH, NO_CLASH_TEXT, theme.SUCCESS))
+        else:
+            sentence = CLASH_ONE_TEXT if len(collisions) == 1 else CLASH_MANY_TEXT.format(n=len(collisions))
+            lay.addWidget(status_line(WARNING_GLYPH, sentence, theme.AMBER))
+            self._clashes = CollapsibleList("", CLASH_COLUMNS, collapse=False)
+            self._clashes.set_rows([(c.nickname, c.kind, c.clashes_with) for c in collisions])
+            lay.addWidget(self._clashes)
+            note = plain_label(KICAD_CLASH_NOTE, wrap=True)
+            muted(note)
+            lay.addWidget(note)
+        self._add(section)
+
+        self._add(plain_label(licence_line, wrap=True))
+        for issue in staged.warnings:
+            self._add(status_line(WARNING_GLYPH, issue.text, theme.AMBER))
+        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
+        closed.setStyleSheet(f"color: {theme.AMBER};")
+        self._add(closed)
+        self.refresh_buttons()
+
+    def show_notice(self, text: str) -> None:
+        """A ✖ row at the top of the preview (Add Library was refused or failed; the download still waits)."""
+        if self._notice is not None:
+            self._body.removeWidget(self._notice)
+            self._notice.setParent(None)
+            self._notice.deleteLater()
+        self._notice = status_line(ERROR_GLYPH, text, theme.ERROR)
+        self._body.insertWidget(0, self._notice)
+
+    def notice_text(self) -> str:
+        return self._notice.text() if self._notice is not None else ""
+
+    def clash_list(self) -> CollapsibleList | None:
+        return self._clashes
+
+    def what_rows(self) -> list[tuple[str, str]]:
+        """The (path, description) rows of What will be added."""
+        return list(self._what_rows)
+
+    def is_refusal(self) -> bool:
+        return False
 
 
 # ── The Update preview ──────────────────────────────────────────────────────────────────────────────────

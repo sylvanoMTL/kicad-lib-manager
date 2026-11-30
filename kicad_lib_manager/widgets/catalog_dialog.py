@@ -11,6 +11,7 @@ run on daemon threads (widgets/background.py), and a generation counter drops ev
 window closed or the collection changed.
 """
 
+import json
 import math
 import os
 import shutil
@@ -31,14 +32,16 @@ from PySide6.QtWidgets import (
 from .. import kicad_process, library_scanner, settings
 from ..collection import OWN_DIR, THIRD_PARTY_DIR
 from ..catalog import curated as curated_list
-from ..catalog import addons, githubapi, manifest, ops, status
+from ..catalog import addons, githubapi, kicad_pcm, manifest, ops, pcm_download, pcm_ops, status
 from ..catalog.licences import LicenceClass
 from ..catalog.manifest import CatalogEntry
 from ..catalog.status import Check, State
 from ..models import Issue, Severity
 from . import catalog_pages, theme
 from .background import BackgroundTask, run_in_background
-from .catalog_pages import AddByUrlPage, AddPreviewPage, LicencePage, RemovePage, ReviewPage, UpdatePreviewPage
+from .catalog_pages import (
+    AddByUrlPage, AddPreviewPage, LicencePage, PackagePreviewPage, RemovePage, ReviewPage, UpdatePreviewPage,
+)
 from .catalog_pages import LinkLabel as _LinkLabel
 from .catalog_pages import heading_font as _heading_font
 from .catalog_pages import mono as _mono
@@ -85,6 +88,7 @@ LISTED_ADDON_TEXT = "KiCad's add-on list (reviewed by the KiCad team)"
 LISTED_ADDON_COPY_TEXT = "KiCad's add-on list from {date} (reviewed by the KiCad team)"
 LISTED_CURATED_TEXT = "This app's own list"
 LISTED_URL_TEXT = "Added by its web address"
+KICAD_UNREAD_TEXT = "KiCad's settings could not be read right now. Reopen the catalog to try again."
 
 RECORD_STRIP_TEXT = (
     "✖ The catalog record of this collection cannot be read ({reason}). Nothing was changed. "
@@ -226,7 +230,9 @@ class CatalogOutcome:
 
     kind is "add", "reinstall", "update" or "remove"; ok is False for a stop, a refusal and a failure (the window logged it). The counts,
     collisions (validate.Collision rows), vars (path variable -> folder inside the clone), legacy_prefix (the old
-    folder of a curated library, for the selection carry-over) and root_is_repo are filled when ok is True.
+    folder of a curated library, for the selection carry-over) and root_is_repo are filled when ok is True. where
+    is "collection" for a library of the collection's ThirdParty folder and "kicad" for one installed the KiCad
+    way (id is then KiCad's identifier and nothing in the collection changed).
     """
 
     kind: str
@@ -239,6 +245,7 @@ class CatalogOutcome:
     vars: dict = field(default_factory=dict)
     legacy_prefix: str | None = None
     root_is_repo: bool = False
+    where: str = "collection"  # "kicad" for a library of KiCad's list installed in KiCad's add-on folder (D-38)
 
 
 @dataclass
@@ -266,7 +273,8 @@ class _Flow:
     name: str = ""
     plan: object = None
     url: bool = False
-    listed: bool = False  # an Add from KiCad's add-on list: its check runs from the Details page, its refusal shows on the licence page
+    kicad: bool = False  # a library of KiCad's add-on list, installed in KiCad's add-on folder (D-38)
+    row: object = None  # the row the flow started from (a KiCad-way flow reads its licence and page from it)
 
 
 _STOPPED = object()  # what a stage job returns when the user pressed Cancel
@@ -323,16 +331,36 @@ class CatalogServices:
     stock_fp: Callable = library_scanner.get_kicad_default_fp_nicknames
     stock_sym: Callable = library_scanner.get_kicad_default_sym_nicknames
     read_index: Callable = _read_addon_list
+    # The KiCad way (D-38, D-43): KiCad's settings and record, the plan -> stage -> apply of pcm_ops, the download
+    kicad_setup: Callable = kicad_pcm.locate
+    read_installed: Callable = kicad_pcm.read_installed
+    kicad_view: Callable = kicad_pcm.kicad_view
+    pcm_plan_install: Callable = pcm_ops.plan_install
+    pcm_stage_install: Callable = pcm_ops.stage_install
+    pcm_apply_install: Callable = pcm_ops.apply_install
+    pcm_discard: Callable = pcm_ops.discard
+    pcm_fetch: Callable = pcm_download.download_package
+    # The KiCad way's fail-closed check (D-43): None (the process list could not be read) counts as KiCad open;
+    # kicad_running above stays the git flows' warn-and-allow check (D-14)
+    kicad_running_strict: Callable = kicad_process.kicad_running_strict
 
 
-def _status_cell(row: status.Row) -> tuple[str, str | None, str]:
-    """(text, colour token or None for the default text colour, tooltip) of a row's Status cell."""
+def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str | None, str]:
+    """(text, colour token or None for the default text colour, tooltip) of a row's Status cell.
+
+    list_read is True once KiCad's add-on list was read (live or the kept copy): a library KiCad's record holds is
+    then known to be current when no update is known for it.
+    """
     state = row.state
     if state is State.NOT_INSTALLED:
         if not row.addable:
             return CANNOT_ADD_TEXT, theme.MUTED, row.reason
         return NOT_INSTALLED_TEXT, theme.MUTED, NOT_INSTALLED_TEXT
     if state is State.INSTALLED:
+        if row.kicad is not None:  # a library of KiCad's list, installed in KiCad's add-on folder
+            if list_read:
+                return INSTALLED_CURRENT_TEXT, theme.SUCCESS, INSTALLED_CURRENT_TEXT
+            return INSTALLED_TEXT, theme.MUTED, INSTALLED_TIP
         if row.update is not None and row.update.check is Check.CURRENT:
             return INSTALLED_CURRENT_TEXT, theme.SUCCESS, INSTALLED_CURRENT_TEXT
         return INSTALLED_TEXT, theme.MUTED, INSTALLED_TIP
@@ -406,7 +434,9 @@ class CatalogDialog(QDialog):
         self._kicad_fp_dir: Path | None = None
         self._job: _Job | None = None  # the one job on a worker; plan, check, stage, register or discard
         self._flow: _Flow | None = None  # the Add, Reinstall or Add by URL in progress
-        self._staged: ops.Staged | None = None  # a checked download waiting on the preview
+        self._staged: ops.Staged | pcm_ops.Staged | None = None  # a checked download waiting on the preview
+        self._kicad_view = None  # kicad_pcm.KicadView: KiCad's settings and record, read off the GUI thread (D-38)
+        self._view_seq = 0  # only the newest read of KiCad's view answers
         self._page_kind: str | None = None  # None (the list), url, licence or preview
         self._workers: list[TaskWorker] = []
         self._pending_close: int | None = None  # a close waits for the job to end
@@ -637,9 +667,10 @@ class CatalogDialog(QDialog):
         self._url_page = AddByUrlPage()
         self._licence_page = LicencePage()
         self._preview_page = AddPreviewPage()
+        self._package_page = PackagePreviewPage()
         self._update_page = UpdatePreviewPage()
         self._remove_page = RemovePage()
-        for page in (self._url_page, self._licence_page, self._preview_page, self._update_page, self._remove_page):
+        for page in self._all_review_pages():
             self._pages.addWidget(page)
         self._url_page.primary_pressed.connect(self._on_url_primary)
         self._url_page.back_pressed.connect(self._on_page_back)
@@ -647,6 +678,8 @@ class CatalogDialog(QDialog):
         self._licence_page.back_pressed.connect(self._on_page_back)
         self._preview_page.primary_pressed.connect(self._on_preview_primary)
         self._preview_page.back_pressed.connect(self._on_preview_back)
+        self._package_page.primary_pressed.connect(self._on_package_primary)
+        self._package_page.back_pressed.connect(self._on_package_back)
         self._update_page.primary_pressed.connect(self._on_update_primary)
         self._update_page.back_pressed.connect(self._on_page_back)
         self._remove_page.primary_pressed.connect(self._on_remove_primary)
@@ -716,6 +749,12 @@ class CatalogDialog(QDialog):
         layout.addLayout(self._button_row)
         layout.addStretch(1)
         return page
+
+    def _all_review_pages(self) -> tuple[ReviewPage, ...]:
+        return (
+            self._url_page, self._licence_page, self._preview_page, self._package_page, self._update_page,
+            self._remove_page,
+        )
 
     def _make_result_strip(self, name: str) -> tuple[QFrame, QVBoxLayout, QLabel, QPushButton]:
         """A hidden result strip: the lines, the catalog.json note and the Generate Tables button."""
@@ -877,6 +916,49 @@ class CatalogDialog(QDialog):
             ),
         ]
         self._start_index_read(gen)
+        self._start_view_read()
+
+    def _start_view_read(self) -> None:
+        """Read KiCad's settings and record of installed add-ons off the GUI thread and combine them with the listings (D-38).
+
+        Run at every load, after KiCad's add-on list was read and after a KiCad-way job; only the newest read
+        answers. Until the first answer every row of KiCad's list waits (status.READING_KICAD_TEXT).
+        """
+        self._view_seq += 1
+        seq, gen, services, listings = self._view_seq, self._gen, self._services, self._listings
+
+        def read():
+            setup = services.kicad_setup()
+            installed = setup if isinstance(setup, Issue) else services.read_installed(setup)
+            return services.kicad_view(setup, installed, listings)
+
+        self._track(
+            run_in_background(
+                read,
+                lambda view, g=gen, q=seq: self._on_view(g, q, view),
+                lambda text, g=gen, q=seq: self._on_view_failed(g, q, text),
+                name="catalog-kicad-view",
+            )
+        )
+
+    def _on_view(self, gen: int, seq: int, view) -> None:
+        if gen != self._gen or seq != self._view_seq:
+            return
+        old, self._kicad_view = self._kicad_view, view
+        # The rows read the view only for the listings and KiCad's records: with neither, or with the same view,
+        # nothing changes, and the list is not rebuilt under a folder size that is being measured
+        records = bool(getattr(view, "installed", None)) or bool(getattr(old, "installed", None))
+        if view == old or not (self._listings or records):
+            return
+        self._rebuild_rows()
+        self._refresh_actions()
+
+    def _on_view_failed(self, gen: int, seq: int, text: str) -> None:
+        if gen != self._gen or seq != self._view_seq:
+            return
+        self.log_line.emit(STEP_FAILED.format(text=text), "error")
+        issue = Issue(Severity.ERROR, "kicad.not_read", KICAD_UNREAD_TEXT)
+        self._on_view(gen, seq, self._services.kicad_view(issue, issue, self._listings))
 
     def _start_index_read(self, gen: int) -> None:
         """Read KiCad's add-on list on a daemon thread unless a live one was read already (a failed read is tried again)."""
@@ -909,6 +991,7 @@ class CatalogDialog(QDialog):
         self._update_index_line()
         self._rebuild_rows()
         self._refresh_actions()
+        self._start_view_read()  # the offers follow the listings
 
     def _update_index_line(self) -> None:
         """The muted line about KiCad's add-on list: shown while it is read and when only a kept copy or nothing is there.
@@ -1006,7 +1089,7 @@ class CatalogDialog(QDialog):
     # ── The list ──────────────────────────────────────────────────────────────────────────────
 
     def _make_item(self, row: status.Row) -> QTreeWidgetItem:
-        text, token, tip = _status_cell(row)
+        text, token, tip = _status_cell(row, list_read=self._index_state in ("ok", "copy"))
         item = QTreeWidgetItem([row.name, text, row.licence_label, ""])
         item.setData(0, _ROW_ID, row.id)
         item.setToolTip(0, row.name)
@@ -1022,8 +1105,12 @@ class CatalogDialog(QDialog):
 
     @staticmethod
     def _on_disk(row: status.Row) -> bool:
-        """True for a row whose folder exists, so its size is the size on disk."""
-        return row.state in (State.INSTALLED, State.UPDATE_AVAILABLE, State.NOT_IN_CATALOG)
+        """True for a row whose own folder exists in ThirdParty, so its size is the size on disk.
+
+        A library installed the KiCad way has no folder of its own there (its folder is KiCad's whole add-on folder):
+        its size is the one KiCad's record or list gives.
+        """
+        return row.kicad is None and row.state in (State.INSTALLED, State.UPDATE_AVAILABLE, State.NOT_IN_CATALOG)
 
     def _set_size_cell(self, item: QTreeWidgetItem, row: status.Row) -> None:
         """The Size cell: the size on disk of an installed folder (Calculating... until measured), else the listed size."""
@@ -1044,7 +1131,10 @@ class CatalogDialog(QDialog):
         keep = self.selected_id()
         known = self._services.curated if self._services.curated is not None else curated_list.CURATED
         self._rows = list(
-            self._services.row_statuses(self._root, self._mf, curated=known, updates=self._updates, listings=self._listings)
+            self._services.row_statuses(
+                self._root, self._mf, curated=known, updates=self._updates, listings=self._listings,
+                kicad=self._kicad_view,
+            )
         )
         tree = self._tree
         tree.blockSignals(True)
@@ -1166,12 +1256,16 @@ class CatalogDialog(QDialog):
         self._show_field("listed", bool(listed))
         for key in ("licence", "size", "libraries", "vars"):
             self._show_field(key, True)
+        kicad_way = row.kicad is not None  # KiCad's record holds it: its version is KiCad's, its updates come from KiCad's list
+        self._show_field("libraries", not kicad_way)
         self._show_field("version", installed)
-        self._show_field("updates", installed)
+        self._show_field("updates", installed and not kicad_way)
         self._show_field("folder", installed or problem)
         addable = row.curated is not None or (row.listing is not None and row.addable)
         self._add_btn.setVisible(row.state is State.NOT_INSTALLED and addable)
-        self._reinstall_btn.setVisible(row.state is State.FOLDER_MISSING and row.entry is not None)
+        self._reinstall_btn.setVisible(
+            row.state is State.FOLDER_MISSING and (row.entry is not None or (kicad_way and row.listing is not None))
+        )
         recorded = row.entry is not None
         self._update_btn.setVisible(installed and recorded)
         self._update_btn.setStyleSheet(theme.PRIMARY_BUTTON_QSS if row.state is State.UPDATE_AVAILABLE else "")
@@ -1367,6 +1461,9 @@ class CatalogDialog(QDialog):
         self._clear_layout(box.layout())
         entry = row.entry
         if entry is None:
+            if row.kicad is not None:  # the version KiCad's record holds
+                box.layout().addWidget(_plain_label(row.kicad.version or UNKNOWN_TEXT))
+                box.layout().addStretch(1)
             return
         commit = _plain_label(entry.commit[:7] if entry.commit else UNKNOWN_TEXT)
         if entry.commit:
@@ -1490,12 +1587,18 @@ class CatalogDialog(QDialog):
         self._git_old_strip.setVisible(old)
         self._apply_split()
 
-    def _external_block(self) -> str | None:
-        """Why the actions cannot run for a reason outside this window's own job, or None."""
+    def _external_block(self, *, kicad: bool = False) -> str | None:
+        """Why the actions cannot run for a reason outside this window's own job, or None.
+
+        kicad is True for the KiCad way (D-38): it needs no Git and writes nothing in catalog.json, so only a
+        finishing change and an outside block (a scan, the import or migration window) stop it.
+        """
         if self._finishing:
             return FINISHING_TIP
         if self._blocked:
             return self._blocked
+        if kicad:
+            return None
         if isinstance(self._mf, Issue):
             return RECORD_UNREADABLE_TIP
         net = self._net_status
@@ -1507,12 +1610,17 @@ class CatalogDialog(QDialog):
             return GIT_MISSING_TIP if net.refusal.code == "git.not_found" else net.refusal.text
         return None
 
-    def _action_block(self) -> str | None:
-        """Why the network actions cannot run right now, or None when they can."""
+    def _action_block(self, *, kicad: bool = False) -> str | None:
+        """Why the network actions cannot run right now, or None when they can (kicad: the KiCad way, no Git checks)."""
         job = self._job
         if job is not None:
             return WAIT_TIP.format(job=job_label(job.flow, job.name))
-        return self._external_block()
+        return self._external_block(kicad=kicad)
+
+    @staticmethod
+    def _is_kicad_row(row: status.Row | None) -> bool:
+        """True for a row of KiCad's add-on list (or KiCad's record) that the KiCad way adds or reinstalls (D-38)."""
+        return row is not None and row.curated is None and row.entry is None and (row.listing is not None or row.kicad is not None)
 
     def _checking(self) -> bool:
         return self._manual_check or self._external_check
@@ -1529,8 +1637,8 @@ class CatalogDialog(QDialog):
         self._add_url_btn.setEnabled(reason is None and not page_open)
         self._add_url_btn.setToolTip(tip)
         self._refresh_detail_buttons()
-        external, busy = self._external_block(), self._job is not None
-        for page in (self._url_page, self._licence_page, self._preview_page, self._update_page, self._remove_page):
+        external, busy = self._external_block(kicad=bool(page_open and self._flow.kicad)), self._job is not None
+        for page in self._all_review_pages():
             page.set_blocked(external)
             page.set_busy(busy)
 
@@ -1538,7 +1646,11 @@ class CatalogDialog(QDialog):
         """Enable the Details buttons: every one waits for a job or an outside reason, Update also needs an update to apply."""
         reason = self._action_block()
         row = self.current_row()
-        for button in (self._add_btn, self._reinstall_btn, self._remove_btn, self._vars_btn):
+        kicad_reason = self._action_block(kicad=True) if self._is_kicad_row(row) else reason
+        for button in (self._add_btn, self._reinstall_btn):
+            button.setEnabled(kicad_reason is None)
+            button.setToolTip(kicad_reason or "")
+        for button in (self._remove_btn, self._vars_btn):
             button.setEnabled(reason is None)
             button.setToolTip(reason or "")
         update = row is not None and row.state is State.UPDATE_AVAILABLE
@@ -1833,16 +1945,18 @@ class CatalogDialog(QDialog):
             if phase == "plan":
                 self._leave_pages(clear_selection=bool(self._flow and self._flow.url))
             elif phase == "check":
-                crash = Issue(Severity.ERROR, "catalog.step_failed", CHECK_CRASHED_TEXT)
-                if self._flow is not None and self._flow.listed:
-                    self._licence_page.show_refusal(crash, name=self._flow.name)
-                    self._enter_page("licence")
-                else:
-                    self._url_page.show_refusals([crash])
+                self._url_page.show_refusals([Issue(Severity.ERROR, "catalog.step_failed", CHECK_CRASHED_TEXT)])
             elif phase == "stage":
                 self._show_refusal(Issue(Severity.ERROR, "catalog.step_failed", STAGE_CRASHED_TEXT))
             elif phase == "register":
-                self._preview_page.show_notice(REGISTER_CRASHED_TEXT)
+                if self._flow is not None and self._flow.kicad:
+                    self._log_could_not(
+                        "reinstall" if self._flow.kind == "reinstall" else "add",
+                        Issue(Severity.ERROR, "catalog.step_failed", REGISTER_CRASHED_TEXT),
+                    )
+                    self._package_page.show_notice(REGISTER_CRASHED_TEXT)
+                else:
+                    self._preview_page.show_notice(REGISTER_CRASHED_TEXT)
             elif phase == "look":
                 self._show_update_refusal(Issue(Severity.ERROR, "catalog.step_failed", UPDATE_CRASHED_TEXT))
             elif phase == "apply":
@@ -1872,7 +1986,7 @@ class CatalogDialog(QDialog):
     def _review_page(self) -> ReviewPage | None:
         pages = {
             "url": self._url_page, "licence": self._licence_page, "preview": self._preview_page,
-            "update": self._update_page, "remove": self._remove_page,
+            "package": self._package_page, "update": self._update_page, "remove": self._remove_page,
         }
         return pages.get(self._page_kind)
 
@@ -1955,13 +2069,17 @@ class CatalogDialog(QDialog):
             return
         if row.curated is not None:
             self._begin_flow("add", row)
-        elif row.listing is not None and row.addable:
-            self._begin_listed_flow(row)
+        elif self._is_kicad_row(row) and row.listing is not None and row.addable:
+            self._begin_kicad_flow("add", row)  # D-38: a library of KiCad's list is installed the KiCad way, never cloned
 
     def _on_reinstall_clicked(self) -> None:
         row = self.current_row()
-        if row is not None and row.entry is not None and row.state is State.FOLDER_MISSING:
+        if row is None or row.state is not State.FOLDER_MISSING:
+            return
+        if row.entry is not None:
             self._begin_flow("reinstall", row)
+        elif self._is_kicad_row(row) and row.kicad is not None and row.listing is not None:
+            self._begin_kicad_flow("reinstall", row)
 
     def _begin_flow(self, kind: str, row: status.Row) -> None:
         """Plan the Add or Reinstall off the GUI thread (free space and running KiCad are read there), then open the licence page."""
@@ -1988,14 +2106,163 @@ class CatalogDialog(QDialog):
         self._licence_page.show_plan(plan, reinstall=plan.reinstall, acknowledged_on=plan.acknowledged_on, name=flow.name)
         self._enter_page("licence")
 
-    def _begin_listed_flow(self, row: status.Row) -> None:
-        """Add a library of KiCad's add-on list: the same GitHub check as Add by URL, then the licence page (D-33, D-23)."""
-        net = self._net_status
-        if self._action_block() is not None or self._flow is not None or isinstance(self._mf, Issue) or net is None or net.net is None:
+    # -- the KiCad way: a library of KiCad's add-on list (D-38, D-39, D-43, D-46, D-47) --
+
+    def _begin_kicad_flow(self, kind: str, row: status.Row) -> None:
+        """Plan the install (or reinstall) of a library of KiCad's list off the GUI thread, then open the licence page.
+
+        The plan asks KiCad's state with the strict check (a process list that cannot be read counts as KiCad open,
+        D-43), reads KiCad's record again and checks the free space; nothing is written.
+        """
+        view = self._kicad_view
+        if self._action_block(kicad=True) is not None or self._flow is not None or view is None or row.listing is None:
             return
-        self._flow = _Flow("add", row.id, row.name, listed=True)
+        try:
+            package = json.loads(row.listing.package_json)
+        except ValueError:
+            return
+        if not isinstance(package, dict):
+            return
+        services = self._services
+        setup = view.setup if view.setup is not None else view.issue
+        reinstall = kind == "reinstall"
+        self._flow = _Flow(kind, row.id, row.name, kicad=True, row=row)
         self._lock_list(True)
-        self._start_job("check", "check", "", self._check_function(row.listing.url), self._on_checked)
+
+        def plan(progress, cancel):
+            target = setup if setup is not None else services.kicad_setup()
+            installed = target if isinstance(target, Issue) else services.read_installed(target)
+            return services.pcm_plan_install(
+                target, package, installed, running=services.kicad_running_strict, free_space=services.free_space,
+                reinstall=reinstall,
+            )
+
+        self._start_job("plan", kind, row.name, plan, self._on_kicad_planned)
+
+    def _on_kicad_planned(self, job: _Job, plan) -> None:
+        flow = self._flow
+        if flow is None or not flow.kicad:
+            return
+        flow.plan = plan
+        row = flow.row
+        self._licence_page.show_package_plan(
+            plan, name=flow.name, licence_label=self._licence_text(row), licence_class=row.licence_class,
+            page_url=self._repository_url(row), reinstall=flow.kind == "reinstall",
+        )
+        self._enter_page("licence")
+
+    def _start_kicad_download(self) -> None:
+        """Download and Check of a library of KiCad's list: the package zip is fetched, checked and unpacked in staging.
+
+        Nothing reaches KiCad's folders or record before Add Library (D-43). The clash maps are the git Add's
+        (CAT-08, D-20): the last scan's Atomic_, Custom and other catalog names, and KiCad's stock names read inside
+        the job.
+        """
+        flow = self._flow
+        if flow is None or not flow.kicad or flow.plan is None or self._action_block(kicad=True) is not None:
+            return
+        own, other = self._nickname_maps(flow.id)
+        services, fp_dir, plan = self._services, self._kicad_fp_dir, flow.plan
+
+        def stage(progress, cancel):
+            stock_fp = frozenset(services.stock_fp(fp_dir))
+            stock_sym = frozenset(services.stock_sym(fp_dir))
+            sent = [object()]
+
+            def report(step, done, total):
+                """The download as a whole per cent (no value when its size is not known), then the check."""
+                if step == pcm_ops.DOWNLOAD_STEP:
+                    value = None if total <= 0 else min(99, done * 100 // total)
+                else:
+                    value = 100  # the job strip reads Checking {name}...
+                if value != sent[0]:
+                    sent[0] = value
+                    progress("", value)
+
+            result = services.pcm_stage_install(
+                plan, fetch=services.pcm_fetch, progress=report, cancel=cancel, stock_sym=stock_sym, stock_fp=stock_fp,
+                own=own, other_catalog=other,
+            )
+            if cancel.is_set():  # a download that finished as the user pressed Cancel is deleted, never shown
+                if isinstance(result, pcm_ops.Staged):
+                    services.pcm_discard(result)
+                return _STOPPED
+            return result
+
+        self._start_job("stage", flow.kind, flow.name, stage, self._on_kicad_staged)
+
+    def _on_kicad_staged(self, job: _Job, value) -> None:
+        flow = self._flow
+        if flow is None or not flow.kicad:
+            return
+        if value is _STOPPED or job.stopping:
+            line = LOG_STOPPED_REINSTALLING if flow.kind == "reinstall" else LOG_STOPPED_ADDING
+            self.log_line.emit(line.format(name=flow.name), "info")
+            self._emit_outcome(flow, ok=False)
+            self._leave_pages()
+            return
+        if isinstance(value, Issue):
+            self._show_refusal(value)
+            return
+        self._staged = value
+        template = catalog_pages.LICENCE_LINE_CONFIRMED if self._licence_page.acknowledged() else catalog_pages.LICENCE_LINE
+        self._package_page.show_package(
+            value, name=flow.name, reinstall=flow.kind == "reinstall", licence_line=template.format(name=self._licence_text(flow.row)),
+        )
+        self._enter_page("package")
+
+    def _on_package_primary(self) -> None:
+        """Add Library (or Reinstall Library) on the package preview: the one place pcm_apply_install is called from (D-43)."""
+        flow, staged = self._flow, self._staged
+        if flow is None or not flow.kicad or not isinstance(staged, pcm_ops.Staged) or self._action_block(kicad=True) is not None:
+            return
+        services = self._services
+
+        def register(progress, cancel):
+            return services.pcm_apply_install(staged, running=services.kicad_running_strict)
+
+        self._start_job("register", flow.kind, flow.name, register, self._on_kicad_registered)
+
+    def _on_kicad_registered(self, job: _Job, issues) -> None:
+        flow, staged = self._flow, self._staged
+        if flow is None or not flow.kicad or staged is None:
+            return
+        errors = [issue for issue in issues if issue.severity is Severity.ERROR]
+        verb = "reinstall" if flow.kind == "reinstall" else "add"
+        if errors:  # KiCad started, its record changed, a move failed: the download waits, Add Library stays
+            self._log_could_not(verb, errors[0])
+            self._package_page.show_notice(errors[0].text)
+            return
+        for issue in issues:
+            self.log_line.emit(issue.text, issue.severity.value)
+        self._staged = None
+        self._flow = None
+        self._page_kind = None
+        self._lock_list(False)
+        self._start_view_read()  # KiCad's record changed: the row follows when the view is read again
+        self.refresh()
+        self._select_row(flow.id)
+        lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
+        self.show_result(lines, generate=False, manifest_note=False)  # nothing in the collection changed (D-46)
+        self._refresh_details()
+        self._update_default_button()
+        self._refresh_actions()
+        self._tree.setFocus()
+        self._emit_busy()
+        self._emit_outcome(flow, ok=True)
+
+    def _on_package_back(self) -> None:
+        """Discard Download: the waiting download is deleted on a worker; nothing was added."""
+        flow, staged = self._flow, self._staged
+        if flow is None or staged is None:
+            self._leave_pages()
+            return
+        services = self._services
+
+        def discard(progress, cancel):
+            return services.pcm_discard(staged)
+
+        self._start_job("discard", flow.kind, flow.name, discard, self._on_discarded)
 
     def _check_function(self, text: str) -> Callable:
         """The job of the repository check and the plan that follows it, for a typed address or a listing's address."""
@@ -2034,9 +2301,6 @@ class CatalogDialog(QDialog):
 
     def _on_checked(self, job: _Job, value) -> None:
         flow = self._flow
-        if flow is not None and flow.listed:
-            self._on_listed_checked(job, value)
-            return
         if job.stopping or flow is None:
             return  # stopped: the address page stays as it was, the field editable
         if isinstance(value, Issue):
@@ -2047,20 +2311,6 @@ class CatalogDialog(QDialog):
         display = plan.name  # owner/repo: the plan names the library the way the list does
         self._flow = _Flow("add", plan.source.id, display, plan, url=True)
         self._licence_page.show_plan(plan, reinstall=False, acknowledged_on="", name=display, address=ref.https_url)
-        self._enter_page("licence")
-
-    def _on_listed_checked(self, job: _Job, value) -> None:
-        """The check of a library of KiCad's list ended: its licence page, or the refusal on that page with Back to List only."""
-        flow = self._flow
-        if job.stopping:  # stopped: nothing changed, back to the row
-            self._leave_pages()
-            return
-        if isinstance(value, Issue):
-            self._licence_page.show_refusal(value, name=flow.name)
-        else:
-            _checked, plan = value
-            flow.plan = plan
-            self._licence_page.show_plan(plan, reinstall=False, acknowledged_on="", name=flow.name)
         self._enter_page("licence")
 
     # -- the download --
@@ -2084,6 +2334,9 @@ class CatalogDialog(QDialog):
 
     def _start_download(self) -> None:
         flow, net = self._flow, self._net_status
+        if flow is not None and flow.kicad:
+            self._start_kicad_download()
+            return
         if flow is None or flow.plan is None or self._action_block() is not None or net is None or net.net is None:
             return
         own, other = self._nickname_maps(flow.id)
@@ -2147,6 +2400,8 @@ class CatalogDialog(QDialog):
 
     def _emit_outcome(self, flow: _Flow, *, ok: bool, **fields) -> None:
         kind = flow.kind if flow.kind in ("reinstall", "update", "remove") else "add"
+        if flow.kicad:
+            fields.setdefault("where", "kicad")
         self.job_finished.emit(CatalogOutcome(kind, flow.id, flow.name, ok, **fields))
 
     # -- the preview: Add Library, Discard Download, Try Again --
@@ -2248,8 +2503,12 @@ class CatalogDialog(QDialog):
         staged = self._staged
         if staged is None:
             return
-        name = self._flow.name if self._flow is not None else (staged.plan.name if staged.plan is not None else staged.source.name)
-        issue = self._services.discard_staging(staged)
+        if isinstance(staged, pcm_ops.Staged):  # a download of KiCad's list, in the staging folder of KiCad's add-on folder
+            name = self._flow.name if self._flow is not None else staged.plan.name
+            issue = self._services.pcm_discard(staged)
+        else:
+            name = self._flow.name if self._flow is not None else (staged.plan.name if staged.plan is not None else staged.source.name)
+            issue = self._services.discard_staging(staged)
         self._staged = None
         if isinstance(issue, Issue):
             self.log_line.emit(LOG_DISCARD_FAILED.format(name=name, text=issue.text), "error")
