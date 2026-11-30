@@ -11,7 +11,8 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from catalogfixtures import make_third_party
+import pytest
+from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor
@@ -27,11 +28,17 @@ from kicad_lib_manager.widgets.import_result import ElidedLabel
 
 SHA = "a" * 40
 OTHER = "d" * 40
-SPARKFUN = curated.curated_by_id("SparkFun")
+SPARKFUN = SAMPLE_CURATED
 WURTH = curated.curated_by_id("WurthElektronik")
 THIRD = replace(SPARKFUN, id="ThirdOne", name="Third One", url="https://github.com/x/third.git")
 NET_OK = NetStatus(object(), (2, 50, 0), None, None)
 NOW = datetime(2026, 11, 27, 12, 0, 0)
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def entry(id, *, url=None, commit=SHA, spdx="MIT", vars=None, ack=False, ack_on="", added="2026-11-20"):

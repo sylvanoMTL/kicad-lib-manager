@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from catalogfixtures import LIB_FILES, fake_net
+from catalogfixtures import LIB_FILES, SAMPLE_CURATED, fake_net, use_sample_curated
 from collectionfixtures import make_collection
 
 from kicad_lib_manager import fsutil
@@ -25,8 +25,14 @@ from kicad_lib_manager.procs import StreamOutcome
 
 MB = 1024 * 1024
 SHA = "a" * 40
-SPARKFUN = curated.curated_by_id("SparkFun")
+SPARKFUN = SAMPLE_CURATED
 WURTH = curated.curated_by_id("WurthElektronik")
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def _free(mb):

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from catalogfixtures import make_third_party
+from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QKeySequence
@@ -34,11 +34,17 @@ SHA = "a" * 40
 NEWER = "b" * 40
 NOW = datetime(2026, 11, 27, 12, 0, 0)
 NET_OK = NetStatus(object(), (2, 50, 0), None, None)
-SPARKFUN = curated.curated_by_id("SparkFun")
+SPARKFUN = SAMPLE_CURATED
 WURTH = curated.curated_by_id("WurthElektronik")
 
 PLAIN_TEXT = "Library &Catalog..."
 PLAIN_TIP = "Add, update or remove third-party KiCad libraries from GitHub"
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def entry(id, *, commit=SHA):

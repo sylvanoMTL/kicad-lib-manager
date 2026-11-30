@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from catalogfixtures import use_sample_curated
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QLabel, QPlainTextEdit, QPushButton
 
@@ -22,6 +23,12 @@ from kicad_lib_manager.widgets.import_result import ElidedLabel
 FAKE_COLLECTION = Path("/collection")
 SHA = "a" * 40
 SETTLED = (LicenceClass.OPEN, LicenceClass.SHARE_ALIKE, LicenceClass.PROPRIETARY)
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def source(spdx="MIT", *, proprietary=False, known=True, id="Acme", name="Acme", url="https://github.com/acme/parts.git",

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import geometryfixtures as gf
 import pytest
-from catalogfixtures import make_third_party
+from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QWidget
@@ -22,11 +22,17 @@ from kicad_lib_manager.models import Issue, Severity
 from kicad_lib_manager.widgets import catalog_dialog as cd
 
 SHA = "a" * 40
-SPARKFUN = curated.curated_by_id("SparkFun")
+SPARKFUN = SAMPLE_CURATED
 WURTH = curated.curated_by_id("WurthElektronik")
 NET_OK = NetStatus(object(), (2, 50, 0), None, None)
 SIZES = [(760, 520), (900, 640), (1100, 720)]
 LIST_READ = lambda: addons.IndexRead((), None, False, "")  # noqa: E731 - a read of KiCad's add-on list that found nothing to add
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def entry(id, url):
@@ -141,7 +147,7 @@ def test_tall_details_scroll_inside_the_pane(qtbot, tmp_path):
 
 def _long_row(root: Path, name: str) -> status.Row:
     folder = root / "ThirdParty" / ("f" * 120)
-    known = curated.curated_by_id("SparkFun")
+    known = SAMPLE_CURATED
     return status.Row(
         id="f" * 120,
         name=name,

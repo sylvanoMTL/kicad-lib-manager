@@ -13,6 +13,7 @@ that a mapped variable points at and that is missing. It is read-only and opt-in
 from pathlib import Path
 
 import pytest
+from catalogfixtures import use_sample_curated
 from corpusfixtures import corpus_path
 
 from kicad_lib_manager.catalog import manifest
@@ -23,6 +24,12 @@ from kicad_lib_manager.models import Issue
 PACKAGE = Path(__file__).resolve().parent.parent / "kicad_lib_manager"
 VENDOR = "WurthElektronik"
 ALLOWED = {"catalog/curated.py", "importer/verify.py", "widgets/help_dialog.py"}
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def modules_naming(sources: dict[str, str]) -> list[str]:

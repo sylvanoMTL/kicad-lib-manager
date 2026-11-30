@@ -304,7 +304,7 @@ import time  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from catalogfixtures import make_third_party  # noqa: E402
+from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated  # noqa: E402
 from collectionfixtures import make_collection  # noqa: E402
 from PySide6.QtWidgets import QMenu, QMessageBox  # noqa: E402
 
@@ -316,11 +316,17 @@ from kicad_lib_manager.models import FootprintLibrary, ScanResult, SymbolLibrary
 from kicad_lib_manager.widgets import catalog_dialog as cd  # noqa: E402
 
 SHA = "a" * 40
-SPARKFUN = curated.curated_by_id("SparkFun")
+SPARKFUN = SAMPLE_CURATED
 WURTH = curated.curated_by_id("WurthElektronik")
 THIRD = replace(SPARKFUN, id="ThirdOne", name="Third One", url="https://github.com/x/third.git")
 NET_OK = NetStatus(object(), (2, 50, 0), None, None)
 NOW = datetime(2026, 11, 27, 12, 0, 0)
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 class Usage:

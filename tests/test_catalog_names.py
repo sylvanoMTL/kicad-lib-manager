@@ -7,7 +7,16 @@ catalog writes take the name from catalog.names. Quick tests: no git process, no
 
 from dataclasses import replace
 
-from catalogfixtures import LIB_FILES, SYMBOL_TEXT, fake_net, make_third_party, write_git_config
+import pytest
+from catalogfixtures import (
+    LIB_FILES,
+    SAMPLE_CURATED,
+    SYMBOL_TEXT,
+    fake_net,
+    make_third_party,
+    use_sample_curated,
+    write_git_config,
+)
 from collectionfixtures import make_collection
 
 from kicad_lib_manager.catalog import curated, manifest, names, ops, status, urls
@@ -17,6 +26,12 @@ FOURMS_URL = "https://github.com/4ms/4ms-kicad-lib.git"
 FOURMS_ID = "4ms-4ms-kicad-lib"
 FOURMS_NAME = "4ms/4ms-kicad-lib"
 SHA = "a" * 40
+
+
+@pytest.fixture(autouse=True)
+def _sample_curated(monkeypatch):
+    """D-44: SparkFun is no longer curated; the tests keep its old entry as their curated sample."""
+    use_sample_curated(monkeypatch)
 
 
 def entry(id=FOURMS_ID, url=FOURMS_URL, *, vars=None):
@@ -173,7 +188,7 @@ def test_a_curated_source_records_its_name_and_a_fixed_rule():
 
 def test_a_curated_library_keeps_its_names_whatever_its_links_say(tmp_path):
     root = make_collection(tmp_path / "col")
-    known = curated.curated_by_id("SparkFun")
+    known = SAMPLE_CURATED
     plan = ops.plan_add(root, known, manifest.load(root), free_space=_free(50000), running=_no_kicad)
     links = SYMBOL_TEXT.replace('"Demo:R_0603"', '"PCM_Demo:R_0603"')
     net = fake_net({**LIB_FILES, "symbols/Demo.kicad_sym": links})[0]
