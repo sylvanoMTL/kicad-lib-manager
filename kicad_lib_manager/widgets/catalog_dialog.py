@@ -157,6 +157,21 @@ SECOND_COPY_STRIP = (
     "{name} now installs into KiCad's add-on folder, so this copy is a second one. Remove This Library deletes it "
     "after you confirm; then add {name} from its own row."
 )
+# The Details page of a library of KiCad's list installed the KiCad way (D-39, D-40)
+KICAD_LIBRARIES_TEXT = "{symbols}, {footprints}"  # each filled with catalog_pages.kind_count, so one reads "1 symbol library"
+KICAD_VARS_TEXT = "None needed: KiCad finds the 3D models of its add-ons itself."
+KICAD_VERSION_TEXT = "{version} (added {date})"
+KICAD_UPDATES_CURRENT_TEXT = "Up to date with KiCad's add-on list"
+KICAD_UPDATES_COPY_TEXT = "KiCad's add-on list from {date}: up to date"
+KICAD_UPDATES_NEWER_TEXT = "KiCad's add-on list has version {version}"
+KICAD_PINNED_TEXT = (
+    "Pinned in KiCad, so the app does not update it. Unpin it in KiCad's Plugin and Content Manager to update it here."
+)
+INSTALLED_IN_KICAD_STRIP = (
+    "This library was installed with KiCad's Plugin and Content Manager from {repository}. "
+    "The catalog leaves it to KiCad: update or remove it there."
+)
+OTHER_LIST_TEXT = "another list"  # {repository} of INSTALLED_IN_KICAD_STRIP when KiCad's record names none
 CHECK_OFFLINE_LINE = "Could not check for updates: GitHub could not be reached."
 STEP_FAILED = "Library catalog step failed: {text}"
 
@@ -1128,9 +1143,11 @@ class CatalogDialog(QDialog):
         """True for a row whose own folder exists in ThirdParty, so its size is the size on disk.
 
         A library installed the KiCad way has no folder of its own there (its folder is KiCad's whole add-on folder):
-        its size is the one KiCad's record or list gives.
+        its size is the one KiCad's record or list gives. A second copy is the old clone's own folder (D-44).
         """
-        return row.kicad is None and row.state in (State.INSTALLED, State.UPDATE_AVAILABLE, State.NOT_IN_CATALOG)
+        return row.kicad is None and row.state in (
+            State.INSTALLED, State.UPDATE_AVAILABLE, State.NOT_IN_CATALOG, State.SECOND_COPY,
+        )
 
     def _set_size_cell(self, item: QTreeWidgetItem, row: status.Row) -> None:
         """The Size cell: the size on disk of an installed folder (Calculating... until measured), else the listed size."""
@@ -1247,8 +1264,10 @@ class CatalogDialog(QDialog):
     def _fill_details(self, row: status.Row) -> None:
         """Set every Details row for this row; a row that does not apply is hidden, none is ever blank."""
         installed = row.state in (State.INSTALLED, State.UPDATE_AVAILABLE)
-        on_disk = installed or row.state is State.NOT_IN_CATALOG
+        on_disk = self._on_disk(row)  # never KiCad's add-on folder: a KiCad-way size is KiCad's install size (D-40)
         problem = row.state in (State.FOLDER_MISSING, State.NOT_IN_CATALOG, State.SECOND_COPY)
+        in_kicad = row.state is State.INSTALLED_IN_KICAD  # read-only: KiCad's manager installed it from another list
+        kicad_way = self._is_kicad_row(row)
         self._detail_heading.set_full_text(row.name)
         description = self._description(row)
         self._detail_description.setText(description)
@@ -1276,21 +1295,21 @@ class CatalogDialog(QDialog):
         self._show_field("listed", bool(listed))
         for key in ("licence", "size", "libraries", "vars"):
             self._show_field(key, True)
-        kicad_way = row.kicad is not None  # KiCad's record holds it: its version is KiCad's, its updates come from KiCad's list
-        self._show_field("libraries", not kicad_way)
-        self._show_field("version", installed)
-        self._show_field("updates", installed and not kicad_way)
-        self._show_field("folder", installed or problem)
+        self._show_field("version", installed or in_kicad)
+        self._show_field("updates", installed)
+        self._show_field("folder", installed or problem or in_kicad)
         addable = row.curated is not None or (row.listing is not None and row.addable)
         self._add_btn.setVisible(row.state is State.NOT_INSTALLED and addable)
         self._reinstall_btn.setVisible(
             row.state is State.FOLDER_MISSING and (row.entry is not None or (kicad_way and row.listing is not None))
         )
-        recorded = row.entry is not None
-        self._update_btn.setVisible(installed and recorded)
+        # the app manages a library its catalog.json lists, or one of KiCad's list that KiCad's record holds (D-40);
+        # an Installed in KiCad row is KiCad's alone: no button at all
+        managed = row.entry is not None or (kicad_way and row.kicad is not None and row.listing is not None)
+        self._update_btn.setVisible(installed and managed)
         self._update_btn.setStyleSheet(theme.PRIMARY_BUTTON_QSS if row.state is State.UPDATE_AVAILABLE else "")
         self._remove_btn.setVisible(
-            ((installed or row.state is State.FOLDER_MISSING) and recorded) or row.state in (State.NOT_IN_CATALOG, State.SECOND_COPY)
+            ((installed or row.state is State.FOLDER_MISSING) and managed) or row.state in (State.NOT_IN_CATALOG, State.SECOND_COPY)
         )
         self._vars_btn.setVisible(installed and self._vars_differ)
         self._refresh_detail_buttons()
@@ -1426,6 +1445,14 @@ class CatalogDialog(QDialog):
                     self._size_stale.add(folder)
 
     def _libraries_text(self, row: status.Row, on_disk: bool) -> str:
+        if self._is_kicad_row(row):  # counted in KiCad's add-on folder when KiCad's record holds it (D-40)
+            counts = (getattr(self._kicad_view, "libraries", None) or {}).get(row.id) if row.kicad is not None else None
+            if counts is None:
+                return LIBRARIES_UNKNOWN_TEXT
+            return KICAD_LIBRARIES_TEXT.format(
+                symbols=catalog_pages.kind_count(counts[0], "symbol"),
+                footprints=catalog_pages.kind_count(counts[1], "footprint"),
+            )
         if on_disk and self._scan is not None:
             prefix = f"ThirdParty/{row.folder.name}/".casefold()
 
@@ -1443,8 +1470,8 @@ class CatalogDialog(QDialog):
         box = self._field_rows["vars"][1]
         self._clear_layout(box.layout())
         self._vars_differ = False
-        if row.entry is None and row.curated is None and row.listing is not None and row.state is State.NOT_INSTALLED:
-            box.layout().addWidget(_plain_label(LIBRARIES_UNKNOWN_TEXT, wrap=True))  # known after the download is checked
+        if self._is_kicad_row(row):  # D-39: KiCad finds the 3D models of its add-ons itself; no path variable is offered
+            box.layout().addWidget(_plain_label(KICAD_VARS_TEXT, wrap=True))
             return
         names = row.entry.vars if row.entry is not None else (row.curated.vars if row.curated is not None else {})
         wanted = self._services.path_vars(self._root, [CatalogEntry(row.id, "", "", vars=dict(names))])
@@ -1483,8 +1510,8 @@ class CatalogDialog(QDialog):
         self._clear_layout(box.layout())
         entry = row.entry
         if entry is None:
-            if row.kicad is not None:  # the version KiCad's record holds
-                box.layout().addWidget(_plain_label(row.kicad.version or UNKNOWN_TEXT))
+            if row.kicad is not None:  # the version KiCad's record holds, and the day KiCad installed it
+                box.layout().addWidget(_plain_label(self._kicad_version_text(row.kicad)))
                 box.layout().addStretch(1)
             return
         commit = _plain_label(entry.commit[:7] if entry.commit else UNKNOWN_TEXT)
@@ -1495,7 +1522,35 @@ class CatalogDialog(QDialog):
             box.layout().addWidget(_plain_label(f"(added {entry.added_on})"))
         box.layout().addStretch(1)
 
+    @staticmethod
+    def _kicad_version_text(record) -> str:
+        """`{version} (added {date})` from KiCad's record; the version alone when the record has no install time."""
+        version = getattr(record, "version", "") or UNKNOWN_TEXT
+        stamp = getattr(record, "install_timestamp", 0)
+        if not stamp:
+            return version
+        try:
+            date = datetime.fromtimestamp(stamp).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            return version
+        return KICAD_VERSION_TEXT.format(version=version, date=date)
+
+    def _kicad_updates_text(self, row: status.Row) -> str:
+        """The Updates row of a library installed the KiCad way: what KiCad's list says, or why the app leaves it (D-40)."""
+        if getattr(row.kicad, "pinned", False):
+            return KICAD_PINNED_TEXT
+        if row.state is State.UPDATE_AVAILABLE:
+            version = getattr(getattr(row.offer, "version", None), "version", "")
+            return KICAD_UPDATES_NEWER_TEXT.format(version=version or UNKNOWN_TEXT)
+        if self._index_state == "copy" and self._copy_date:
+            return KICAD_UPDATES_COPY_TEXT.format(date=self._copy_date)
+        if self._index_state in ("ok", "copy"):
+            return KICAD_UPDATES_CURRENT_TEXT
+        return UPDATES_NEVER_TEXT
+
     def _updates_text(self, row: status.Row) -> str:
+        if self._is_kicad_row(row) and row.kicad is not None:
+            return self._kicad_updates_text(row)
         if self._checking():
             return UPDATES_CHECKING_TEXT
         update = row.update
@@ -1521,6 +1576,13 @@ class CatalogDialog(QDialog):
         elif row.state is State.UPDATE_AVAILABLE and row.entry is not None and row.update is not None:
             text = UPDATE_STRIP.format(installed=row.entry.commit[:7], available=(row.update.remote_sha or "")[:7])
             token, amber = theme.AMBER, True
+        elif row.state is State.UPDATE_AVAILABLE and row.kicad is not None:  # the versions of KiCad's record and list
+            available = getattr(getattr(row.offer, "version", None), "version", "") or UNKNOWN_TEXT
+            text = UPDATE_STRIP.format(installed=getattr(row.kicad, "version", "") or UNKNOWN_TEXT, available=available)
+            token, amber = theme.AMBER, True
+        elif row.state is State.INSTALLED_IN_KICAD:  # D-40: the catalog leaves it to KiCad
+            repository = getattr(row.kicad, "repository_name", "") or OTHER_LIST_TEXT
+            text, token = INSTALLED_IN_KICAD_STRIP.format(repository=repository), theme.MUTED
         if not text:
             self._problem_strip.hide()
             return
@@ -1671,19 +1733,21 @@ class CatalogDialog(QDialog):
         """Enable the Details buttons: every one waits for a job or an outside reason, Update also needs an update to apply."""
         reason = self._action_block()
         row = self.current_row()
-        kicad_reason = self._action_block(kicad=True) if self._is_kicad_row(row) else reason
-        for button in (self._add_btn, self._reinstall_btn):
+        kicad_way = self._is_kicad_row(row)
+        kicad_reason = self._action_block(kicad=True) if kicad_way else reason  # the KiCad way never waits for Git (D-38)
+        for button in (self._add_btn, self._reinstall_btn, self._remove_btn):
             button.setEnabled(kicad_reason is None)
             button.setToolTip(kicad_reason or "")
-        for button in (self._remove_btn, self._vars_btn):
-            button.setEnabled(reason is None)
-            button.setToolTip(reason or "")
+        self._vars_btn.setEnabled(reason is None)
+        self._vars_btn.setToolTip(reason or "")
         update = row is not None and row.state is State.UPDATE_AVAILABLE
-        self._update_btn.setEnabled(reason is None and update)
-        if reason:
-            tip = reason
+        self._update_btn.setEnabled(kicad_reason is None and update)
+        if kicad_reason:
+            tip = kicad_reason
         elif update or row is None:
             tip = ""
+        elif kicad_way and row.kicad is not None:  # KiCad's list has no newer version, or KiCad keeps it pinned (D-40)
+            tip = PINNED_TIP if getattr(row.kicad, "pinned", False) else UPDATE_CURRENT_TIP
         elif row.update is not None and row.update.check is Check.CURRENT:
             tip = UPDATE_CURRENT_TIP
         else:

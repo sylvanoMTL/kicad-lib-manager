@@ -812,7 +812,9 @@ class KicadView:
 
     setup is where KiCad's settings are (None when they were not found), issue the Issue that stopped reading them,
     installed the entries of KiCad's record by identifier, offers what can be installed of each listed library
-    (by identifier) and updates the version each installed, listed library can be updated to (by identifier).
+    (by identifier), updates the version each installed, listed library can be updated to (by identifier) and
+    libraries the (symbol libraries, footprint libraries) count of each installed library package whose folders
+    are in the add-on folder (by identifier; D-40).
     """
 
     setup: KicadSetup | None
@@ -820,6 +822,7 @@ class KicadView:
     installed: Mapping[str, InstalledPackage]
     offers: Mapping[str, Offer] = field(default_factory=dict)
     updates: Mapping[str, PackageVersion] = field(default_factory=dict)
+    libraries: Mapping[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, listings: Iterable = ()) -> KicadView:
@@ -827,8 +830,9 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
 
     An Issue in either gives an empty installed mapping; every listing then has an offer whose reason is that
     Issue's text. An update is known for an installed library package of KiCad's official repository that is not
-    pinned and whose installed version is in the record or in the list (D-40). listings are read by attribute
-    (identifier, versions), so any object with the fields of addons.Listing will do.
+    pinned and whose installed version is in the record or in the list (D-40). The libraries of every installed
+    library package whose folders exist are counted with library_names (read only). listings are read by
+    attribute (identifier, versions), so any object with the fields of addons.Listing will do.
     """
     listings = tuple(listings)
     if isinstance(setup, Issue):
@@ -855,4 +859,9 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
         found = update_version(own.status, own.version, listed[identifier], kicad, setup.platform, epoch=own.version_epoch)
         if found is not None:
             updates[identifier] = found
-    return KicadView(setup, None, records, offers, updates)
+    libraries: dict[str, tuple[int, int]] = {}
+    for identifier, record in records.items():
+        if record.package_type == "library" and record.present:
+            symbols, footprints = library_names(setup.third_party, folder_id(identifier))
+            libraries[identifier] = (len(symbols), len(footprints))
+    return KicadView(setup, None, records, offers, updates, libraries)
