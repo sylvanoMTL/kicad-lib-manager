@@ -211,7 +211,9 @@ def stage_install(
     if progress is not None:
         progress(CHECK_STEP, 0, 0)
     tree = folder / "tree"
-    extracted = pcm_zip.extract_checked(folder / "package.zip", tree, install_size=plan.install_size)
+    # The paths must fit where the files are unpacked now and where they end up (<3rdparty>/<kind>/<id>/<rest>).
+    base = max(len(str(tree)) + 1, len(str(plan.setup.third_party)) + len(plan.folder_id) + 2)
+    extracted = pcm_zip.extract_checked(folder / "package.zip", tree, install_size=plan.install_size, longest_base=base)
     if isinstance(extracted, Issue):
         _remove(folder, staging)
         return extracted

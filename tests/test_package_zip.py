@@ -108,7 +108,7 @@ def test_hostile_ignored_member_still_refuses(tmp_path, _tmpdir):
 
 
 def test_hostile_reason_empty_name():
-    assert pkg._hostile_reason("", zipfile.ZipInfo("x")) is not None
+    assert pkg.hostile_reason("", zipfile.ZipInfo("x")) is not None
 
 
 def test_hostile_symlink_member_refuses(tmp_path, _tmpdir):
@@ -265,12 +265,12 @@ def test_cap_total_boundary(tmp_path, _tmpdir, monkeypatch):
 
 def test_ratio_rule_boundaries():
     minimum = pkg.RATIO_MIN_SIZE
-    assert pkg._ratio_exceeded(minimum, 1) is False
-    assert pkg._ratio_exceeded(minimum + 1, 1) is True
+    assert pkg.ratio_exceeded(minimum, 1) is False
+    assert pkg.ratio_exceeded(minimum + 1, 1) is True
     c = minimum // 100
-    assert pkg._ratio_exceeded(pkg.MAX_RATIO * c, c) is False
-    assert pkg._ratio_exceeded(pkg.MAX_RATIO * c + 1, c) is True
-    assert pkg._ratio_exceeded(minimum + 1, 0) is True
+    assert pkg.ratio_exceeded(pkg.MAX_RATIO * c, c) is False
+    assert pkg.ratio_exceeded(pkg.MAX_RATIO * c + 1, c) is True
+    assert pkg.ratio_exceeded(minimum + 1, 0) is True
 
 
 def test_ratio_bomb_refused_and_random_accepted(tmp_path, _tmpdir):

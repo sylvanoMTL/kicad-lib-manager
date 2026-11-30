@@ -149,7 +149,7 @@ def _shown(name: str) -> str:
     return text if len(text) <= _SHOWN_MAX else text[:_SHOWN_MAX] + "..."
 
 
-def _hostile_reason(name: str, info: zipfile.ZipInfo) -> str | None:
+def hostile_reason(name: str, info: zipfile.ZipInfo) -> str | None:
     """Why a member must refuse the whole package, or None when the member is acceptable (D-05, D-19, A8)."""
     n = name.replace("\\", "/")
     if not n:
@@ -173,7 +173,7 @@ def _hostile_reason(name: str, info: zipfile.ZipInfo) -> str | None:
     return None
 
 
-def _ratio_exceeded(file_size: int, compress_size: int) -> bool:
+def ratio_exceeded(file_size: int, compress_size: int) -> bool:
     """True for a member above RATIO_MIN_SIZE that expands past MAX_RATIO:1; integer maths, safe for size 0."""
     return file_size > RATIO_MIN_SIZE and file_size > MAX_RATIO * max(compress_size, 1)
 
@@ -188,7 +188,7 @@ def _prescan(infos: list[zipfile.ZipInfo], label: str, budget: _Budget, prefix: 
     for info in infos:
         name = info.filename
         shown = _shown(prefix + name)
-        reason = _hostile_reason(name, info)
+        reason = hostile_reason(name, info)
         if reason is not None:
             return Issue(Severity.ERROR, "intake.hostile_member", f"Refused {label}: member {shown} is {reason}")
         if not info.is_dir():
@@ -220,7 +220,7 @@ def _prescan(infos: list[zipfile.ZipInfo], label: str, budget: _Budget, prefix: 
                 "intake.too_large",
                 f"Refused {label}: members declare {budget.declared} bytes in total, over the {MAX_TOTAL_BYTES} byte limit",
             )
-        if _ratio_exceeded(info.file_size, info.compress_size):
+        if ratio_exceeded(info.file_size, info.compress_size):
             ratio = info.file_size // max(info.compress_size, 1)
             return Issue(
                 Severity.ERROR,

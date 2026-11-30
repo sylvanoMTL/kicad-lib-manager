@@ -74,7 +74,7 @@ ALLOWED: dict[str, set[str]] = {
     # KiCad's settings, add-on folder and installed_packages.json (D-38, D-42, D-43); never writes KiCad's library tables
     "catalog.kicad_pcm": {"models", "fsutil", "userdirs", "library_scanner"},
     # unpacks the library folders of a package zip into a staging tree
-    "catalog.pcm_zip": {"models", "fsutil", "catalog.kicad_pcm"},
+    "catalog.pcm_zip": {"models", "fsutil", "catalog.kicad_pcm", "importer.package"},  # the two shared zip rules
     # plan, stage and apply an install of a listed library; starts no process itself (kicad_process does)
     "catalog.pcm_ops": {"models", "fsutil", "kicad_process", "catalog.kicad_pcm", "catalog.pcm_zip", "catalog.pcm_download"},
     # downloads a package zip from the internet, hashed while it streams: a network module (starts no process)
