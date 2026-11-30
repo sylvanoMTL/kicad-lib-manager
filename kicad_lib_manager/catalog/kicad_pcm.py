@@ -314,6 +314,25 @@ def folder_id(identifier: str) -> str:
     return identifier.replace(".", "_")
 
 
+def library_names(third_party: Path, folder: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(symbol library stems, footprint library stems) of a package in the add-on folder, each sorted without letter case.
+
+    The symbol libraries are the .kicad_sym files below symbols/<folder>, the footprint libraries the .pretty
+    folders below footprints/<folder>, the two KiCad adds rows for (D-39). A folder that is not there gives ().
+    """
+    def stems(base: Path, pattern: str, want_dir: bool) -> tuple[str, ...]:
+        if not base.is_dir():
+            return ()
+        found = {p.stem for p in base.rglob(pattern) if p.is_dir() == want_dir}
+        return tuple(sorted(found, key=lambda name: (name.casefold(), name)))
+
+    third_party = Path(third_party)
+    return (
+        stems(third_party / "symbols" / folder, "*.kicad_sym", False),
+        stems(third_party / "footprints" / folder, "*.pretty", True),
+    )
+
+
 def repository_id(url: str) -> str:
     """KiCad's id of a repository: the first 16 hex characters of the SHA-256 of its address."""
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
