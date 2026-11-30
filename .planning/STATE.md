@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-33-PLAN.md
-last_updated: "2026-11-30T15:59:50.668Z"
+stopped_at: Completed 17-34-PLAN.md
+last_updated: "2026-11-30T16:26:30.752Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: dcc1d407631f84657842caafef86c1d061887638
+state_head: 51ff22246b5ad1018948ec520160828321afc61f
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 73
+  completed_plans: 74
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 34 of 38
+Plan: 35 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -112,6 +112,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P31 | 35 min | 3 tasks | 7 files |
 | Phase 17 P32 | 35 min | 3 tasks | 7 files |
 | Phase 17 P33 | 16 min | 3 tasks | 6 files |
+| Phase 17 P34 | 21min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -187,6 +188,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-33 pcm_ops: every KiCad-way apply asks KiCad's state first, re-reads and backs up the record, sets folders aside before moving in, writes the record last and undoes in reverse; only set-aside folders are deleted, inside the staging folder (D-43, D-49)
 - [Phase 17]: 17-33 Reinstall goes through plan_install(reinstall=True): refused when not recorded, of another repository or with a folder present (catalog.kicad_not_installed, kicad_other_repository, kicad_present); success code catalog.kicad_reinstalled; the entry keeps pinned and the repository
 - [Phase 17]: 17-33 kicad_pcm.names_preview(folder=) does not count a package's own rows as taken; clashes come from validate.find_collisions (CAT-08, D-20); Staged.names carries it
+- [Phase 17]: 17-34: a library of KiCad's list is added from the catalog window the KiCad way (plan with the strict KiCad check, licence page, checked download, package preview, Add Library the only write); the D-33 clone of listed libraries is removed
+- [Phase 17]: 17-34: the KiCad way needs no Git and no readable catalog.json (_action_block(kicad=True)); a KiCad-way outcome (where 'kicad') refreshes the main window's KiCad add-ons group instead of rescanning a source
+- [Phase 17]: 17-34: every listing row is keyed by KiCad's identifier and addable only by KiCad's offer (READING_KICAD_TEXT until the view is read); a catalog.json clone of a listed library is a second copy with or without the view
 
 ### Pending Todos
 
@@ -238,8 +242,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T15:59:35.104Z
-Stopped at: Completed 17-33-PLAN.md
+Last session: 2026-11-30T16:26:29.894Z
+Stopped at: Completed 17-34-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
