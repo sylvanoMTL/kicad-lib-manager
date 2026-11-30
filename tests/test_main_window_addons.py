@@ -325,3 +325,103 @@ def test_kicad_way_job_re_reads_the_group(make_window, tmp_path, qtbot, monkeypa
     monkeypatch.setattr(window, "_start_addon_read", lambda *a, **kw: reads.append(a))
     dialog.job_finished.emit(CatalogOutcome("update", IDENTIFIER, "Demo Library", False, where="kicad"))
     assert seen == [] and reads == []
+
+
+# -- The startup check of KiCad's add-on list (plan 17-36; CAT-07, D-49) ----------------------------------------
+
+SPARKFUN = "com.github.sparkfun.sparkfun-kicad-libraries"
+
+
+def sparkfun(version: str) -> dict:
+    return pcmfixtures.make_package(SPARKFUN, name="SparkFun", version=version, sha256="0" * 64)
+
+
+def index_with(*packages, issue=None):
+    import json
+
+    from kicad_lib_manager.catalog import addons
+
+    listings = addons.parse_packages(json.dumps({"packages": list(packages)}).encode("utf-8"))
+    return addons.IndexRead(tuple(listings), issue, bool(issue is not None and listings), "")
+
+
+def snapshot(*folders: Path) -> dict:
+    """Every file under the folders with its size and modification time."""
+    found = {}
+    for folder in folders:
+        for path in Path(folder).rglob("*"):
+            if path.is_file():
+                info = path.stat()
+                found[path] = (info.st_size, info.st_mtime_ns)
+    return found
+
+
+def test_startup_check_of_kicads_list(make_window, tmp_path, qtbot, monkeypatch):
+    from kicad_lib_manager.catalog import addons
+    from kicad_lib_manager.models import Issue, Severity
+
+    third = tmp_path / "3rdparty"
+    kicad_base = Path(os.environ["APPDATA"]) / "kicad"
+    entry = pcmfixtures.installed_entry(sparkfun("1.0"), "1.0")
+    config = pcmfixtures.make_kicad_config(kicad_base, "10.0", third_party=third, installed=[entry])
+    reads, answer = [], {"index": index_with(sparkfun("1.1"))}
+
+    def read_index(*, cache_file, **kw):  # the kept copy is the published one: no network (D-36)
+        reads.append(cache_file)
+        return answer["index"]
+
+    monkeypatch.setattr(addons, "read_index", read_index)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    before = snapshot(repo, config, third)
+    window = make_window()
+    line = "1 library from KiCad's add-on list has an update: SparkFun"
+    qtbot.waitUntil(lambda: line in log_text(window) and window._addon_check is None, timeout=30000)
+    assert log_text(window).count(line) == 1
+    assert window._act_catalog.text() == f"{main_window.CATALOG_TEXT} (1 update)"
+    assert reads and all(path == settings.addon_index_file() for path in reads)
+    assert snapshot(repo, config, third) == before  # nothing in the collection or KiCad's folders is written (D-49)
+
+    # the menu counts the git updates of catalog libraries and the KiCad-list updates together
+    monkeypatch.setattr(main_window.catalog_status, "update_count", lambda states, mf: len(states))
+    window._apply_catalog_states({"Acme": None})
+    assert window._act_catalog.text() == f"{main_window.CATALOG_TEXT} (2 updates)"
+    window._apply_catalog_states({})
+    assert window._act_catalog.text() == f"{main_window.CATALOG_TEXT} (1 update)"
+
+    # a pinned package adds nothing (D-40)
+    pinned = pcmfixtures.installed_entry(sparkfun("1.0"), "1.0", pinned=True)
+    pcmfixtures.make_kicad_config(kicad_base, "10.0", third_party=third, installed=[pinned])
+    window._start_addon_check()
+    qtbot.waitUntil(lambda: window._addon_check is None, timeout=30000)
+    assert window._act_catalog.text() == main_window.CATALOG_TEXT and log_text(window).count(line) == 1
+
+    # KiCad's list cannot be read and no copy is kept: silent, no line, no count
+    pcmfixtures.make_kicad_config(kicad_base, "10.0", third_party=third, installed=[entry])
+    answer["index"] = addons.IndexRead((), Issue(Severity.ERROR, "addons.unreadable", addons.OFFLINE_TEXT), False, "")
+    shown = log_text(window)
+    window._start_addon_check()
+    qtbot.waitUntil(lambda: window._addon_check is None, timeout=30000)
+    assert log_text(window) == shown and window._act_catalog.text() == main_window.CATALOG_TEXT
+
+
+def test_kicad_way_update_recounts_the_menu(make_window, tmp_path, qtbot, monkeypatch):
+    """After a KiCad-way job the list is checked again: the menu returns to its plain text once the update is in."""
+    from kicad_lib_manager.catalog import addons
+    from kicad_lib_manager.widgets.catalog_dialog import CatalogOutcome
+
+    monkeypatch.setattr(main_window, "CATALOG_SERVICES", catalog_services(), raising=False)
+    third = tmp_path / "3rdparty"
+    kicad_base = Path(os.environ["APPDATA"]) / "kicad"
+    pcmfixtures.make_kicad_config(kicad_base, "10.0", third_party=third, installed=[pcmfixtures.installed_entry(sparkfun("1.0"), "1.0")])
+    monkeypatch.setattr(addons, "read_index", lambda *, cache_file, **kw: index_with(sparkfun("1.1")))
+    window = make_window()
+    qtbot.waitUntil(lambda: window._act_catalog.text() == f"{main_window.CATALOG_TEXT} (1 update)", timeout=30000)
+    window._open_catalog()
+    shown = log_text(window)
+
+    pcmfixtures.make_kicad_config(kicad_base, "10.0", third_party=third, installed=[pcmfixtures.installed_entry(sparkfun("1.1"), "1.1")])
+    window._catalog.job_finished.emit(CatalogOutcome("update", SPARKFUN, "SparkFun", True, where="kicad"))
+    qtbot.waitUntil(lambda: window._act_catalog.text() == main_window.CATALOG_TEXT, timeout=30000)
+    qtbot.waitUntil(lambda: not window._catalog.is_finishing() and window._addon_check is None, timeout=30000)
+    assert "KiCad's add-on list" not in log_text(window)[len(shown):]  # the recount after a job is quiet

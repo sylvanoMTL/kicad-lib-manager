@@ -678,3 +678,13 @@ def test_names_preview_lists_clashes(tmp_path):
     bare = kicad_pcm.names_preview(plain, ("Demo",), ("Demo",), stock_sym={"Demo"})
     assert bare.collisions == (validate.Collision("Demo", validate.KIND_SYMBOL, validate.CLASHES_STOCK),)
     assert (bare.prefix, bare.symbols, bare.footprints) == ("", ("Demo",), ("Demo",))
+
+
+def test_addon_updates_line():
+    """D-49: the one log line of the startup check of KiCad's list; the first 4 names, then 'and {n} more'."""
+    assert kicad_pcm.addon_updates_line([]) is None
+    assert kicad_pcm.addon_updates_line(["SparkFun"]) == "1 library from KiCad's add-on list has an update: SparkFun"
+    assert kicad_pcm.addon_updates_line(["A", "B"]) == "2 libraries from KiCad's add-on list have updates: A, B"
+    assert kicad_pcm.addon_updates_line(["A", "B", "C", "D", "E"]) == (
+        "5 libraries from KiCad's add-on list have updates: A, B, C, D and 1 more"
+    )

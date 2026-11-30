@@ -1182,3 +1182,27 @@ def test_update_close_rules(qtbot, tmp_path, monkeypatch):
     other.close()
     qtbot.waitUntil(lambda: bool(not other.isVisible()), timeout=10000)
     assert world2.staging() == [] and stopped in logs2 and recorded_version(world2) == ["1.0"]
+
+
+def test_check_for_updates_reads_the_list_again(qtbot, tmp_path):
+    """D-40, D-49: Check for Updates reads KiCad's add-on list again, and the rows of KiCad's list follow the new answer."""
+    world = installed_world(tmp_path)  # KiCad's record and the list both at 1.0
+    newer = update_world(tmp_path / "newer")  # the same library, with 1.1 on the list
+    answers = [index_of(world), index_of(newer)]
+    calls = []
+
+    def read_index():
+        calls.append(len(calls))
+        return answers[min(len(calls), len(answers)) - 1]()
+
+    dialog = build(
+        qtbot, tmp_path, world, read_index=read_index, net_status=lambda root: NET_OK, check_updates=lambda *a, **kw: {},
+    )
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    assert len(calls) == 1
+    qtbot.waitUntil(lambda: dialog._check_btn.isEnabled(), timeout=10000)
+    dialog._check_btn.click()
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    assert len(calls) == 2
+    select(dialog)
+    assert dialog._update_btn.isEnabled() and value(dialog, "updates") == "KiCad's add-on list has version 1.1"
