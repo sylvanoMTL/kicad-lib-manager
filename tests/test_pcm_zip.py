@@ -186,6 +186,7 @@ def test_only_library_folders_are_unpacked(tmp_path):
     (warning,) = result.warnings
     assert warning.severity is Severity.WARNING and warning.code == "catalog.zip_ignored"
     assert all(word in warning.text for word in ("metadata.json", "readme.txt", "docs"))
+    assert result.ignored == ("docs", "metadata.json", "readme.txt")  # the preview's Left out row
     assert "guide.txt" not in warning.text
 
 
@@ -203,7 +204,7 @@ def test_every_other_top_level_entry_is_left_out(tmp_path):
     assert sorted(p.name for p in dest.rglob("*") if p.is_file()) == ["Demo.kicad_sym"]
     # no other entry, no warning
     clean = pcm_zip.extract_checked(_pack(tmp_path, LIBRARY, name="clean.zip"), tmp_path / "clean")
-    assert not isinstance(clean, Issue) and clean.warnings == ()
+    assert not isinstance(clean, Issue) and clean.warnings == () and clean.ignored == ()
 
 
 def test_a_folder_entry_of_a_library_folder_is_not_left_out(tmp_path):

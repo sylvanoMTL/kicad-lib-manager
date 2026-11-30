@@ -10,12 +10,13 @@ from pathlib import Path
 
 import geometryfixtures as gf
 import pytest
+import test_catalog_dialog_kicad as tk  # the KiCad-way windows: World, build and the flows
 from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
 from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtWidgets import QScrollArea, QWidget
+from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton, QScrollArea, QWidget
 
-from kicad_lib_manager.catalog import addons, curated, gitnet, kicad_pcm, manifest, status
+from kicad_lib_manager.catalog import addons, curated, gitnet, kicad_pcm, licences, manifest, ops, status, validate
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import Issue, Severity
@@ -414,3 +415,249 @@ def test_all_strips_and_the_reading_line_at_minimum_height(qtbot, tmp_path):
         # with the line added the two long strips may be cut at 760 x 520: the list and the toolbar are what must stay
     finally:
         gate.set()
+
+
+# -- Rule A and Rule B on every page of the detail pane (owner layout 2026-11-30) ---------------------------
+
+LONG_REASON = (
+    "Only web addresses that start with https://github.com/ can be added, and this one points somewhere else "
+    "entirely, so nothing was checked and nothing was downloaded."
+)
+CLASHES = (
+    validate.Collision("Device", "Symbol", "a KiCad library"),
+    validate.Collision("Atomic_R", "Footprint", "your Atomic_ libraries"),
+    validate.Collision("Other", "Symbol", "SparkFun"),
+)
+
+
+def git_source(spdx="MIT", *, known=True):
+    return ops.AddSource("Acme", "Acme", "https://github.com/acme/parts.git", "main", {"ACME_3D": "models"}, spdx, licence_known=known)
+
+
+def git_plan(root, src=None, **kw):
+    src = src or git_source()
+    cls = licences.licence_class(src.licence_spdx, proprietary=src.proprietary, known=src.licence_known)
+    base = dict(refusals=(), kicad_open=(), gitignore="append", reinstall=False, acknowledged_on="", acknowledged=False)
+    base.update(kw)
+    return ops.AddPlan(src, src.name, root / "ThirdParty" / src.id, cls, True, 68, 400, 500, 100000, **base)
+
+
+def git_staged(plan, *, collisions=(), licence_text=None):
+    report = validate.StagingReport(("Acme_A", "Acme_B"), ("Acme_F",), tuple(collisions), {}, 0, licence_text, ())
+    return ops.Staged(plan.source, plan.folder, SHA, report, (), plan, {"ACME_3D": "models"})
+
+
+def git_update_plan(root, **kw):
+    base = dict(
+        entry=entry("Acme", "https://github.com/acme/parts.git"), name="Acme", folder=root / "ThirdParty" / "Acme",
+        old=SHA, new="b" * 40, files_changed=12, added=tuple(f"Acme_New{n}" for n in range(5)), removed=("Acme_Old",),
+        dirty=(), current=False, kicad_open=("kicad.exe",), refusal=None,
+    )
+    base.update(kw)
+    return ops.UpdatePlan(**base)
+
+
+def git_remove_plan(root, **kw):
+    names = tuple(f"Acme_{n}" for n in range(9))
+    base = dict(
+        id="Acme", name="Acme", folder=root / "ThirdParty" / "Acme", exists=True, size_bytes=68_000_000, nicknames=names,
+        vars=("ACME_3D",), listed=True, kicad_open=("kicad.exe",), symbol_nicknames=names, footprint_nicknames=names[:4],
+    )
+    base.update(kw)
+    return ops.RemovePlan(**base)
+
+
+def bar_in_view(dialog, size, what):
+    """Rule B: every visible button of the shown page's bar is whole, inside the window and outside any scroll; the
+    message area (when it shows something) is visible and unclipped; the window kept its size."""
+    page = dialog._pages.currentWidget()
+    bar = dialog._page_bar(page)
+    assert bar is not None and bar.isVisible(), what
+    buttons = [b for b in bar.findChildren(QPushButton) if b.isVisible()]
+    assert buttons, what
+    for button in buttons:
+        whole_in_bar(dialog, button)
+    area = dialog.message_area()
+    if not area.is_empty():
+        assert area.isVisible() and inside(area, dialog) and scroll_ancestor(area) is None, what
+        assert area.visibleRegion().boundingRect().size() == area.size(), f"{what}: the message area is clipped"
+    assert gf.clipped_wrapped_labels(bar) == [], what
+    assert dialog.size() == QSize(*size), what
+
+
+def enter(qtbot, dialog, kind):
+    dialog._enter_page(kind)
+    qtbot.wait(60)
+
+
+@pytest.mark.parametrize("size", BAR_SIZES)
+def test_every_page_keeps_its_bottom_bar_in_view(qtbot, tmp_path, size):
+    dialog = make(qtbot, tmp_path, size=size)
+    root = dialog._root
+    select(dialog, "SparkFun")
+    cases = []
+
+    def url_refused():
+        url = dialog._url_page
+        url.reset()
+        url.field().setText("https://example.com/" + "x" * 80)
+        url.show_refusals([LONG_REASON])
+
+    cases.append(("url", "the address page with a refusal", url_refused))
+    # the git licence page with the KiCad-open line, and refused
+    cases.append(("licence", "the licence page with KiCad open", lambda: dialog._licence_page.show_plan(
+        git_plan(root, git_source("CC-BY-SA-4.0"), kicad_open=("kicad.exe", "pcbnew.exe")))))
+    refusals = (Issue(Severity.ERROR, "catalog.no_space", "There is not enough free space on D: for Acme. " * 3),)
+    cases.append(("licence", "the refused licence page", lambda: dialog._licence_page.show_plan(git_plan(root, refusals=refusals))))
+    # the git Add preview with a clash list and the licence box, then its refusal mode with Try Again
+    plan = git_plan(root, git_source(None, known=True), kicad_open=("kicad.exe",))
+    cases.append(("preview", "the Add preview", lambda: dialog._preview_page.show_staged(
+        git_staged(plan, collisions=CLASHES, licence_text="Permission is granted.\n" * 30), plan, root_is_repo=True)))
+    offline = Issue(Severity.ERROR, "git.clone_failed", "The download failed: GitHub could not be reached. " * 2)
+    cases.append(("preview", "the refused download", lambda: dialog._preview_page.show_refusal(offline, can_retry=True, heading="Add Acme")))
+    # the git update preview, already current, changed files, and the Remove page and its refusal
+    cases.append(("update", "the update preview", lambda: dialog._update_page.show_plan(git_update_plan(root))))
+    cases.append(("update", "already up to date", lambda: dialog._update_page.show_current("Acme")))
+    dirty = Issue(Severity.ERROR, "catalog.dirty", "Files changed inside Acme's folder, so it cannot be updated. " * 2)
+    files = tuple(f"symbols/Acme_{n}.kicad_sym" for n in range(12))
+    cases.append(("update", "changed files", lambda: dialog._update_page.show_dirty(git_update_plan(root, dirty=files, refusal=dirty))))
+    cases.append(("remove", "the Remove page", lambda: dialog._remove_page.show_plan(git_remove_plan(root))))
+    failed = Issue(Severity.ERROR, "catalog.remove_failed", "Could not delete the folder: a file is in use. The entry was kept. " * 2)
+    cases.append(("remove", "a failed Remove", lambda: dialog._remove_page.show_refusal(failed)))
+
+    for kind, what, fill in cases:
+        fill()
+        enter(qtbot, dialog, kind)
+        assert not dialog.message_area().is_empty(), what
+        bar_in_view(dialog, size, what)
+        dialog._leave_pages()
+
+    # the empty page with the result of a row that left the list
+    dialog._tree.clearSelection()
+    dialog.show_result([("Removed Stray. Press Generate Tables to drop its libraries from your KiCad library tables.", "success")],
+                       generate=True, manifest_note=False)
+    qtbot.wait(60)
+    assert dialog._pages.currentWidget() is dialog._empty_page
+    bar_in_view(dialog, size, "the empty page with a result")
+    # the Details page with a busy line set through its message area
+    select(dialog, "SparkFun")
+    dialog.message_area().set_busy("Refreshing the KiCad add-ons list in the main window...")
+    qtbot.wait(60)
+    assert dialog.message_area().busy_text() and dialog.message_area().busy_bar().isVisible()
+    bar_in_view(dialog, size, "the Details page with a busy line")
+
+    # the KiCad-way pages: the licence page with a share-alike tick, refused while KiCad runs, the package preview
+    # with a clash list and a notice, the update preview and the Remove page
+    world = tk.World(tmp_path / "kicad", license="CC-BY-SA-4.0")
+    kicad = tk.build(qtbot, tmp_path / "kicad", world, stock_sym=lambda fp_dir=None: frozenset({"PCM_Demo"}))
+    kicad.resize(*size)
+    qtbot.wait(60)
+    licence = tk.open_licence(qtbot, kicad)
+    assert licence.tick() is not None
+    qtbot.wait(60)
+    bar_in_view(kicad, size, "the KiCad-way licence page")
+    package = tk.to_package(qtbot, kicad)
+    assert package.clash_list() is not None
+    package.show_notice("KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change.")
+    qtbot.wait(60)
+    bar_in_view(kicad, size, "the package preview")
+    package.back_button().click()
+    qtbot.waitUntil(lambda: bool(kicad._page_kind is None and tk.idle(kicad)), timeout=10000)
+    world.answers = [["kicad"]]
+    licence = tk.open_licence(qtbot, kicad)
+    qtbot.wait(60)
+    assert licence.primary_button().isHidden()
+    bar_in_view(kicad, size, "the KiCad-way licence page refused")
+
+    update = tk.update_world(tmp_path / "update")
+    window = tk.build(qtbot, tmp_path / "update", update, read_index=tk.index_of(update))
+    window.resize(*size)
+    qtbot.waitUntil(lambda: tk.by_name(window)[tk.NAME].text(1) == "⚠ Update available", timeout=10000)
+    tk.start_update(qtbot, window)
+    qtbot.wait(60)
+    bar_in_view(window, size, "the KiCad-way update preview")
+    window._update_page.back_button().click()
+    qtbot.waitUntil(lambda: bool(window._page_kind is None and tk.idle(window)), timeout=10000)
+    tk.open_remove(qtbot, window)
+    qtbot.wait(60)
+    bar_in_view(window, size, "the KiCad-way Remove page")
+
+
+def grid_of(label):
+    """The QGridLayout that holds label (its parent widget's own layout or one nested in it), or None."""
+    parent = label.parentWidget()
+    if parent is None:
+        return None
+    grids = [parent.layout()] if isinstance(parent.layout(), QGridLayout) else []
+    grids += parent.findChildren(QGridLayout)
+    return next((grid for grid in grids if grid.indexOf(label) >= 0), None)
+
+
+def grid_rows(page, titles):
+    """The one QGridLayout holding the row labels titled titles, and its rows with a visible widget, as (top, bottom)."""
+    labels = []
+    for title in titles:
+        found = [label for label in page.findChildren(QLabel) if label.text() == title and label.isVisibleTo(page) and grid_of(label)]
+        assert found, f"{title} is not a row of a grid"
+        labels.append(found[0])
+    grids = {id(grid_of(label)) for label in labels}
+    assert len(grids) == 1, f"{titles} are not one grid"
+    grid = grid_of(labels[0])
+    assert grid.verticalSpacing() == cp.ROW_SPACING
+    rows = []
+    for row in range(grid.rowCount()):
+        widgets = []
+        for column in range(grid.columnCount()):
+            item = grid.itemAtPosition(row, column)
+            if item is not None and item.widget() is not None and item.widget().isVisibleTo(page):
+                widgets.append(item.widget())
+        if widgets:
+            rows.append((min(w.geometry().top() for w in widgets), max(w.geometry().top() + w.height() for w in widgets)))
+    return rows
+
+
+def compact(page, titles, what):
+    rows = grid_rows(page, titles)
+    assert len(rows) >= len(titles), what
+    for (_top, bottom), (top, _bottom) in zip(rows, rows[1:]):
+        assert top - bottom <= cp.ROW_SPACING + 1, f"{what}: {top - bottom} px between two rows"
+
+
+def test_data_rows_are_one_compact_grid(qtbot, tmp_path):
+    dialog = make(qtbot, tmp_path, size=(900, 580))
+    root = dialog._root
+    select(dialog, "SparkFun")
+    qtbot.wait(60)
+    compact(dialog._details_page, [title for _key, title in cd.FIELDS], "the Details page")
+
+    page = dialog._licence_page
+    plan = git_plan(root, git_source("CC-BY-SA-4.0"), reinstall=True, acknowledged=True, acknowledged_on="2026-11-20")
+    page.show_plan(plan, reinstall=True, acknowledged_on="2026-11-20")
+    enter(qtbot, dialog, "licence")
+    compact(page, [cp.REPOSITORY_LABEL, cp.BRANCH_LABEL, cp.LICENCE_LABEL, cp.SIZE_LABEL, cp.INSTALLED_IN_LABEL], "the git licence page")
+    assert page._body.spacing() == cp.SECTION_SPACING
+    dialog._leave_pages()
+    dialog._update_page.show_plan(git_update_plan(root))
+    enter(qtbot, dialog, "update")
+    compact(dialog._update_page, [cp.VERSION_LABEL, cp.FILES_LABEL], "the git update preview")
+    assert dialog._update_page._body.spacing() == cp.SECTION_SPACING
+    dialog._leave_pages()
+
+    world = tk.World(tmp_path / "kicad")
+    kicad = tk.build(qtbot, tmp_path / "kicad", world)
+    kicad.resize(900, 580)
+    licence = tk.open_licence(qtbot, kicad)
+    qtbot.wait(60)
+    compact(licence, [cp.REPOSITORY_LABEL, cp.LICENCE_LABEL, cp.VERSION_LABEL, cp.SIZE_LABEL, cp.INSTALLED_IN_LABEL],
+            "the KiCad-way licence page")
+    package = tk.to_package(qtbot, kicad)
+    qtbot.wait(60)
+    compact(package, [cp.NAMES_HEADING, cp.SAME_NAMES_LABEL, cp.LEFT_OUT_LABEL], "the package preview")
+
+    update = tk.update_world(tmp_path / "update")
+    window = tk.build(qtbot, tmp_path / "update", update, read_index=tk.index_of(update))
+    window.resize(900, 580)
+    qtbot.waitUntil(lambda: tk.by_name(window)[tk.NAME].text(1) == "⚠ Update available", timeout=10000)
+    preview = tk.start_update(qtbot, window)
+    qtbot.wait(60)
+    compact(preview, [cp.VERSION_LABEL, cp.LEFT_OUT_LABEL], "the KiCad-way update preview")

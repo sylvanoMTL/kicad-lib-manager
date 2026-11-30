@@ -18,7 +18,7 @@ import pytest
 from catalogfixtures import make_third_party
 from collectionfixtures import make_collection
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QMessageBox, QScrollArea
+from PySide6.QtWidgets import QGridLayout, QLabel, QMessageBox
 
 from kicad_lib_manager.catalog import addons, kicad_pcm, manifest, pcm_ops
 from kicad_lib_manager.catalog import curated as curated_list
@@ -27,6 +27,7 @@ from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import FootprintLibrary, Issue, ScanResult, Severity
 from kicad_lib_manager.widgets import catalog_dialog as cd
 from kicad_lib_manager.widgets import catalog_pages as cp
+from kicad_lib_manager.widgets import theme
 
 IDENTIFIER = "com.github.acme.demo-lib"
 FOLDER_ID = "com_github_acme_demo-lib"
@@ -195,17 +196,15 @@ def test_tracer_add_the_kicad_way(qtbot, tmp_path):
     assert len(world.fetch.calls) == 1
     package = dialog._package_page
     assert package.heading_text() == "Add Demo Library"
-    shown = texts(package)
-    assert "✓ Downloaded and checked: 1 symbol library and 1 footprint library." in shown
     rows = package.what_rows()
     assert (f"{world.third.as_posix()}/symbols/{FOLDER_ID}/", "1 symbol library") in rows
     assert (f"{world.third.as_posix()}/footprints/{FOLDER_ID}/", "1 footprint library") in rows
     assert (f"{world.third.as_posix()}/3dmodels/{FOLDER_ID}/", cp.FOLDER_MODELS_TEXT) in rows
-    assert (f"{world.third.as_posix()}/resources/{FOLDER_ID}/", cp.FOLDER_RESOURCES_TEXT) in rows
-    assert ((world.config / kicad_pcm.INSTALLED_FILE).as_posix(), cp.KICAD_RECORD_TEXT.format(name=NAME, version="1.0")) in rows
-    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") in shown
-    assert "✓ " + cp.NO_CLASH_TEXT in shown and package.clash_list() is None
-    assert cp.KICAD_CLOSED_TEXT in shown and cp.LICENCE_LINE.format(name="CC BY 4.0") in shown
+    assert (f"{world.third.as_posix()}/resources/{FOLDER_ID}/", cp.WHAT_ICON_TEXT) in rows
+    assert ((world.config / kicad_pcm.INSTALLED_FILE).as_posix(), cp.WHAT_RECORD_TEXT) in rows
+    assert grid_value(package, cp.NAMES_HEADING) == ["PCM_Demo"]
+    assert grid_value(package, cp.SAME_NAMES_LABEL) == ["✓ None"] and package.clash_list() is None
+    assert package.message_area().lines() == ["✓ " + cp.PACKAGE_READY_TEXT]
     assert package.primary_button().text() == "Add Library" and package.back_button().text() == "Discard Download"
     assert not (world.third / "symbols" / FOLDER_ID).exists() and world.record() == {"packages": []}  # preview first
 
@@ -721,7 +720,7 @@ def test_names_preview_variants(qtbot, tmp_path):
     dialog = build(qtbot, tmp_path / "off", world)
     package = to_package(qtbot, dialog)
     assert "⚠ " + cp.NAMES_KICAD_OFF_TEXT in texts(package)
-    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") not in texts(package)
+    assert grid_value(package, cp.NAMES_HEADING) == ["PCM_Demo"]
 
     # a name KiCad's lists already use, and a testing version
     world = World(tmp_path / "taken", version="1.2", status="testing")
@@ -736,8 +735,8 @@ def test_names_preview_variants(qtbot, tmp_path):
     licence.primary_button().click()
     qtbot.waitUntil(lambda: bool(dialog._page_kind == "package" and idle(dialog)), timeout=10000)
     package = dialog._package_page
-    assert "1.2 (testing version)" in texts(package)
-    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") in texts(package)
+    assert any(text.startswith("Version 1.2 (testing version) · ") for text in texts(package))
+    assert grid_value(package, cp.NAMES_HEADING) == ["PCM_Demo"]
     assert "⚠ " + cp.NAMES_TAKEN_TEXT.format(n=1, names="PCM_Demo") in texts(package)
 
     # two symbol and three footprint libraries: counts in the number's form
@@ -745,7 +744,6 @@ def test_names_preview_variants(qtbot, tmp_path):
     world = World(tmp_path / "many", files=files)
     dialog = build(qtbot, tmp_path / "many", world)
     package = to_package(qtbot, dialog)
-    assert "✓ Downloaded and checked: 2 symbol libraries and 3 footprint libraries." in texts(package)
     rows = {text: path for path, text in package.what_rows()}
     assert rows["2 symbol libraries"].endswith(f"/symbols/{FOLDER_ID}/")
     assert rows["3 footprint libraries"].endswith(f"/footprints/{FOLDER_ID}/")
@@ -774,7 +772,7 @@ def test_kicad_way_clashes_are_listed(qtbot, tmp_path):
     assert rows == [("PCM_Demo", "Footprint", "your Custom libraries"), ("PCM_Demo", "Symbol", "a KiCad library")]
     shown = texts(package)
     assert "⚠ " + cp.CLASH_MANY_TEXT.format(n=2) in shown and cp.KICAD_CLASH_NOTE in shown and cp.CLASH_NOTE not in shown
-    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") in shown  # never renamed
+    assert grid_value(package, cp.NAMES_HEADING) == ["PCM_Demo"]  # never renamed
     call = world.stage_calls[-1]
     assert call["own"] == {"PCM_Demo": "your Custom libraries"} and call["other_catalog"] == {}
     assert call["stock_sym"] == frozenset({"PCM_Demo"}) and fp_dirs == [tmp_path / "kicad-stock" / "footprints"]
@@ -784,38 +782,7 @@ def test_kicad_way_clashes_are_listed(qtbot, tmp_path):
     assert outcomes[-1].ok and (world.third / "footprints" / FOLDER_ID / "Demo.pretty").is_dir()
 
 
-# -- Backstops: the window minimum and a name with markup -------------------------------------------------
-
-
-def _fully_visible_in_pane(dialog, button):
-    """True when the whole button lies inside the detail pane, outside every scroll area, and is not clipped."""
-    pane = dialog._pane
-    parent = button.parentWidget()
-    while parent is not None:
-        if isinstance(parent, QScrollArea):
-            return False
-        parent = parent.parentWidget()
-    top_left = button.mapTo(pane, button.rect().topLeft())
-    bottom_right = button.mapTo(pane, button.rect().bottomRight())
-    whole = button.visibleRegion().boundingRect().size() == button.size()
-    return pane.rect().contains(top_left) and pane.rect().contains(bottom_right) and whole
-
-
-def test_pages_keep_their_buttons_in_view_at_the_window_minimum(qtbot, tmp_path):
-    world = World(tmp_path, license="CC-BY-SA-4.0")  # the licence page with its note and tick
-    dialog = build(qtbot, tmp_path, world)
-    dialog.resize(760, 520)
-    qtbot.wait(50)
-    assert (dialog.width(), dialog.height()) == (760, 520)
-    licence = open_licence(qtbot, dialog)
-    qtbot.wait(100)
-    for button in (licence.primary_button(), licence.back_button()):
-        assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
-    package = to_package(qtbot, dialog)
-    qtbot.wait(100)
-    for button in (package.primary_button(), package.back_button()):
-        assert button.isVisible() and _fully_visible_in_pane(dialog, button), button.text()
-    assert (dialog.width(), dialog.height()) == (760, 520)
+# -- Backstop: a name with markup (the window-minimum backstop is test_catalog_dialog_geometry's Rule B test) -------
 
 
 def test_a_name_with_markup_shows_as_typed(qtbot, tmp_path):
@@ -882,7 +849,9 @@ def test_tracer_update_the_kicad_way(qtbot, tmp_path):
     assert "1.0  ->  1.1" in shown and cp.FILES_LABEL not in shown  # versions, and no file diff the KiCad way
     assert page.added_list() is not None and list_rows(page.added_list()) == ["PCM_New"]
     assert page.removed_list() is not None and list_rows(page.removed_list()) == ["⚠ PCM_Old"]
-    assert cp.REMOVED_NOTE in shown and cp.KICAD_CLOSED_TEXT in shown
+    assert cp.REMOVED_NOTE in shown
+    assert grid_value(page, cp.LEFT_OUT_LABEL) == ["metadata.json (KiCad does not read it)"]
+    assert page.message_area().lines() == ["✓ " + cp.PACKAGE_READY_TEXT]
     assert page.primary_button().text() == "Update Library" and page.back_button().text() == "Keep Current Version"
     # the new version waits in the staging folder; nothing in KiCad's folders or record changed yet (D-49)
     assert dialog.holds_download() and len(world.staging()) == 1
@@ -1211,3 +1180,145 @@ def test_check_for_updates_reads_the_list_again(qtbot, tmp_path):
     assert len(calls) == 2
     select(dialog)
     assert dialog._update_btn.isEnabled() and value(dialog, "updates") == "KiCad's add-on list has version 1.1"
+
+
+# -- The package preview, the pin and the result that does not outlive its row (plan 17-39; findings 5, 6, 11) --
+
+
+def grid_value(page, title):
+    """The texts of the value cell of the grid row titled title (the label right of it, or the labels of its box)."""
+    for label in page.findChildren(QLabel):
+        if label.text() != title or label.parentWidget() is None:
+            continue
+        parent = label.parentWidget()
+        grids = [parent.layout()] if isinstance(parent.layout(), QGridLayout) else []
+        grids += parent.findChildren(QGridLayout)
+        for grid in grids:
+            index = grid.indexOf(label)
+            if index < 0:
+                continue
+            row, _column, _rows, _columns = grid.getItemPosition(index)
+            widget = grid.itemAtPosition(row, 1).widget()
+            labels = [widget] if isinstance(widget, QLabel) else widget.findChildren(QLabel)
+            return [found.full_text() if isinstance(found, cd.ElidedLabel) else found.text() for found in labels]
+    raise AssertionError(f"no grid row {title}")
+
+
+def test_package_preview_reads_like_the_mockup(qtbot, tmp_path):
+    world = World(tmp_path)
+    dialog = build(qtbot, tmp_path, world)
+    package = to_package(qtbot, dialog)
+    content = [label for label in package._content_scroll.findChildren(QLabel)]
+    summary = [label for label in content if label.text() == "Version 1.0 · Licence CC BY 4.0 · about 1 MB"]
+    assert len(summary) == 1 and theme.MUTED in summary[0].styleSheet()
+    assert cp.SUMMARY_TEXT == "Version {version} · Licence {licence} · {size}"
+    third = world.third.as_posix()
+    assert package.what_rows() == [
+        (f"{third}/symbols/{FOLDER_ID}/", "1 symbol library"),
+        (f"{third}/footprints/{FOLDER_ID}/", "1 footprint library"),
+        (f"{third}/3dmodels/{FOLDER_ID}/", cp.FOLDER_MODELS_TEXT),
+        (f"{third}/resources/{FOLDER_ID}/", "Icon for KiCad"),
+        ((world.config / kicad_pcm.INSTALLED_FILE).as_posix(), "KiCad's record"),
+    ]
+    where = [label for label in package.findChildren(cd.ElidedLabel) if label.full_text() == f"{third}/symbols/{FOLDER_ID}/"]
+    assert len(where) == 1 and where[0].toolTip() == where[0].full_text()
+    record = [label for label in content if label.text() == cp.WHAT_RECORD_TEXT]
+    assert len(record) == 1 and record[0].toolTip() == cp.KICAD_RECORD_TEXT.format(name=NAME, version="1.0")
+    assert grid_value(package, cp.NAMES_HEADING) == ["PCM_Demo"]
+    names = [label for label in content if label.text() == "PCM_Demo"]
+    assert names and names[0].toolTip() == cp.NAMES_KICAD_TEXT.format(example="PCM_Demo")
+    assert grid_value(package, cp.SAME_NAMES_LABEL) == ["✓ None"]
+    assert grid_value(package, cp.LEFT_OUT_LABEL) == ["metadata.json (KiCad does not read it)"]
+    left = [label for label in content if label.text() == "metadata.json (KiCad does not read it)"]
+    assert theme.MUTED in left[0].styleSheet()
+    shown = texts(package)
+    assert not any(text.startswith("⚠") for text in shown)  # the left-out file is no amber warning
+    assert cp.LICENCE_LINE.format(name="CC BY 4.0") not in shown  # the licence is in the first line
+    assert package.message_area().lines() == ["✓ Downloaded and checked. Keep KiCad closed until this ends."]
+    assert cp.PACKAGE_READY_TEXT == "Downloaded and checked. Keep KiCad closed until this ends."
+    assert cp.KICAD_CLOSED_TEXT not in [label.text() for label in content]
+    back, primary = package.back_button(), package.primary_button()
+    assert back.text() == "Discard Download" and primary.text() == "Add Library"
+    assert back.mapTo(package, back.rect().topLeft()).x() < primary.mapTo(package, primary.rect().topLeft()).x()
+
+
+def test_pinned_row_shows_the_pin(qtbot, tmp_path, monkeypatch):
+    assert isinstance(cd.pin_glyph_shown(), bool)
+    assert cd.PIN_GLYPH == "📌 " and cd.PINNED_TEXT == "Installed, pinned"
+    for shown, cell, updates in (
+        (True, "📌 Installed, pinned", "📌 " + cd.KICAD_PINNED_TEXT),
+        (False, "Installed, pinned", cd.KICAD_PINNED_TEXT),
+    ):
+        monkeypatch.setattr(cd, "pin_glyph_shown", lambda shown=shown: shown)
+        folder = tmp_path / ("glyph" if shown else "plain")
+        world = installed_world(folder, listed="1.1", installed="1.0", pinned=True)
+        dialog = build(qtbot, folder, world, read_index=index_of(world))
+        qtbot.waitUntil(lambda d=dialog: by_name(d)[NAME].toolTip(1) == cd.PINNED_TIP, timeout=10000)
+        item = by_name(dialog)[NAME]
+        assert item.text(1) == cell
+        assert item.foreground(1).color().name().upper() == theme.MUTED.upper()
+        select(dialog)
+        assert value(dialog, "updates") == updates
+
+
+def test_result_does_not_outlive_its_row(qtbot, tmp_path):
+    world = World(tmp_path, extra_versions=(pcmfixtures.version_entry("0.9"),))
+    release = threading.Event()
+    release.set()
+
+    def setup():
+        release.wait(10)
+        return kicad_pcm.locate(config_base=world.base)
+
+    dialog = build(qtbot, tmp_path, world, kicad_setup=setup)
+    logs, outcomes = record(dialog)
+    package = to_package(qtbot, dialog)
+    release.clear()  # the view read after Add Library waits
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    assert by_name(dialog)[NAME].text(1) == "Not installed"  # the job's own read has not answered: the result stays
+    added = result_lines(dialog)
+    assert len(added) == 1 and added[0].startswith("✓ Added Demo Library 1.0")
+    release.set()
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    assert result_lines(dialog) == added  # the expected state: settled
+
+    # KiCad's record now says 0.9, a version KiCad's list knows: the row reads Update available and the result goes
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(
+        json.dumps({"packages": [pcmfixtures.installed_entry(world.package, "0.9")]}), encoding="utf-8",
+    )
+    dialog._start_view_read()
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    assert result_lines(dialog) == ["⚠ A newer version is available (0.9 -> 1.0)."]
+
+    # another row and back drops a result; so does a close and a reopen
+    dialog.show_result([("Something happened.", "success")], generate=False, manifest_note=False)
+    assert result_lines(dialog) == ["✓ Something happened."]
+    dialog._tree.clearSelection()
+    select(dialog)
+    assert result_lines(dialog) == ["⚠ A newer version is available (0.9 -> 1.0)."]
+    dialog.show_result([("Something happened.", "success")], generate=False, manifest_note=False)
+    dialog.reject()
+    qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=10000)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    select(dialog)
+    assert result_lines(dialog) == ["⚠ A newer version is available (0.9 -> 1.0)."]
+
+
+def test_update_result_goes_when_the_row_moves_on(qtbot, tmp_path):
+    world = update_world(tmp_path)
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    page = start_update(qtbot, dialog)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    updated = result_lines(dialog)
+    assert len(updated) == 1 and updated[0].startswith(f"✓ Updated {NAME} to 1.1")
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(json.dumps({"packages": []}), encoding="utf-8")
+    dialog._start_view_read()
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Not installed", timeout=10000)
+    assert result_lines(dialog) == []

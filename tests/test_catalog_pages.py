@@ -703,3 +703,114 @@ def test_names_section(qtbot):
     page.show_staged(_with_rule(staged_of(plan, vars={"ACME_DIR": ""}, symbols=("PCM_A",), footprints=("PCM_A",)), "PCM_"), plan, root_is_repo=False)
     order = texts(page)
     assert order.index(cp.VARS_HEADING) < order.index("Names in KiCad") < order.index(cp.CLASH_HEADING)
+
+
+# -- Rule A (owner layout 2026-11-30): every page message sits in the one message area above the buttons -------
+
+
+def content_texts(page):
+    """The texts of the labels of the page's scrolling data (heading and rows), not of its bottom bar."""
+    return [label.text() for label in page._content_scroll.findChildren(QLabel)]
+
+
+def in_area_only(page, lines):
+    assert page.message_area().lines() == lines
+    shown = content_texts(page)
+    for line in lines:
+        assert line not in shown, line
+    if lines:
+        assert page.message_area().isVisibleTo(page)
+
+
+def update_plan_of(**kw):
+    entry = manifest.CatalogEntry("Acme", "https://github.com/acme/parts.git", "main", SHA)
+    base = dict(entry=entry, name="Acme", folder=FAKE_COLLECTION / "ThirdParty" / "Acme", old=SHA, new="b" * 40,
+                files_changed=3, added=("Acme_New",), removed=(), dirty=(), current=False, kicad_open=(), refusal=None)
+    base.update(kw)
+    return ops.UpdatePlan(**base)
+
+
+def remove_plan_of(**kw):
+    base = dict(id="Acme", name="Acme", folder=FAKE_COLLECTION / "ThirdParty" / "Acme", exists=True, size_bytes=2_000_000,
+                nicknames=("Acme_A",), vars=(), listed=True, kicad_open=(), symbol_nicknames=("Acme_A",))
+    base.update(kw)
+    return ops.RemovePlan(**base)
+
+
+KICAD_OPEN_ADDED = "⚠ KiCad is open (kicad.exe). Restart it after the library is added to see the changes."
+
+
+def test_licence_page_messages_sit_in_the_message_area(qtbot):
+    page = build(qtbot, cp.LicencePage())
+    refusals = [Issue(Severity.ERROR, "catalog.no_space", "There is not enough free space on D: for Acme.")]
+    page.show_plan(plan_of(refusals=refusals, kicad_open=("kicad.exe",)))
+    in_area_only(page, ["✖ There is not enough free space on D: for Acme.", KICAD_OPEN_ADDED])
+    assert page.primary_button().isHidden() and page.back_button().text() == "Back to List"
+    page.show_plan(plan_of(kicad_open=("kicad.exe",)))  # the newest message replaces the older one
+    in_area_only(page, [KICAD_OPEN_ADDED])
+    page.show_plan(plan_of())
+    in_area_only(page, [])
+    assert not page.message_area().isVisibleTo(page)
+    page.show_refusal(Issue(Severity.ERROR, "github.unreadable", "The repository could not be read."), name="Acme")
+    in_area_only(page, ["✖ The repository could not be read."])
+
+
+def test_add_preview_messages_sit_in_the_message_area(qtbot):
+    page = build(qtbot, cp.AddPreviewPage())
+    plan = plan_of(kicad_open=("kicad.exe",))
+    page.show_staged(staged_of(plan), plan, root_is_repo=False)
+    in_area_only(page, ["✓ Downloaded and checked: 2 symbol libraries and 1 footprint libraries.", KICAD_OPEN_ADDED])
+    page.show_notice("Could not add Acme: the record could not be written.")
+    in_area_only(page, ["✖ Could not add Acme: the record could not be written."])
+    issue = Issue(Severity.ERROR, "git.clone_failed", "The download failed: offline")
+    page.show_refusal(issue, can_retry=True, heading="Add Acme")
+    in_area_only(page, ["✖ " + issue.text, cp.NOTHING_ADDED_TEXT])
+    info = [label for label in page.message_area().findChildren(QLabel) if label.text() == cp.NOTHING_ADDED_TEXT]
+    assert theme.MUTED in info[0].styleSheet()  # an info line: no glyph, muted
+
+
+def test_add_by_url_refusals_sit_in_the_message_area(qtbot):
+    page = build(qtbot, cp.AddByUrlPage())
+    page.field().setText("https://example.com/x")
+    page.show_refusals(["Only web addresses that start with https://github.com/ can be added."])
+    in_area_only(page, ["✖ Only web addresses that start with https://github.com/ can be added."])
+    assert page.refusal_texts() == page.message_area().lines() and page.field().isEnabled()
+
+
+def test_update_and_remove_messages_sit_in_the_message_area(qtbot):
+    page = build(qtbot, cp.UpdatePreviewPage())
+    page.show_plan(update_plan_of(kicad_open=("kicad.exe",)))
+    in_area_only(page, ["⚠ KiCad is open (kicad.exe). Restart it after the library is updated to see the changes."])
+    page.show_notice("The update failed: offline")
+    in_area_only(page, ["✖ The update failed: offline"])
+    assert page.notice_text() == "✖ The update failed: offline"
+    page.show_current("Acme")
+    in_area_only(page, ["✓ Acme is already up to date."])
+    refusal = Issue(Severity.ERROR, "catalog.dirty", "Files changed inside the folder of Acme, so it cannot be updated.")
+    page.show_dirty(update_plan_of(dirty=("symbols/a.kicad_sym",), refusal=refusal))
+    in_area_only(page, ["✖ " + refusal.text])
+    assert page.dirty_list() is not None and page.dirty_list().row_count() == 1  # the files stay in the page's data
+    page.show_refusal(Issue(Severity.ERROR, "git.unreachable", "GitHub could not be reached."))
+    in_area_only(page, ["✖ GitHub could not be reached."])
+
+    remove = build(qtbot, cp.RemovePage())
+    remove.show_plan(remove_plan_of(kicad_open=("kicad.exe",)))
+    in_area_only(remove, ["⚠ KiCad is open (kicad.exe). Restart it after the library is removed to see the changes."])
+    remove.show_refusal(Issue(Severity.ERROR, "catalog.remove_failed", "Could not delete the folder: a file is in use."))
+    in_area_only(remove, ["✖ Could not delete the folder: a file is in use."])
+    remove.show_plan(remove_plan_of())
+    in_area_only(remove, [])
+
+
+def test_bottom_bar_holds_the_buttons_right_aligned(qtbot):
+    page = build(qtbot, cp.UpdatePreviewPage())
+    page.show_plan(update_plan_of())
+    page.resize(700, 400)
+    page.show()
+    qtbot.wait(20)
+    bar = page.bottom_bar()
+    assert bar.isAncestorOf(page.primary_button()) and bar.isAncestorOf(page.back_button())
+    assert not page._content_scroll.isAncestorOf(bar)
+    back, primary = page.back_button(), page.primary_button()
+    assert back.geometry().right() < primary.geometry().left()  # Keep left of the primary, which sits rightmost
+    assert primary.geometry().right() >= bar.width() - 2

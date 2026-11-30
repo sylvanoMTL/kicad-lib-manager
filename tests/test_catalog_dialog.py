@@ -131,13 +131,20 @@ def test_header_path_is_elided_mono_with_tooltip(qtbot, tmp_path):
     dialog = build(qtbot, tmp_path)
     root = dialog._root
     assert dialog._heading.text() == "Library Catalog"
-    assert dialog._installed_in.text() == "Libraries are installed in "
+    assert dialog._installed_in.text() == cd.INSTALLED_IN_TEXT == (
+        "Libraries from KiCad's add-on list go into KiCad's add-on folder; the others go into "
+    )
     label = dialog._path_label
     assert isinstance(label, ElidedLabel)
     assert label.font().family() == theme.MONO_FAMILY
     expected = f"{root.as_posix()}/ThirdParty"
     assert label.full_text() == expected
     assert label.toolTip() == expected
+    dialog.resize(760, 520)
+    dialog.show()
+    qtbot.wait(50)
+    assert dialog._installed_in.width() >= dialog._installed_in.sizeHint().width()  # the sentence is never cut
+    assert dialog._installed_in.isVisible() and label.isVisible()
 
 
 def test_long_collection_path_elides_in_the_middle(qtbot, tmp_path):

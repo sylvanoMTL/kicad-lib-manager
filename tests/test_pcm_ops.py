@@ -57,6 +57,7 @@ def test_tracer_install_the_kicad_way(tmp_path):
     staged = pcm_ops.stage_install(plan, fetch=fetch)
     assert not isinstance(staged, Issue)
     assert staged.symbol_names == ("Demo",) and staged.footprint_names == ("Demo",)
+    assert staged.left_out == ("metadata.json",)  # named on the preview's Left out row, never unpacked
 
     issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
     assert [(i.severity, i.code) for i in issues] == [(Severity.SUCCESS, "catalog.kicad_added")]
