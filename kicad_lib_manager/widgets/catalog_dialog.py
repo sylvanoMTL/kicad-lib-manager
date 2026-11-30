@@ -2098,6 +2098,8 @@ class CatalogDialog(QDialog):
                 flow = self._flow
                 if flow is not None:
                     self._emit_outcome(flow, ok=False)
+                    if flow.kicad:
+                        self._start_view_read()  # KiCad's folders may have changed before the worker failed
                 self.refresh()  # the disk may have changed before the worker failed
             else:  # discard
                 self._staged = None
@@ -2244,7 +2246,12 @@ class CatalogDialog(QDialog):
         D-43), reads KiCad's record again and checks the free space; nothing is written.
         """
         view = self._kicad_view
-        if self._action_block(kicad=True) is not None or self._flow is not None or view is None or row.listing is None:
+        if self._action_block(kicad=True) is not None or self._flow is not None or view is None:
+            return
+        if kind == "remove":  # needs only KiCad's identifier, never the list
+            self._begin_kicad_remove(row)
+            return
+        if row.listing is None:
             return
         try:
             package = json.loads(row.listing.package_json)
@@ -2910,6 +2917,11 @@ class CatalogDialog(QDialog):
     def _on_remove_clicked(self) -> None:
         """Remove This Library: plan on a worker (size and the libraries that leave the scan), then the confirmation page."""
         row, mf = self.current_row(), self._mf
+        if row is not None and row.entry is None and self._is_kicad_row(row) and row.kicad is not None:
+            # D-43: a library installed the KiCad way; KiCad's own record decides, Git and catalog.json play no part
+            if row.state in (State.INSTALLED, State.UPDATE_AVAILABLE, State.FOLDER_MISSING):
+                self._begin_kicad_flow("remove", row)
+            return
         if row is None or self._flow is not None or self._action_block() is not None or isinstance(mf, Issue):
             return
         # a second copy is an old clone with its catalog.json entry: the same Remove deletes both, nothing is moved (D-44)
@@ -2939,6 +2951,9 @@ class CatalogDialog(QDialog):
         """Remove Library, pressed by hand on the confirmation page: the one place apply_remove is called from (D-21)."""
         flow = self._flow
         plan = flow.plan if flow is not None else None
+        if flow is not None and flow.kicad:
+            self._apply_kicad_remove()
+            return
         if flow is None or flow.kind != "remove" or not isinstance(plan, ops.RemovePlan) or self._action_block() is not None:
             return
         services, root = self._services, self._root
@@ -2967,6 +2982,72 @@ class CatalogDialog(QDialog):
         self._finish_change(
             flow, [(RESULT_REMOVED.format(name=flow.name), "success")], manifest_note=plan.listed, outcome=outcome
         )
+
+    # -- Remove the KiCad way (D-43, D-46) --
+
+    def _begin_kicad_remove(self, row: status.Row) -> None:
+        """Plan the Remove of a library installed the KiCad way on a worker: KiCad's state (strict), its record and folders."""
+        view, services = self._kicad_view, self._services
+        setup = view.setup if view.setup is not None else view.issue
+        self._flow = _Flow("remove", row.id, row.name, kicad=True, row=row)
+        self._lock_list(True)
+        identifier = row.id
+
+        def plan(progress, cancel):
+            target = setup if setup is not None else services.kicad_setup()
+            installed = target if isinstance(target, Issue) else services.read_installed(target)
+            return services.pcm_plan_remove(target, identifier, installed, running=services.kicad_running_strict)
+
+        self._start_job("plan", "remove", row.name, plan, self._on_kicad_remove_planned)
+
+    def _on_kicad_remove_planned(self, job: _Job, plan) -> None:
+        flow = self._flow
+        if flow is None or flow.kind != "remove" or not flow.kicad:
+            return
+        flow.plan = plan
+        self._remove_page.show_package_plan(plan, name=flow.name)
+        if plan.refusals:  # KiCad open or its state unknown, another repository, a link: nothing can be removed
+            self._log_could_not("remove", plan.refusals[0])
+            self._emit_outcome(flow, ok=False)
+        self._enter_page("remove")
+
+    def _apply_kicad_remove(self) -> None:
+        """Remove Library of a library installed the KiCad way: the one place pcm_apply_remove is called from (D-43)."""
+        flow = self._flow
+        plan = flow.plan if flow is not None else None
+        if (
+            flow is None or flow.kind != "remove" or not isinstance(plan, pcm_ops.RemovePlan) or plan.refusals
+            or self._action_block(kicad=True) is not None
+        ):
+            return
+        services = self._services
+
+        def remove(progress, cancel):
+            return services.pcm_apply_remove(plan, running=services.kicad_running_strict)
+
+        self._start_job("remove", "remove", flow.name, remove, self._on_kicad_removed)
+
+    def _on_kicad_removed(self, job: _Job, issues) -> None:
+        flow = self._flow
+        if flow is None or not flow.kicad or flow.kind != "remove":
+            return
+        errors = [issue for issue in issues if issue.severity is Severity.ERROR]
+        if errors:  # KiCad's record and the row stay as they were; the page says why, with Back to List
+            self._log_could_not("remove", errors[0])
+            for issue in issues:
+                if issue is not errors[0]:
+                    self.log_line.emit(issue.text, issue.severity.value)
+            self._remove_page.show_refusal(errors[0])
+            self._start_view_read()  # a folder may not have been put back
+            self._emit_outcome(flow, ok=False)
+            return
+        for issue in issues:
+            self.log_line.emit(issue.text, issue.severity.value)
+        self._start_view_read()  # KiCad's record changed: the row follows when the view is read again
+        lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
+        outcome = CatalogOutcome("remove", flow.id, flow.name, True, where="kicad")
+        # nothing in the collection changed and KiCad drops the rows itself (D-46): no Generate Tables, no catalog.json note
+        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False)
 
     # ── Closing ───────────────────────────────────────────────────────────────────────────────
 

@@ -9,6 +9,7 @@ refusals after a download); ReviewPage is their common base and CollapsibleList 
 
 import html
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont
@@ -172,6 +173,17 @@ def leave_counts(symbols: int, footprints: int) -> str:
     return f"{footprints} footprint {noun(footprints)}"
 VARS_USED_HEADING = "Path variables it used"
 VARS_STAY_NOTE = "They stay set in KiCad. Projects that still use this library's 3D models lose them."
+# Remove of a library installed the KiCad way (plan 17-36; D-39, D-43, D-46)
+KICAD_REMOVE_LEAD_TEXT = (
+    "This deletes the folders of {name} in KiCad's add-on folder ({size}) and its entry in KiCad's list of installed add-ons."
+)
+KICAD_REMOVE_GONE_TEXT = (
+    "The folders of {name} are already gone from KiCad's add-on folder, so only its entry in KiCad's list of "
+    "installed add-ons is removed."
+)
+LEAVE_KICAD_TITLE = "Libraries that leave KiCad"
+KICAD_LEAVE_AUTO_TEXT = "KiCad drops them from its library lists the next time it starts."
+KICAD_LEAVE_MANUAL_TEXT = "Your KiCad setting keeps their rows in KiCad's library lists; remove them there yourself."
 
 # A library of KiCad's add-on list, added the KiCad way (plan 17-34; D-38, D-39, D-43, D-46, D-47)
 KICAD_FOLDER_NOTE = "KiCad's add-on folder, where KiCad's Plugin and Content Manager installs add-ons too."
@@ -1441,6 +1453,60 @@ class RemovePage(ReviewPage):
             self._add(box)
         if plan.kicad_open:
             self._add(_kicad_open_line(KICAD_OPEN_REMOVED_TEXT, plan.kicad_open))
+        self.refresh_buttons()
+
+    def show_package_plan(self, plan, *, name: str | None = None) -> None:
+        """Fill the confirmation from a pcm_ops.RemovePlan: a library installed the KiCad way (D-39, D-43, D-46).
+
+        The page names the package's folders in KiCad's add-on folder and their size, the libraries that leave
+        KiCad (Kind column, the count in the number's form) and what KiCad does with their rows (lib_auto_remove).
+        A plan with a refusal (KiCad open, another repository, a link) shows it with Back to List only.
+        """
+        self._clear_body()
+        self._folder = self._leave = None
+        shown_name = name or plan.name
+        self.set_heading(REMOVE_HEADING.format(name=shown_name))
+        self.set_back(KEEP_LIBRARY_TEXT)
+        self.set_primary(REMOVE_LIBRARY_TEXT)
+        self._make_back_default(True)
+        if plan.refusals:
+            self.show_refusal(plan.refusals[0])
+            return
+        self.set_primary_shown(True)
+        if plan.folders:
+            size = status.size_text(math.ceil(plan.size_bytes / 1_000_000))
+            self._line = KICAD_REMOVE_LEAD_TEXT.format(name=shown_name, size=size)
+            box, lay = _section()
+            box.setObjectName("removeLine")
+            box.setAccessibleName(self._line)
+            lay.addWidget(plain_label(self._line, wrap=True))
+            for folder in plan.folders:
+                line = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+                mono(line)
+                line.set_full_text(Path(folder).as_posix())
+                lay.addWidget(line)
+            self._add(box)
+        else:
+            self._line = KICAD_REMOVE_GONE_TEXT.format(name=shown_name)
+            self._add(plain_label(self._line, wrap=True))
+        if plan.symbol_names or plan.footprint_names:
+            box, lay = _section()
+            self._leave = CollapsibleList(
+                f"{LEAVE_KICAD_TITLE}: {leave_counts(len(plan.symbol_names), len(plan.footprint_names))}",
+                (LEAVE_LIBRARY_COLUMN, LEAVE_KIND_COLUMN),
+                counted=False,
+            )
+            rows = [(lib, KIND_SYMBOL_TEXT) for lib in plan.symbol_names]
+            rows += [(lib, KIND_FOOTPRINT_TEXT) for lib in plan.footprint_names]
+            self._leave.set_rows(sorted(rows, key=lambda row: (row[0].casefold(), row[0], row[1])))
+            lay.addWidget(self._leave)
+            note = plain_label(KICAD_LEAVE_AUTO_TEXT if plan.auto_remove else KICAD_LEAVE_MANUAL_TEXT, wrap=True)
+            muted(note)
+            lay.addWidget(note)
+            self._add(box)
+        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
+        closed.setStyleSheet(f"color: {theme.AMBER};")
+        self._add(closed)
         self.refresh_buttons()
 
     def show_refusal(self, issue) -> None:
