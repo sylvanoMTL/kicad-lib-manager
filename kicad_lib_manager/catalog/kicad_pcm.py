@@ -8,13 +8,14 @@ next time it starts (D-46). Qt-free; every function returns a value or an Issue 
 
 import hashlib
 import json
+import os
 import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .. import fsutil, library_scanner
+from .. import fsutil, library_scanner, userdirs
 from ..models import Issue, Severity
 
 OFFICIAL_URL = "https://repository.kicad.org/repository.json"
@@ -63,10 +64,12 @@ def repository_id(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
-def _platform_name() -> str:
-    if sys.platform == "win32":
+def _platform_name(platform: str | None = None) -> str:
+    """KiCad's name of a platform (windows, macos or linux) from a sys.platform value."""
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
         return "windows"
-    return "macos" if sys.platform == "darwin" else "linux"
+    return "macos" if platform == "darwin" else "linux"
 
 
 @dataclass(frozen=True)
@@ -89,8 +92,150 @@ class KicadSetup:
         return f"KICAD{self.version[0]}_3RD_PARTY"
 
 
+_VAR_RE = re.compile(r"KICAD(\d+)_3RD_PARTY")
+
+
+def _known_documents_folder() -> Path | None:
+    """The user's Documents folder as Windows knows it (it can be redirected); None when the lookup fails."""
+    try:
+        import ctypes
+
+        class _Guid(ctypes.Structure):
+            _fields_ = [
+                ("Data1", ctypes.c_ulong),
+                ("Data2", ctypes.c_ushort),
+                ("Data3", ctypes.c_ushort),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        # FOLDERID_Documents {FDD39AD0-238F-46AF-ADB4-6C85480369C7}
+        folder_id = _Guid(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
+        path = ctypes.c_void_p()
+        shell32, ole32 = ctypes.windll.shell32, ctypes.windll.ole32
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+        ]
+        if shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(path)) != 0 or not path.value:
+            return None
+        try:
+            return Path(ctypes.wstring_at(path.value))
+        finally:
+            ole32.CoTaskMemFree(path)
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def documents_folder(*, environ: Mapping[str, str] | None = None, platform: str | None = None) -> Path | None:
+    """The folder KiCad calls Documents, where its default add-on folder lives (KiCad's own rule, D-42, D-49).
+
+    While the scratch switch is set it is the scratch folder's documents folder, whatever else is set. Otherwise
+    KICAD_DOCUMENTS_HOME, else Windows' known Documents folder (the home folder's Documents when that fails),
+    ~/Documents on macOS, and XDG_DATA_HOME or ~/.local/share elsewhere.
+    """
+    scratch = userdirs.documents_base()
+    if scratch is not None:
+        return scratch
+    environ = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    override = environ.get("KICAD_DOCUMENTS_HOME")
+    if override:
+        return Path(override)
+    try:
+        home = Path.home()
+    except (RuntimeError, OSError):
+        home = None
+    if platform == "win32":
+        return _known_documents_folder() or (home / "Documents" if home is not None else None)
+    if platform == "darwin":
+        return home / "Documents" if home is not None else None
+    data = environ.get("XDG_DATA_HOME")
+    if data:
+        return Path(data)
+    return home / ".local" / "share" if home is not None else None
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    try:
+        resolved, base = path.resolve(), folder.resolve()
+    except (OSError, RuntimeError):
+        return False
+    return resolved == base or base in resolved.parents
+
+
+def _addon_folder(
+    config_vars: Mapping[str, object], major: int, minor: int, environ: Mapping[str, str], platform: str
+) -> tuple[Path, str] | None:
+    """The add-on folder and where it came from: KiCad's settings, a settings entry of another version, the environment, the default."""
+    scratch = userdirs.scratch_root()
+    exact = f"KICAD{major}_3RD_PARTY"
+
+    def usable(value) -> Path | None:
+        if not isinstance(value, str) or not value or not Path(value).is_absolute():
+            return None
+        path = Path(value)
+        # While the scratch switch is set a folder outside it is ignored: a copied real settings file could name one (D-49)
+        return path if scratch is None or _inside(path, scratch) else None
+
+    found = usable(config_vars.get(exact))
+    if found is not None:
+        return found, "settings"
+    others = sorted(
+        (int(m.group(1)), key) for key in config_vars if (m := _VAR_RE.fullmatch(key)) is not None and key != exact
+    )
+    for _, key in reversed(others):
+        found = usable(config_vars.get(key))
+        if found is not None:
+            return found, "settings-other-version"
+    found = usable(environ.get(exact))
+    if found is not None:
+        return found, "environment"
+    documents = documents_folder(environ=environ, platform=platform)
+    if documents is None:
+        return None
+    return documents / "KiCad" / f"{major}.{minor}" / "3rdparty", "default"
+
+
+def _pcm_settings(config_dir: Path) -> tuple[bool, bool, str, str]:
+    """(lib_auto_add, lib_auto_remove, lib_prefix, repository name) from kicad.json; KiCad's defaults for anything missing."""
+    auto_add, auto_remove, prefix, name = True, True, DEFAULT_PREFIX, OFFICIAL_NAME
+    source = fsutil.read_source(config_dir / SETTINGS_FILE)
+    if isinstance(source, Issue):
+        return auto_add, auto_remove, prefix, name
+    try:
+        data = json.loads(source.text)
+    except json.JSONDecodeError:
+        return auto_add, auto_remove, prefix, name
+    section = data.get("pcm") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return auto_add, auto_remove, prefix, name
+    if isinstance(section.get("lib_auto_add"), bool):
+        auto_add = section["lib_auto_add"]
+    if isinstance(section.get("lib_auto_remove"), bool):
+        auto_remove = section["lib_auto_remove"]
+    if isinstance(section.get("lib_prefix"), str):
+        prefix = section["lib_prefix"]
+    repositories = section.get("repositories")
+    for item in repositories if isinstance(repositories, list) else ():
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            item_name, item_url = item[0], item[1]
+        elif isinstance(item, dict):
+            item_name, item_url = item.get("name"), item.get("url")
+        else:
+            continue
+        if item_url == OFFICIAL_URL and isinstance(item_name, str) and item_name:
+            name = item_name
+            break
+    return auto_add, auto_remove, prefix, name
+
+
 def locate(*, config_base: Path | None = None, environ: Mapping[str, str] | None = None, platform: str | None = None) -> KicadSetup | Issue:
-    """Find KiCad's newest settings folder and its add-on folder, or the Issue that says KiCad's settings were not found."""
+    """Find KiCad's newest settings folder and its add-on folder, or the Issue that says what was not found (D-42).
+
+    Only the newest settings folder is used. The add-on folder is, in this order, KICAD<major>_3RD_PARTY in
+    kicad_common.json, any other KICAD<digits>_3RD_PARTY there, the same-named environment variable, else
+    <Documents>/KiCad/<major.minor>/3rdparty. Nothing is written or created.
+    """
+    environ = os.environ if environ is None else environ
     config_dir = library_scanner.find_kicad_config_dir(config_base)
     parsed = library_scanner.parse_version(config_dir.name) if config_dir is not None else None
     if config_dir is None or parsed is None:
@@ -99,27 +244,28 @@ def locate(*, config_base: Path | None = None, environ: Mapping[str, str] | None
             "kicad.not_found",
             "KiCad's settings were not found. Start KiCad once, then reopen the catalog.",
         )
-    version = (parsed[0], parsed[1] if len(parsed) > 1 else 0)
-    setup = KicadSetup(
-        config_dir=config_dir,
-        version=version,
-        third_party=Path(),
-        third_party_from="settings",
-        lib_auto_add=True,
-        lib_auto_remove=True,
-        lib_prefix=DEFAULT_PREFIX,
-        repository_id=repository_id(OFFICIAL_URL),
-        repository_name=OFFICIAL_NAME,
-        platform=platform or _platform_name(),
-    )
-    configured = (library_scanner.current_path_vars(config_base=config_base) or {}).get(setup.var_name, "")
-    if not configured or not Path(configured).is_absolute():
+    major, minor = parsed[0], parsed[1] if len(parsed) > 1 else 0
+    config_vars = library_scanner.current_path_vars(config_base=config_base) or {}
+    placed = _addon_folder(config_vars, major, minor, environ, sys.platform if platform is None else platform)
+    if placed is None:
         return Issue(
             Severity.ERROR,
             "kicad.no_addon_folder",
-            "KiCad's add-on folder is not set in its settings, so the app cannot tell where its add-ons go.",
+            "KiCad's add-on folder could not be found, so the app cannot tell where its add-ons go.",
         )
-    return replace(setup, third_party=Path(configured))
+    auto_add, auto_remove, prefix, repository_name = _pcm_settings(config_dir)
+    return KicadSetup(
+        config_dir=config_dir,
+        version=(major, minor),
+        third_party=placed[0],
+        third_party_from=placed[1],
+        lib_auto_add=auto_add,
+        lib_auto_remove=auto_remove,
+        lib_prefix=prefix,
+        repository_id=repository_id(OFFICIAL_URL),
+        repository_name=repository_name,
+        platform=_platform_name(platform),
+    )
 
 
 @dataclass(frozen=True)

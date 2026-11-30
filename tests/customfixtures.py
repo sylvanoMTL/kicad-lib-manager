@@ -481,7 +481,10 @@ def guard_custom(custom_dir: Path) -> Iterator[None]:
 
 _APP_FOLDER = "KiCadExtLibManager"
 _KICAD_VERSION_DIR_RE = re.compile(r"^\d+\.\d+$")
-_KICAD_CONFIG_FILES = ("kicad_common.json", "sym-lib-table", "fp-lib-table", "design-block-lib-table")
+_KICAD_CONFIG_FILES = (
+    "kicad_common.json", "sym-lib-table", "fp-lib-table", "design-block-lib-table",
+    "installed_packages.json", "kicad.json",
+)
 
 
 def user_state_roots(env: Mapping[str, str | None], platform: str) -> tuple[list[Path], Path | None]:

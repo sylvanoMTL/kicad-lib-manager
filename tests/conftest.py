@@ -531,6 +531,26 @@ def _isolated_user_state(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_addon_folder(_isolated_user_state, tmp_path_factory, monkeypatch):
+    """Keep KiCad's add-on folder (D-49) away from the machine: no real Documents folder, no KICAD<n>_3RD_PARTY.
+
+    KICAD_DOCUMENTS_HOME and every KICAD<digits>_3RD_PARTY variable are removed, and the Windows known-folder
+    lookup behind kicad_pcm.documents_folder answers <per-test USERPROFILE>/Documents: USERPROFILE does not
+    protect that lookup, so without this a default add-on folder would be the machine's real one. The rest of
+    documents_folder (the scratch folder first, the home-based rules elsewhere) runs for real. A test's own
+    monkeypatch runs later and wins.
+    """
+    from kicad_lib_manager.catalog import kicad_pcm
+
+    monkeypatch.delenv("KICAD_DOCUMENTS_HOME", raising=False)
+    for name in list(os.environ):
+        if re.fullmatch(r"KICAD\d+_3RD_PARTY", name):
+            monkeypatch.delenv(name, raising=False)
+    documents = Path(os.environ["USERPROFILE"]) / "Documents"
+    monkeypatch.setattr(kicad_pcm, "_known_documents_folder", lambda: documents)
+
+
+@pytest.fixture(autouse=True)
 def _scratch_switch_reset(_isolated_user_state):
     """Clear the scratch switch (D-35) before and after every test and put back what a start with it changed.
 
