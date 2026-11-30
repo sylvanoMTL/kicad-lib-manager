@@ -15,11 +15,11 @@ from pathlib import Path
 import pcmfixtures
 import pytest
 from collectionfixtures import make_collection
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QMessageBox
 
 from kicad_lib_manager.catalog import addons, kicad_pcm, pcm_ops
 from kicad_lib_manager.catalog.ops import NetStatus
-from kicad_lib_manager.models import Issue, Severity
+from kicad_lib_manager.models import FootprintLibrary, Issue, ScanResult, Severity
 from kicad_lib_manager.widgets import catalog_dialog as cd
 from kicad_lib_manager.widgets import catalog_pages as cp
 
@@ -36,6 +36,7 @@ class World:
     def __init__(self, tmp_path: Path, *, version="1.0", status="stable", license="CC-BY-4.0", files=None, pcm=None,
                  installed=None, name=NAME):
         self.tmp = tmp_path
+        tmp_path.mkdir(parents=True, exist_ok=True)
         self.base = tmp_path / "kicad"
         self.third = tmp_path / "addons"
         self.zip = tmp_path / "demo.zip"
@@ -226,3 +227,301 @@ def test_counts_take_the_number_form():
     assert cp.kind_count(1, "footprint") == "1 footprint library"
     assert cp.kind_count(2, "symbol") == "2 symbol libraries"
     assert cp.kind_count(0, "footprint") == "0 footprint libraries"
+
+
+# -- Refusals and edges (D-43, CAT-02, CAT-08) ------------------------------------------------------------
+
+
+def answer(monkeypatch, choice):
+    """Replace the question's exec: record the box and press the named button."""
+    seen = []
+
+    def fake_exec(self):
+        seen.append(self)
+        for button in self.buttons():
+            if button.text() == choice:
+                button.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    return seen
+
+
+def waiting_fetch(world: World, *, done=500, total=1000):
+    """A fetch that reports done of total bytes, then waits until released (copies the zip) or cancelled (an Issue)."""
+    release, started = threading.Event(), threading.Event()
+
+    def fetch(url, dest, *, sha256, max_bytes, progress=None, cancel=None):
+        if progress is not None:
+            progress(done, total)
+        started.set()
+        while not release.is_set():
+            if cancel is not None and cancel.is_set():
+                return Issue(Severity.ERROR, "catalog.download_stopped", "The download was stopped.")
+            time.sleep(0.005)
+        return world.fetch(url, dest, sha256=sha256, max_bytes=max_bytes, progress=progress, cancel=cancel)
+
+    return fetch, release, started
+
+
+def test_kicad_open_refuses_on_the_licence_page(qtbot, tmp_path):
+    world = World(tmp_path)
+    world.answers = [["kicad", "pcbnew"]]
+    dialog = build(qtbot, tmp_path, world)
+    licence = open_licence(qtbot, dialog)
+    text = (
+        "✖ Close KiCad first (kicad, pcbnew): it keeps its own list of installed add-ons and would undo this change. "
+        "Then try again."
+    )
+    assert text in texts(licence)
+    assert not licence.primary_button().isVisibleTo(licence) and licence.back_button().isVisibleTo(licence)
+    assert licence.back_button().text() == "Back to List"
+    assert world.fetch.calls == [] and world.stage_calls == []
+    licence.back_button().click()
+    assert dialog._page_kind is None and dialog._tree.isEnabled() and dialog.selected_id() == IDENTIFIER
+
+
+def test_kicad_check_failed_refuses(qtbot, tmp_path):
+    world = World(tmp_path)
+    world.answers = [None]  # the process list could not be read: counts as KiCad open (D-43, fail closed)
+    dialog = build(qtbot, tmp_path, world)
+    licence = open_licence(qtbot, dialog)
+    assert "✖ " + pcm_ops.KICAD_UNKNOWN_TEXT in texts(licence)
+    assert not licence.primary_button().isVisibleTo(licence) and world.fetch.calls == []
+    assert world.loose_calls == 0  # the git flows' warn-only check is never asked
+    licence.back_button().click()
+
+    world.answers = [[], None]  # the plan sees KiCad closed, Add Library cannot tell
+    logs, outcomes = record(dialog)
+    package = to_package(qtbot, dialog)
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and logs), timeout=10000)
+    assert package.notice_text() == "✖ " + pcm_ops.KICAD_UNKNOWN_TEXT
+    assert dialog._page_kind == "package" and dialog.holds_download() and len(world.staging()) == 1
+    assert not (world.third / "symbols" / FOLDER_ID).exists() and world.record() == {"packages": []}
+    assert logs == [("error", f"Could not add {NAME}: {pcm_ops.KICAD_UNKNOWN_TEXT}")] and outcomes == []
+
+
+def test_kicad_started_during_the_preview(qtbot, tmp_path):
+    world = World(tmp_path)
+    world.answers = [[], ["kicad"], []]
+    dialog = build(qtbot, tmp_path, world)
+    logs, outcomes = record(dialog)
+    package = to_package(qtbot, dialog)
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and logs), timeout=10000)
+    reason = pcm_ops.KICAD_RUNNING_TEXT.format(names="kicad")
+    assert package.notice_text() == "✖ " + reason
+    assert dialog._page_kind == "package" and dialog.holds_download()
+    assert package.primary_button().isEnabled() and package.back_button().isEnabled()
+    assert package.primary_button().text() == "Add Library" and package.back_button().text() == "Discard Download"
+    assert logs == [("error", f"Could not add {NAME}: {reason}")] and outcomes == []
+    assert world.record() == {"packages": []}
+    package.primary_button().click()  # KiCad was closed again
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    assert outcomes[-1].ok and outcomes[-1].where == "kicad"
+    assert [entry["package"]["identifier"] for entry in world.record()["packages"]] == [IDENTIFIER]
+    assert [level for level, _ in logs] == ["error", "success"] and not dialog.holds_download()
+
+
+def test_failed_download_offers_try_again(qtbot, tmp_path):
+    world = World(tmp_path)
+    offline = Issue(Severity.ERROR, "catalog.download_offline", "The download could not reach the server.")
+    calls = []
+
+    def fetch(url, dest, **kw):
+        calls.append(url)
+        return offline if len(calls) == 1 else world.fetch(url, dest, **kw)
+
+    dialog = build(qtbot, tmp_path, world, pcm_fetch=fetch)
+    logs, outcomes = record(dialog)
+    licence = open_licence(qtbot, dialog)
+    licence.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "preview" and idle(dialog)), timeout=10000)
+    page = dialog._preview_page
+    assert page.is_refusal() and "✖ " + offline.text in texts(page)
+    assert "Nothing was added. The downloaded copy was deleted." in texts(page)
+    assert page.primary_button().text() == "Try Again" and page.primary_button().isVisibleTo(page)
+    assert ("error", f"Could not add {NAME}: {offline.text}") in logs
+    assert outcomes[-1].ok is False and outcomes[-1].where == "kicad" and world.staging() == []
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "package" and idle(dialog)), timeout=10000)
+    assert len(calls) == 2 and dialog.holds_download()
+
+
+@pytest.mark.parametrize("code", ["catalog.download_offline", "catalog.download_slow", "catalog.download_http"])
+def test_download_failures_can_be_tried_again(code):
+    assert code in cd.RETRY_CODES
+
+
+def test_cancel_adding(qtbot, tmp_path):
+    world = World(tmp_path)
+    fetch, release, started = waiting_fetch(world)
+    dialog = build(qtbot, tmp_path, world, pcm_fetch=fetch)
+    logs, outcomes = record(dialog)
+    licence = open_licence(qtbot, dialog)
+    licence.primary_button().click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    qtbot.waitUntil(lambda: dialog._job_label.full_text() == f"Downloading {NAME}... 50%", timeout=10000)
+    assert dialog._job_cancel.text() == "Cancel Adding" and dialog._job_cancel.isEnabled()
+    assert not licence.primary_button().isEnabled() and not licence.back_button().isEnabled()  # the page waits
+    dialog._job_cancel.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert ("info", f"Stopped adding {NAME}. Nothing was added.") in logs
+    assert outcomes[-1].ok is False and outcomes[-1].where == "kicad"
+    assert world.staging() == [] and world.record() == {"packages": []}
+    assert dialog._pages.currentWidget() is dialog._details_page and dialog.selected_id() == IDENTIFIER
+
+
+def test_close_rules(qtbot, tmp_path, monkeypatch):
+    world = World(tmp_path)
+    fetch, release, started = waiting_fetch(world)
+    gate = threading.Event()
+
+    def slow_apply(staged, *, running):
+        gate.wait(10)
+        return pcm_ops.apply_install(staged, running=running)
+
+    dialog = build(qtbot, tmp_path, world, pcm_fetch=fetch, pcm_apply_install=slow_apply)
+    logs, outcomes = record(dialog)
+    # 1. closing during the download asks; Keep Working keeps it, Stop and Close stops it and deletes it
+    open_licence(qtbot, dialog).primary_button().click()
+    qtbot.waitUntil(lambda: bool(started.is_set()), timeout=10000)
+    seen = answer(monkeypatch, "Keep Working")
+    dialog.close()
+    assert seen and seen[0].windowTitle() == "Stop the current job?" and dialog.isVisible() and dialog.is_job_running()
+    answer(monkeypatch, "Stop and Close")
+    dialog.close()
+    qtbot.waitUntil(lambda: bool(not dialog.isVisible() and idle(dialog)), timeout=10000)
+    assert ("info", f"Stopped adding {NAME}. Nothing was added.") in logs and world.staging() == []
+
+    # 2. closing during Add Library is ignored: the final write cannot be stopped halfway
+    release.set()
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    qtbot.waitUntil(lambda: dialog._kicad_view is not None and bool(dialog._kicad_view.offers), timeout=10000)
+    package = to_package(qtbot, dialog)
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog.is_job_running() and dialog._job.phase == "register"), timeout=10000)
+    assert dialog._job_label.full_text() == f"Adding {NAME}..." and not dialog._job_cancel.isEnabled()
+    assert dialog._job_cancel.toolTip() == cd.REGISTER_CANCEL_TIP
+    dialog.close()
+    assert dialog.isVisible() and dialog._job_label.full_text() == cd.REGISTER_CLOSE_TEXT
+    gate.set()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and outcomes and outcomes[-1].ok), timeout=10000)
+
+    # 3. closing with a download waiting on the preview deletes it
+    world2 = World(tmp_path / "second")
+    other = build(qtbot, tmp_path / "second", world2)
+    logs2, _ = record(other)
+    to_package(qtbot, other)
+    assert len(world2.staging()) == 1
+    other.close()
+    qtbot.waitUntil(lambda: bool(not other.isVisible()), timeout=10000)
+    assert world2.staging() == [] and ("info", f"Discarded the download of {NAME}. Nothing was added.") in logs2
+
+
+def test_discard_download(qtbot, tmp_path):
+    world = World(tmp_path)
+    dialog = build(qtbot, tmp_path, world)
+    logs, outcomes = record(dialog)
+    package = to_package(qtbot, dialog)
+    assert len(world.staging()) == 1
+    package.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert world.staging() == [] and not dialog.holds_download()
+    assert ("info", f"Discarded the download of {NAME}. Nothing was added.") in logs
+    assert outcomes[-1].ok is False and world.record() == {"packages": []}
+
+
+def test_reinstall_kicad_way(qtbot, tmp_path):
+    world = World(tmp_path)  # KiCad's record holds the package, its folders are gone
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(
+        json.dumps({"packages": [pcmfixtures.installed_entry(world.package, "1.0")]}), encoding="utf-8",
+    )
+    dialog = build(qtbot, tmp_path, world)
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✖ Problem: folder missing", timeout=10000)
+    select(dialog)
+    assert dialog._reinstall_btn.isVisibleTo(dialog._details_page) and dialog._add_btn.isHidden()
+    licence = open_licence(qtbot, dialog)
+    assert licence.heading_text() == f"Reinstall {NAME}" and cp.LICENCE_BODY_REINSTALL in texts(licence)
+    licence.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "package" and idle(dialog)), timeout=10000)
+    package = dialog._package_page
+    assert package.heading_text() == f"Reinstall {NAME}" and package.primary_button().text() == "Reinstall Library"
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    assert (outcomes[-1].kind, outcomes[-1].ok, outcomes[-1].where) == ("reinstall", True, "kicad")
+    assert (world.third / "symbols" / FOLDER_ID / "Demo.kicad_sym").is_file()
+    assert any(text.startswith(f"Reinstalled {NAME} 1.0") for level, text in logs if level == "success")
+
+
+def test_names_preview_variants(qtbot, tmp_path):
+    # KiCad's setting that adds add-on libraries is off
+    world = World(tmp_path / "off", pcm={"lib_auto_add": False})
+    dialog = build(qtbot, tmp_path / "off", world)
+    package = to_package(qtbot, dialog)
+    assert "⚠ " + cp.NAMES_KICAD_OFF_TEXT in texts(package)
+    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") not in texts(package)
+
+    # a name KiCad's lists already use, and a testing version
+    world = World(tmp_path / "taken", version="1.2", status="testing")
+    (world.config / "sym-lib-table").write_text(
+        '(sym_lib_table\n  (version 7)\n'
+        '  (lib (name "PCM_Demo")(type "KiCad")(uri "${KICAD10_SYMBOL_DIR}/Other.kicad_sym")(options "")(descr ""))\n)\n',
+        encoding="utf-8",
+    )
+    dialog = build(qtbot, tmp_path / "taken", world)
+    licence = open_licence(qtbot, dialog)
+    assert "1.2 (testing version)" in texts(licence)
+    licence.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "package" and idle(dialog)), timeout=10000)
+    package = dialog._package_page
+    assert "1.2 (testing version)" in texts(package)
+    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") in texts(package)
+    assert "⚠ " + cp.NAMES_TAKEN_TEXT.format(n=1, names="PCM_Demo") in texts(package)
+
+    # two symbol and three footprint libraries: counts in the number's form
+    files = pcmfixtures.library_files(IDENTIFIER, symbols=("Alpha", "Beta"), footprints=("F1", "F2", "F3"))
+    world = World(tmp_path / "many", files=files)
+    dialog = build(qtbot, tmp_path / "many", world)
+    package = to_package(qtbot, dialog)
+    assert "✓ Downloaded and checked: 2 symbol libraries and 3 footprint libraries." in texts(package)
+    rows = {text: path for path, text in package.what_rows()}
+    assert rows["2 symbol libraries"].endswith(f"/symbols/{FOLDER_ID}/")
+    assert rows["3 footprint libraries"].endswith(f"/footprints/{FOLDER_ID}/")
+
+
+def test_kicad_way_clashes_are_listed(qtbot, tmp_path):
+    world = World(tmp_path)
+    fp_dirs = []
+
+    def stock_sym(fp_dir=None):
+        fp_dirs.append(fp_dir)
+        return frozenset({"PCM_Demo"})
+
+    dialog = build(qtbot, tmp_path, world, stock_sym=stock_sym)
+    dialog.set_scan(ScanResult(
+        symbol_libs=[],
+        footprint_libs=[FootprintLibrary("PCM_Demo", "Custom/Footprints/PCM_Demo.pretty", "Custom")],
+    ))
+    dialog.set_kicad_fp_dir(tmp_path / "kicad-stock" / "footprints")
+    logs, outcomes = record(dialog)
+    package = to_package(qtbot, dialog)
+    clashes = package.clash_list()
+    assert clashes is not None and clashes.row_count() == 2
+    tree = clashes.tree()
+    rows = sorted(tuple(tree.topLevelItem(i).text(c) for c in range(3)) for i in range(tree.topLevelItemCount()))
+    assert rows == [("PCM_Demo", "Footprint", "your Custom libraries"), ("PCM_Demo", "Symbol", "a KiCad library")]
+    shown = texts(package)
+    assert "⚠ " + cp.CLASH_MANY_TEXT.format(n=2) in shown and cp.KICAD_CLASH_NOTE in shown and cp.CLASH_NOTE not in shown
+    assert cp.NAMES_KICAD_TEXT.format(example="PCM_Demo") in shown  # never renamed
+    call = world.stage_calls[-1]
+    assert call["own"] == {"PCM_Demo": "your Custom libraries"} and call["other_catalog"] == {}
+    assert call["stock_sym"] == frozenset({"PCM_Demo"}) and fp_dirs == [tmp_path / "kicad-stock" / "footprints"]
+    assert package.primary_button().isEnabled()
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    assert outcomes[-1].ok and (world.third / "footprints" / FOLDER_ID / "Demo.pretty").is_dir()
