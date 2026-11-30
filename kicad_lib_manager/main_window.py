@@ -32,8 +32,8 @@ from .kicad_setup import (
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
-    ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, remove_source, rescan_library, scan_addons, scan_all,
-    scan_source,
+    ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames, remove_source,
+    rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
@@ -2281,6 +2281,10 @@ class MainWindow(QMainWindow):
             return
         self._stop_addon_read()
         seq = self._addon_seq
+        # What a footprint link may name besides the add-on folder's own libraries: the collection's (read in memory
+        # here) and KiCad's stock ones (a folder read, so inside the task)
+        collection_fp = {lib.nickname for lib in self._scan_result.footprint_libs} if self._scan_result else set()
+        kicad_fp_dir = self._kicad_fp_dir
 
         def work():
             # Looked up at call time so tests can replace them; every folder read happens here, off the GUI thread
@@ -2292,7 +2296,8 @@ class MainWindow(QMainWindow):
                 kicad_pcm.folder_id(item.identifier): item.name
                 for item in installed.packages if item.package_type == "library"
             }
-            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names)
+            known_fp = collection_fp | get_kicad_default_fp_nicknames(kicad_fp_dir)
+            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names, known_fp=known_fp)
 
         self._addon_read = run_in_background(
             work,
@@ -2313,6 +2318,9 @@ class MainWindow(QMainWindow):
             return
         self._addon_read = None
         self._tree.set_addons(scan)
+        if scan is not None:
+            # One line per package and kind, like a catalog library; the scan keeps every line
+            self._log_issues(summarize_addon_lines(scan))
 
     def _on_addons_failed(self, seq: int, text: str):
         if seq != self._addon_seq or self._closing:

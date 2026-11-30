@@ -1479,6 +1479,12 @@ def remove_source(previous: ScanResult, source_dir: str, kicad_fp_dir: Path | No
 
 _ADDON_SYMBOLS = "symbols"
 _ADDON_FOOTPRINTS = "footprints"
+# A model path into a package: any KiCad version's variable (a KiCad 9 package's ${KICAD9_3RD_PARTY} works under KiCad 10)
+_ADDON_VAR_RE = re.compile(r"\$\{KICAD\d+_3RD_PARTY\}/(.+)", re.DOTALL)
+# The folders of a model path that name its place: 3dmodels/<package>
+_ADDON_MODEL_FOLDER_PARTS = 2
+_ADDON_SUMMARY_CODE = "scan.addon_summary"
+_ADDON_LINK_RE = re.compile(r"^\[(?P<nickname>[^\]]*)\] Footprint library '(?P<library>.*)' not found in ")
 
 
 def _addon_package_folders(third_party: Path, kind: str) -> list[str]:
@@ -1492,15 +1498,79 @@ def _addon_package_folders(third_party: Path, kind: str) -> list[str]:
         return []
 
 
+def _top_file_names(folder: Path) -> set[str]:
+    """Exact names of the files directly in folder."""
+    try:
+        return {child.name for child in folder.iterdir() if child.is_file()}
+    except OSError:
+        return set()
+
+
+def _addon_model_missing(rest: str, third_party: Path, cache: dict[str, set[str]]) -> bool:
+    """True when a ${KICAD<n>_3RD_PARTY}/rest model is not in the add-on folder (exact names, case included).
+
+    The names are read once per folder named by the first two parts of rest (3dmodels/<package>). A path that
+    climbs out of the add-on folder, or names a drive, is not found without anything being read.
+    """
+    parts = [part for part in rest.replace("\\", "/").split("/") if part not in ("", ".")]
+    if not parts or ".." in parts or any(":" in part for part in parts):
+        return True
+    folders, name = parts[:-1], parts[-1]
+    key_parts = folders[:_ADDON_MODEL_FOLDER_PARTS]
+    key = "/".join(key_parts)
+    if key not in cache:
+        cache[key] = _exact_names(third_party.joinpath(*key_parts)) if key_parts else _top_file_names(third_party)
+    return "/".join(folders[_ADDON_MODEL_FOLDER_PARTS:] + [name]) not in cache[key]
+
+
+def _check_addon_models(third_party: Path, mod_files: list[Path], scan: AddonScan, cache: dict[str, set[str]],
+                        progress: Callable | None, done: int, total: int) -> int:
+    """The 3D model lines of one package's footprint files, added to scan.issues; returns the files counted so far."""
+    for mod_file in mod_files:
+        if progress:
+            progress(f"Checking 3D paths: {mod_file.stem}", done, total)
+        done += 1
+        rel = mod_file.relative_to(third_party).as_posix()
+        loaded = kicad_files.load(mod_file)
+        if isinstance(loaded, Issue):
+            scan.issues.append(Issue(Severity.WARNING, "scan.unreadable", f"[{rel}] {loaded.text}"))
+            continue
+        name = kicad_files.footprint_name(loaded.root)
+        if name is None:
+            continue
+        for model in kicad_files.find_models(name.node):
+            path = model.path
+            if path.startswith(EMBEDDED_MODEL_PREFIX):
+                continue
+            match = _ADDON_VAR_RE.match(path)
+            if match is not None:
+                if _addon_model_missing(match.group(1), third_party, cache):
+                    scan.issues.append(Issue(
+                        Severity.WARNING,
+                        "scan.model_missing",
+                        f"[{rel}] 3D model not found in KiCad's add-on folder (names are case-sensitive): {path}",
+                    ))
+            elif not path.startswith("${") and ("/" in path or "\\" in path):
+                scan.issues.append(Issue(
+                    Severity.WARNING, "scan.model_absolute", f"[{rel}] Absolute/non-variable 3D model path: {path}",
+                ))
+    return done
+
+
 def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | None = None,
                 known_fp: Collection[str] = (), progress: Callable | None = None) -> AddonScan:
-    """The libraries KiCad's manager put in its add-on folder, with KiCad's names for them (D-41).
+    """The libraries KiCad's manager put in its add-on folder, with KiCad's names for them and the two checks (D-41).
 
     One package per folder name under third_party/symbols or third_party/footprints; a folder with no library is
     no package, and a name that is only under 3dmodels is none either. Dot folders (the staging folder) are never
     entered, and neither are the plugins, colors, templates and scripts folders. A library is named prefix + the
-    file or folder stem, as KiCad names it. names maps a folder name to KiCad's name of the package. The result
-    stays beside a ScanResult, never inside it: these libraries are read-only for the app.
+    file or folder stem, as KiCad names it. names maps a folder name to KiCad's name of the package.
+
+    The footprint-link check finds a link in the add-on folder's own footprint libraries, in known_fp (KiCad's
+    stock nicknames and the collection's) or not at all (found_in_repo False and one scan.footprint_lib_missing
+    line). The 3D model check looks a ${KICAD<n>_3RD_PARTY}/... path up by exact name in the add-on folder;
+    KiCad's other variables are not checked. The result stays beside a ScanResult, never inside it: these
+    libraries are read-only for the app.
     """
     names = names or {}
     third_party = Path(third_party)
@@ -1508,13 +1578,21 @@ def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | No
     folder_ids = sorted(set(
         _addon_package_folders(third_party, _ADDON_SYMBOLS) + _addon_package_folders(third_party, _ADDON_FOOTPRINTS)
     ))
+    found: list[tuple[str, list[Path], list[Path], list[Path]]] = []
     for folder_id in folder_ids:
         sym_files = _walk_matches(third_party / _ADDON_SYMBOLS / folder_id, "*.kicad_sym", skip_top=False)
         pretty_dirs = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.pretty", dirs=True, skip_top=False)
-        if not sym_files and not pretty_dirs:
-            continue
+        mod_files = _walk_matches(third_party / _ADDON_FOOTPRINTS / folder_id, "*.kicad_mod", skip_top=False)
+        if sym_files or pretty_dirs:
+            found.append((folder_id, sym_files, pretty_dirs, mod_files))
+    total = sum(len(sym_files) + len(mod_files) for _id, sym_files, _pretty, mod_files in found)
+    done = 0
+    for folder_id, sym_files, pretty_dirs, _mod_files in found:
         package = AddonPackage(folder_id=folder_id, name=names.get(folder_id) or folder_id)
         for sym_file in sym_files:
+            if progress:
+                progress(f"Parsing symbol: {sym_file.stem}", done, total)
+            done += 1
             refs, holds_symbol = _symbol_file_facts(sym_file)
             package.symbol_libs.append(SymbolLibrary(
                 nickname=prefix + sym_file.stem,
@@ -1531,4 +1609,85 @@ def scan_addons(third_party: Path, *, prefix: str, names: Mapping[str, str] | No
                 empty=not _pretty_holds_footprint(pretty),
             ))
         scan.packages.append(package)
+
+    available = {lib.nickname for package in scan.packages for lib in package.footprint_libs} | set(known_fp)
+    for package in scan.packages:
+        for lib in package.symbol_libs:
+            for ref in lib.footprint_refs:
+                ref.found_in_repo = ref.library_name in available
+                if not ref.found_in_repo:
+                    scan.issues.append(Issue(
+                        Severity.WARNING,
+                        "scan.footprint_lib_missing",
+                        f"[{lib.nickname}] Footprint library '{ref.library_name}' not found in KiCad's add-on "
+                        f"folder, the collection or KiCad defaults (referenced by {ref.footprint_name})",
+                    ))
+    cache: dict[str, set[str]] = {}
+    for _id, _sym_files, _pretty_dirs, mod_files in found:
+        done = _check_addon_models(third_party, mod_files, scan, cache, progress, done, total)
     return scan
+
+
+def _addon_group(issue: Issue, owner: Mapping[str, str]) -> tuple[str, str] | None:
+    """(package folder, code) of a line that belongs to one add-on package and is summarized, else None."""
+    if issue.code in _CATALOG_MODEL_CODES:
+        if not issue.text.startswith("[") or "]" not in issue.text:
+            return None
+        parts = issue.text[1:issue.text.index("]")].split("/")
+        if len(parts) > 2 and parts[0] == _ADDON_FOOTPRINTS and parts[1]:
+            return parts[1], issue.code
+        return None
+    if issue.code == "scan.footprint_lib_missing":
+        match = _ADDON_LINK_RE.match(issue.text)
+        found = owner.get(match.group("nickname")) if match else None
+        return (found, issue.code) if found else None
+    return None
+
+
+def _addon_items(code: str, folder_id: str, lines: list[Issue]) -> list[str]:
+    """What each line of a group is about: a model path, a file inside the package folder, or a library name."""
+    items = []
+    for issue in lines:
+        if code == "scan.unreadable":
+            rel = issue.text[1:issue.text.index("]")]
+            items.append(rel.removeprefix(f"{_ADDON_FOOTPRINTS}/{folder_id}/"))
+        elif code == "scan.footprint_lib_missing":
+            items.append(_ADDON_LINK_RE.match(issue.text).group("library"))
+        else:
+            items.append(issue.text.rsplit(": ", 1)[-1])
+    return items
+
+
+def summarize_addon_lines(scan: AddonScan, *, examples: int = 5) -> list[Issue]:
+    """The lines to write to the log: one warning per add-on package and kind instead of one per file.
+
+    The 3D model lines and the missing footprint library links of a package become one scan.addon_summary
+    warning each, worded like the catalog's summary lines with the package's name, a count and the first few
+    examples, placed where the first line of the group was. A new list comes back; scan.issues is never changed.
+    A footprint link is told to its package by the library's name: two packages with the same library name
+    share the first one's line.
+    """
+    owner: dict[str, str] = {}
+    for package in scan.packages:
+        for lib in package.symbol_libs:
+            owner.setdefault(lib.nickname, package.folder_id)
+    package_names = {package.folder_id: package.name for package in scan.packages}
+    keys = [_addon_group(issue, owner) for issue in scan.issues]
+    groups: dict[tuple[str, str], list[Issue]] = {}
+    for issue, key in zip(scan.issues, keys):
+        if key is not None:
+            groups.setdefault(key, []).append(issue)
+    result: list[Issue] = []
+    written: set[tuple[str, str]] = set()
+    for issue, key in zip(scan.issues, keys):
+        if key is None:
+            result.append(issue)
+        elif key not in written:
+            written.add(key)
+            folder_id, code = key
+            lines = groups[key]
+            text = _catalog_summary_text(
+                package_names.get(folder_id, folder_id), code, _addon_items(code, folder_id, lines), len(lines), examples,
+            )
+            result.append(Issue(Severity.WARNING, _ADDON_SUMMARY_CODE, text))
+    return result

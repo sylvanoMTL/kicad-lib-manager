@@ -73,11 +73,13 @@ def put_package(third: Path, folder: str = FOLDER, *, symbol: str = SYMBOL_TEXT,
 
 @pytest.fixture
 def make_window(qtbot, monkeypatch, tmp_path):
-    def make(results=None, *, wait=True):
+    def make(results=None, *, wait=True, stock=()):
         repo = tmp_path / "repo"
         repo.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
+        for name in stock:  # KiCad's own footprint libraries
+            (fp_dir / f"{name}.pretty").mkdir(exist_ok=True)
         queue = list(results) if results else [ScanResult()]
         make.scans = 0
 
@@ -160,3 +162,44 @@ def test_no_group_and_no_log_line_without_kicad_settings(make_window):
     make_window.wait_read(window)
     assert group_of(window._tree._sym_tree) is None and group_of(window._tree._fp_tree) is None
     assert "add-on" not in log_text(window).lower()
+
+
+def row_of(group, nickname):
+    return next(item for item in walk(group) if item.text(0) == nickname)
+
+
+def test_missing_link_and_model_are_shown_and_logged_once_per_package_and_kind(make_window, tmp_path):
+    third = make_kicad(tmp_path)
+    put_package(
+        third,
+        symbol=SYMBOL_TEXT.replace('"Demo:R_0603"', '"Nowhere:R_0603"'),
+        footprint=FOOTPRINT_TEXT.rstrip().removesuffix(")") + f'  (model "${{KICAD10_3RD_PARTY}}/3dmodels/{FOLDER}/gone.step")\n)\n',
+    )
+    window = make_window()
+    make_window.wait_read(window)
+
+    symbol_row = row_of(group_of(window._tree._sym_tree), "PCM_Demo")
+    assert symbol_row.text(3) == "Missing FP"
+    lines = [line.split("] ", 1)[-1] for line in log_text(window).splitlines()]
+    assert sum(1 for line in lines if line.startswith("Demo Library: 1 3D model was not found")) == 1
+    assert sum(1 for line in lines if line.startswith("Demo Library: 1 footprint link points")) == 1
+    assert window._log._text.toPlainText().count("gone.step") == 1
+
+
+def test_links_see_the_collection_and_kicads_own_libraries(make_window, tmp_path):
+    third = make_kicad(tmp_path)
+    put_package(third, symbol=SYMBOL_TEXT.replace('"Demo:R_0603"', '"Coll:R_0603"'))
+    scan = ScanResult(footprint_libs=[FootprintLibrary("Coll", "Custom/Footprints/Coll.pretty", "Custom")])
+    window = make_window([scan])
+    make_window.wait_read(window)
+    assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "OK"
+    assert "footprint link" not in log_text(window)
+
+
+def test_links_see_kicads_stock_footprint_libraries(make_window, tmp_path):
+    third = make_kicad(tmp_path)
+    put_package(third, symbol=SYMBOL_TEXT.replace('"Demo:R_0603"', '"Stock:R_0603"'))
+    window = make_window(stock=("Stock",))
+    make_window.wait_read(window)
+    assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "OK"
+    assert "footprint link" not in log_text(window)
