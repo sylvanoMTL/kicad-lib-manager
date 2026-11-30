@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-34-PLAN.md
-last_updated: "2026-11-30T16:26:30.752Z"
+stopped_at: Completed 17-35-PLAN.md
+last_updated: "2026-11-30T16:48:23.673Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: 51ff22246b5ad1018948ec520160828321afc61f
+state_head: ff34ff969df0562a2dc3de809f5fd508cfd21626
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 74
+  completed_plans: 75
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 35 of 38
+Plan: 36 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -113,6 +113,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P32 | 35 min | 3 tasks | 7 files |
 | Phase 17 P33 | 16 min | 3 tasks | 6 files |
 | Phase 17 P34 | 21min | 3 tasks | 9 files |
+| Phase 17 P35 | 16 min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -191,6 +192,11 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-34: a library of KiCad's list is added from the catalog window the KiCad way (plan with the strict KiCad check, licence page, checked download, package preview, Add Library the only write); the D-33 clone of listed libraries is removed
 - [Phase 17]: 17-34: the KiCad way needs no Git and no readable catalog.json (_action_block(kicad=True)); a KiCad-way outcome (where 'kicad') refreshes the main window's KiCad add-ons group instead of rescanning a source
 - [Phase 17]: 17-34: every listing row is keyed by KiCad's identifier and addable only by KiCad's offer (READING_KICAD_TEXT until the view is read); a catalog.json clone of a listed library is a second copy with or without the view
+- [Phase 17]: 17-35: Path variables read 'None needed: KiCad finds the 3D models of its add-ons itself.' for every KiCad-way row, installed or not (D-39)
+- [Phase 17]: 17-35: the Details size of a KiCad-way row is KiCad's install size; KiCad's add-on folder is never measured (the Details now use _on_disk)
+- [Phase 17]: 17-35: Add by URL of a repository on KiCad's list is refused with catalog.on_kicad_list before any GitHub lookup; CheckedRepo.listing and the D-33 listing path are removed (D-44)
+- [Phase 17]: 17-35: a listing is not addable only without a version (kicad_pcm.NO_VERSION_TEXT); the D-33 program, other-host, packed-file and no-link reasons are gone (D-38)
+- [Phase 17]: 17-35: Update and Remove show for rows KiCad's record holds but their clicks are wired in 17-36 (WINDOWS.md entry 3)
 
 ### Pending Todos
 
@@ -242,8 +248,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T16:26:29.894Z
-Stopped at: Completed 17-34-PLAN.md
+Last session: 2026-11-30T16:48:22.799Z
+Stopped at: Completed 17-35-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
