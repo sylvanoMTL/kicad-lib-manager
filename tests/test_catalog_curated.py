@@ -1,8 +1,9 @@
 """The app's own list of curated libraries, its candidates and its rejections (Phase 17 plans 04 and 18; CAT-09, CAT-10, D-22, D-28, D-33).
 
-Only test_the_curated_list_is_wurth_and_sparkfun names the whole id set; every other test derives what it
-expects from CURATED, CANDIDATES and REJECTED, and no test is parametrized over the (empty) CANDIDATES, so a
-change of the verified list never turns a test into a skip.
+Only test_curated_is_wurth_only names the whole id set; every other test derives what it expects from CURATED,
+CANDIDATES and REJECTED, and no test is parametrized over the (empty) CANDIDATES, so a change of the verified
+list never turns a test into a skip. SparkFun left the list with D-44 (plan 17-29): the tests that still need a
+curated library besides Wurth take catalogfixtures.SAMPLE_CURATED, the entry SparkFun had.
 """
 
 from dataclasses import replace
@@ -23,21 +24,20 @@ from kicad_lib_manager.catalog.licences import LicenceClass
 from kicad_lib_manager.catalog.manifest import safe_var_folder, valid_var_name
 from kicad_lib_manager.catalog.urls import RepoRef, parse_github_url, repo_key, valid_id
 
-REQUIRED_IDS = {"WurthElektronik", "SparkFun"}
+REQUIRED_IDS = {"WurthElektronik"}
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "addons" / "packages.json"
 ESPRESSIF = "https://github.com/espressif/kicad-libraries.git"
 
 
-def test_the_two_required_libraries_are_curated():
-    assert REQUIRED_IDS <= {e.id for e in CURATED}
-
-
-def test_the_curated_list_is_wurth_and_sparkfun():
-    # D-22 and D-33 (plan 17-18): KiCad's add-on list brings 4ms and Alternate, so only these two are curated
+def test_curated_is_wurth_only():
+    # D-22, D-33 and D-44: KiCad's add-on list brings 4ms, Alternate and SparkFun, so only Wurth is curated
+    assert isinstance(CURATED, tuple) and len(CURATED) == 1
     assert {e.id for e in CURATED} == REQUIRED_IDS
+    assert curated_by_id("SparkFun") is None
     assert CANDIDATES == ()
+    assert [url for url, _ in REJECTED] == [ESPRESSIF]
 
 
 def test_curated_entries_have_the_documented_type():
@@ -45,8 +45,8 @@ def test_curated_entries_have_the_documented_type():
     assert all(isinstance(c, Candidate) for c in CANDIDATES)
 
 
-@pytest.mark.parametrize("entry", CURATED, ids=lambda e: e.id)
-def test_every_curated_entry_passes_the_catalog_rules(entry):
+@pytest.mark.parametrize("entry", (*CURATED, SAMPLE_CURATED), ids=lambda e: e.id)
+def test_every_curated_entry_and_the_sample_pass_the_catalog_rules(entry):
     assert valid_id(entry.id)
     assert entry.id.casefold() not in {"custom", "thirdparty", ".staging"}
     ref = parse_github_url(entry.url)
@@ -80,30 +80,16 @@ def test_wurth_elektronik_facts():
     assert repo_key(entry.url) == "wurthelektronik/kicad-library"
 
 
-def test_sparkfun_facts():
-    entry = curated_by_id("SparkFun")
-    assert entry.licence_spdx == "CC-BY-4.0"
-    assert entry.licence is LicenceClass.OPEN
-    assert entry.proprietary is False
-    assert entry.vars == {"SPARKFUN_KICAD_LIBRARY": ""}
-    assert (entry.symbol_libs, entry.footprint_libs) == (30, 21)
-    assert entry.branch == "main"
-    assert repo_key(entry.url) == "sparkfun/sparkfun-kicad-libraries"
-    assert entry.install_mb >= 302
-
-
 LICENCE_URLS = {
     "WurthElektronik": "https://github.com/WurthElektronik/KiCad-Library/blob/master/License_Terms_WE_KiCad_library.pdf",
-    "SparkFun": "https://github.com/sparkfun/SparkFun-KiCad-Libraries#license",
 }
 
 
 def test_the_licence_addresses_were_checked_by_the_owner_on_2026_11_27():
     known = {e.id: e for e in (*CURATED, *CANDIDATES)}
-    assert {"WurthElektronik", "SparkFun"} <= set(known)
+    assert set(LICENCE_URLS) <= set(known)
     for id, url in LICENCE_URLS.items():
-        if id in known:
-            assert known[id].licence_url == url, id
+        assert known[id].licence_url == url, id
 
 
 def test_a_library_without_a_licence_address_has_an_empty_one():
@@ -134,8 +120,9 @@ def test_a_curated_variable_is_never_a_kicad_or_pcm_variable():
 
 
 def test_curated_by_id_is_case_insensitive_and_curated_only():
-    assert curated_by_id("sparkfun") is curated_by_id("SparkFun")
+    assert curated_by_id("wurthelektronik") is curated_by_id("WurthElektronik")
     assert curated_by_id("WURTHELEKTRONIK").id == "WurthElektronik"
+    assert curated_by_id("SparkFun") is None  # left the list with D-44
     assert curated_by_id("Nope") is None
     assert curated_by_id("") is None
 
@@ -212,8 +199,17 @@ def test_kicads_list_brings_4ms_and_alternate():
     assert not curated_keys & {"4ms/4ms-kicad-lib", "dawidcislo/alternate-kicad-library"}
     # KiCad's licence for Alternate is the one the catalog shows
     assert addable["dawidcislo/alternate-kicad-library"].licence == "CC-BY-SA"
-    # SparkFun is both curated and listed: the window shows it once (plan 17-25)
-    assert repo_key(curated_by_id("SparkFun").url) in addable
+    # SparkFun is listed too: with the sample as a curated entry the window shows it once (plan 17-25)
+    assert repo_key(SAMPLE_CURATED.url) in addable
+
+
+def test_sparkfun_comes_from_kicads_list():
+    result = addons.parse_packages(FIXTURE.read_bytes())
+    assert isinstance(result, tuple)
+    found = [x for x in result if x.identifier == "com.github.sparkfun.SparkFun-KiCad-Libraries"]
+    assert len(found) == 1 and found[0].addable
+    curated_keys = {repo_key(e.url) for e in CURATED}
+    assert repo_key(found[0].url) not in curated_keys and repo_key(found[0].page) not in curated_keys
 
 
 def test_espressif_is_not_in_kicads_list():
@@ -226,7 +222,7 @@ def test_espressif_is_not_in_kicads_list():
 
 def test_the_module_documents_the_d22_rule_and_the_17_17_results():
     doc = curated.__doc__
-    assert "D-22" in doc and "D-33" in doc and "REJECTED" in doc
+    assert "D-22" in doc and "D-33" in doc and "D-44" in doc and "REJECTED" in doc
     assert "2026-11-27" in doc and "17-17" in doc and "17-18" in doc
     # the owner-run results of the two libraries that now come from KiCad's list
     assert "4ms" in doc and "325 MB" in doc and "25 / 29" in doc
