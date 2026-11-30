@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-31-PLAN.md
-last_updated: "2026-11-30T15:22:18.405Z"
+stopped_at: Completed 17-32-PLAN.md
+last_updated: "2026-11-30T15:38:37.716Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: b78c8c0e4f98b1fd2d8814eb5e4101da1d1ccd15
+state_head: 6820a93b04cff883d06767639983973e6db13fda
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 71
+  completed_plans: 72
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 32 of 38
+Plan: 33 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -110,6 +110,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P29 | 9 min | 3 tasks | 16 files |
 | Phase 17 P30 | 25 min | 3 tasks | 9 files |
 | Phase 17 P31 | 35 min | 3 tasks | 7 files |
+| Phase 17 P32 | 35 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -181,6 +182,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-29: SparkFun left CURATED (D-44); readers take the curated list at call time (None default); tests use catalogfixtures.SAMPLE_CURATED via use_sample_curated
 - [Phase 17]: 17-30: pcm_download is written complete (safe address, redirect rule, caps, cancel) so no unsafe default opener exists; a top-level code folder is refused whatever its letter case; stage_install's path-length base is the larger of the staging and final path.
 - [Phase 17]: 17-31: the KiCad add-ons group is read-only by item role (no check state), kept beside ScanResult as AddonScan; links resolve against add-on folder, KiCad stock and the collection; ${KICAD<n>_3RD_PARTY} models are looked up by exact name inside the add-on folder
+- [Phase 17]: 17-32: InstalledPackage carries license, install_size and the record's own versions; update_version takes the installed status and epoch, find_version searches the record before the list; a listing row with a KicadView reads only from KiCad's record (not catalog.json or a stray ThirdParty folder)
 
 ### Pending Todos
 
@@ -232,8 +234,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T15:22:10.721Z
-Stopped at: Completed 17-31-PLAN.md
+Last session: 2026-11-30T15:38:36.863Z
+Stopped at: Completed 17-32-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
