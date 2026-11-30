@@ -68,3 +68,22 @@
 ## Deferred Ideas
 
 - Update all; tag/commit pinning; remote curated list; GitLab hosts; atomic quality report for third-party clones; unsetting path variables on Remove.
+
+## 2026-11-30: KiCad-list libraries the KiCad way (after the 17-20 live run)
+
+The owner compared KiCad's Plugin and Content Manager (Alternate KiCad Library, Arduino and SparkFun installed) with
+the catalog, which listed all three as "Not installed", and asked whether an Add would make a second folder.
+Owner: "the idea was to list them but also have a mechanism to update so there we could update similarly to KiCad
+and not have a dual folders ... if the user does not use the app anymore, it can use KiCad natively ... The vetted
+libraries that are offered on KiCad can be updated through the app, but they will remain where the kicad is
+installing them."
+
+| Question | Options | Owner's choice |
+|----------|---------|----------------|
+| How KiCad-list libraries are installed | KiCad way, planned in phase 17 / own phase / discuss first | KiCad way, in phase 17 |
+| Library list rows | follow KiCad's add-on settings / always PCM_ | follow KiCad's add-on settings |
+| Main window | read-only group / tick boxes / catalog only | read-only group "KiCad add-ons" |
+| Repositories read | KiCad's official list / every repository KiCad lists | official list (Bouni's repository holds one plugin, no library; checked) |
+| KiCad version | newest only / let me choose | newest only |
+
+Recorded as D-38 to D-45 in 17-CONTEXT.md; CAT-09, CAT-10 and success criteria 4 and 5 reworded.

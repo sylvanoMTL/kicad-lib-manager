@@ -64,13 +64,61 @@ Out of this phase: project-local tables (Phase 18; catalog Add and Remove change
 - **D-36:** **Offline, the catalog shows the last copy of KiCad's add-on list it read**, marked with the date it was read, beside the curated list; with no copy yet it shows the curated list only. `[decided by Claude, reversible]`
 - **D-37:** **CAT-09 and Phase 17 success criterion 5 are reworded for D-33** (KiCad's reviewed libraries come from KiCad's add-on list; Würth and SparkFun stay curated), and the live list gets an owner check as the first part of the 17-19 rehearsal (open the catalog online, see KiCad's list, add 4ms from it, check its footprint links resolve). `[decided by Claude, reversible]`
 
+### Decided after the 17-20 live run (2026-11-30)
+The owner saw the catalog say "Not installed" for Alternate KiCad Library, the Arduino library and SparkFun, which KiCad's Plugin and Content Manager had installed, and that an Add would make a second copy. The owner's intent was always: list KiCad's libraries, install and update them through the app, but keep them where KiCad installs them, so the user can stop using the app and keep using KiCad's manager. D-38 to D-45 replace D-33's clone of KiCad-list libraries, D-34 for those libraries, and the locked line "KiCad's PCM is never touched" (CAT-10) for libraries.
+- **D-38:** **Libraries on KiCad's official add-on list are installed, updated and removed the KiCad way.**
+  - **Install:** the app downloads the package zip that KiCad's list names for the newest version compatible with the KiCad found (`download_url`, checked against `download_sha256`, within the `kicad_version` range).
+  - **Placement:** it unpacks the zip's `symbols/`, `footprints/` and `3dmodels/` into KiCad's add-on folder, `<3rdparty>/<kind>/<identifier with . as _>/`, the same place and layout KiCad's Plugin and Content Manager uses.
+  - **Record:** it records the package in KiCad's `installed_packages.json`, in the KiCad settings folder, with an entry shaped like KiCad's: `package` holds the metadata from the list; then `current_version`, `install_timestamp`, `pinned` false, and the `repository_id` and `repository_name` of KiCad's official repository.
+  - **Result:** one copy only. KiCad's manager shows the library as installed and can update or remove it. A user who stops using the app carries on with KiCad's manager. These libraries use no git, no `ThirdParty/` folder and no `catalog.json` entry.
+  - **"Cannot be added yet" goes away for KiCad-list libraries:** the zip KiCad publishes is what gets installed, so a library kept as a packed file, on another host, or inside a program's repository installs like any other.
+
+  `[owner decision]`
+- **D-39:** **Library list rows follow KiCad's add-on settings** (`pcm` in `kicad.json`: `lib_auto_add`, `lib_prefix`, `lib_auto_remove`), so the rows are the ones KiCad's manager would write:
+  - the name is `<lib_prefix><stem>`;
+  - the URI is `${KICAD<n>_3RD_PARTY}/symbols|footprints/<identifier_>/<file>`;
+  - the 3D models resolve through KiCad's own `KICAD<n>_3RD_PARTY`, so no path variable is offered.
+
+  With `lib_auto_add` false nothing is added, and the preview says so. With `lib_auto_remove` true, Remove takes the rows out. This replaces D-34's naming rule for KiCad-list libraries; D-34 stays for Add by URL. `[owner decision]`
+- **D-40:** **Status and updates come from KiCad's own record.**
+  - **Installed status:** the catalog reads `installed_packages.json` of the newest KiCad and shows a KiCad-list library as Installed with its version, wherever it came from.
+  - **Updates:** a newer compatible version in KiCad's list (the live read, or the D-36 copy offline) means an update is available. The update check for these libraries reads KiCad's list, not `ls-remote`.
+  - **Pinned:** a package pinned in KiCad is never updated by the app, and the Details pane says it is pinned.
+  - **The three add-ons KiCad already installed** (Alternate KiCad Library, Arduino, SparkFun) show as installed at once, and the app can update or remove them.
+  - **Left to KiCad:** plugins, colour themes and add-ons from other repositories. A library installed from another repository shows read-only as "Installed in KiCad".
+  - **Official list only:** the catalog reads KiCad's official repository only. The owner's second repository, Bouni's, offers one plugin and no library.
+
+  `[owner decision]`
+- **D-41:** **The main window shows the libraries in KiCad's add-on folder as a read-only group "KiCad add-ons".** Their footprint-link and 3D model checks run, and there are no tick boxes. Generate Tables leaves their rows alone, since they are already preserved as external rows. `[owner decision]`
+- **D-42:** **Newest KiCad only.** The app uses the newest KiCad settings folder found (as for the path variables) and its add-on folder: `KICAD<n>_3RD_PARTY` when set in `kicad_common.json`, else KiCad's default, `<Documents>/KiCad/<ver>/3rdparty` on Windows. `[owner decision]`
+- **D-43:** **Safety for writes in KiCad's folders:**
+  - **KiCad closed:** Install, Update and Remove are refused, with a plain reason, while KiCad runs, because KiCad rewrites `installed_packages.json` and the tables when it closes.
+  - **Backup and atomic write:** `installed_packages.json` is backed up before every write, in the app's backups folder next to the `kicad_common.json` backups, and written atomically. A layout the app does not know (no `packages` list, or an entry without `package.identifier` / `current_version`) refuses the write.
+  - **Checked unpack:** the zip is unpacked into a staging folder and checked before it is moved in. Every path must stay inside the folder, only `symbols/`, `footprints/`, `3dmodels/`, `resources/` and `metadata.json` are allowed, and the size must be within limits.
+  - **Narrow Remove:** Remove deletes only the package's own `<kind>/<identifier_>` folders, its record and, under `lib_auto_remove`, its rows.
+  - **Preview first:** every write shows a preview first, as everywhere else.
+
+  `[decided by Claude, reversible]`
+- **D-44:** **Lists and leftovers:**
+  - **SparkFun leaves the curated list,** because it is on KiCad's list and so goes the KiCad way. The curated list keeps Würth.
+  - **An old ThirdParty clone of a KiCad-list library** (made by an earlier build of the app) shows "Problem: second copy" with Remove This Library. There is no automatic move.
+  - **Add by URL** of a repository whose library is on KiCad's list is refused, with a pointer to that row.
+
+  `[decided by Claude, reversible]`
+- **D-45:** **Requirements reworded:**
+  - **CAT-10:** "KiCad's PCM is never touched" becomes: KiCad-list libraries are installed in KiCad's add-on folder and recorded where KiCad's manager reads them; plugins, themes and add-ons from other repositories are never touched.
+  - **CAT-09 and success criterion 5:** follow D-38.
+  - **Owner check:** after the build, install a small KiCad-list library with the app, see it under Installed in KiCad's manager, update or remove it from both sides, and see the three existing add-ons as installed in the catalog.
+
+  `[decided by Claude, reversible]`
+
 ### Locked from earlier phases (not re-asked)
 - Plain shallow clones plus a manifest, never submodules; the update check runs automatically at startup (owner, 2026-11-22).
 - Catalog Add and Remove change only the collection and its manifest; tables are written by Generate Tables.
 - No write without a preview; git commits need explicit confirmation; nicknames are never renamed automatically.
 - D-26 (v2.0): live runs from the main checkout KiCad reads; Generate and Install warn on a wrong checkout.
 - `gitops.py` keeps its no-remote allow-list; network git lives only in a separate runner (CAT-11: https only, no hooks or credential prompts, no submodule recursion, `core.longpaths=true`, `core.autocrlf=false`), and a layering test keeps commit-path modules from importing it.
-- KiCad's PCM is never touched: `PCM_` entries, the `3rdparty` folder, `installed_packages.json` (CAT-10).
+- ~~KiCad's PCM is never touched: `PCM_` entries, the `3rdparty` folder, `installed_packages.json` (CAT-10).~~ Superseded for libraries on KiCad's list by D-38 to D-45 (2026-11-30); plugins, themes and add-ons from other repositories are still never touched.
 - Tests use local bare repos through `file://`, with no network in tests; the real network checks (D-22, D-24) are owner-run.
 
 ### Claude's Discretion
