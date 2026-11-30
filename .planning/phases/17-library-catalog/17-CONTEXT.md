@@ -112,6 +112,23 @@ The owner saw the catalog say "Not installed" for Alternate KiCad Library, the A
 
   `[decided by Claude, reversible]`
 
+### Decided at plan time for D-38 to D-45 (2026-11-30, from the research addendum's open questions)
+- **D-46:** **The app writes no library-list rows for KiCad-list libraries.** KiCad 10's `LIBRARY_MANAGER::LoadGlobalTables` scans the add-on folder at every table load: with `lib_auto_add` it adds the `<lib_prefix><stem>` rows, and with `lib_auto_remove` it drops rows whose file is gone (research addendum). So the app only places the files and writes the `installed_packages.json` record, and KiCad's own rows appear at KiCad's next start. This refines D-39: the result follows KiCad's add-on settings because KiCad applies them itself. The preview and the result line say "KiCad adds the libraries to its library list the next time it starts" (or, with `lib_auto_add` off, that KiCad's setting leaves them out). Generate Tables still preserves those rows as external rows. `[decided by Claude, reversible]`
+- **D-47:** **Integrity and versions:**
+  - a version with no `download_sha256` in KiCad's list is refused with a plain reason;
+  - the newest compatible `stable` version is picked first; `testing` and `development` versions are offered only when no stable one fits, and are labelled;
+  - `deprecated` versions are never picked;
+  - an update is offered only for a compatible, at-least-as-stable, numerically newer version, as KiCad does.
+
+  `[decided by Claude, reversible]`
+- **D-48:** **Library packages only.** A zip from KiCad's list whose type is `library` but which also carries `plugins/`, `colors/`, `templates/` or `scripts/` is refused, because plugins run code. No library on the list has them today. Only `symbols/`, `footprints/`, `3dmodels/` and `resources/` are unpacked. `[decided by Claude, reversible]`
+- **D-49:** **Update check and update safety:**
+  - **When the check runs:** the update check for KiCad-list libraries runs at startup in the background, like the git check (CAT-04). It reads KiCad's list through the kept copy and its SHA-256, is silent offline, and logs one line when updates exist.
+  - **Safe update:** an update unpacks the new version into a staging folder, sets the old folders aside, moves the new ones in, and puts the old ones back if any step fails. It never deletes first, which is where KiCad's own manager differs.
+  - **Isolated tests and rehearsals:** `--scratch-root` and the tests isolate the Documents add-on folder, the same way they isolate KiCad's settings folder, so a rehearsal never writes into the real `3rdparty`.
+
+  `[decided by Claude, reversible]`
+
 ### Locked from earlier phases (not re-asked)
 - Plain shallow clones plus a manifest, never submodules; the update check runs automatically at startup (owner, 2026-11-22).
 - Catalog Add and Remove change only the collection and its manifest; tables are written by Generate Tables.
