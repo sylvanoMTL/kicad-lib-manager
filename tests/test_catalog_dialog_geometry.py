@@ -12,14 +12,15 @@ import geometryfixtures as gf
 import pytest
 from catalogfixtures import SAMPLE_CURATED, make_third_party, use_sample_curated
 from collectionfixtures import make_collection
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtWidgets import QScrollArea, QWidget
 
 from kicad_lib_manager.catalog import addons, curated, gitnet, kicad_pcm, manifest, status
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import Issue, Severity
 from kicad_lib_manager.widgets import catalog_dialog as cd
+from kicad_lib_manager.widgets import catalog_pages as cp
 
 SHA = "a" * 40
 SPARKFUN = SAMPLE_CURATED
@@ -131,15 +132,90 @@ def test_list_and_pane_keep_their_minimums(qtbot, tmp_path, size):
 
 
 def test_tall_details_scroll_inside_the_pane(qtbot, tmp_path):
+    """A 14-line result scrolls inside the message area (at most MESSAGE_MAX_LINES lines tall); the buttons stay in view."""
     dialog = make(qtbot, tmp_path, size=(760, 520))
     select(dialog, "SparkFun")
     lines = [(f"Line {n}: a long enough result line to wrap in the narrow strip of the detail pane window.", "warning") for n in range(14)]
     dialog.show_result(lines, generate=True, manifest_note=True)
     qtbot.wait(100)
     assert dialog.size() == QSize(760, 520)
-    assert dialog._scroll.verticalScrollBar().maximum() > 0  # the pane scrolls instead of growing the window
+    whole_in_bar(dialog, dialog._result_generate_btn)
+    for button in (dialog._remove_btn, dialog._update_btn):
+        whole_in_bar(dialog, button)
+    area = dialog.message_area()
+    scroll = area.lines_scroll()
+    assert scroll.height() <= message_cap(area) and scroll.verticalScrollBar().maximum() > 0  # the area scrolls
+    assert area.isVisible() and inside(area, dialog)
     assert inside(dialog._close_btn, dialog) and inside(dialog._toolbar, dialog)
     assert dialog._list_stack.height() >= cd.LIST_MINIMUM_HEIGHT
+
+
+# -- Rule B (owner layout 2026-11-30): the fixed bottom bar of every page stays in view -----------------
+
+BAR_SIZES = [(760, 520), (900, 580)]  # the window minimum, and a 1920 x 1080 screen at 175 % less the title and task bars
+
+
+def scroll_ancestor(widget: QWidget) -> QScrollArea | None:
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            return parent
+        parent = parent.parentWidget()
+    return None
+
+
+def whole_in_bar(dialog, button) -> None:
+    """The button is shown, outside every scroll area, fully inside the window, unclipped and at least its size hint wide."""
+    assert button.isVisible(), button.text()
+    assert scroll_ancestor(button) is None, f"{button.text()} sits in a scroll area"
+    assert inside(button, dialog), button.text()
+    assert button.visibleRegion().boundingRect().size() == button.size(), f"{button.text()} is clipped"
+    assert button.width() >= button.sizeHint().width(), button.text()
+
+
+def message_cap(area) -> int:
+    """The tallest the lines of a message area get before they scroll: MESSAGE_MAX_LINES lines of its font."""
+    metrics = area.fontMetrics()
+    return cp.MESSAGE_MAX_LINES * metrics.lineSpacing() + (cp.MESSAGE_MAX_LINES - 1) * 4 + 2
+
+
+@pytest.mark.parametrize("size", BAR_SIZES)
+def test_details_bottom_bar_stays_in_view(qtbot, tmp_path, size):
+    name = "K" * 60
+    row = _kicad_way_row(tmp_path, name)
+
+    def rows(root, mf, *, curated=(), updates=None, listings=(), kicad=None):
+        return [row]
+
+    missing = Issue(Severity.ERROR, "kicad.not_found", "KiCad's settings were not found.")
+    dialog = make(qtbot, tmp_path, size=size, row_statuses=rows, read_index=LIST_READ, kicad_setup=lambda: missing)
+    select(dialog, name)
+    qtbot.wait(100)
+    for button in (dialog._remove_btn, dialog._update_btn):
+        whole_in_bar(dialog, button)
+    assert dialog._update_btn.mapTo(dialog, QPoint(0, 0)).x() > dialog._remove_btn.mapTo(dialog, QPoint(0, 0)).x()
+    area = dialog.message_area()
+    assert area.isVisible() and inside(area, dialog) and scroll_ancestor(area) is None
+    assert area.lines() == ["⚠ A newer version is available (1.0 -> 1.1)."]
+    assert gf.clipped_wrapped_labels(dialog) == []
+    assert dialog.size() == QSize(*size)
+
+    # a library of the collection with a two-line result, the catalog.json note and Generate Tables
+    git = make(qtbot, tmp_path / "git", size=size)
+    (git._root / ".git").mkdir()
+    select(git, "SparkFun")
+    git.show_result([("Added SparkFun.", "success"), ("A second line.", "warning")], generate=True, manifest_note=True)
+    qtbot.wait(100)
+    area = git.message_area()
+    assert area.lines() == ["✓ Added SparkFun.", "⚠ A second line."]
+    assert area.note_text() == cd.MANIFEST_NOTE_TEXT.format(collection=git._root.as_posix())
+    assert area.isVisible() and inside(area, git) and scroll_ancestor(area) is None
+    shown = [b for b in (git._result_generate_btn, git._vars_btn, git._remove_btn, git._update_btn) if b.isVisible()]
+    assert git._result_generate_btn in shown and git._remove_btn in shown
+    for button in shown:
+        whole_in_bar(git, button)
+    assert gf.clipped_wrapped_labels(git) == []
+    assert git.size() == QSize(*size)
 
 
 # -- long text -----------------------------------------------------------------------------------
