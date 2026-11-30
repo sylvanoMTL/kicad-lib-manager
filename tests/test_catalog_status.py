@@ -532,3 +532,160 @@ def test_without_a_view_the_listing_rows_are_as_before(tmp_path):
     rows = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS))
     assert SPARKFUN_ID not in rows and "sparkfun-SparkFun-KiCad-Libraries" in rows
     assert all(row.offer is None and row.kicad is None for row in rows.values())
+
+
+def test_installed_in_kicad_rows(tmp_path):
+    root = _collection(tmp_path)
+    records = [
+        _record("com.example.elsewhere.lib", "2.0", name="Elsewhere Parts", repository_id="0123456789abcdef", license="CC-BY-4.0", install_size=2_400_001),
+        _record("com.example.gone.lib", "1.0", name="Gone From The List"),  # official, but the list no longer has it
+        _record("com.example.some.plugin", "1.0", package_type="plugin"),
+        _record("com.example.some.theme", "1.0", package_type="colortheme", repository_id="0123456789abcdef"),
+        _record("com.example.some.other", "1.0", package_type="template"),
+    ]
+    view = _kicad(tmp_path, records)
+    rows = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view))
+
+    assert {"com.example.some.plugin", "com.example.some.theme", "com.example.some.other"}.isdisjoint(rows)  # no row (D-40)
+    for identifier, name in (("com.example.elsewhere.lib", "Elsewhere Parts"), ("com.example.gone.lib", "Gone From The List")):
+        row = rows[identifier]
+        assert row.state is status.State.INSTALLED_IN_KICAD and row.name == name and row.origin == "kicad"
+        assert row.kicad.identifier == identifier and row.entry is None and row.curated is None and row.listing is None
+        assert row.addable is False and row.folder == tmp_path / "3rdparty"
+    elsewhere = rows["com.example.elsewhere.lib"]
+    assert elsewhere.licence_label == "CC BY 4.0" and elsewhere.size_mb == 3 and elsewhere.size_text == "3 MB"
+    assert rows["com.example.gone.lib"].licence_label == "MIT"
+
+
+def test_a_listed_identifier_installed_from_another_repository_is_read_only(tmp_path):
+    root = _collection(tmp_path)
+    view = _kicad(tmp_path, [_record(FOUR_MS_ID, "1.0", name="Somebody's 4ms", repository_id="0123456789abcdef")])
+    rows = status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view)
+    (row,) = [r for r in rows if r.id == FOUR_MS_ID]
+    assert row.state is status.State.INSTALLED_IN_KICAD and row.name == "Somebody's 4ms" and row.listing is None
+    assert len({r.id.casefold() for r in rows}) == len(rows)
+
+
+def test_pinned_is_installed_without_update(tmp_path):
+    root = _collection(tmp_path)
+    view = _kicad(tmp_path, [_record(SPARKFUN_ID, "9.0.0", pinned=True)], folders=[SPARKFUN_ID])
+    assert SPARKFUN_ID not in view.updates and view.installed[SPARKFUN_ID].pinned
+    row = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view))[SPARKFUN_ID]
+    assert row.state is status.State.INSTALLED and row.kicad.pinned is True
+    assert row.offer.version.version == "10.0.0"  # the plain offer: nothing says the newer version will be put in place
+
+
+def test_a_recorded_listing_with_its_folders_gone_is_folder_missing(tmp_path):
+    root = _collection(tmp_path)
+    view = _kicad(tmp_path, [_record(SPARKFUN_ID, "10.0.0")])  # no folder made
+    row = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view))[SPARKFUN_ID]
+    assert row.state is status.State.FOLDER_MISSING and row.kicad.present is False and row.offer.reason == ""
+    current = _kicad(tmp_path / "again", [_record(SPARKFUN_ID, "10.0.0")], folders=[SPARKFUN_ID])
+    row = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=current))[SPARKFUN_ID]
+    assert row.state is status.State.INSTALLED
+
+
+def test_second_copy(tmp_path):
+    root = _collection(tmp_path, "by-id", "by-address")  # the third entry has no folder
+    mf = Manifest(
+        (
+            replace(_entry("by-id", url="https://github.com/someone/fork.git"), addon_id=FOUR_MS_ID),
+            _entry("by-address", url="https://github.com/sparkfun/SparkFun-KiCad-Libraries.git"),
+            replace(_entry("folder-gone", url="https://github.com/x/y.git"), addon_id="com.github.dawidcislo.alternate-kicad-library"),
+        )
+    )
+    rows = status.row_statuses(root, mf, curated=(WURTH,), listings=LISTINGS, kicad=_kicad(tmp_path))
+    by_id = _by_id(rows)
+
+    four = next(item for item in LISTINGS if item.identifier == FOUR_MS_ID)
+    sparkfun = next(item for item in LISTINGS if item.identifier == SPARKFUN_ID)
+    for id, listing in (("by-id", four), ("by-address", sparkfun)):
+        row = by_id[id]
+        assert row.state is status.State.SECOND_COPY, id
+        assert row.entry is not None and row.origin == "url" and row.listing == listing
+        assert row.addable is False and row.kicad is None
+    gone = by_id["folder-gone"]
+    assert gone.state is status.State.SECOND_COPY and gone.entry is not None  # a folder that is gone is still a second copy
+
+    # the listing keeps its own row, keyed by KiCad's identifier, and is not merged into the clone
+    assert by_id[FOUR_MS_ID].state is status.State.NOT_INSTALLED and by_id[FOUR_MS_ID].entry is None
+    assert by_id[SPARKFUN_ID].state is status.State.NOT_INSTALLED and by_id[SPARKFUN_ID].entry is None
+    assert len({row.id.casefold() for row in rows}) == len(rows)
+
+
+def test_a_folder_missing_clone_of_a_listed_library_is_a_second_copy(tmp_path):
+    root = _collection(tmp_path)  # no ThirdParty folder at all
+    gone = replace(_entry("old-clone", url="https://github.com/dawidcislo/alternate-kicad-library.git"))
+    rows = _by_id(status.row_statuses(root, Manifest((gone,)), curated=(WURTH,), listings=LISTINGS, kicad=_kicad(tmp_path)))
+    assert rows["old-clone"].state is status.State.SECOND_COPY and rows["old-clone"].entry == gone
+
+
+def test_a_clone_that_is_not_a_listed_library_is_not_a_second_copy(tmp_path):
+    root = _collection(tmp_path, "mine", "legacy")
+    mine = _entry("mine", url="https://github.com/me/my-own-lib.git")
+    legacy = replace(_entry("legacy", url="https://github.com/me/legacy-lib.git"), addon_id="org.example.no-longer-listed")
+    rows = _by_id(status.row_statuses(root, Manifest((mine, legacy)), curated=(WURTH,), listings=LISTINGS, kicad=_kicad(tmp_path)))
+    assert rows["mine"].state is status.State.INSTALLED and rows["mine"].origin == "url"
+    assert rows["legacy"].state is status.State.INSTALLED and rows["legacy"].origin == "addon" and rows["legacy"].listing is None
+
+
+def test_without_a_view_nothing_changes(tmp_path):
+    root = _collection(tmp_path, "fork")
+    fork = replace(_entry("fork", url="https://github.com/someone/fork.git"), addon_id=FOUR_MS_ID)
+    rows = _by_id(status.row_statuses(root, Manifest((fork,)), curated=(WURTH,), listings=LISTINGS))
+    four = next(item for item in LISTINGS if item.identifier == FOUR_MS_ID)
+    assert rows["fork"].state is status.State.INSTALLED and rows["fork"].listing == four and rows["fork"].origin == "addon"
+    assert all(row.state not in (status.State.SECOND_COPY, status.State.INSTALLED_IN_KICAD) for row in rows.values())
+    assert all(row.offer is None and row.kicad is None for row in rows.values())
+
+
+def test_kicad_rows_do_not_depend_on_catalog_json(tmp_path):
+    root = _collection(tmp_path, "Stray")
+    view = _kicad(tmp_path, [_record(SPARKFUN_ID, "10.0.0")], folders=[SPARKFUN_ID])
+    unreadable = Issue(Severity.ERROR, "catalog.unreadable", "x")
+    rows = _by_id(status.row_statuses(root, unreadable, curated=(WURTH,), listings=LISTINGS, kicad=view))
+    assert rows[SPARKFUN_ID].state is status.State.INSTALLED
+    assert rows["com.github.4ms.4ms-kicad-lib"].state is status.State.NOT_INSTALLED
+    assert rows["Stray"].state is status.State.UNKNOWN  # the git side still cannot be read
+
+
+def test_kicad_way_rows_ignore_a_stray_folder_of_the_same_name(tmp_path):
+    root = _collection(tmp_path, FOUR_MS_ID)
+    rows = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=_kicad(tmp_path)))
+    assert rows[FOUR_MS_ID].state is status.State.NOT_INSTALLED  # a folder of ThirdParty is not KiCad's install
+
+
+def test_every_row_has_one_home(tmp_path):
+    root = _collection(tmp_path, "SparkFun", "demo", "Stray", "by-id", "by-address")
+    mf = Manifest(
+        (
+            _entry("SparkFun", url=SPARKFUN.url),
+            _entry("demo", url="https://github.com/acme/demo-lib.git"),
+            replace(_entry("by-id", url="https://github.com/someone/fork.git"), addon_id=FOUR_MS_ID),
+            _entry("by-address", url="https://github.com/dawidcislo/alternate-kicad-library.git"),
+        )
+    )
+    records = [
+        _record(CB_ID, "1.0"),  # listed, no versions in the list: still its own row
+        _record("com.github.4ms.4ms-kicad-lib", "1.0.0"),  # official, listed, current
+        _record("com.github.perigoso.keyswitch-kicad-library", "1.0", pinned=True),
+        _record("com.example.elsewhere.lib", "2.0", repository_id="0123456789abcdef"),
+        _record("com.example.gone.lib", "1.0"),
+        _record("com.example.some.plugin", "1.0", package_type="plugin"),
+    ]
+    view = _kicad(tmp_path, records, folders=[r["package"]["identifier"] for r in records])
+    rows = status.row_statuses(root, mf, curated=(SPARKFUN, WURTH), listings=LISTINGS, kicad=view)
+
+    assert len({row.id.casefold() for row in rows}) == len(rows)
+    assert all(not (row.entry is not None and row.kicad is not None) for row in rows)
+    states = {row.id: row.state for row in rows}
+    assert states["SparkFun"] is status.State.INSTALLED  # the curated library, the git way
+    assert states["by-id"] is status.State.SECOND_COPY and states["by-address"] is status.State.SECOND_COPY
+    assert states["demo"] is status.State.INSTALLED and states["Stray"] is status.State.NOT_IN_CATALOG
+    assert states["com.example.elsewhere.lib"] is status.State.INSTALLED_IN_KICAD
+    assert states["com.example.gone.lib"] is status.State.INSTALLED_IN_KICAD
+    assert states["com.github.perigoso.keyswitch-kicad-library"] is status.State.INSTALLED
+    assert "com.example.some.plugin" not in states
+    kicad_rows = [row for row in rows if row.kicad is not None]
+    assert {row.state for row in kicad_rows} <= {status.State.INSTALLED, status.State.INSTALLED_IN_KICAD, status.State.UPDATE_AVAILABLE, status.State.FOLDER_MISSING}
+    assert all(row.entry is None for row in kicad_rows)
