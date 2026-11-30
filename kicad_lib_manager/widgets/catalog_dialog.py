@@ -152,6 +152,11 @@ NOT_IN_CATALOG_STRIP = (
     "deletes it after you confirm."
 )
 UPDATE_STRIP = "⚠ A newer version is available ({installed} -> {available})."
+SECOND_COPY_STRIP = (
+    "⚠ This folder is a copy of {name} that an earlier version of this app downloaded into ThirdParty. "
+    "{name} now installs into KiCad's add-on folder, so this copy is a second one. Remove This Library deletes it "
+    "after you confirm; then add {name} from its own row."
+)
 CHECK_OFFLINE_LINE = "Could not check for updates: GitHub could not be reached."
 STEP_FAILED = "Library catalog step failed: {text}"
 
@@ -1243,7 +1248,7 @@ class CatalogDialog(QDialog):
         """Set every Details row for this row; a row that does not apply is hidden, none is ever blank."""
         installed = row.state in (State.INSTALLED, State.UPDATE_AVAILABLE)
         on_disk = installed or row.state is State.NOT_IN_CATALOG
-        problem = row.state in (State.FOLDER_MISSING, State.NOT_IN_CATALOG)
+        problem = row.state in (State.FOLDER_MISSING, State.NOT_IN_CATALOG, State.SECOND_COPY)
         self._detail_heading.set_full_text(row.name)
         description = self._description(row)
         self._detail_description.setText(description)
@@ -1284,7 +1289,9 @@ class CatalogDialog(QDialog):
         recorded = row.entry is not None
         self._update_btn.setVisible(installed and recorded)
         self._update_btn.setStyleSheet(theme.PRIMARY_BUTTON_QSS if row.state is State.UPDATE_AVAILABLE else "")
-        self._remove_btn.setVisible(((installed or row.state is State.FOLDER_MISSING) and recorded) or row.state is State.NOT_IN_CATALOG)
+        self._remove_btn.setVisible(
+            ((installed or row.state is State.FOLDER_MISSING) and recorded) or row.state in (State.NOT_IN_CATALOG, State.SECOND_COPY)
+        )
         self._vars_btn.setVisible(installed and self._vars_differ)
         self._refresh_detail_buttons()
 
@@ -1508,6 +1515,9 @@ class CatalogDialog(QDialog):
             text = FOLDER_MISSING_STRIP.format(folder=row.folder.as_posix(), repository=self._repository_url(row))
         elif row.state is State.NOT_IN_CATALOG:
             text, token, amber = NOT_IN_CATALOG_STRIP, theme.AMBER, True
+        elif row.state is State.SECOND_COPY:  # D-44: an old clone of a library of KiCad's list; only Remove applies
+            name = row.listing.name if row.listing is not None else row.name
+            text, token, amber = SECOND_COPY_STRIP.format(name=name), theme.AMBER, True
         elif row.state is State.UPDATE_AVAILABLE and row.entry is not None and row.update is not None:
             text = UPDATE_STRIP.format(installed=row.entry.commit[:7], available=(row.update.remote_sha or "")[:7])
             token, amber = theme.AMBER, True
@@ -2682,7 +2692,10 @@ class CatalogDialog(QDialog):
         row, mf = self.current_row(), self._mf
         if row is None or self._flow is not None or self._action_block() is not None or isinstance(mf, Issue):
             return
-        listed = row.entry is not None and row.state in (State.INSTALLED, State.UPDATE_AVAILABLE, State.FOLDER_MISSING)
+        # a second copy is an old clone with its catalog.json entry: the same Remove deletes both, nothing is moved (D-44)
+        listed = row.entry is not None and row.state in (
+            State.INSTALLED, State.UPDATE_AVAILABLE, State.FOLDER_MISSING, State.SECOND_COPY,
+        )
         if not (listed or row.state is State.NOT_IN_CATALOG):
             return
         self._flow = _Flow("remove", row.id, row.name)
