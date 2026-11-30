@@ -4,17 +4,17 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
-status: executing
-stopped_at: Completed 17-37-PLAN.md
-last_updated: "2026-11-30T17:32:18.626Z"
+status: verifying
+stopped_at: Completed 17-39-PLAN.md
+last_updated: "2026-11-30T21:09:07.593Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: 8bebe767ac9b835e3125529907b7b924d966c5dc
+state_head: f63b0270e221b06b0b1d0e8c446ddeab0a74ae6f
 progress:
   total_phases: 8
   completed_phases: 3
-  total_plans: 78
-  completed_plans: 77
+  total_plans: 79
+  completed_plans: 79
   percent: 38
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 17 (Library Catalog) — EXECUTING
 Plan: 38 of 38
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-11-30 — Phase 17 execution started
 
 Progress: [████░░░░░░] 38%
@@ -116,6 +116,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P35 | 16 min | 3 tasks | 11 files |
 | Phase 17 P36 | 20 min | 3 tasks | 7 files |
 | Phase 17 P37 | 11min | 3 tasks | 6 files |
+| Phase 17 P39 | 60 min | 3 tasks | 24 files |
 
 ## Accumulated Context
 
@@ -203,6 +204,10 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-36: a KiCad-way outcome sets the catalog window's finishing state and ends it after the KiCad add-ons group was read again; no rescan, no path-variable question
 - [Phase 17]: 17-36: the startup check of KiCad's list reads it only when KiCad's record holds a library package; the menu counts git and KiCad-list updates together; the recount after a KiCad-way job and the window's Check for Updates is quiet
 - [Phase 17]: 17-37: the KiCad add-ons paragraph sits on the User Guide's Library Tree page without an h3, so the outline numbers and saved section keys stay; the PCM_ names rule (D-34) is documented for Add by URL only; the KiCad-way UI Considerations rows live inside the UI-SPEC addendum
+- [Phase 17]: 17-39: every catalog page ends in a fixed bar (line, one message area, right-aligned buttons; only the data scrolls, its rows one compact grid); Rule B checks the bar at 760 x 520 and 900 x 580
+- [Phase 17]: 17-39: after a KiCad-way job the catalog window is not held; a busy line with a waiting bar shows while the main window reads its add-ons group
+- [Phase 17]: 17-39: a KiCad-way record without folders reads Folders gone with Remove only (no KiCad-way Reinstall); the app's empty staging folder in KiCad's add-on folder is dropped with os.rmdir only, never through a link
+- [Phase 17]: 17-39: a job's result leaves when its row moves on from the state the job left it in, another row is selected or the window closes
 
 ### Pending Todos
 
@@ -254,8 +259,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T17:32:17.726Z
-Stopped at: Completed 17-37-PLAN.md
+Last session: 2026-11-30T21:09:06.533Z
+Stopped at: Completed 17-39-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
