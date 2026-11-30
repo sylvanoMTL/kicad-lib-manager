@@ -10,7 +10,7 @@ import pcmfixtures
 import pytest
 
 from kicad_lib_manager import userdirs
-from kicad_lib_manager.catalog import addons, kicad_pcm
+from kicad_lib_manager.catalog import addons, kicad_pcm, validate
 from kicad_lib_manager.catalog.kicad_pcm import documents_folder as real_documents_folder
 from kicad_lib_manager.models import Issue, Severity
 
@@ -578,3 +578,86 @@ def test_updates_follow_the_record_and_the_list(tmp_path):
     assert {key: value.version for key, value in view.updates.items()} == {names[0]: "1.1", names[5]: "1.1"}
     assert view.installed[names[2]].pinned and names[2] not in view.updates
     assert not view.installed[names[3]].official and names[3] not in view.updates
+
+
+# -- plan 17-33: KiCad's names of a package (D-39) and their clashes (CAT-08, D-20)
+
+NAMES_ID = "com.github.acme.demo-lib"
+NAMES_FOLDER = "com_github_acme_demo-lib"
+
+
+def _row(name: str, uri: str) -> str:
+    return f'  (lib (name "{name}")(type "KiCad")(uri "{uri}")(options "")(descr "Added by Plugin and Content Manager"))\n'
+
+
+def _names_setup(tmp_path, *, pcm=None, sym_rows=(), fp_rows=()):
+    config = pcmfixtures.make_kicad_config(tmp_path / "kicad", "10.0", third_party=tmp_path / "3rdparty", pcm=pcm)
+    (config / "sym-lib-table").write_text("(sym_lib_table\n  (version 7)\n" + "".join(sym_rows) + ")\n", encoding="utf-8")
+    (config / "fp-lib-table").write_text("(fp_lib_table\n  (version 7)\n" + "".join(fp_rows) + ")\n", encoding="utf-8")
+    setup = kicad_pcm.locate(config_base=tmp_path / "kicad")
+    assert not isinstance(setup, Issue)
+    return setup
+
+
+def test_names_preview(tmp_path):
+    third = tmp_path / "3rdparty"
+    pcmfixtures.place_folders(third, NAMES_ID, pcmfixtures.library_files(NAMES_ID, ("Demo", "amp"), ("Demo",)))
+    assert kicad_pcm.library_names(third, NAMES_FOLDER) == (("amp", "Demo"), ("Demo",))
+    assert kicad_pcm.library_names(third, "com_github_acme_nothing") == ((), ())
+
+    setup = _names_setup(
+        tmp_path,
+        pcm={"lib_prefix": "PCM_", "lib_auto_add": False},
+        sym_rows=(_row("PCM_Demo", "${KICAD10_3RD_PARTY}/symbols/com_github_other/Demo.kicad_sym"),),
+        fp_rows=(_row("PCM_amp", "${KICAD10_3RD_PARTY}/footprints/com_github_other/amp.pretty"),),
+    )
+    assert kicad_pcm.taken_names(setup) == frozenset({"PCM_Demo", "PCM_amp"})
+    preview = kicad_pcm.names_preview(setup, ("Demo", "amp"), ("Demo",))
+    assert preview.prefix == "PCM_"
+    assert (preview.symbols, preview.footprints) == (("PCM_amp", "PCM_Demo"), ("PCM_Demo",))
+    # PCM_Demo is a symbol row already (KiCad adds a number); PCM_amp is a footprint row, not a symbol one
+    assert preview.taken == ("PCM_Demo",)
+    assert preview.auto_add is False
+    assert preview.collisions == ()
+
+    # a row that already points into this package's own folder is the package's own row, not a taken name
+    own_row = _names_setup(
+        tmp_path / "own",
+        sym_rows=(_row("PCM_Demo", f"${{KICAD10_3RD_PARTY}}/symbols/{NAMES_FOLDER}/Demo.kicad_sym"),),
+    )
+    assert kicad_pcm.names_preview(own_row, ("Demo",), (), folder=NAMES_FOLDER).taken == ()
+    assert kicad_pcm.names_preview(own_row, ("Demo",), ()).taken == ("PCM_Demo",)
+    assert kicad_pcm.names_preview(own_row, ("Demo",), ()).auto_add is True
+
+
+def test_taken_names_of_an_unreadable_table_is_empty(tmp_path):
+    setup = _names_setup(tmp_path)
+    (setup.config_dir / "sym-lib-table").write_bytes(b"(sym_lib_table\n  (lib (name \"x\"")
+    (setup.config_dir / "fp-lib-table").unlink()
+    assert kicad_pcm.taken_names(setup) == frozenset()
+
+
+def test_names_preview_lists_clashes(tmp_path):
+    setup = _names_setup(tmp_path, pcm={"lib_prefix": "PCM_"})
+    symbols, footprints = ("Demo", "Mine", "Theirs"), ("Demo",)
+    preview = kicad_pcm.names_preview(
+        setup,
+        symbols,
+        footprints,
+        stock_sym={"PCM_Demo"},
+        stock_fp=frozenset(),
+        own={"PCM_Mine": "your Custom libraries"},
+        other_catalog={"PCM_Theirs": "Würth Elektronik"},
+    )
+    assert preview.collisions == (
+        validate.Collision("PCM_Demo", validate.KIND_SYMBOL, "a KiCad library"),
+        validate.Collision("PCM_Mine", validate.KIND_SYMBOL, "your Custom libraries"),
+        validate.Collision("PCM_Theirs", validate.KIND_SYMBOL, "Würth Elektronik"),
+    )
+    assert (preview.symbols, preview.footprints) == (("PCM_Demo", "PCM_Mine", "PCM_Theirs"), ("PCM_Demo",))
+    assert (symbols, footprints) == (("Demo", "Mine", "Theirs"), ("Demo",))
+
+    plain = _names_setup(tmp_path / "plain", pcm={"lib_prefix": ""})
+    bare = kicad_pcm.names_preview(plain, ("Demo",), ("Demo",), stock_sym={"Demo"})
+    assert bare.collisions == (validate.Collision("Demo", validate.KIND_SYMBOL, validate.CLASHES_STOCK),)
+    assert (bare.prefix, bare.symbols, bare.footprints) == ("", ("Demo",), ("Demo",))

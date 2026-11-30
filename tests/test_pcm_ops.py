@@ -3,13 +3,17 @@
 import hashlib
 import inspect
 import json
+import os
+import shutil
+import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pcmfixtures
 import pytest
 
 from kicad_lib_manager import kicad_process
-from kicad_lib_manager.catalog import addons, kicad_pcm, pcm_ops, status
+from kicad_lib_manager.catalog import addons, kicad_pcm, pcm_ops, status, validate
 from kicad_lib_manager.catalog.manifest import Manifest
 from kicad_lib_manager.models import Issue, Severity
 
@@ -628,3 +632,319 @@ def test_update_never_deletes_first(tmp_path, monkeypatch):
     assert events[-1] == ("delete", staged.folder)
     assert not staged.folder.exists()
     assert (third / "resources" / FOLDER / "version.txt").read_text() == "1.1"
+
+
+# -- plan 17-33: remove, reinstall, discard, staging cleanup, the clash maps ----
+
+NEIGHBOUR = "com.github.acme.other-lib"
+NEIGHBOUR_FOLDER = "com_github_acme_other-lib"
+
+
+def _make_link(target, link):
+    """A symbolic link where the platform allows it, else a directory junction (Windows)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except (OSError, NotImplementedError):
+        pass
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def _remove_world(tmp_path, *, pcm=None, package_type="library", repository_id=pcmfixtures.OFFICIAL_ID, folders=True):
+    """Demo Library 1.0 and a neighbour package recorded and unpacked in the add-on folder."""
+    third = tmp_path / "3rdparty"
+    package = pcmfixtures.make_package(
+        IDENTIFIER, versions=[pcmfixtures.version_entry("1.0", sha256="ab" * 32)], package_type=package_type
+    )
+    neighbour = pcmfixtures.make_package(
+        NEIGHBOUR, name="Other Library", versions=[pcmfixtures.version_entry("2.0", sha256="ab" * 32)]
+    )
+    entries = [
+        pcmfixtures.installed_entry(package, "1.0", repository_id=repository_id, repository_name="Acme add-ons" if repository_id != pcmfixtures.OFFICIAL_ID else "KiCad official repository"),
+        pcmfixtures.installed_entry(neighbour, "2.0"),
+    ]
+    config = pcmfixtures.make_kicad_config(tmp_path / "kicad", "10.0", third_party=third, installed=entries, pcm={} if pcm is None else pcm)
+    (config / "sym-lib-table").write_text("(sym_lib_table\n)\n", encoding="utf-8")
+    (config / "fp-lib-table").write_text("(fp_lib_table\n)\n", encoding="utf-8")
+    if folders:
+        pcmfixtures.place_folders(third, IDENTIFIER, pcmfixtures.library_files(IDENTIFIER))
+    pcmfixtures.place_folders(third, NEIGHBOUR, pcmfixtures.library_files(NEIGHBOUR, ("Other",), ("Other",)))
+    return config
+
+
+@pytest.mark.parametrize(
+    "auto_remove, tail",
+    [
+        (True, "KiCad drops its libraries from its library lists the next time it starts."),
+        (False, "Your KiCad setting keeps their rows in its library lists, so remove them there yourself."),
+    ],
+)
+def test_remove_end_to_end(tmp_path, auto_remove, tail):
+    config = _remove_world(tmp_path, pcm={"lib_auto_remove": auto_remove})
+    third = tmp_path / "3rdparty"
+    neighbour_before = {kind: _snapshot(third / kind / NEIGHBOUR_FOLDER) for kind in kicad_pcm.LIBRARY_KINDS}
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    assert plan.refusals == ()
+    assert (plan.identifier, plan.folder_id, plan.name, plan.version) == (IDENTIFIER, FOLDER, "Demo Library", "1.0")
+    assert plan.folders == tuple(third / kind / FOLDER for kind in ("footprints", "3dmodels", "symbols", "resources"))
+    assert (plan.symbol_names, plan.footprint_names) == (("PCM_Demo",), ("PCM_Demo",))
+    assert plan.size_bytes == sum(p.stat().st_size for folder in plan.folders for p in folder.rglob("*") if p.is_file())
+    assert plan.auto_remove is auto_remove
+    issues = pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [(i.severity, i.code, i.text) for i in issues] == [
+        (Severity.SUCCESS, "catalog.kicad_removed", f"Removed Demo Library from KiCad's add-on folder. {tail}")
+    ]
+    for kind in kicad_pcm.KINDS:
+        assert not (third / kind / FOLDER).exists(), kind
+    assert {kind: _snapshot(third / kind / NEIGHBOUR_FOLDER) for kind in kicad_pcm.LIBRARY_KINDS} == neighbour_before
+    data = json.loads((config / "installed_packages.json").read_bytes())
+    assert [entry["package"]["identifier"] for entry in data["packages"]] == [NEIGHBOUR]
+    assert [p for p in (tmp_path / "backups").rglob("*") if p.is_file()]
+    assert list((third / kicad_pcm.STAGING_FOLDER).iterdir()) == []
+
+
+REMOVE_REFUSALS = {
+    "not_recorded": ({}, "com.github.acme.missing", "catalog.kicad_not_installed"),
+    "plugin": ({"package_type": "plugin"}, IDENTIFIER, "catalog.kicad_not_library"),
+    "other_repository": ({"repository_id": "0123456789abcdef"}, IDENTIFIER, "catalog.kicad_other_repository"),
+    "running": ({}, IDENTIFIER, "catalog.kicad_running"),
+    "unknown": ({}, IDENTIFIER, "catalog.kicad_unknown"),
+}
+
+
+@pytest.mark.parametrize("case", list(REMOVE_REFUSALS))
+def test_remove_refusals(tmp_path, case):
+    world, identifier, code = REMOVE_REFUSALS[case]
+    config = _remove_world(tmp_path, **world)
+    third = tmp_path / "3rdparty"
+    before, record_before = _snapshot(third), _sha(config / "installed_packages.json")
+    running = {"running": lambda: ["pcbnew"], "unknown": lambda: None}.get(case, lambda: [])
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, identifier, installed, running=running)
+    assert [i.code for i in plan.refusals] == [code]
+    if case == "not_recorded":
+        assert plan.refusals[0].text == "com.github.acme.missing is not installed in KiCad, so there is nothing to remove."
+    if case == "other_repository":
+        assert plan.refusals[0].text == (
+            "Demo Library was installed from Acme add-ons. Remove it with KiCad's Plugin and Content Manager."
+        )
+    assert pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups") == [plan.refusals[0]]
+    assert _snapshot(third) == before
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+@pytest.mark.parametrize("names, code", [(["kicad"], "catalog.kicad_running"), (None, "catalog.kicad_unknown")])
+def test_remove_refused_when_kicad_runs_at_apply(tmp_path, names, code):
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    before, record_before = _snapshot(third), _sha(config / "installed_packages.json")
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    assert plan.refusals == ()
+    issues = pcm_ops.apply_remove(plan, running=lambda: names, backup_root=tmp_path / "backups")
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, code)]
+    assert _snapshot(third) == before  # nothing set aside
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+def test_remove_never_follows_a_link(tmp_path):
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("not KiCad's", encoding="utf-8")
+    shutil.rmtree(third / "3dmodels" / FOLDER)
+    _make_link(elsewhere, third / "3dmodels" / FOLDER)
+    record_before = _sha(config / "installed_packages.json")
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    assert [i.code for i in plan.refusals] == ["catalog.kicad_link"]
+    assert third / "3dmodels" / FOLDER not in plan.folders
+    assert pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups") == [plan.refusals[0]]
+    assert (elsewhere / "keep.txt").read_text(encoding="utf-8") == "not KiCad's"
+    assert os.path.lexists(third / "3dmodels" / FOLDER)
+    assert (third / "symbols" / FOLDER).is_dir()
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+def test_remove_restores_on_failure(tmp_path, monkeypatch):
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    before = _addon_snapshot(third)
+    record_before = (config / "installed_packages.json").read_bytes()
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    written = _fail_write(monkeypatch)
+    issues = pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.kicad_remove_failed"), (written.severity, written.code)]
+    assert issues[0].text.startswith("Could not remove Demo Library: ")
+    assert issues[0].text.endswith("KiCad's record of it was kept.")
+    assert _addon_snapshot(third) == before
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+def test_remove_restores_when_a_folder_cannot_be_set_aside(tmp_path, monkeypatch):
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    before = _addon_snapshot(third)
+    record_before = (config / "installed_packages.json").read_bytes()
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    _fail_move(monkeypatch, 3)
+    issues = pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.kicad_remove_failed")]
+    assert issues[0].text.endswith("KiCad's record of it was kept.")
+    assert _addon_snapshot(third) == before
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+def _reinstall_world(tmp_path, *, folders=False):
+    """Demo Library recorded at 1.0 (pinned, renamed repository) with its folders gone; the list offers 1.0 and 1.1."""
+    third = tmp_path / "3rdparty"
+    sha, size, install_size = pcmfixtures.make_pcm_zip(
+        tmp_path / "new.zip", IDENTIFIER, pcmfixtures.library_files(IDENTIFIER, marker="1.1")
+    )
+    package = pcmfixtures.make_package(
+        IDENTIFIER,
+        versions=[
+            pcmfixtures.version_entry("1.0", sha256="ab" * 32, size=10, install_size=10),
+            pcmfixtures.version_entry("1.1", sha256=sha, size=size, install_size=install_size),
+        ],
+    )
+    entry = pcmfixtures.installed_entry(package, "1.0", pinned=True, repository_name=RENAMED, timestamp=STAMP)
+    config = pcmfixtures.make_kicad_config(tmp_path / "kicad", "10.0", third_party=third, installed=[entry], pcm={})
+    if folders:
+        pcmfixtures.place_folders(third, IDENTIFIER, pcmfixtures.library_files(IDENTIFIER))
+    return config, package
+
+
+def test_reinstall(tmp_path):
+    config, package = _reinstall_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    plain = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY)
+    assert [i.code for i in plain.refusals] == ["catalog.kicad_installed"]
+    plan = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY, reinstall=True)
+    assert plan.refusals == () and plan.reinstall and plan.version == "1.1"
+    staged = pcm_ops.stage_install(plan, fetch=pcmfixtures.fake_fetch(tmp_path / "new.zip"))
+    assert not isinstance(staged, Issue)
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP + 9)
+    assert [(i.severity, i.code, i.text) for i in issues] == [
+        (
+            Severity.SUCCESS,
+            "catalog.kicad_reinstalled",
+            "Reinstalled Demo Library 1.1 in KiCad's add-on folder. "
+            "KiCad adds its libraries to its library lists the next time it starts.",
+        )
+    ]
+    (entry,) = json.loads((config / "installed_packages.json").read_bytes())["packages"]
+    assert entry["current_version"] == "1.1" and entry["install_timestamp"] == STAMP + 9
+    assert entry["pinned"] is True
+    assert (entry["repository_id"], entry["repository_name"]) == (pcmfixtures.OFFICIAL_ID, RENAMED)
+    assert (tmp_path / "3rdparty" / "resources" / FOLDER / "version.txt").read_text() == "1.1"
+
+
+def test_reinstall_is_refused_while_a_folder_is_there(tmp_path):
+    _, package = _reinstall_world(tmp_path, folders=True)
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY, reinstall=True)
+    assert [(i.code, i.text) for i in plan.refusals] == [
+        ("catalog.kicad_present", "The folders of Demo Library are still in KiCad's add-on folder, so there is nothing to reinstall.")
+    ]
+
+
+def test_discard_and_clean(tmp_path, monkeypatch):
+    _, package = _versions_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    staging = tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER
+    staged = _staged(tmp_path, setup, package, installed)
+    outside = tmp_path / "outside" / staged.folder.name
+    outside.mkdir(parents=True)
+    refused = pcm_ops.discard(replace(staged, folder=outside))
+    assert refused is not None and refused.code == "fs.remove_outside"
+    assert outside.is_dir()
+    assert pcm_ops.discard(staged) is None
+    assert not staged.folder.exists() and staging.is_dir()
+
+    # the staged 1.1 left by a rolled-back update (test_update_rollback) is discarded the same way
+    world = tmp_path / "update"
+    _, update_package, _ = _update_world(world)
+    plan, update_staged = _staged_update(world, update_package)
+    _fail_write(monkeypatch)
+    assert [i.code for i in pcm_ops.apply_update(update_staged, plan, running=lambda: [], backup_root=world / "backups")] == ["fs.write_failed"]
+    assert update_staged.tree.is_dir()
+    assert pcm_ops.discard(update_staged) is None
+    assert not update_staged.folder.exists()
+
+    # leftovers older than an hour go, a younger one stays
+    old, young = staging / "old.0000", staging / "young.0000"
+    for folder in (old, young):
+        (folder / "tree").mkdir(parents=True)
+    hours_ago = time.time() - 2 * 3600
+    os.utime(old, (hours_ago, hours_ago))
+    assert pcm_ops.clean_staging(tmp_path / "3rdparty") == []
+    assert not old.exists() and young.is_dir()
+    assert pcm_ops.clean_staging(tmp_path / "3rdparty", older_than_s=0.0, now=lambda: time.time() + 10) == []
+    assert not young.exists()
+    assert pcm_ops.clean_staging(tmp_path / "nowhere") == []
+
+
+def test_stage_install_cleans_old_leftovers_first(tmp_path):
+    _, package = _versions_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    leftover = tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER / "com_github_acme_demo-lib.dead"
+    (leftover / "tree").mkdir(parents=True)
+    hours_ago = time.time() - 2 * 3600
+    os.utime(leftover, (hours_ago, hours_ago))
+    staged = _staged(tmp_path, setup, package, installed)
+    assert not leftover.exists() and staged.folder.is_dir()
+
+
+def test_stage_install_passes_the_clash_maps(tmp_path):
+    _, package = _versions_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    plain = _staged(tmp_path, setup, package, installed)
+    assert plain.names.collisions == ()
+    assert (plain.names.symbols, plain.names.footprints) == (("PCM_Demo",), ("PCM_Demo",))
+    pcm_ops.discard(plain)
+    staged = _staged(
+        tmp_path, setup, package, installed, stock_sym={"PCM_Demo"}, own={"PCM_Demo": "your Custom libraries"}
+    )
+    assert staged.names.collisions == (
+        validate.Collision("PCM_Demo", validate.KIND_SYMBOL, validate.CLASHES_STOCK),
+        validate.Collision("PCM_Demo", validate.KIND_FOOTPRINT, "your Custom libraries"),
+    )
+    assert (staged.symbol_names, staged.footprint_names) == (("Demo",), ("Demo",))  # nothing renamed
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [i.code for i in issues] == ["catalog.kicad_added"]
+    assert (tmp_path / "3rdparty" / "symbols" / FOLDER / "Demo.kicad_sym").is_file()
+
+
+def test_no_table_is_written_by_update_reinstall_or_remove(tmp_path):
+    config, package, _ = _update_world(tmp_path, pcm={"lib_auto_add": True, "lib_auto_remove": True})
+    watched = [config / name for name in WATCHED]
+    (config / "kicad.json").write_text('{"pcm": {"lib_auto_add": true}}\n', encoding="utf-8")
+    before = [_sha(path) for path in watched]
+    assert all(before)
+    plan, staged = _staged_update(tmp_path, package)
+    assert [i.code for i in pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "b")] == ["catalog.kicad_updated"]
+    setup, installed = _locate(tmp_path)
+    removal = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    assert [i.code for i in pcm_ops.apply_remove(removal, running=lambda: [], backup_root=tmp_path / "b")] == ["catalog.kicad_removed"]
+    assert [_sha(path) for path in watched] == before
+
+    world = tmp_path / "reinstall"
+    config, package = _reinstall_world(world)
+    (config / "sym-lib-table").write_text("(sym_lib_table\n)\n", encoding="utf-8")
+    (config / "fp-lib-table").write_text("(fp_lib_table\n)\n", encoding="utf-8")
+    (config / "kicad.json").write_text('{"pcm": {"lib_auto_add": true}}\n', encoding="utf-8")
+    watched = [config / name for name in WATCHED]
+    before = [_sha(path) for path in watched]
+    setup, installed = _locate(world)
+    plan = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY, reinstall=True)
+    staged = pcm_ops.stage_install(plan, fetch=pcmfixtures.fake_fetch(world / "new.zip"))
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=world / "b", now=lambda: STAMP)
+    assert [i.code for i in issues] == ["catalog.kicad_reinstalled"]
+    assert [_sha(path) for path in watched] == before
