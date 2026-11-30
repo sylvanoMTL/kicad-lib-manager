@@ -5,7 +5,6 @@ the suite's conftest creates (nothing real is read) and the add-on folder is a t
 The scan itself is a fake: only the background read of the add-on folder is real.
 """
 
-import json
 import os
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from kicad_lib_manager import library_scanner, main_window, settings
-from kicad_lib_manager.catalog import kicad_pcm
 from kicad_lib_manager.models import FootprintLibrary, ScanResult, SymbolLibrary
 from kicad_lib_manager.widgets.library_table import ADDONS_GROUP_TEXT
 
@@ -203,3 +201,68 @@ def test_links_see_kicads_stock_footprint_libraries(make_window, tmp_path):
     make_window.wait_read(window)
     assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "OK"
     assert "footprint link" not in log_text(window)
+
+
+def test_generate_tables_leaves_kicad_rows_alone(make_window, tmp_path, qtbot):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    own_sym = SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True)
+    own_fp = FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom", selected=True)
+    window = make_window([ScanResult(symbol_libs=[own_sym], footprint_libs=[own_fp])])
+    make_window.wait_read(window)
+    assert group_of(window._tree._sym_tree) is not None
+
+    sym_row = (
+        f'  (lib (name "PCM_Demo")(type "KiCad")(uri "${{KICAD10_3RD_PARTY}}/symbols/{FOLDER}/Demo.kicad_sym")'
+        '(options "")(descr "Added by Plugin and Content Manager"))\n'
+    )
+    fp_row = (
+        f'  (lib (name "PCM_Demo")(type "KiCad")(uri "${{KICAD10_3RD_PARTY}}/footprints/{FOLDER}/Demo.pretty")'
+        '(options "")(descr "Added by Plugin and Content Manager"))\n'
+    )
+    repo = make_window.repo
+    (repo / "sym-lib-table").write_text(f"(sym_lib_table\n  (version 7)\n{sym_row})\n", encoding="utf-8", newline="")
+    (repo / "fp-lib-table").write_text(f"(fp_lib_table\n  (version 7)\n{fp_row})\n", encoding="utf-8", newline="")
+
+    window._on_generate()
+    qtbot.waitUntil(lambda: not window._path_var_busy, timeout=30000)
+
+    sym_table = (repo / "sym-lib-table").read_text(encoding="utf-8")
+    fp_table = (repo / "fp-lib-table").read_text(encoding="utf-8")
+    assert sym_row in sym_table and fp_row in fp_table
+    # KiCad's rows are the only rows of these libraries, and the app's own library was written beside them
+    assert sym_table.count('(name "PCM_Demo")') == 1 and fp_table.count('(name "PCM_Demo")') == 1
+    assert '(name "New")' in sym_table and '(name "NewFP")' in fp_table
+    assert "Removed from" not in log_text(window)
+
+
+def test_group_follows_rescan(make_window, tmp_path, qtbot):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    window = make_window()
+    make_window.wait_read(window)
+    assert group_of(window._tree._sym_tree).childCount() == 1
+
+    put_package(third, "com_github_acme_second")
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None and window._addon_read is None, timeout=30000)
+    assert make_window.scans == 2
+    group = group_of(window._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["com_github_acme_second", "Demo Library"]
+
+
+def test_a_late_answer_is_dropped(make_window, tmp_path):
+    from kicad_lib_manager.models import AddonScan
+
+    put_package(make_kicad(tmp_path))
+    window = make_window()
+    make_window.wait_read(window)
+    before = group_of(window._tree._sym_tree)
+    assert before is not None
+
+    window._on_addons_read(window._addon_seq - 1, AddonScan(tmp_path, "PCM_"))
+    assert group_of(window._tree._sym_tree) is before
+
+    window._closing = True
+    window._on_addons_read(window._addon_seq, AddonScan(tmp_path, "PCM_"))
+    assert group_of(window._tree._sym_tree) is before

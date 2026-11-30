@@ -3,12 +3,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QGuiApplication
 
-from kicad_lib_manager.models import FootprintLibrary, FootprintRef, ScanResult, SymbolLibrary
+from kicad_lib_manager.models import (
+    AddonPackage, AddonScan, FootprintLibrary, FootprintRef, ScanResult, SymbolLibrary,
+)
 from kicad_lib_manager.widgets import theme
-from kicad_lib_manager.widgets.library_table import LibraryTableWidget
+from kicad_lib_manager.widgets.library_table import ADDONS_GROUP_TEXT, LibraryTableWidget
 
 SYM_C = "Custom/Symbols/Sym_C.kicad_sym"
 SYM_W = "WurthElektronik/KiCad-Library/symbols/Sym_W.kicad_sym"
@@ -795,3 +797,121 @@ def test_rescan_entry_is_disabled_while_a_scan_runs(widget):
 
     widget.set_library_rescan_enabled(True)
     assert widget._build_context_menu(widget._sym_tree, _sym_item(widget, SYM_C)).actions()[-1].isEnabled()
+
+
+# ── The read-only KiCad add-ons group (Phase 17 plan 31, D-41) ────────────
+
+ADDON_SYM = "symbols/com_github_acme_demo-lib/Demo.kicad_sym"
+ADDON_FP = "footprints/com_github_acme_demo-lib/Demo.pretty"
+
+
+def _addon_scan(missing_link=False):
+    package = AddonPackage(
+        "com_github_acme_demo-lib", "Demo Library",
+        symbol_libs=[SymbolLibrary(
+            "PCM_Demo", ADDON_SYM, "com_github_acme_demo-lib",
+            footprint_refs=[FootprintRef("PCM_Demo", "R_0603", not missing_link)],
+        )],
+        footprint_libs=[FootprintLibrary("PCM_Demo", ADDON_FP, "com_github_acme_demo-lib")],
+    )
+    return AddonScan(Path("3rdparty"), "PCM_", [package])
+
+
+def _addon_group(tree):
+    for index in range(tree.topLevelItemCount()):
+        item = tree.topLevelItem(index)
+        if item.text(0) == ADDONS_GROUP_TEXT:
+            return item
+    return None
+
+
+def _addon_items(group):
+    stack = [group]
+    while stack:
+        item = stack.pop()
+        yield item
+        stack.extend(item.child(i) for i in range(item.childCount()))
+
+
+def _addon_snapshot(w):
+    """The check state of every item of the group in both trees (None where there is no check state)."""
+    return [
+        item.data(0, Qt.ItemDataRole.CheckStateRole)
+        for tree in (w._sym_tree, w._fp_tree)
+        for item in _addon_items(_addon_group(tree))
+    ]
+
+
+def test_add_ons_group_is_read_only(widget, scan, qtbot):
+    widget.set_addons(_addon_scan())
+    sym_group, fp_group = _addon_group(widget._sym_tree), _addon_group(widget._fp_tree)
+    assert sym_group is not None and fp_group is not None
+    assert widget._sym_tree.topLevelItem(widget._sym_tree.topLevelItemCount() - 1) is sym_group
+    assert widget._fp_tree.topLevelItem(widget._fp_tree.topLevelItemCount() - 1) is fp_group
+    assert sym_group.child(0).text(0) == "Demo Library" and sym_group.child(0).child(0).text(0) == "PCM_Demo"
+    assert _addon_snapshot(widget) == [None] * 6
+    for tree in (widget._sym_tree, widget._fp_tree):
+        assert not any(item.flags() & Qt.ItemFlag.ItemIsUserCheckable for item in _addon_items(_addon_group(tree)))
+
+    # Select All and Deselect All never touch the group, and the libraries in it never become selected
+    addon_libs = [
+        item.data(0, Qt.ItemDataRole.UserRole)
+        for tree in (widget._sym_tree, widget._fp_tree) for item in _addon_items(_addon_group(tree))
+        if item.parent() is not None and item.parent().parent() is not None
+    ]
+    assert len(addon_libs) == 2
+    widget.select_all()
+    assert _addon_snapshot(widget) == [None] * 6
+    assert not any(lib.selected for lib in addon_libs)
+    assert all(lib.selected for lib in scan.symbol_libs + scan.footprint_libs)
+    widget.deselect_all()
+    assert _addon_snapshot(widget) == [None] * 6
+    assert not any(lib.selected for lib in scan.symbol_libs + scan.footprint_libs)
+
+    # A click on a row of the group changes nothing
+    widget.resize(900, 500)
+    widget.show()
+    qtbot.waitExposed(widget)
+    for tree in (widget._sym_tree, widget._fp_tree):
+        for item in _addon_items(_addon_group(tree)):
+            rect = tree.visualItemRect(item)
+            with qtbot.assertNotEmitted(tree.itemChanged):
+                qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+            with qtbot.assertNotEmitted(tree.itemChanged):
+                qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=rect.topLeft() + QPoint(3, 3))
+    assert _addon_snapshot(widget) == [None] * 6
+    assert not any(lib.selected for lib in addon_libs)
+    assert not any(lib.selected for lib in scan.symbol_libs + scan.footprint_libs)
+
+    # The group survives a populate with a new scan result; set_addons(None) takes it away
+    widget.populate(ScanResult(symbol_libs=[SymbolLibrary("Sym_C", SYM_C, "Custom")]))
+    assert _addon_group(widget._sym_tree) is not None and _addon_group(widget._fp_tree) is not None
+    assert widget._sym_tree.topLevelItemCount() == 2
+    widget.set_addons(None)
+    assert _addon_group(widget._sym_tree) is None and _addon_group(widget._fp_tree) is None
+    assert widget._sym_tree.topLevelItemCount() == 1
+
+
+def test_add_ons_group_context_menu_has_no_rescan(widget):
+    widget.set_addons(_addon_scan())
+    for tree in (widget._sym_tree, widget._fp_tree):
+        for item in _addon_items(_addon_group(tree)):
+            assert _menu_texts(widget._build_context_menu(tree, item)) == ["Expand All", "Collapse All"]
+    # a row of the app's own scan keeps its Rescan entry beside the group
+    assert "Rescan this library" in _menu_texts(widget._build_context_menu(widget._sym_tree, _sym_item(widget, SYM_C)))
+
+
+def test_own_rows_still_drive_each_other_beside_the_group(widget, scan):
+    widget.set_addons(_addon_scan())
+    _sym_item(widget, SYM_C).setCheckState(0, Qt.CheckState.Checked)
+    assert scan.footprint_libs[0].selected and not scan.footprint_libs[1].selected
+    assert _addon_snapshot(widget) == [None] * 6
+
+
+def test_a_broken_link_in_the_group_is_amber_missing_fp(widget):
+    widget.set_addons(_addon_scan(missing_link=True))
+    row = _addon_group(widget._sym_tree).child(0).child(0)
+    assert row.text(3) == "Missing FP"
+    assert row.foreground(0).color().name().lower() == theme.AMBER.lower()
+    ok = _addon_group(widget._fp_tree).child(0).child(0)
+    assert ok.text(2) == "OK"

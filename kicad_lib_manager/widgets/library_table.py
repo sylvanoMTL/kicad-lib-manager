@@ -298,6 +298,7 @@ class LibraryTableWidget(QWidget):
                 for package in scan.packages
             ]
             packages = [(package, libs) for package, libs in packages if libs]
+            packages.sort(key=lambda pair: pair[0].name.casefold())
             if not packages:
                 continue
             group = self._addon_item([ADDONS_GROUP_TEXT], bold_font)
