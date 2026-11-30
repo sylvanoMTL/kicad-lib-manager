@@ -9,6 +9,7 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import catalogfixtures
 
@@ -52,17 +53,23 @@ def make_package(
     identifier: str,
     *,
     name: str = "Demo Library",
-    sha256: str,
-    size: int,
-    install_size: int,
+    sha256: str = "",
+    size: int = 0,
+    install_size: int = 0,
     version: str = "1.0.0",
     status: str = "stable",
     kicad_version: str = "6.0",
     license: str = "CC-BY-4.0",
     resources: dict[str, str] | None = None,
     extra_versions: tuple[dict, ...] = (),
+    versions: list[dict] | None = None,
+    package_type: str = "library",
+    keep_on_update: list[str] | None = None,
 ) -> dict:
-    """A package dict shaped like KiCad's add-on list, with the first version pointing at the fake zip."""
+    """A package dict shaped like KiCad's add-on list, with the first version pointing at the fake zip.
+
+    versions, when given, replaces the first version and extra_versions (build them with version_entry).
+    """
     first = {
         "version": version,
         "status": status,
@@ -72,18 +79,113 @@ def make_package(
         "download_size": size,
         "install_size": install_size,
     }
-    return {
+    package = {
         "$schema": "https://go.kicad.org/pcm/schemas/v1",
         "name": name,
         "description": "A demo library",
         "description_full": "A demo library for the tests",
         "identifier": identifier,
-        "type": "library",
+        "type": package_type,
         "author": {"name": "Ada Lovelace", "contact": {"web": "https://example.org/ada"}},
         "license": license,
         "resources": resources if resources is not None else {"Github": "https://github.com/acme/demo-lib"},
-        "versions": [first, *extra_versions],
+        "versions": list(versions) if versions is not None else [first, *extra_versions],
     }
+    if keep_on_update is not None:
+        package["keep_on_update"] = keep_on_update
+    return package
+
+
+def version_entry(
+    version: str,
+    *,
+    sha256: str = "",
+    size: int = 0,
+    install_size: int = 0,
+    status: str = "stable",
+    kicad_version: str = "6.0",
+    url: str = "https://example.org/demo.zip",
+    **extra,
+) -> dict:
+    """One version of a package as KiCad's list writes it; a sha256 of '' leaves the check value out."""
+    entry = {"version": version, "status": status, "kicad_version": kicad_version, "download_url": url}
+    if sha256:
+        entry["download_sha256"] = sha256
+    entry["download_size"] = size
+    entry["install_size"] = install_size
+    entry.update(extra)
+    return entry
+
+
+def library_files(
+    identifier: str,
+    symbols: tuple[str, ...] = ("Demo",),
+    footprints: tuple[str, ...] = ("Demo",),
+    *,
+    marker: str = "1.0",
+) -> dict[str, bytes]:
+    """The files of a package zip with these symbol and footprint libraries; resources/version.txt holds marker."""
+    folder = identifier.replace(".", "_")
+    files: dict[str, bytes] = {}
+    for stem in symbols:
+        text = catalogfixtures.SYMBOL_TEXT.replace('"Demo:R_0603"', f'"PCM_{footprints[0] if footprints else stem}:R_0603"')
+        files[f"symbols/{stem}.kicad_sym"] = text.encode("utf-8")
+    for stem in footprints:
+        footprint = catalogfixtures.FOOTPRINT_TEXT.rstrip().removesuffix(")")
+        footprint += f'  (model "${{KICAD10_3RD_PARTY}}/3dmodels/{folder}/R_0603.step")\n)\n'
+        files[f"footprints/{stem}.pretty/R_0603.kicad_mod"] = footprint.encode("utf-8")
+    files["3dmodels/R_0603.step"] = b"ISO-10303-21;\nEND-ISO-10303-21;\n"
+    files["resources/icon.png"] = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    files["resources/version.txt"] = marker.encode("utf-8")
+    files["metadata.json"] = json.dumps({"identifier": identifier}).encode("utf-8")
+    return files
+
+
+def place_folders(third_party: Path, identifier: str, files: dict[str, bytes]) -> None:
+    """Write the files of a package zip into the add-on folder as KiCad unpacks them: <kind>/<id with . as _>/<rest>."""
+    folder = identifier.replace(".", "_")
+    for name, data in files.items():
+        kind, _, rest = name.partition("/")
+        if not rest:
+            continue  # a file in the zip root (metadata.json) is never unpacked
+        target = Path(third_party) / kind / folder / rest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+OFFICIAL_ID = hashlib.sha256(OFFICIAL_URL.encode("utf-8")).hexdigest()[:16]
+
+
+def installed_entry(
+    package: dict,
+    version: str,
+    *,
+    pinned: bool = False,
+    repository_id: str = OFFICIAL_ID,
+    repository_name: str = "KiCad official repository",
+    timestamp: int = 1700000000,
+) -> dict:
+    """An entry of installed_packages.json as KiCad writes it (the package without $schema)."""
+    saved = {key: value for key, value in package.items() if key != "$schema"}
+    return {
+        "current_version": version,
+        "install_timestamp": timestamp,
+        "package": saved,
+        "pinned": pinned,
+        "repository_id": repository_id,
+        "repository_name": repository_name,
+    }
+
+
+def free_space(free_bytes: int):
+    """A stand-in for shutil.disk_usage that reports free_bytes free on every folder it is asked about."""
+
+    def usage(path):
+        usage.calls.append(Path(path))
+        return SimpleNamespace(total=max(free_bytes, 1) * 2, used=max(free_bytes, 1), free=free_bytes)
+
+    usage.calls = []
+    return usage
 
 
 def _record_text(entries: list[dict], eol: str) -> str:
