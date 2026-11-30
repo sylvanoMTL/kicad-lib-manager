@@ -2247,3 +2247,43 @@ def test_guide_takes_clicks_while_the_libraries_load(qtbot, make_window):
     finally:
         gate.set()
     qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+
+
+def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot):
+    """Finding 12 (17-38): a folder typed into the Destination box stays the Destination through Rescan."""
+    w = make_window([ScanResult()])
+    w.show()
+    qtbot.waitExposed(w)
+    gone = tmp_path / "gone-project"
+    w._set_dest_items([str(make_window.repo), str(gone)], check_exists=False)  # an entry that will be reported gone
+    history_before = settings.load_dest_history()
+    edit = w._dest_combo.lineEdit()
+    for number, (enter, how) in enumerate(((False, "button"), (True, "button"), (False, "action"), (True, "action"))):
+        typed = str(tmp_path / f"project-{number}")
+        edit.setFocus()
+        edit.selectAll()
+        qtbot.keyClicks(edit, typed)
+        if enter:
+            qtbot.keyClick(edit, Qt.Key.Key_Return)
+        if how == "button":
+            qtbot.mouseClick(w._rescan_btn, Qt.MouseButton.LeftButton)  # the focus leaves the box
+        else:
+            w._rescan_btn.setFocus()
+            w._act_rescan.trigger()
+        qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+        assert w._dest_combo.currentText() == typed, (enter, how)
+        # a background check that reports another entry of the box gone keeps the typed folder
+        w._on_dest_existence({str(gone): False})
+        assert w._dest_combo.currentText() == typed, (enter, how, "existence")
+        w._set_dest_items([str(make_window.repo), str(gone)], check_exists=False)
+    # a typed folder that begins like an entry of the box is not completed to that entry
+    longer = str(tmp_path / "project-x-old")
+    w._set_dest_items([str(make_window.repo), longer], check_exists=False)
+    typed = str(tmp_path / "project-x")
+    edit.setFocus()
+    edit.selectAll()
+    qtbot.keyClicks(edit, typed)
+    qtbot.mouseClick(w._rescan_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert w._dest_combo.currentText() == typed, "completed"
+    assert settings.load_dest_history() == history_before  # display only: the history did not change

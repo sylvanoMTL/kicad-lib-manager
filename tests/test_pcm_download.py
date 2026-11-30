@@ -128,7 +128,7 @@ def test_stage_install_downloads_with_its_default_fetch(tmp_path):
     _config, plan, _body, _sha = _world(tmp_path)
     issue = pcm_ops.stage_install(plan)
     assert isinstance(issue, Issue) and issue.code == "catalog.download_offline"
-    assert not list((tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER).iterdir())
+    assert not (tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER).exists()  # emptied, so dropped (17-39)
 
 
 def test_stage_install_caps_the_download_by_the_list(tmp_path):
@@ -165,7 +165,7 @@ def test_hash_mismatch_is_refused(tmp_path):
         plan, fetch=lambda *a, **k: pcm_download.download_package(*a, opener=server, **k)
     )
     assert isinstance(staged, Issue) and staged.code == "catalog.download_mismatch"
-    assert list((tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER).iterdir()) == []
+    assert not (tmp_path / "3rdparty" / kicad_pcm.STAGING_FOLDER).exists()  # emptied, so dropped (17-39)
 
 
 def test_the_published_value_is_compared_without_letter_case(tmp_path):

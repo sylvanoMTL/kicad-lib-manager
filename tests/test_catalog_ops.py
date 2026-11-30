@@ -824,3 +824,19 @@ def test_an_installed_listing_is_already_listed(tmp_path):
         root, "https://github.com/4ms/4ms-kicad-lib", mf, fake_net()[0], repo_info=_no_lookup, listings=LISTINGS
     )
     assert isinstance(result, Issue) and result.code == "catalog.already_listed"
+
+
+def test_add_by_url_of_an_installed_listed_repository_points_to_its_row(tmp_path):
+    """Finding 10c (17-38): an installed library of KiCad's list is pointed to its row, not offered to be added."""
+    root = make_collection(tmp_path / "col")
+    mf = manifest.load(root)
+    address = "https://github.com/4ms/4ms-kicad-lib"
+    result = ops.check_repository(
+        root, address, mf, fake_net()[0], repo_info=_no_lookup, listings=LISTINGS, installed={FOUR_MS.identifier},
+    )
+    assert isinstance(result, Issue) and result.code == "catalog.on_kicad_list"
+    assert result.text == ops.ON_KICAD_LIST_INSTALLED_TEXT.format(name=FOUR_MS.name) == (
+        "4ms Kicad Libraries is already installed from KiCad's add-on list. Select it in the list to see it."
+    )
+    other = ops.check_repository(root, address, mf, fake_net()[0], repo_info=_no_lookup, listings=LISTINGS, installed={"com.example.x"})
+    assert other.text == ops.ON_KICAD_LIST_TEXT.format(name=FOUR_MS.name)

@@ -223,7 +223,7 @@ def test_tracer_add_the_kicad_way(qtbot, tmp_path):
     assert (world.third / "footprints" / FOLDER_ID / "Demo.pretty" / "R_0603.kicad_mod").is_file()
     assert [entry["package"]["identifier"] for entry in world.record()["packages"]] == [IDENTIFIER]
     assert world.loose_calls == 0 and world.strict_calls >= 2  # the plan and Add Library ask the strict check
-    assert world.staging() == []
+    assert not (world.third / kicad_pcm.STAGING_FOLDER).exists()  # no empty staging folder is left (finding 8)
 
 
 def test_counts_take_the_number_form():
@@ -327,6 +327,19 @@ def test_url_page_points_at_the_row(qtbot, tmp_path):
     ]
     assert dialog._page_kind == "url" and page.field().isEnabled() and page.field().text() == "https://github.com/4ms/4ms-kicad-lib"
     assert asked == [] and world.fetch.calls == []
+
+    # once KiCad's record holds it, the line says it is installed and points to its row (finding 10c)
+    saved = pcmfixtures.make_package(FOUR_MS.identifier, name=FOUR_MS.name, version="1.0", sha256="0" * 64)
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(
+        json.dumps({"packages": [pcmfixtures.installed_entry(saved, "1.0")]}), encoding="utf-8",
+    )
+    dialog._start_view_read()
+    qtbot.waitUntil(lambda: FOUR_MS.identifier in dialog._kicad_view.installed, timeout=10000)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and page.refusal_texts() and "already installed" in page.refusal_texts()[0]), timeout=10000)
+    assert page.refusal_texts() == [
+        "✖ 4ms Kicad Libraries is already installed from KiCad's add-on list. Select it in the list to see it."
+    ]
 
 
 # -- The Details page and buttons of KiCad-way rows (plan 17-35; D-39, D-40) ----------------------------------
@@ -526,10 +539,9 @@ def test_kicad_open_refuses_on_the_licence_page(qtbot, tmp_path):
     dialog = build(qtbot, tmp_path, world)
     licence = open_licence(qtbot, dialog)
     text = (
-        "✖ Close KiCad first (kicad, pcbnew): it keeps its own list of installed add-ons and would undo this change. "
-        "Then try again."
+        "✖ KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change."
     )
-    assert text in texts(licence)
+    assert licence.message_area().lines() == [text]  # no process name (finding 10b)
     assert not licence.primary_button().isVisibleTo(licence) and licence.back_button().isVisibleTo(licence)
     assert licence.back_button().text() == "Back to List"
     assert world.fetch.calls == [] and world.stage_calls == []
@@ -690,28 +702,7 @@ def test_discard_download(qtbot, tmp_path):
     assert outcomes[-1].ok is False and world.record() == {"packages": []}
 
 
-def test_reinstall_kicad_way(qtbot, tmp_path):
-    world = World(tmp_path)  # KiCad's record holds the package, its folders are gone
-    (world.config / kicad_pcm.INSTALLED_FILE).write_text(
-        json.dumps({"packages": [pcmfixtures.installed_entry(world.package, "1.0")]}), encoding="utf-8",
-    )
-    dialog = build(qtbot, tmp_path, world)
-    logs, outcomes = record(dialog)
-    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✖ Problem: folder missing", timeout=10000)
-    select(dialog)
-    assert dialog._reinstall_btn.isVisibleTo(dialog._details_page) and dialog._add_btn.isHidden()
-    licence = open_licence(qtbot, dialog)
-    assert licence.heading_text() == f"Reinstall {NAME}" and cp.LICENCE_BODY_REINSTALL in texts(licence)
-    licence.primary_button().click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind == "package" and idle(dialog)), timeout=10000)
-    package = dialog._package_page
-    assert package.heading_text() == f"Reinstall {NAME}" and package.primary_button().text() == "Reinstall Library"
-    package.primary_button().click()
-    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
-    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
-    assert (outcomes[-1].kind, outcomes[-1].ok, outcomes[-1].where) == ("reinstall", True, "kicad")
-    assert (world.third / "symbols" / FOLDER_ID / "Demo.kicad_sym").is_file()
-    assert any(text.startswith(f"Reinstalled {NAME} 1.0") for level, text in logs if level == "success")
+# test_reinstall_kicad_way is replaced by test_record_without_folders (plan 17-39, finding 9: no Reinstall)
 
 
 def test_names_preview_variants(qtbot, tmp_path):
@@ -1323,3 +1314,97 @@ def test_update_result_goes_when_the_row_moves_on(qtbot, tmp_path):
     dialog._start_view_read()
     qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Not installed", timeout=10000)
     assert result_lines(dialog) == []
+
+
+# -- plan 17-39: a record without folders, an unknown version, the empty staging folder (findings 8, 9, 10) ------
+
+
+def test_record_without_folders(qtbot, tmp_path):
+    """Finding 9: KiCad's record still names the package but its folders are gone (removed in KiCad, its manager open)."""
+    world = World(tmp_path)
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(
+        json.dumps({"packages": [pcmfixtures.installed_entry(world.package, "1.0")]}), encoding="utf-8",
+    )
+    world.answers = [["kicad"]]
+    dialog = build(qtbot, tmp_path, world)
+    logs, outcomes = record(dialog)
+    assert cd.KICAD_GONE_TEXT == "⚠ Folders gone"
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == cd.KICAD_GONE_TEXT, timeout=10000)
+    item = by_name(dialog)[NAME]
+    message = cd.KICAD_GONE_STRIP.format(name=NAME)
+    assert item.foreground(1).color().name().upper() == theme.AMBER.upper() and item.toolTip(1) == message
+    select(dialog)
+    assert dialog.message_area().lines() == ["⚠ " + message]
+    shown = texts(dialog._details_page) + elided(dialog._details_page)
+    assert world.third.as_posix() not in shown
+    assert not any("copied from another computer" in text for text in shown)
+    for key in ("folder", "libraries", "version", "updates"):
+        assert not field_shown(dialog, key), key
+    assert buttons(dialog) == ["Remove This Library"] and dialog._reinstall_btn.isHidden()
+
+    # KiCad runs: Remove This Library ends on the Remove page with the refusal and Back to List only, nothing written
+    dialog._remove_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "remove" and idle(dialog)), timeout=10000)
+    page = dialog._remove_page
+    assert page.message_area().lines() == ["✖ " + pcm_ops.KICAD_RUNNING_TEXT]
+    assert not page.primary_button().isVisibleTo(page) and page.back_button().text() == "Back to List"
+    assert [entry["package"]["identifier"] for entry in world.record()["packages"]] == [IDENTIFIER]
+    page.back_button().click()
+
+    # KiCad closed: only the entry goes, and the row reads Not installed with Add This Library
+    world.answers = [[]]
+    select(dialog)
+    dialog._remove_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "remove" and idle(dialog)), timeout=10000)
+    assert page.line_text() == cp.KICAD_REMOVE_GONE_TEXT.format(name=NAME)
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "Not installed", timeout=10000)
+    assert world.record()["packages"] == [] and outcomes[-1].ok
+    select(dialog)
+    assert buttons(dialog) == ["Add This Library"]
+
+
+def test_unknown_installed_version_is_not_up_to_date(qtbot, tmp_path):
+    """Finding 10a: version 0.7 is in neither KiCad's record nor KiCad's list, so the app does not say up to date."""
+    world = installed_world(tmp_path, listed="1.1", installed="0.7")
+    data = world.record()
+    data["packages"][0]["package"]["versions"] = [pcmfixtures.version_entry("0.5")]
+    (world.config / kicad_pcm.INSTALLED_FILE).write_text(json.dumps(data), encoding="utf-8")
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    text = cd.KICAD_UPDATES_UNKNOWN_TEXT.format(version="0.7")
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].toolTip(1) == text, timeout=10000)
+    item = by_name(dialog)[NAME]
+    assert item.text(1) == "Installed" and item.foreground(1).color().name().upper() == theme.MUTED.upper()
+    select(dialog)
+    assert value(dialog, "updates") == text
+    assert not dialog._update_btn.isEnabled() and dialog._update_btn.toolTip() == text
+    assert cd.KICAD_UPDATES_CURRENT_TEXT not in texts(dialog._details_page)
+
+
+def test_no_empty_staging_folder_is_left(qtbot, tmp_path):
+    """Finding 8: after an Add, a Discard Download and a failed download no staging folder is left in KiCad's add-on folder."""
+    world = World(tmp_path)
+    offline = Issue(Severity.ERROR, "catalog.download_offline", "The download could not reach the server.")
+    calls = []
+
+    def fetch(url, dest, **kw):
+        calls.append(url)
+        return offline if len(calls) == 1 else world.fetch(url, dest, **kw)
+
+    dialog = build(qtbot, tmp_path, world, pcm_fetch=fetch)
+    logs, outcomes = record(dialog)
+    staging = world.third / kicad_pcm.STAGING_FOLDER
+    open_licence(qtbot, dialog).primary_button().click()  # the failed download
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "preview" and idle(dialog)), timeout=10000)
+    assert not staging.exists()
+    dialog._preview_page.back_button().click()
+    package = to_package(qtbot, dialog)  # Discard Download
+    assert staging.is_dir()
+    package.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert not staging.exists()
+    package = to_package(qtbot, dialog)  # Add Library
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes and outcomes[-1].ok), timeout=10000)
+    assert not staging.exists() and (world.third / "symbols" / FOLDER_ID).is_dir()

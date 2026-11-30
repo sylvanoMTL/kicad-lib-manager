@@ -688,3 +688,31 @@ def test_addon_updates_line():
     assert kicad_pcm.addon_updates_line(["A", "B", "C", "D", "E"]) == (
         "5 libraries from KiCad's add-on list have updates: A, B, C, D and 1 more"
     )
+
+
+def test_view_marks_an_unknown_installed_version(tmp_path):
+    """Finding 10a (17-38): an installed version in neither KiCad's record nor KiCad's list has no known update state."""
+
+    def record(identifier, current, versions):
+        entry = _entry(identifier, current_version=current)
+        entry["package"]["versions"] = [{"version": v, "status": "stable", "kicad_version": "6.0"} for v in versions]
+        return entry
+
+    def listing(identifier, *versions):
+        package = pcmfixtures.make_package(identifier, sha256=SHA, size=1, install_size=1)
+        package["versions"] = [
+            {"version": v, "status": "stable", "kicad_version": "6.0", "download_url": "https://example.org/a.zip", "download_sha256": SHA}
+            for v in versions
+        ]
+        (found,) = addons.parse_packages(json.dumps({"packages": [package]}).encode("utf-8"))
+        return found
+
+    known, unknown, pinned = "com.example.known", "com.example.unknown", "com.example.pinned"
+    listings = [listing(known, "1.0", "1.1"), listing(unknown, "2.0"), listing(pinned, "1.0", "1.1")]
+    records = [record(known, "1.0", ("1.0",)), record(unknown, "7.7", ("8.8",)), record(pinned, "0.1", ("0.2",))]
+    records[2]["pinned"] = True
+    setup = _setup(tmp_path, installed=records)
+    view = kicad_pcm.kicad_view(setup, kicad_pcm.read_installed(setup), listings)
+    assert view.unknown_updates == frozenset({unknown}) and unknown not in view.updates
+    assert set(view.updates) == {known}  # pinned: the app does not update it, so its state is not "unknown"
+    assert kicad_pcm.KicadView(None, None, {}).unknown_updates == frozenset()

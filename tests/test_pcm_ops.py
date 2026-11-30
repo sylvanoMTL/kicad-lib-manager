@@ -68,7 +68,7 @@ def test_tracer_install_the_kicad_way(tmp_path):
     assert (third / "3dmodels" / FOLDER / "R_0603.step").is_file()
     assert (third / "resources" / FOLDER / "icon.png").is_file()
     assert not list(third.rglob("metadata.json"))
-    assert list((third / ".lib-manager-staging").iterdir()) == []
+    assert not (third / ".lib-manager-staging").exists()  # the empty staging folder is dropped (finding 8)
 
     raw = (config / "installed_packages.json").read_bytes()
     data = json.loads(raw)
@@ -481,7 +481,7 @@ def test_update_end_to_end(tmp_path):
     assert entry["repository_name"] == RENAMED
     assert entry["install_timestamp"] == STAMP + 60
     assert [p for p in (tmp_path / "backups").rglob("*") if p.is_file()]
-    assert list((third / kicad_pcm.STAGING_FOLDER).iterdir()) == []
+    assert not (third / kicad_pcm.STAGING_FOLDER).exists()  # emptied, so dropped (finding 8)
 
 
 @pytest.mark.parametrize(
@@ -705,7 +705,7 @@ def test_remove_end_to_end(tmp_path, auto_remove, tail):
     data = json.loads((config / "installed_packages.json").read_bytes())
     assert [entry["package"]["identifier"] for entry in data["packages"]] == [NEIGHBOUR]
     assert [p for p in (tmp_path / "backups").rglob("*") if p.is_file()]
-    assert list((third / kicad_pcm.STAGING_FOLDER).iterdir()) == []
+    assert not (third / kicad_pcm.STAGING_FOLDER).exists()  # emptied, so dropped (finding 8)
 
 
 REMOVE_REFUSALS = {
@@ -869,7 +869,7 @@ def test_discard_and_clean(tmp_path, monkeypatch):
     assert refused is not None and refused.code == "fs.remove_outside"
     assert outside.is_dir()
     assert pcm_ops.discard(staged) is None
-    assert not staged.folder.exists() and staging.is_dir()
+    assert not staged.folder.exists() and not staging.exists()  # emptied, so dropped (finding 8)
 
     # the staged 1.1 left by a rolled-back update (test_update_rollback) is discarded the same way
     world = tmp_path / "update"
@@ -951,3 +951,88 @@ def test_no_table_is_written_by_update_reinstall_or_remove(tmp_path):
     issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=world / "b", now=lambda: STAMP)
     assert [i.code for i in issues] == ["catalog.kicad_reinstalled"]
     assert [_sha(path) for path in watched] == before
+
+
+# -- plan 17-39: the empty staging folder (finding 8, D-43) and the KiCad-open refusal (finding 10b) ------------
+
+
+def _staging(base):
+    return base / "3rdparty" / kicad_pcm.STAGING_FOLDER
+
+
+def test_staging_folder_is_dropped_when_empty(tmp_path):
+    # an install, an update, a remove and a discard leave no empty staging folder behind
+    work = tmp_path / "install"
+    _, package = _versions_world(work)
+    setup, installed = _locate(work)
+    staged = _staged(work, setup, package, installed)
+    assert _staging(work).is_dir()
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=work / "backups")
+    assert [i.severity for i in issues] == [Severity.SUCCESS] and not _staging(work).exists()
+
+    work = tmp_path / "update"
+    _, update_package, _ = _update_world(work)
+    plan, staged = _staged_update(work, update_package)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=work / "backups")
+    assert issues[0].severity is Severity.SUCCESS and not _staging(work).exists()
+
+    work = tmp_path / "remove"
+    _remove_world(work)
+    setup, installed = _locate(work)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    issues = pcm_ops.apply_remove(plan, running=lambda: [], backup_root=work / "backups")
+    assert issues[0].severity is Severity.SUCCESS and not _staging(work).exists()
+
+    work = tmp_path / "discard"
+    _, package = _versions_world(work)
+    setup, installed = _locate(work)
+    staged = _staged(work, setup, package, installed)
+    assert pcm_ops.discard(staged) is None and not _staging(work).exists()
+
+    # a download that failed, and one that was stopped
+    for name, code in (("failed", "catalog.download_offline"), ("stopped", "catalog.download_stopped")):
+        work = tmp_path / name
+        _, package = _versions_world(work)
+        setup, installed = _locate(work)
+        plan = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY)
+        issue = Issue(Severity.ERROR, code, "The download did not finish.")
+        assert pcm_ops.stage_install(plan, fetch=lambda url, dest, **kw: issue) is issue
+        assert not _staging(work).exists(), name
+
+    # clean_staging drops it once its old leftover is gone; a younger leftover of another app copy keeps it
+    work = tmp_path / "clean"
+    staging = _staging(work)
+    old = staging / "old.0000"
+    (old / "tree").mkdir(parents=True)
+    hours_ago = time.time() - 2 * 3600
+    os.utime(old, (hours_ago, hours_ago))
+    assert pcm_ops.clean_staging(work / "3rdparty") == [] and not staging.exists()
+    young = staging / "young.0000"
+    (young / "tree" / "symbols").mkdir(parents=True)
+    assert pcm_ops.clean_staging(work / "3rdparty") == []
+    pcm_ops.drop_empty_staging(work / "3rdparty")
+    assert young.is_dir() and (young / "tree" / "symbols").is_dir()
+
+    # a link or junction named like the staging folder is never followed and never removed
+    work = tmp_path / "junction"
+    target = work / "elsewhere"
+    target.mkdir(parents=True)
+    (target / "keep.txt").write_text("keep", encoding="utf-8")
+    (work / "3rdparty").mkdir()
+    _make_link(target, _staging(work))
+    pcm_ops.drop_empty_staging(work / "3rdparty")
+    assert pcm_ops.clean_staging(work / "3rdparty") == []
+    assert os.path.lexists(_staging(work)) and (target / "keep.txt").read_text(encoding="utf-8") == "keep"
+    (target / "keep.txt").unlink()  # even an empty folder behind the link stays
+    pcm_ops.drop_empty_staging(work / "3rdparty")
+    assert os.path.lexists(_staging(work)) and target.is_dir()
+    pcm_ops.drop_empty_staging(tmp_path / "nowhere")  # no add-on folder: nothing happens
+
+
+def test_kicad_open_refusal_names_no_process():
+    assert pcm_ops.KICAD_RUNNING_TEXT == (
+        "KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change."
+    )
+    issue, names = pcm_ops._kicad_state(lambda: ["kicad", "pcbnew"])
+    assert issue.code == "catalog.kicad_running" and issue.text == pcm_ops.KICAD_RUNNING_TEXT and "(" not in issue.text
+    assert names == ("kicad", "pcbnew")  # the names stay for the callers that log them

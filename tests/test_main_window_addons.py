@@ -310,12 +310,12 @@ def test_kicad_way_job_re_reads_the_group(make_window, tmp_path, qtbot, monkeypa
 
     put_package(third, "com_github_acme_second")  # what KiCad's add-on folder holds after the job
     dialog.job_finished.emit(CatalogOutcome("add", IDENTIFIER, "Demo Library", True, where="kicad"))
-    assert dialog.is_finishing() and not window._refreshing
-    qtbot.waitUntil(lambda: not dialog.is_finishing() and window._addon_read is None, timeout=30000)
+    assert not dialog.is_finishing() and not window._refreshing  # no hold (finding 4)
+    qtbot.waitUntil(lambda: window._addon_read is None and dialog.message_area().busy_text() == "", timeout=30000)
 
     group = group_of(window._tree._sym_tree)
     assert [group.child(i).text(0) for i in range(group.childCount())] == ["com_github_acme_second", "Demo Library"]
-    assert seen == [True, False]
+    assert seen == []  # the catalog window was never put into its finishing state
     assert questions == [] and rescans == [] and make_window.scans == scans  # no question, no rescan of the collection
     assert window._catalog_followup is None and not window._refreshing and not window._refresh_overlay.isVisible()
 
@@ -425,3 +425,54 @@ def test_kicad_way_update_recounts_the_menu(make_window, tmp_path, qtbot, monkey
     qtbot.waitUntil(lambda: window._act_catalog.text() == main_window.CATALOG_TEXT, timeout=30000)
     qtbot.waitUntil(lambda: not window._catalog.is_finishing() and window._addon_check is None, timeout=30000)
     assert "KiCad's add-on list" not in log_text(window)[len(shown):]  # the recount after a job is quiet
+
+
+def test_kicad_way_job_does_not_hold_the_window(make_window, tmp_path, qtbot, monkeypatch):
+    """Finding 4 (17-38): after a KiCad-way job the catalog window carries on; a busy line says what still waits."""
+    import threading
+
+    from kicad_lib_manager.widgets import catalog_dialog as cd
+    from kicad_lib_manager.widgets.catalog_dialog import CatalogOutcome
+
+    monkeypatch.setattr(main_window, "CATALOG_SERVICES", catalog_services(), raising=False)
+    third = make_kicad(tmp_path)
+    put_package(third)
+    window = make_window()
+    make_window.wait_read(window)
+    window._open_catalog()
+    dialog = window._catalog
+    finishing = []
+    real_finishing = dialog.set_finishing
+    monkeypatch.setattr(dialog, "set_finishing", lambda on: finishing.append(bool(on)) or real_finishing(on))
+    gate = threading.Event()
+    real_scan = main_window.scan_addons
+
+    def held(*args, **kwargs):
+        gate.wait(10)
+        return real_scan(*args, **kwargs)
+
+    monkeypatch.setattr(main_window, "scan_addons", held)
+    dialog.job_finished.emit(CatalogOutcome("add", IDENTIFIER, "Demo Library", True, where="kicad"))
+    area = dialog.message_area()
+    assert not dialog.is_finishing() and True not in finishing
+    assert area.busy_text() == cd.ADDON_REFRESH_TEXT == "Refreshing the KiCad add-ons list in the main window..."
+    assert area.busy_bar().isVisibleTo(dialog) and area.busy_bar().maximum() == 0  # indeterminate
+    assert dialog._action_block(kicad=True) is None  # the KiCad-way buttons are not held
+    assert dialog._add_url_btn.isEnabled() or dialog._add_url_btn.toolTip() != cd.FINISHING_TIP
+    gate.set()
+    qtbot.waitUntil(lambda: window._addon_read is None and dialog.message_area().busy_text() == "", timeout=30000)
+    group = group_of(window._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["Demo Library"]
+
+    # a read that fails takes the busy line away too
+    def broken(*args, **kwargs):
+        raise RuntimeError("the add-on folder could not be read")
+
+    monkeypatch.setattr(main_window, "scan_addons", broken)
+    dialog.job_finished.emit(CatalogOutcome("remove", IDENTIFIER, "Demo Library", True, where="kicad"))
+    qtbot.waitUntil(lambda: window._addon_read is None and dialog.message_area().busy_text() == "", timeout=30000)
+    # a failed or stopped job starts no read and shows no busy line
+    reads = []
+    monkeypatch.setattr(window, "_start_addon_read", lambda *a, **kw: reads.append(a))
+    dialog.job_finished.emit(CatalogOutcome("update", IDENTIFIER, "Demo Library", False, where="kicad"))
+    assert reads == [] and dialog.message_area().busy_text() == "" and True not in finishing
