@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-20-PLAN.md
-last_updated: "2026-11-30T14:20:43.012Z"
+stopped_at: Completed 17-28-PLAN.md
+last_updated: "2026-11-30T14:33:45.383Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: 6b1fb18ffa6bf83a4a34bb0c77e2d4ae59306e65
+state_head: e372af9955c60c3eb6565173091fb3ef3e88d8cd
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 67
+  completed_plans: 68
   percent: 38
 ---
 
@@ -30,8 +30,8 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 28 of 38
-Status: Executing Phase 17
+Plan: 29 of 38
+Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
 Progress: [████░░░░░░] 38%
@@ -106,6 +106,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P26 | 22min | 2 tasks | 6 files |
 | Phase 17 P18 | 25 min | 2 tasks | 3 files |
 | Phase 17 P19 | 2 days (owner + automated) | 3 tasks | 4 files |
+| Phase 17 P28 | 40 min | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -173,6 +174,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-26: the guide's new section 'If a library cannot be added yet' follows 'Adding by web address'; the plain-language test refuses PCM not followed by an underscore and the word staging
 - [Phase 17]: 17-18: CURATED is Wurth and SparkFun; 4ms and Alternate come from KiCad's add-on list (D-33); Espressif is REJECTED (add-on folder variables, not in KiCad's list)
 - [Phase 17]: 17-19: the git stall window (http.lowSpeedTime) is 600 s; GitHub compresses Wurth for about 105 s with next to no data — 60 s stopped every Wurth download in the rehearsal; the 4-hour clone cap still bounds a download
+- [Phase 17]: 17-28: the test isolation patches kicad_pcm._known_documents_folder (not documents_folder) so the real documents_folder runs in every test; a failed record write in apply_install moves the placed folders back into the staged tree
 
 ### Pending Todos
 
@@ -224,8 +226,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-29T14:56:06.587Z
-Stopped at: Completed 17-19-PLAN.md
+Last session: 2026-11-30T14:33:44.413Z
+Stopped at: Completed 17-28-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
