@@ -3,7 +3,6 @@ import fnmatch
 import json
 import os
 import re
-import stat
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -96,34 +95,8 @@ def _only_vars_changed(before: dict, after: dict, desired: dict[str, str]) -> bo
     return after == expected
 
 
-def _prune_backups(backup_dir: Path, name: str, keep: int) -> list[Issue]:
-    """Delete all but the newest `keep` numbered backups of name; failures only warn."""
-    pattern = re.compile(re.escape(name) + r"_backup_(\d+)$")
-    try:
-        numbered = [
-            (int(m.group(1)), backup_dir / entry)
-            for entry in os.listdir(backup_dir)
-            if (m := pattern.match(entry))
-        ]
-    except OSError:
-        return []
-    numbered.sort(key=lambda item: item[0], reverse=True)
-    issues = []
-    for _, path in numbered[keep:]:
-        try:
-            try:
-                path.unlink()
-            except PermissionError:
-                # A read-only old backup (Windows) cannot be deleted until the bit is cleared
-                os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
-                path.unlink()
-        except OSError as e:
-            issues.append(Issue(
-                Severity.WARNING,
-                "config.prune_failed",
-                f"Could not remove old backup {path.name}: {e.strerror or e}",
-            ))
-    return issues
+# Moved to fsutil so the add-on record writer can use it too; kicad_setup keeps importing this name
+_prune_backups = fsutil.prune_backups
 
 
 def _path_var_refusal(repo_root: Path, repo_str: str, old_vars: dict) -> Issue | None:

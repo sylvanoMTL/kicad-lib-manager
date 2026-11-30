@@ -552,3 +552,33 @@ def test_remove_tree_a_lasting_failure_is_a_plain_issue(tmp_path, monkeypatch):
     assert result.severity is Severity.ERROR
     assert "Access is denied" in result.text and "Traceback" not in result.text
     assert folder.exists()
+
+
+def test_prune_backups_keeps_the_newest(tmp_path):
+    for number in range(1, 8):
+        (tmp_path / f"installed_packages.json_backup_{number}").write_text(str(number), encoding="utf-8")
+    (tmp_path / "other.json_backup_1").write_text("x", encoding="utf-8")
+    (tmp_path / "installed_packages.json_backup_old").write_text("x", encoding="utf-8")
+    # the oldest one is read-only, as a copied backup can be on Windows
+    oldest = tmp_path / "installed_packages.json_backup_1"
+    os.chmod(oldest, stat.S_IREAD)
+
+    assert fsutil.prune_backups(tmp_path, "installed_packages.json", 3) == []
+    left = sorted(p.name for p in tmp_path.iterdir())
+    assert left == [
+        "installed_packages.json_backup_5",
+        "installed_packages.json_backup_6",
+        "installed_packages.json_backup_7",
+        "installed_packages.json_backup_old",
+        "other.json_backup_1",
+    ]
+
+
+def test_prune_backups_is_the_scanner_s_function():
+    from kicad_lib_manager import library_scanner
+
+    assert library_scanner._prune_backups is fsutil.prune_backups
+
+
+def test_prune_backups_in_a_missing_folder_is_quiet(tmp_path):
+    assert fsutil.prune_backups(tmp_path / "nothing", "x.json", 3) == []

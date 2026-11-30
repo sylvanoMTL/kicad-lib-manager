@@ -87,7 +87,8 @@ def make_package(
 
 
 def _record_text(entries: list[dict], eol: str) -> str:
-    text = json.dumps({"packages": entries}, indent=4, ensure_ascii=False, sort_keys=True) + "\n"
+    ordered = sorted(entries, key=lambda entry: entry["package"]["identifier"])  # KiCad keeps its list sorted
+    text = json.dumps({"packages": ordered}, indent=4, ensure_ascii=False, sort_keys=True) + "\n"
     return text.replace("\n", eol)
 
 

@@ -412,11 +412,18 @@ def render(installed: InstalledFile, entries: list[dict]) -> str:
 
 
 def backup_installed(installed: InstalledFile, *, backup_root: Path | None = None, version: tuple[int, int]) -> Path | Issue | None:
-    """Copy the existing file into the app's backups folder (installed_packages/<major.minor>); None when there is no file."""
+    """Copy the existing file into the app's backups folder (installed_packages/<major.minor>); None when there is no file.
+
+    After a good copy only the newest BACKUPS_KEPT are kept; an old backup that cannot be deleted is left (a warning
+    at most, never a failure of this backup).
+    """
     if installed.source is None:
         return None
     folder = (backup_root if backup_root is not None else fsutil.default_backup_dir()) / BACKUP_FOLDER / f"{version[0]}.{version[1]}"
-    return fsutil.backup_file(installed.path, folder)
+    made = fsutil.backup_file(installed.path, folder)
+    if not isinstance(made, Issue):
+        fsutil.prune_backups(folder, INSTALLED_FILE, BACKUPS_KEPT)
+    return made
 
 
 def write_installed(installed: InstalledFile, entries: list[dict]) -> Issue | None:
