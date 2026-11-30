@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 1
+open_count: 0
 waived_count: 0
-fixed_count: 2
+fixed_count: 3
 total_count: 3
-last_updated: 2026-11-30T16:46:13.528Z
+last_updated: 2026-11-30T17:12:19.607Z
 ---
 
 # Broken Windows Ledger
@@ -17,7 +17,7 @@ last_updated: 2026-11-30T16:46:13.528Z
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
 | 1 | 17 | stub | kicad_lib_manager/widgets/catalog_dialog.py | 382 | Add by URL... button has no action yet (plan 17-13 attaches the Add by URL page) | fixed |  | 2026-11-27T10:53:39.885Z | 2026-11-27T11:36:59.995Z |
 | 2 | 17 | stub | kicad_lib_manager/widgets/catalog_dialog.py | 1247 | is_job_running and holds_download answer False until plan 17-13 adds the catalog jobs | fixed |  | 2026-11-27T10:53:40.541Z | 2026-11-27T11:37:00.639Z |
-| 3 | 17 | stub | kicad_lib_manager/widgets/catalog_dialog.py | 2638 | Update This Library and Remove This Library show and enable for rows KiCad's record holds (17-35), but their clicks return early until plan 17-36 wires the KiCad-way update and remove flows | open |  | 2026-11-30T16:46:13.528Z |  |
+| 3 | 17 | stub | kicad_lib_manager/widgets/catalog_dialog.py | 2638 | Update This Library and Remove This Library show and enable for rows KiCad's record holds (17-35), but their clicks return early until plan 17-36 wires the KiCad-way update and remove flows | fixed |  | 2026-11-30T16:46:13.528Z | 2026-11-30T17:12:19.607Z |
 
 ````json
 [
@@ -54,10 +54,10 @@ last_updated: 2026-11-30T16:46:13.528Z
     "file": "kicad_lib_manager/widgets/catalog_dialog.py",
     "line": 2638,
     "description": "Update This Library and Remove This Library show and enable for rows KiCad's record holds (17-35), but their clicks return early until plan 17-36 wires the KiCad-way update and remove flows",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-11-30T16:46:13.528Z",
-    "resolved_at": null,
+    "resolved_at": "2026-11-30T17:12:19.607Z",
     "milestone": "v3.0"
   }
 ]
