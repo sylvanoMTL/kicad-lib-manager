@@ -9,7 +9,7 @@ stopped_at: Completed 17-20-PLAN.md
 last_updated: "2026-11-30T10:41:22.882Z"
 last_activity: 2026-11-29
 last_activity_desc: Phase 17 execution started
-state_head: caab3d37315bfbb89fe09cfea18b80d29d2f95b3
+state_head: 81457d9b00e8b6ab6efea49cfef79b9bfcb0dc50
 progress:
   total_phases: 8
   completed_phases: 3
@@ -212,7 +212,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 5 | Wurth conversion: new upstream Wurth libraries are a note, not a check-1 refusal (d929451); report survives a cp1252 console (cc7dc5d, eea3899) | 2026-11-29 | eea3899 | — |
 | 6 | Wurth conversion way back no longer restores .gitignore, so ThirdParty stays ignored | 2026-11-29 | cf61aff | — |
 | 261129-kvy | Generate Tables keeps (disabled), (hidden), options and descriptions of rewritten entries, also after a move; moves are logged as moves | 2026-11-29 | d44af1b | [261129-kvy-generate-tables-keeps-the-settings-of-re](./quick/261129-kvy-generate-tables-keeps-the-settings-of-re/) |
-| 8 | Wurth conversion check 1 lists stale disabled entries that Generate Tables removed (17-20 live dry run) | 2026-11-29 | 2c3a088 | — |
+| 8 | Wurth conversion check 1 lists stale disabled entries that Generate Tables removed (17-20 live dry run) | 2026-11-29 | 2a97f2e | — |
 
 ## Deferred Items
 

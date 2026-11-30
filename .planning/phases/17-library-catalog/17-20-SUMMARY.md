@@ -26,7 +26,7 @@ key-files:
     - tests/test_wurth_to_catalog.py
 
 key-decisions:
-  - "An entry under the old Würth path that the before snapshot marks disabled with its file already gone, and that Generate Tables removed as stale, is a note in check 1, not a refusal (2c3a088); any other removal still refuses"
+  - "An entry under the old Würth path that the before snapshot marks disabled with its file already gone, and that Generate Tables removed as stale, is a note in check 1, not a refusal (2a97f2e); any other removal still refuses"
   - "At the owner's request the agent drove the real app offscreen on the real setup (no --scratch-root) and ran the shell steps; the owner did the KiCad check"
   - "KiCad 9.0's stale WE_3DMODEL_DIR (D-30) was fixed by the agent at the owner's request, after a backup and with KiCad closed; the script itself still never edits KiCad's settings"
 
@@ -52,12 +52,12 @@ the KiCad check.
 | Live run, no scratch (D-35) | pass: every driver run checked that the settings ini is under `%APPDATA%\KiCadExtLibManager`, that the library root is `<main checkout>` and that there is no scratch line, and stopped otherwise; `--scratch-root` was never passed |
 | KiCad closed for every write (D-25) | pass: kicad, eeschema and pcbnew were checked not running before each run; the script also checked ("KiCad is not running") |
 | Verified bundle before any change | pass: `pre-wurth-catalog-start.bundle` "is okay" |
-| Dry run without refusal | pass, after fix 2c3a088 |
+| Dry run without refusal | pass, after fix 2a97f2e |
 | Apply with post-checks | pass |
 | Rescan: zero missing Würth library or 3D model | pass ("No warnings.") |
 | KiCad shows a Würth part with its 3D model | pass (owner) |
 | Push of the collection and the tag | pass |
-| Backups kept (D-27) | pass |
+| Backups kept (D-27) | pass (deleted afterwards at the owner's request) |
 
 ## Task 1: the catalog Add, Generate Tables and the snapshots
 
@@ -95,7 +95,7 @@ the KiCad check.
 ## Task 2: the script, the checks in the app and KiCad, the push
 
 - **Dry run 1** refused at check 1. Six entries under `WurthElektronik/KiCad-Library` had been removed by Generate Tables: disabled, with their files already gone before the Add. The rehearsal's tables never held them, so 17-19 could not show this.
-  - Fixed in `2c3a088` (GSD fast task): such an entry is now listed as a note. An enabled entry, or one whose file existed, still refuses.
+  - Fixed in `2a97f2e` (GSD fast task): such an entry is now listed as a note. An enabled entry, or one whose file existed, still refuses.
   - Two tests were added. `tests/test_wurth_to_catalog.py --full -n 0`: 23 passed.
 - **Dry run 2:** "the checks passed":
   - "KiCad is not running";
@@ -126,18 +126,18 @@ the KiCad check.
   - `WE_3DMODEL_DIR` there was set to `<main checkout>/ThirdParty/WurthElektronik/3dmodels`.
   - KiCad was closed and the file was backed up first (`kicad_common-9.0.json` in the live folder). Only that line changed.
 - **Push** (owner's request): `git push` (`4f39aa9..ff0efc6 main -> main`) and `git push origin pre-wurth-catalog`. Main is in step with origin.
-- **Kept (D-27), for the owner to delete by hand later:**
-  - `<backup folder>\pre-wurth-catalog-start.bundle`;
-  - `<backup folder>\pre-wurth.bundle`;
-  - `<backup folder>\wurth-modules`;
-  - the tag;
-  - the live folder's copies.
+- **Backups (D-27):** kept through the run and the KiCad check, then deleted at the owner's request on 2026-11-30:
+  `<backup folder>\pre-wurth-catalog-start.bundle`, `<backup folder>\pre-wurth.bundle`, `<backup folder>\wurth-modules`
+  and the tag `pre-wurth-catalog` (locally and on origin). The live folder's copies of the settings and tables stay.
+- **After the run (owner's requests, 2026-11-30):** `Inductor_Wurth_WE-HCIM` disabled in the KiCad 10.0 sym-lib-table
+  (241 of 241 Würth entries disabled; a copy of the table from before is in the live folder); Git for Windows updated
+  from 2.49.0 to 2.56.1.
 
 ## Fixes made during the run
 
 | Commit | Fix |
 |--------|-----|
-| 2c3a088 | conversion check 1 lists stale disabled Würth entries that Generate Tables removed instead of refusing, two tests |
+| 2a97f2e | conversion check 1 lists stale disabled Würth entries that Generate Tables removed instead of refusing, two tests |
 
 ## Findings for the phase review
 
@@ -158,4 +158,4 @@ the KiCad check.
 ## Self-Check: PASSED
 
 - 17-20-SUMMARY.md exists and holds no workstation path (`<main checkout>`, `<backup folder>` only).
-- Commit 2c3a088 exists on main. The collection's ff0efc6 and tag pre-wurth-catalog are on its origin.
+- Commit 2a97f2e exists on main. The collection's ff0efc6 is on its origin.
