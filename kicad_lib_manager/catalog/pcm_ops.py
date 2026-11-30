@@ -14,7 +14,7 @@ import os
 import secrets
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,9 +102,10 @@ class Staged:
     folder: Path
     tree: Path
     kinds: tuple[str, ...]
-    symbol_names: tuple[str, ...]
+    symbol_names: tuple[str, ...]  # library stems (file and .pretty folder names); KiCad's names are in names
     footprint_names: tuple[str, ...]
     warnings: tuple[Issue, ...]
+    names: kicad_pcm.NamesPreview | None = None  # KiCad's names, the names taken in its tables, the clashes (D-39, CAT-08)
 
 
 # ── Space ────────────────────────────────────────────────────────────
@@ -314,17 +315,24 @@ def stage_install(
     fetch: Callable | None = None,
     progress: Callable | None = None,
     cancel=None,
+    stock_sym: Collection[str] = frozenset(),
+    stock_fp: Collection[str] = frozenset(),
+    own: Mapping[str, str] | None = None,
+    other_catalog: Mapping[str, str] | None = None,
 ) -> Staged | Issue:
     """Download the package zip and unpack its library folders into the staging folder; an Issue leaves nothing behind.
 
-    A plan with refusals is returned as its first refusal without fetching anything. fetch(url, dest, *, sha256,
-    max_bytes, progress, cancel) -> Issue | None defaults to pcm_download.download_package. progress(step, done,
-    total) is called with DOWNLOAD_STEP while the zip arrives (total 0 when unknown) and once with CHECK_STEP, 0, 0
-    before the unpack.
+    A plan with refusals is returned as its first refusal without fetching anything. Leftovers older than an hour
+    in the staging folder are deleted first (clean_staging). fetch(url, dest, *, sha256, max_bytes, progress,
+    cancel) -> Issue | None defaults to pcm_download.download_package. progress(step, done, total) is called with
+    DOWNLOAD_STEP while the zip arrives (total 0 when unknown) and once with CHECK_STEP, 0, 0 before the unpack.
+    stock_sym, stock_fp, own and other_catalog are passed to kicad_pcm.names_preview, as ops.stage_add passes them
+    to its check (CAT-08, D-20): the clashes are listed in staged.names, nothing is renamed or refused.
     """
     if plan.refusals:
         return plan.refusals[0]
     fetch = fetch or pcm_download.download_package
+    cleaned = clean_staging(plan.setup.third_party)
     staging = plan.setup.third_party / kicad_pcm.STAGING_FOLDER
     folder = staging / f"{plan.folder_id}.{secrets.token_hex(4)}"
     try:
@@ -358,7 +366,17 @@ def stage_install(
         pass
     symbols = tuple(sorted(p.stem for p in (tree / "symbols").rglob("*.kicad_sym"))) if (tree / "symbols").is_dir() else ()
     footprints = tuple(sorted(p.stem for p in (tree / "footprints").rglob("*.pretty") if p.is_dir())) if (tree / "footprints").is_dir() else ()
-    return Staged(plan, folder, tree, extracted.kinds, symbols, footprints, extracted.warnings)
+    names = kicad_pcm.names_preview(
+        plan.setup,
+        symbols,
+        footprints,
+        stock_sym=stock_sym,
+        stock_fp=stock_fp,
+        own=own,
+        other_catalog=other_catalog,
+        folder=plan.folder_id,
+    )
+    return Staged(plan, folder, tree, extracted.kinds, symbols, footprints, (*extracted.warnings, *cleaned), names)
 
 
 # ── Apply ────────────────────────────────────────────────────────────
@@ -389,16 +407,16 @@ def _undo(moves: list[tuple[Path, Path]]) -> None:
         _try_move(target, source)
 
 
-def _move_all(pairs: list[tuple[Path, Path]], done: list[tuple[Path, Path]]) -> Issue | None:
-    """Move each source to its target, recording every move in done; the Issue of the first failure."""
+def _move_all(pairs: list[tuple[Path, Path]], done: list[tuple[Path, Path]]) -> OSError | None:
+    """Move each source to its target, recording every move in done; the error of the first failure."""
     for source, target in pairs:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            return _move_failed(e)
+            return e
         error = _try_move(source, target)
         if error is not None:
-            return _move_failed(error)
+            return error
         done.append((source, target))
     return None
 
@@ -468,7 +486,7 @@ def apply_install(
     failed = _move_all(pairs, moved)
     if failed is not None:
         _undo(moved)
-        return [failed]
+        return [_move_failed(failed)]
     written = kicad_pcm.write_installed(installed, entries)
     if written is not None:
         _undo(moved)
@@ -495,6 +513,9 @@ LINK_TEXT = (
     "Use KiCad's Plugin and Content Manager for this library."
 )
 UPDATED_TEXT = "Updated {name} to {version}: {added} added, {removed} removed. KiCad sees the new version the next time it starts."
+SET_ASIDE_TEXT = (
+    "Could not set the installed version of {name} aside: {reason}. Close anything that uses its files, then try again."
+)
 LEFTOVER_TEXT = (
     "Part of the old version of {name} could not be deleted yet ({reason}). "
     "It is deleted the next time the catalog starts a job."
@@ -701,10 +722,14 @@ def apply_update(
     if isinstance(backup, Issue):
         return [backup]
     done: list[tuple[Path, Path]] = []
-    failed = _move_all(olds, done) or _move_all(news, done)
+    failed = _move_all(olds, done)
     if failed is not None:
         _undo(done)
-        return [failed]
+        return [_refuse("catalog.move_failed", SET_ASIDE_TEXT.format(name=plan.name, reason=failed.strerror or failed))]
+    failed = _move_all(news, done)
+    if failed is not None:
+        _undo(done)
+        return [_move_failed(failed)]
     written = kicad_pcm.write_installed(installed, entries)
     if written is not None:
         _undo(done)
@@ -725,4 +750,233 @@ def apply_update(
     leftover = _remove(staged.folder, third / kicad_pcm.STAGING_FOLDER)
     if leftover is not None:
         issues.append(Issue(Severity.WARNING, "catalog.kicad_leftover", LEFTOVER_TEXT.format(name=plan.name, reason=leftover.text)))
+    return issues
+
+
+# ── Remove (D-43) ────────────────────────────────────────────────────
+
+REMOVED_TEXT = "Removed {name} from KiCad's add-on folder. {tail}"
+AUTO_REMOVE_TEXT = "KiCad drops its libraries from its library lists the next time it starts."
+NO_AUTO_REMOVE_TEXT = "Your KiCad setting keeps their rows in its library lists, so remove them there yourself."
+REMOVE_FAILED_TEXT = (
+    "Could not remove {name}: {reason}. Close anything that uses files in {folder}, then try again. "
+    "KiCad's record of it was kept."
+)
+REMOVE_UNWRITTEN_TEXT = (
+    "Could not remove {name}: KiCad's list of installed add-ons could not be written, so its folders were put back. "
+    "KiCad's record of it was kept."
+)
+NOT_PUT_BACK_TEXT = (
+    "Some folders of {name} could not be put back in KiCad's add-on folder. Reinstall {name} to download it again."
+)
+REMOVE_LEFTOVER_TEXT = (
+    "Part of {name} could not be deleted yet ({reason}). It is deleted the next time the catalog starts a job."
+)
+
+
+@dataclass(frozen=True)
+class RemovePlan:
+    """What a Remove will do, checked but not written (D-43).
+
+    folders are the package's own <3rdparty>/<kind>/<folder_id> folders of KiCad's eight kinds that exist (links
+    never); symbol_names and footprint_names are KiCad's names (lib_prefix + stem) of the libraries that leave
+    KiCad's lists; auto_remove is KiCad's setting that drops their rows. setup is None only when KiCad's settings
+    were not found.
+    """
+
+    identifier: str
+    folder_id: str
+    name: str
+    version: str
+    folders: tuple[Path, ...]
+    symbol_names: tuple[str, ...]
+    footprint_names: tuple[str, ...]
+    size_bytes: int
+    auto_remove: bool
+    refusals: tuple[Issue, ...]
+    kicad_open: tuple[str, ...]
+    setup: kicad_pcm.KicadSetup | None = None
+
+
+def _size_of(folders) -> int:
+    total = 0
+    for folder in folders:
+        for current, _dirs, files in os.walk(folder, followlinks=False):
+            for leaf in files:
+                try:
+                    total += os.lstat(os.path.join(current, leaf)).st_size
+                except OSError:
+                    continue
+    return total
+
+
+def _package_folders(third: Path, folder_id: str, name: str) -> tuple[list[Path], Issue | None]:
+    """The package's own folders of KiCad's eight kinds that exist; the refusal of a link in place of one."""
+    found: list[Path] = []
+    for kind in kicad_pcm.KINDS:
+        folder = third / kind / folder_id
+        if _is_link(folder):
+            return found, _refuse("catalog.kicad_link", LINK_TEXT.format(name=name, folder=folder.as_posix()))
+        if folder.is_dir():
+            found.append(folder)
+    return found, None
+
+
+def _removable(record: kicad_pcm.InstalledPackage | None, identifier: str, name: str) -> Issue | None:
+    if record is None:
+        return _refuse("catalog.kicad_not_installed", NOT_INSTALLED_TEXT.format(name=name, action="remove"))
+    if record.package_type != "library":
+        return _refuse("catalog.kicad_not_library", NOT_LIBRARY_TEXT)
+    if not record.official:
+        return _other_repository(name, record, "Remove")
+    return None
+
+
+def plan_remove(
+    setup: kicad_pcm.KicadSetup | Issue,
+    identifier: str,
+    installed: kicad_pcm.InstalledFile | Issue,
+    *,
+    running: Callable[[], list[str] | None] = kicad_process.kicad_running_strict,
+) -> RemovePlan:
+    """Check a Remove without writing anything (D-43): only a library record of KiCad's official repository.
+
+    Refusals: KiCad running or its state unknown, KiCad's settings or record unreadable, not recorded, not a
+    library, of another repository, a link in place of one of the package's folders.
+    """
+    refusals: list[Issue] = []
+    issue, open_names = _kicad_state(running)
+    if issue is not None:
+        refusals.append(issue)
+    folder_id = kicad_pcm.folder_id(identifier)
+    if isinstance(setup, Issue):
+        refusals.append(setup)
+        return RemovePlan(identifier, folder_id, identifier, "", (), (), (), 0, True, tuple(refusals), open_names, None)
+    record = None
+    if isinstance(installed, Issue):
+        refusals.append(installed)
+    else:
+        record = _record(installed, identifier)
+    name = record.name if record is not None else identifier
+    folders: list[Path] = []
+    symbols: tuple[str, ...] = ()
+    footprints: tuple[str, ...] = ()
+    if not isinstance(installed, Issue):
+        refusal = _removable(record, identifier, name)
+        if refusal is not None:
+            refusals.append(refusal)
+        else:
+            folders, link = _package_folders(setup.third_party, folder_id, name)
+            if link is not None:
+                refusals.append(link)
+            stems = kicad_pcm.library_names(setup.third_party, folder_id)
+            symbols = tuple(setup.lib_prefix + stem for stem in stems[0])
+            footprints = tuple(setup.lib_prefix + stem for stem in stems[1])
+    return RemovePlan(
+        identifier=identifier,
+        folder_id=folder_id,
+        name=name,
+        version=record.version if record is not None else "",
+        folders=tuple(folders),
+        symbol_names=symbols,
+        footprint_names=footprints,
+        size_bytes=_size_of(folders),
+        auto_remove=setup.lib_auto_remove,
+        refusals=tuple(refusals),
+        kicad_open=open_names,
+        setup=setup,
+    )
+
+
+def apply_remove(
+    plan: RemovePlan,
+    *,
+    running: Callable[[], list[str] | None] = kicad_process.kicad_running_strict,
+    backup_root: Path | None = None,
+) -> list[Issue]:
+    """Delete the package's own folders and its record entry, restorable until the record is written (D-43, D-46).
+
+    KiCad's state is asked again; the record is read again and must still hold the library; the folders are found
+    again on disk (only <3rdparty>/<kind>/<folder_id>, never a link). The record is backed up, every folder is set
+    aside into the staging folder first, the record is written without the entry, then the set-aside folders are
+    deleted with fsutil.remove_tree inside the staging folder. A failure before the write puts every folder back.
+    No other package, plugin, theme or record of another repository is touched; no table row is written.
+    """
+    if plan.refusals:
+        return [plan.refusals[0]]
+    setup = plan.setup
+    third = setup.third_party
+    refusal = closed_check(running)
+    if refusal is not None:
+        return [refusal]
+    installed = kicad_pcm.read_installed(setup)
+    if isinstance(installed, Issue):
+        return [installed]
+    if _removable(_record(installed, plan.identifier), plan.identifier, plan.name) is not None:
+        return [_refuse("catalog.kicad_record_changed", RECORD_CHANGED_TEXT.format(name=plan.name))]
+    folders, link = _package_folders(third, plan.folder_id, plan.name)
+    if link is not None:
+        return [link]
+    entries = [raw for raw in installed.data["packages"] if raw["package"]["identifier"] != plan.identifier]
+    backup = kicad_pcm.backup_installed(installed, backup_root=backup_root, version=setup.version)
+    if isinstance(backup, Issue):
+        return [backup]
+    staging = third / kicad_pcm.STAGING_FOLDER
+    aside = staging / f"{plan.folder_id}.removing.{secrets.token_hex(4)}"
+    pairs = [(folder, aside / folder.parent.name) for folder in folders]
+    done: list[tuple[Path, Path]] = []
+    failed = _move_all(pairs, done)
+    if failed is not None:
+        _undo(done)
+        reason = failed.strerror or str(failed)
+        return [_refuse("catalog.kicad_remove_failed", REMOVE_FAILED_TEXT.format(name=plan.name, reason=reason, folder=third.as_posix()))]
+    written = kicad_pcm.write_installed(installed, entries)
+    if written is not None:
+        _undo(done)
+        issues = [_refuse("catalog.kicad_remove_failed", REMOVE_UNWRITTEN_TEXT.format(name=plan.name)), written]
+        if any(os.path.lexists(target) for _, target in done):
+            issues.append(Issue(Severity.WARNING, "catalog.kicad_leftover", NOT_PUT_BACK_TEXT.format(name=plan.name)))
+        return issues
+    tail = AUTO_REMOVE_TEXT if plan.auto_remove else NO_AUTO_REMOVE_TEXT
+    issues = [Issue(Severity.SUCCESS, "catalog.kicad_removed", REMOVED_TEXT.format(name=plan.name, tail=tail))]
+    leftover = _remove(aside, staging)
+    if leftover is not None:
+        issues.append(Issue(Severity.WARNING, "catalog.kicad_leftover", REMOVE_LEFTOVER_TEXT.format(name=plan.name, reason=leftover.text)))
+    return issues
+
+
+# ── Staging folder ───────────────────────────────────────────────────
+
+def discard(staged: Staged) -> Issue | None:
+    """Delete a download that was not applied (or left by an undone apply); a folder outside the staging folder is left alone."""
+    folder = Path(staged.folder)
+    setup = staged.plan.setup
+    staging = setup.third_party / kicad_pcm.STAGING_FOLDER if setup is not None else None
+    if staging is None or folder.parent != staging:
+        return Issue(Severity.ERROR, "fs.remove_outside", f"{folder.name} is not a download folder of the catalog, so it was left alone.")
+    return _remove(folder, staging)
+
+
+def clean_staging(third_party: Path, *, older_than_s: float = 3600.0, now: Callable[[], float] = time.time) -> list[Issue]:
+    """Delete leftovers in <3rdparty>/.lib-manager-staging older than older_than_s, silently.
+
+    A younger folder may belong to another running copy of the app and is left alone. Only a deletion that failed
+    gives an Issue; the next job tries again.
+    """
+    staging = Path(third_party) / kicad_pcm.STAGING_FOLDER
+    try:
+        children = list(staging.iterdir())
+    except OSError:
+        return []
+    limit = now() - older_than_s
+    issues: list[Issue] = []
+    for child in children:
+        try:
+            if not child.is_dir() or child.stat().st_mtime > limit:
+                continue
+        except OSError:
+            continue
+        failure = _remove(child, staging)
+        if failure is not None:
+            issues.append(failure)
     return issues

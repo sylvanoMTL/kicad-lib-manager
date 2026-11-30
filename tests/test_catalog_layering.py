@@ -72,8 +72,10 @@ ALLOWED: dict[str, set[str]] = {
         "catalog.names",  # the row names come from the one name rule
     },
     "catalog.selection": {"models", "collection"},
-    # KiCad's settings, add-on folder and installed_packages.json (D-38, D-42, D-43); never writes KiCad's library tables
-    "catalog.kicad_pcm": {"models", "fsutil", "userdirs", "library_scanner"},
+    # KiCad's settings, add-on folder and installed_packages.json (D-38, D-42, D-43); never writes KiCad's library tables.
+    # kicad_files reads the global tables for the names preview (read only, D-39); catalog.validate gives its clashes
+    # (CAT-08, D-20) and imports neither kicad_pcm nor a network module
+    "catalog.kicad_pcm": {"models", "fsutil", "kicad_files", "userdirs", "library_scanner", "catalog.validate"},
     # unpacks the library folders of a package zip into a staging tree
     "catalog.pcm_zip": {"models", "fsutil", "catalog.kicad_pcm", "importer.package"},  # the two shared zip rules
     # plan, stage and apply an install of a listed library; starts no process itself (kicad_process does)

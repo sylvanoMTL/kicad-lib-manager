@@ -422,6 +422,7 @@ def _update_world(
 ):
     """Demo Library 1.0 installed (record and folders); KiCad's list offers newest, whose zip is new.zip."""
     third = tmp_path / "3rdparty"
+    tmp_path.mkdir(parents=True, exist_ok=True)
     old_files = pcmfixtures.library_files(IDENTIFIER, old, ("Demo",), marker="1.0")
     new_files = pcmfixtures.library_files(IDENTIFIER, new, ("Demo",), marker=newest)
     sha, size, install_size = pcmfixtures.make_pcm_zip(tmp_path / "new.zip", IDENTIFIER, new_files)
@@ -804,6 +805,7 @@ def test_remove_restores_when_a_folder_cannot_be_set_aside(tmp_path, monkeypatch
 def _reinstall_world(tmp_path, *, folders=False):
     """Demo Library recorded at 1.0 (pinned, renamed repository) with its folders gone; the list offers 1.0 and 1.1."""
     third = tmp_path / "3rdparty"
+    tmp_path.mkdir(parents=True, exist_ok=True)
     sha, size, install_size = pcmfixtures.make_pcm_zip(
         tmp_path / "new.zip", IDENTIFIER, pcmfixtures.library_files(IDENTIFIER, marker="1.1")
     )

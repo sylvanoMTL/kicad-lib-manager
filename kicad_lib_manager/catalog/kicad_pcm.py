@@ -14,13 +14,14 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import fsutil, library_scanner, userdirs
+from .. import fsutil, kicad_files, library_scanner, userdirs
 from ..models import Issue, Severity
+from . import validate
 
 OFFICIAL_URL = "https://repository.kicad.org/repository.json"
 OFFICIAL_NAME = "KiCad official repository"
@@ -331,6 +332,82 @@ def library_names(third_party: Path, folder: str) -> tuple[tuple[str, ...], tupl
         stems(third_party / "symbols" / folder, "*.kicad_sym", False),
         stems(third_party / "footprints" / folder, "*.pretty", True),
     )
+
+
+SYMBOL_TABLE = "sym-lib-table"
+FOOTPRINT_TABLE = "fp-lib-table"
+
+
+def _table_rows(path: Path) -> list[tuple[str, str]]:
+    """(name, uri) of every row of a global library table, read only; an unreadable or missing table gives []."""
+    loaded = kicad_files.load(path)
+    if isinstance(loaded, Issue):
+        return []
+    return [(entry.name, entry.uri or "") for entry in kicad_files.lib_table_entries(loaded.root) if entry.name]
+
+
+def taken_names(setup: KicadSetup) -> frozenset[str]:
+    """The row names of KiCad's global sym-lib-table and fp-lib-table in its settings folder (read only, D-46)."""
+    return frozenset(
+        name for table in (SYMBOL_TABLE, FOOTPRINT_TABLE) for name, _ in _table_rows(setup.config_dir / table)
+    )
+
+
+@dataclass(frozen=True)
+class NamesPreview:
+    """The names KiCad gives a package's libraries in its lists (D-39), and what the preview says about them.
+
+    symbols and footprints are KiCad's names (prefix + stem); taken are those a row of KiCad's tables already
+    uses (KiCad adds a number to them); auto_add is KiCad's setting that adds the rows; collisions are the names
+    also used by a KiCad stock library, an Atomic_ or Custom library or another catalog library (CAT-08, D-20).
+    """
+
+    prefix: str
+    symbols: tuple[str, ...]
+    footprints: tuple[str, ...]
+    taken: tuple[str, ...]
+    auto_add: bool
+    collisions: tuple = ()
+
+
+def _by_name(names) -> tuple[str, ...]:
+    return tuple(sorted(set(names), key=lambda name: (name.casefold(), name)))
+
+
+def names_preview(
+    setup: KicadSetup,
+    symbols: Iterable[str],
+    footprints: Iterable[str],
+    *,
+    stock_sym: Collection[str] = frozenset(),
+    stock_fp: Collection[str] = frozenset(),
+    own: Mapping[str, str] | None = None,
+    other_catalog: Mapping[str, str] | None = None,
+    folder: str = "",
+) -> NamesPreview:
+    """KiCad's names of the library stems given (lib_prefix + stem) and the names they share with others.
+
+    A symbol name is taken when a row of sym-lib-table has it, a footprint name when a row of fp-lib-table has
+    it; with folder (the package's folder name) a row that already points into that package's own folder is not
+    counted, because KiCad keeps it. Clashes go through validate.find_collisions; nothing is renamed or refused.
+    """
+    prefix = setup.lib_prefix
+    sym_names = _by_name(prefix + stem for stem in symbols)
+    fp_names = _by_name(prefix + stem for stem in footprints)
+    taken: set[str] = set()
+    for names, table, kind in ((sym_names, SYMBOL_TABLE, "symbols"), (fp_names, FOOTPRINT_TABLE, "footprints")):
+        own_part = f"/{kind}/{folder}/" if folder else None
+        used = {name for name, uri in _table_rows(setup.config_dir / table) if own_part is None or own_part not in uri}
+        taken.update(name for name in names if name in used)
+    collisions = validate.find_collisions(
+        sym_names,
+        fp_names,
+        stock_fp=stock_fp,
+        stock_sym=stock_sym,
+        own=own or {},
+        other_catalog=other_catalog or {},
+    )
+    return NamesPreview(prefix, sym_names, fp_names, _by_name(taken), setup.lib_auto_add, tuple(collisions))
 
 
 def repository_id(url: str) -> str:
