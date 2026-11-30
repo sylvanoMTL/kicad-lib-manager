@@ -560,8 +560,9 @@ def test_help_names_the_toolbar_help():
 # -- The Library Catalog page (phase 17, plan 17-16; CAT-01, CAT-10) ---------------------------------------------
 
 CATALOG_SECTIONS = [
-    "What the catalog is", "Adding a library", "Adding by web address", "If a library cannot be added yet",
-    "Licences", "Updating", "Removing", "If a library shows a problem", "Update checks", "Path variables",
+    "What the catalog is", "Adding a library", "Adding by web address", "Libraries from KiCad's add-on list",
+    "If a library cannot be added yet", "Licences", "Updating", "Removing", "If a library shows a problem",
+    "Update checks", "Path variables",
 ]
 
 
@@ -662,11 +663,18 @@ def test_catalog_page_update_checks_write_nothing_and_stay_silent_offline():
 
 def test_catalog_page_problems_and_path_variables():
     problems = _catalog_section("If a library shows a problem")
-    for claim in ("Problem: folder missing", "Reinstall This Library", "Problem: not in the catalog", "never deletes"):
+    for claim in (
+        "Problem: folder missing", "Reinstall This Library", "Problem: not in the catalog", "never deletes",
+        "Problem: second copy", "Remove This Library", "its own row",
+    ):
         assert claim in problems, claim
     variables = _catalog_section("Path variables")
     for claim in ("Change KiCad path variables?", "No is the default", "Set Path Variables...", "restart KiCad"):
         assert claim.casefold() in variables.casefold(), claim
+    # D-39: KiCad finds the 3D models of its add-ons itself
+    assert "KiCad's add-on list need no path variable" in variables
+    by_url = _catalog_section("Adding by web address")
+    assert "on KiCad's add-on list" in by_url and "points you to its row" in by_url  # D-44: no second copy by URL
 
 
 def test_catalog_page_plain_language():
@@ -692,22 +700,48 @@ def test_catalog_page_names_kicads_list():
 
 
 def test_catalog_page_explains_cannot_be_added_yet():
+    """D-47 (plan 17-37): the reasons are KiCad's version rules; the D-33 program, other-site and packed-file
+    reasons are gone."""
     section = _catalog_section("If a library cannot be added yet")
     for claim in (
-        "Cannot be added yet", "part of the repository of a program", "another site than GitHub", "packed file",
-        "KiCad's Plugin and Content Manager", "no Add This Library",
+        "Cannot be added yet", "no Add This Library",
+        "no version", "newer KiCad", "check value", "KiCad's settings were not found",
     ):
         assert claim in section, claim
+    for old in ("part of the repository of a program", "another site than GitHub", "packed file"):
+        assert old not in section, old
 
 
 def test_catalog_page_explains_the_names():
     adding = _catalog_section("Adding a library")
-    for claim in (
-        "from KiCad's add-on list", "Names in KiCad",
-        "PCM_Espressif", "their own names", "KiCad's own entry", "left alone",
-    ):
+    for claim in ("from KiCad's add-on list", "Names in KiCad", "the next time it starts"):
         assert claim in adding, claim
     assert "footprint files" in adding  # the check counts them while it runs
+    by_url = _catalog_section("Adding by web address")  # the PCM_ rule (D-34) now applies to these only
+    for claim in ("PCM_Espressif", "their own names", "KiCad's own entry"):
+        assert claim in by_url, claim
+
+
+def test_catalog_page_explains_kicads_way():
+    """D-38 to D-43, D-46, D-47, D-49 (plan 17-37): the libraries of KiCad's list, the KiCad way."""
+    section = _catalog_section("Libraries from KiCad's add-on list")
+    for claim in (
+        "KiCad's add-on folder", "KiCad's list of installed add-ons", "the next time it starts", "Close KiCad first",
+        "Pinned in KiCad", "Installed in KiCad", "testing version", "Names in KiCad", "both",
+        "newest KiCad", "backup",
+    ):
+        assert claim in section, claim
+    # a user who stops using the app carries on with KiCad's own manager
+    assert "carry on with KiCad's Plugin and Content Manager" in section
+    for word in ("never touches", "installed_packages", "3rdparty"):
+        assert word not in section, word
+
+
+def test_main_window_page_names_the_add_ons_group():
+    """D-41 (plan 17-31): the read-only KiCad add-ons group of both trees."""
+    page = _page_text("library_tree")
+    for claim in ("KiCad add-ons", "no tick box", "Generate Tables"):
+        assert claim in page, claim
 
 
 def test_catalog_page_mentions_the_refresh_and_the_log():
@@ -729,7 +763,7 @@ def test_guide_mentions_the_scratch_switch():
 
 def test_help_library_tree_names_catalog_sources():
     page = _page_text("library_tree")
-    assert "each catalog library" in page and "SparkFun" in page
+    assert "each catalog library" in page and "WurthElektronik" in page
 
 
 # -- Numbered menu with the pages' sections (plan 12-14, G-12-11) ---------------------------------------------
