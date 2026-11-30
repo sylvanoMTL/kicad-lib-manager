@@ -224,6 +224,9 @@ CANCEL_UPDATING_TEXT = "Cancel Updating"
 CANCEL_REMOVING_TEXT = "Cancel Removing"
 REMOVE_CANCEL_TIP = "Removing cannot be stopped halfway. It ends in a moment."
 REMOVE_CLOSE_TEXT = "Removing cannot be stopped halfway. Close this window after it ends."
+# Update Library of a library of KiCad's list: the new version is already downloaded, the write cannot be stopped (D-49)
+UPDATE_CANCEL_TIP = "Updating cannot be stopped halfway. It ends in a moment."
+UPDATE_CLOSE_TEXT = "Updating cannot be stopped halfway. Close this window after it ends."
 CONSEQUENCE_UPDATE = "{name} stays on the version it has now."
 RESULT_UPDATED = "Updated {name} to {commit}: {a} libraries added, {r} removed."
 RESULT_REMOVED = "Removed {name}. Press Generate Tables to drop its libraries from your KiCad library tables."
@@ -291,6 +294,7 @@ class _Job:
     stopping: bool = False
     dropped: bool = False
     checking: bool = False  # a file count of the check was shown; a later git line never resets the strip
+    final: bool = False  # a write in KiCad's folders that cannot be stopped halfway (the KiCad way's Update Library, D-49)
 
 
 @dataclass
@@ -307,6 +311,23 @@ class _Flow:
 
 
 _STOPPED = object()  # what a stage job returns when the user pressed Cancel
+
+
+def _package_reporter(progress: Callable) -> Callable:
+    """pcm_ops' (step, done, total) as the job's progress: the download as a whole per cent (no value when its size
+    is not known, at most 99), then 100 for the check of the downloaded package; each value is sent once."""
+    sent = [object()]
+
+    def report(step, done, total):
+        if step == pcm_ops.DOWNLOAD_STEP:
+            value = None if total <= 0 else min(99, done * 100 // total)
+        else:
+            value = 100  # the job strip reads Checking {name}...
+        if value != sent[0]:
+            sent[0] = value
+            progress("", value)
+
+    return report
 _FILES_STEP = "check-files"  # the text of a progress emission that carries the check's file count: (marker, files done, files in all)
 _STOPPABLE = ("check", "stage", "look", "apply")  # the phases a Cancel button or a close question can stop
 
@@ -367,6 +388,11 @@ class CatalogServices:
     pcm_plan_install: Callable = pcm_ops.plan_install
     pcm_stage_install: Callable = pcm_ops.stage_install
     pcm_apply_install: Callable = pcm_ops.apply_install
+    pcm_plan_update: Callable = pcm_ops.plan_update
+    pcm_stage_update: Callable = pcm_ops.stage_update
+    pcm_apply_update: Callable = pcm_ops.apply_update
+    pcm_plan_remove: Callable = pcm_ops.plan_remove
+    pcm_apply_remove: Callable = pcm_ops.apply_remove
     pcm_discard: Callable = pcm_ops.discard
     pcm_fetch: Callable = pcm_download.download_package
     # The KiCad way's fail-closed check (D-43): None (the process list could not be read) counts as KiCad open;
@@ -716,7 +742,7 @@ class CatalogDialog(QDialog):
         self._package_page.primary_pressed.connect(self._on_package_primary)
         self._package_page.back_pressed.connect(self._on_package_back)
         self._update_page.primary_pressed.connect(self._on_update_primary)
-        self._update_page.back_pressed.connect(self._on_page_back)
+        self._update_page.back_pressed.connect(self._on_update_back)
         self._remove_page.primary_pressed.connect(self._on_remove_primary)
         self._remove_page.back_pressed.connect(self._on_page_back)
         self._show_page(self._empty_page)
@@ -1906,9 +1932,12 @@ class CatalogDialog(QDialog):
         """Join a finished worker; QThread.finished arrives just before the thread ends, so the bounded wait is short."""
         worker.wait(2000)
 
-    def _start_job(self, phase: str, flow: str, name: str, fn: Callable, on_done: Callable) -> _Job:
-        """Run fn(progress, cancel) on a worker as the one job; on_done(job, value) runs on the GUI thread when it ends."""
-        job = _Job(phase, flow, name, threading.Event(), self._gen, on_done)
+    def _start_job(self, phase: str, flow: str, name: str, fn: Callable, on_done: Callable, *, final: bool = False) -> _Job:
+        """Run fn(progress, cancel) on a worker as the one job; on_done(job, value) runs on the GUI thread when it ends.
+
+        final marks a write that cannot be stopped halfway: its cancel button is disabled and a close waits for it.
+        """
+        job = _Job(phase, flow, name, threading.Event(), self._gen, on_done, final=final)
 
         def run(emit):
             def progress(text, percent, total=0):
@@ -1943,6 +1972,8 @@ class CatalogDialog(QDialog):
             text, cancel = LOOKING_TEXT.format(name=job.name), CANCEL_UPDATING_TEXT
         elif job.phase == "apply":
             text, cancel = UPDATING_NAME_TEXT.format(name=job.name), CANCEL_UPDATING_TEXT
+            if job.final:
+                stoppable, unstoppable_tip = False, UPDATE_CANCEL_TIP
         elif job.phase == "remove":
             text, cancel = REMOVING_NAME_TEXT.format(name=job.name), CANCEL_REMOVING_TEXT
             stoppable, unstoppable_tip = False, REMOVE_CANCEL_TIP
@@ -1963,6 +1994,15 @@ class CatalogDialog(QDialog):
         self._job_label.set_full_text(text)
 
     def _on_job_progress(self, job: _Job, percent: int, total: int = 0, text: str = "") -> None:
+        if job is self._job and job.phase == "look" and not job.stopping:
+            # the look for changes of a library of KiCad's list downloads the new version: the bar follows the
+            # download, the text stays Looking for changes in {name}...
+            if 0 <= percent < 100:
+                self._job_bar.setRange(0, 100)
+                self._job_bar.setValue(percent)
+            else:
+                self._job_bar.setRange(0, 0)
+            return
         if job is not self._job or job.phase != "stage" or job.stopping:
             return
         if text == _FILES_STEP:  # the check of the downloaded files: percent carries the files done
@@ -1992,7 +2032,7 @@ class CatalogDialog(QDialog):
 
     def _on_cancel_clicked(self) -> None:
         job = self._job
-        if job is not None and job.phase in _STOPPABLE and not job.stopping:
+        if job is not None and job.phase in _STOPPABLE and not job.stopping and not job.final:
             self._cancel_job(job)
 
     def _cancel_job(self, job: _Job) -> None:
@@ -2212,6 +2252,9 @@ class CatalogDialog(QDialog):
             return
         if not isinstance(package, dict):
             return
+        if kind == "update":
+            self._begin_kicad_update(row, package)
+            return
         services = self._services
         setup = view.setup if view.setup is not None else view.issue
         reinstall = kind == "reinstall"
@@ -2256,21 +2299,9 @@ class CatalogDialog(QDialog):
         def stage(progress, cancel):
             stock_fp = frozenset(services.stock_fp(fp_dir))
             stock_sym = frozenset(services.stock_sym(fp_dir))
-            sent = [object()]
-
-            def report(step, done, total):
-                """The download as a whole per cent (no value when its size is not known), then the check."""
-                if step == pcm_ops.DOWNLOAD_STEP:
-                    value = None if total <= 0 else min(99, done * 100 // total)
-                else:
-                    value = 100  # the job strip reads Checking {name}...
-                if value != sent[0]:
-                    sent[0] = value
-                    progress("", value)
-
             result = services.pcm_stage_install(
-                plan, fetch=services.pcm_fetch, progress=report, cancel=cancel, stock_sym=stock_sym, stock_fp=stock_fp,
-                own=own, other_catalog=other,
+                plan, fetch=services.pcm_fetch, progress=_package_reporter(progress), cancel=cancel, stock_sym=stock_sym,
+                stock_fp=stock_fp, own=own, other_catalog=other,
             )
             if cancel.is_set():  # a download that finished as the user pressed Cancel is deleted, never shown
                 if isinstance(result, pcm_ops.Staged):
@@ -2599,10 +2630,11 @@ class CatalogDialog(QDialog):
             name = self._flow.name if self._flow is not None else (staged.plan.name if staged.plan is not None else staged.source.name)
             issue = self._services.discard_staging(staged)
         self._staged = None
+        updating = self._flow is not None and self._flow.kind == "update"  # the new version of a library of KiCad's list
         if isinstance(issue, Issue):
             self.log_line.emit(LOG_DISCARD_FAILED.format(name=name, text=issue.text), "error")
         else:
-            self.log_line.emit(LOG_DISCARDED.format(name=name), "info")
+            self.log_line.emit((LOG_STOPPED_UPDATING if updating else LOG_DISCARDED).format(name=name), "info")
 
     def _abandon_flow(self) -> None:
         """Drop the job, the page and the flow without asking: the window closed or the collection changed."""
@@ -2638,6 +2670,10 @@ class CatalogDialog(QDialog):
     def _on_update_clicked(self) -> None:
         """Update This Library: look for changes first (the folder is not touched); the preview is the next stop."""
         row, net = self.current_row(), self._net_status
+        if row is not None and row.entry is None and self._is_kicad_row(row) and row.kicad is not None:
+            if row.state is State.UPDATE_AVAILABLE:
+                self._begin_kicad_flow("update", row)  # D-40, D-49: KiCad's list and add-on folder, never a git fetch
+            return
         if (
             row is None or row.entry is None or row.state is not State.UPDATE_AVAILABLE or self._flow is not None
             or self._action_block() is not None or net is None or net.net is None or isinstance(self._mf, Issue)
@@ -2681,6 +2717,118 @@ class CatalogDialog(QDialog):
             page.show_plan(value, name=name)
         self._enter_page("update")
 
+    def _begin_kicad_update(self, row: status.Row, package: dict) -> None:
+        """Look for changes in a library of KiCad's list (D-40, D-43, D-49) on a worker.
+
+        The plan asks KiCad's state with the strict check, reads KiCad's record again and applies its refusals
+        (pinned, another repository, keep files on update, no newer version, space); without a refusal the new
+        version is downloaded and checked into the staging folder. Nothing in KiCad's folders or record changes
+        before Update Library; Cancel Updating stops the download and deletes it.
+        """
+        view, services = self._kicad_view, self._services
+        setup = view.setup if view.setup is not None else view.issue
+        self._flow = _Flow("update", row.id, row.name, kicad=True, row=row)
+        self._lock_list(True)
+
+        def look(progress, cancel):
+            target = setup if setup is not None else services.kicad_setup()
+            installed = target if isinstance(target, Issue) else services.read_installed(target)
+            plan = services.pcm_plan_update(
+                target, package, installed, running=services.kicad_running_strict, free_space=services.free_space,
+            )
+            if cancel.is_set():
+                return _STOPPED
+            if plan.refusals:
+                return plan
+            staged = services.pcm_stage_update(plan, fetch=services.pcm_fetch, progress=_package_reporter(progress), cancel=cancel)
+            if cancel.is_set():  # a download that finished as the user pressed Cancel is deleted, never shown
+                if isinstance(staged, pcm_ops.Staged):
+                    services.pcm_discard(staged)
+                return _STOPPED
+            return staged if isinstance(staged, Issue) else (plan, staged)
+
+        self._start_job("look", "update", row.name, look, self._on_kicad_looked)
+
+    def _on_kicad_looked(self, job: _Job, value) -> None:
+        flow = self._flow
+        if flow is None or flow.kind != "update" or not flow.kicad:
+            return
+        if value is _STOPPED or job.stopping:
+            if isinstance(value, tuple) and isinstance(value[1], pcm_ops.Staged):
+                self._services.pcm_discard(value[1])
+            self._stopped_update(flow)
+            return
+        if isinstance(value, Issue):  # the download or its check failed
+            self._show_update_refusal(value)
+            return
+        if isinstance(value, pcm_ops.UpdatePlan):  # pinned, another repository, keep files, KiCad open, ... (D-40, D-43)
+            flow.plan = value
+            self._show_update_refusal(value.refusals[0])
+            return
+        plan, staged = value
+        flow.plan = plan
+        self._staged = staged
+        self._update_page.show_package_plan(plan, staged, name=flow.name)
+        self._enter_page("update")
+        self._emit_busy()
+
+    def _apply_kicad_update(self) -> None:
+        """Update Library of a library of KiCad's list: the one place pcm_apply_update is called from (D-49).
+
+        KiCad's state is asked again with the strict check; the write cannot be stopped halfway.
+        """
+        flow, staged = self._flow, self._staged
+        plan = flow.plan if flow is not None else None
+        if (
+            flow is None or flow.kind != "update" or not isinstance(plan, pcm_ops.UpdatePlan) or plan.refusals
+            or not isinstance(staged, pcm_ops.Staged) or self._action_block(kicad=True) is not None
+        ):
+            return
+        services = self._services
+
+        def apply(progress, cancel):
+            return services.pcm_apply_update(staged, plan, running=services.kicad_running_strict)
+
+        self._start_job("apply", "update", flow.name, apply, self._on_kicad_applied, final=True)
+
+    def _on_kicad_applied(self, job: _Job, issues) -> None:
+        flow, staged = self._flow, self._staged
+        if flow is None or not flow.kicad or flow.kind != "update" or staged is None:
+            return
+        errors = [issue for issue in issues if issue.severity is Severity.ERROR]
+        if errors:  # KiCad started, its record changed, a move failed: the download waits, Update Library stays
+            self._log_could_not("update", errors[0])
+            self._update_page.show_notice(errors[0].text)
+            return
+        for issue in issues:
+            self.log_line.emit(issue.text, issue.severity.value)
+        self._staged = None
+        self._start_view_read()  # KiCad's record changed: the row follows when the view is read again
+        lines = [(issue.text, "success" if issue.severity is Severity.SUCCESS else "warning") for issue in issues]
+        outcome = CatalogOutcome("update", flow.id, flow.name, True, where="kicad")
+        # nothing in the collection changed and KiCad adds the rows itself (D-46): no Generate Tables, no catalog.json note
+        self._finish_change(flow, lines, manifest_note=False, outcome=outcome, generate=False)
+
+    def _on_update_back(self) -> None:
+        """Keep Current Version (or Back to List): a waiting new version of a library of KiCad's list is deleted first."""
+        flow, staged = self._flow, self._staged
+        if flow is not None and flow.kicad and isinstance(staged, pcm_ops.Staged):
+            services = self._services
+
+            def discard(progress, cancel):
+                return services.pcm_discard(staged)
+
+            self._start_job("discard", "update", flow.name, discard, self._on_update_discarded)
+            return
+        self._on_page_back()
+
+    def _on_update_discarded(self, job: _Job, issue) -> None:
+        flow = self._flow
+        if isinstance(issue, Issue):  # the leftover is cleaned up at the next start
+            self.log_line.emit(LOG_DISCARD_FAILED.format(name=flow.name if flow is not None else "", text=issue.text), "error")
+        self._staged = None
+        self._leave_pages()
+
     def _stopped_update(self, flow: _Flow) -> None:
         self.log_line.emit(LOG_STOPPED_UPDATING.format(name=flow.name), "info")
         self._emit_outcome(flow, ok=False)
@@ -2699,6 +2847,9 @@ class CatalogDialog(QDialog):
     def _on_update_primary(self) -> None:
         """Update Library on the preview: the one place apply_update is called from, and only for the previewed commit."""
         flow, net = self._flow, self._net_status
+        if flow is not None and flow.kicad:
+            self._apply_kicad_update()
+            return
         plan = flow.plan if flow is not None else None
         if (
             flow is None or flow.kind != "update" or not isinstance(plan, ops.UpdatePlan) or plan.refusal is not None
@@ -2733,15 +2884,20 @@ class CatalogDialog(QDialog):
         self._finish_change(flow, [(text, "success")], manifest_note=True, outcome=outcome)
         self.update_states_changed.emit(self._updates)
 
-    def _finish_change(self, flow: _Flow, lines, *, manifest_note: bool, outcome: CatalogOutcome) -> None:
-        """An Update or Remove ended: the page closes, the rows are read again, the result strip shows, the main window follows up."""
+    def _finish_change(
+        self, flow: _Flow, lines, *, manifest_note: bool, outcome: CatalogOutcome, generate: bool = True,
+    ) -> None:
+        """An Update or Remove ended: the page closes, the rows are read again, the result strip shows, the main window follows up.
+
+        generate is False for a library of KiCad's list (KiCad adds and drops its rows itself, D-46).
+        """
         self._flow = None
         self._page_kind = None
         self._lock_list(False)
         self._forget_size(flow.id)
         self.refresh()
         self._select_row(flow.id)
-        self.show_result(lines, generate=True, manifest_note=manifest_note)
+        self.show_result(lines, generate=generate, manifest_note=manifest_note)
         self._refresh_details()
         self._update_default_button()
         self._refresh_actions()
@@ -2862,8 +3018,9 @@ class CatalogDialog(QDialog):
             return
         job = self._job
         if job is not None:
-            if job.phase in ("register", "remove"):
-                self._set_job_text(REGISTER_CLOSE_TEXT if job.phase == "register" else REMOVE_CLOSE_TEXT)
+            if job.phase in ("register", "remove") or job.final:
+                close_text = {"register": REGISTER_CLOSE_TEXT, "remove": REMOVE_CLOSE_TEXT}.get(job.phase, UPDATE_CLOSE_TEXT)
+                self._set_job_text(close_text)
                 return
             if job.phase in _STOPPABLE and not job.stopping and self.isVisible():
                 self._asking = True

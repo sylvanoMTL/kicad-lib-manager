@@ -1227,10 +1227,12 @@ class UpdatePreviewPage(ReviewPage):
         self._added: CollapsibleList | None = None
         self._removed: CollapsibleList | None = None
         self._dirty: CollapsibleList | None = None
+        self._notice: QLabel | None = None
 
     def _begin(self, heading: str) -> None:
         self._clear_body()
         self._added = self._removed = self._dirty = None
+        self._notice = None
         self.set_heading(heading)
         self.set_back(BACK_TEXT)
         self.set_primary(UPDATE_LIBRARY_TEXT)
@@ -1249,6 +1251,41 @@ class UpdatePreviewPage(ReviewPage):
         self._removed = self._name_section(REMOVED_TITLE, plan.removed, removed=True)
         if plan.kicad_open:
             self._add(_kicad_open_line(KICAD_OPEN_UPDATED_TEXT, plan.kicad_open))
+        self.refresh_buttons()
+
+    def show_package_plan(self, plan, staged, *, name: str | None = None) -> None:
+        """The preview of an update of a library of KiCad's list (D-40, D-49): the new version is downloaded and checked.
+
+        plan is a pcm_ops.UpdatePlan without refusals, staged the pcm_ops.Staged new version. The Version row shows
+        KiCad's versions (not commits); the added and removed libraries carry KiCad's names (lib_prefix + stem).
+        There is no Files changed row: KiCad replaces the package's folders whole. Nothing in KiCad's folders or
+        record has changed yet.
+        """
+        self._begin(UPDATE_HEADING.format(name=name or plan.name))
+        self.set_back(KEEP_VERSION_TEXT, KEEP_VERSION_TIP)
+        self.set_primary_shown(True)
+        old = plan.installed.version if plan.installed is not None else ""
+        version = plain_label(f"{old}  ->  {version_text(plan.install.version, plan.install.version_status)}")
+        mono(version)
+        self._add(_row(VERSION_LABEL, version))
+        prefix = plan.install.setup.lib_prefix if plan.install.setup is not None else ""
+
+        def named(stems) -> set[str]:
+            return {prefix + stem for stem in stems}
+
+        old_names = named(plan.old_symbols) | named(plan.old_footprints)
+        new_names = named(staged.symbol_names) | named(staged.footprint_names)
+
+        def ordered(names) -> list[str]:
+            return sorted(names, key=lambda n: (n.casefold(), n))
+
+        self._added = self._name_section(ADDED_TITLE, ordered(new_names - old_names), removed=False)
+        self._removed = self._name_section(REMOVED_TITLE, ordered(old_names - new_names), removed=True)
+        for issue in staged.warnings:
+            self._add(status_line(WARNING_GLYPH, issue.text, theme.AMBER))
+        closed = plain_label(KICAD_CLOSED_TEXT, wrap=True)
+        closed.setStyleSheet(f"color: {theme.AMBER};")
+        self._add(closed)
         self.refresh_buttons()
 
     def _name_section(self, title: str, names, *, removed: bool) -> CollapsibleList | None:
@@ -1302,8 +1339,16 @@ class UpdatePreviewPage(ReviewPage):
         self.refresh_buttons()
 
     def show_notice(self, text: str) -> None:
-        """A ✖ row at the top of the preview (an update that failed after the preview, which stays open)."""
-        self._body.insertWidget(0, status_line(ERROR_GLYPH, text, theme.ERROR))
+        """A ✖ row at the top of the preview (an update that failed after the preview, which stays open); replaces the last one."""
+        if self._notice is not None:
+            self._body.removeWidget(self._notice)
+            self._notice.setParent(None)
+            self._notice.deleteLater()
+        self._notice = status_line(ERROR_GLYPH, text, theme.ERROR)
+        self._body.insertWidget(0, self._notice)
+
+    def notice_text(self) -> str:
+        return self._notice.text() if self._notice is not None else ""
 
     def added_list(self) -> CollapsibleList | None:
         return self._added

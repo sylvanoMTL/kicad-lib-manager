@@ -584,6 +584,7 @@ class MainWindow(QMainWindow):
         # newest read may answer (_addon_seq)
         self._addon_read: BackgroundTask | None = None
         self._addon_seq = 0
+        self._addon_then: list = []  # what waits for the newest read (the end of a KiCad-way catalog job's follow-up)
         self._saved_tips: dict = {}  # control -> (tooltip, status tip) while the catalog replaces them
         self.setAcceptDrops(True)
         self._build_menu()
@@ -2270,15 +2271,18 @@ class MainWindow(QMainWindow):
         """Fill both library trees, naming a catalog source by its catalog name (CAT-01)."""
         self._tree.populate(result, source_names=catalog_source_names(self._root))
 
-    def _start_addon_read(self):
+    def _start_addon_read(self, then=None):
         """Read KiCad's add-on folder off the GUI thread and show its libraries read-only (D-41).
 
         The group is not part of the scan result: it never reaches the saved scan, the selection or Generate
         Tables. With no KiCad settings folder there is no group and nothing is logged. Only the newest read
-        answers; a late answer, and any answer after close, is dropped.
+        answers; a late answer, and any answer after close, is dropped. then runs once the newest read has
+        answered (or failed); a read started meanwhile carries it over.
         """
         if self._closing:
             return
+        if then is not None:
+            self._addon_then.append(then)
         self._stop_addon_read()
         seq = self._addon_seq
         # What a footprint link may name besides the add-on folder's own libraries: the collection's (read in memory
@@ -2321,6 +2325,7 @@ class MainWindow(QMainWindow):
         if scan is not None:
             # One line per package and kind, like a catalog library; the scan keeps every line
             self._log_issues(summarize_addon_lines(scan))
+        self._run_addon_then()
 
     def _on_addons_failed(self, seq: int, text: str):
         if seq != self._addon_seq or self._closing:
@@ -2328,6 +2333,13 @@ class MainWindow(QMainWindow):
         self._addon_read = None
         # A bug in the read itself, not a missing folder (that gives no group): say so once
         self._log.log(f"Reading KiCad's add-on folder failed: {text}", "warning")
+        self._run_addon_then()
+
+    def _run_addon_then(self):
+        """What waited for the add-on folder read (the end of a KiCad-way job's follow-up)."""
+        waiting, self._addon_then = self._addon_then, []
+        for step in waiting:
+            step()
 
     def _check_checkout(self, after: str) -> str | None:
         """D-26: compare the library folder with the folder KiCad's KICAD_LIB_GITHUB names.
@@ -2970,11 +2982,15 @@ class MainWindow(QMainWindow):
     def _begin_catalog_followup(self, outcome) -> bool:
         kind = getattr(outcome, "kind", None)
         if getattr(outcome, "where", "collection") == "kicad":
-            # A library of KiCad's list went into KiCad's add-on folder (D-38): nothing in the collection changed, so
-            # there is no source to rescan and no path variable to offer; the read-only KiCad add-ons group follows
-            if getattr(outcome, "ok", False) and not self._closing:
-                self._start_addon_read()
-            return False
+            # A library of KiCad's list was added, updated, reinstalled or removed in KiCad's add-on folder (D-38,
+            # D-46): nothing in the collection changed, so there is no source to rescan, no path variable to offer
+            # and no overlay; KiCad adds and drops the rows itself. The read-only KiCad add-ons group is read again
+            # while the catalog window shows its finishing state
+            if not getattr(outcome, "ok", False) or self._closing or self._catalog is None:
+                return False
+            self._catalog.set_finishing(True)
+            self._start_addon_read(then=self._end_catalog_finishing)
+            return True
         if (
             not getattr(outcome, "ok", False) or kind not in _CATALOG_FOLLOWUP_KINDS or self._catalog is None
             or self._catalog_followup is not None or self._closing
