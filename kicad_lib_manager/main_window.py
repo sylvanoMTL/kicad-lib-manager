@@ -33,7 +33,7 @@ from .kicad_setup import (
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
-    ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames, remove_source,
+    AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames, remove_source,
     rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
@@ -586,6 +586,8 @@ class MainWindow(QMainWindow):
         # newest read may answer (_addon_seq)
         self._addon_read: BackgroundTask | None = None
         self._addon_seq = 0
+        # The add-on folder's packages, reused between reads while their folders are unchanged; memory only, never saved
+        self._addon_cache = AddonReadCache()
         self._addon_then: list = []  # what waits for the newest read (the end of a KiCad-way catalog job's follow-up)
         # The update check of KiCad's add-on list (D-49): the libraries KiCad installed that have a newer version on
         # the list, by KiCad's name; read on a daemon thread, only the newest check may answer (_addon_check_seq)
@@ -2318,6 +2320,7 @@ class MainWindow(QMainWindow):
         # here) and KiCad's stock ones (a folder read, so inside the task)
         collection_fp = {lib.nickname for lib in self._scan_result.footprint_libs} if self._scan_result else set()
         kicad_fp_dir = self._kicad_fp_dir
+        cache = self._addon_cache
 
         def work():
             # Looked up at call time so tests can replace them; every folder read happens here, off the GUI thread
@@ -2330,7 +2333,7 @@ class MainWindow(QMainWindow):
                 for item in installed.packages if item.package_type == "library"
             }
             known_fp = collection_fp | get_kicad_default_fp_nicknames(kicad_fp_dir)
-            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names, known_fp=known_fp)
+            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names, known_fp=known_fp, cache=cache)
 
         self._addon_read = run_in_background(
             work,

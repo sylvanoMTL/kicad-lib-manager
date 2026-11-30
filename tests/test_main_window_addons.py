@@ -476,3 +476,93 @@ def test_kicad_way_job_does_not_hold_the_window(make_window, tmp_path, qtbot, mo
     monkeypatch.setattr(window, "_start_addon_read", lambda *a, **kw: reads.append(a))
     dialog.job_finished.emit(CatalogOutcome("update", IDENTIFIER, "Demo Library", False, where="kicad"))
     assert reads == [] and dialog.message_area().busy_text() == "" and True not in finishing
+
+
+# ── The reuse of the add-on folder read (quick task 261130-to4) ───────────────────────────────────────────────
+
+
+class LibraryReads:
+    """Counts the symbol and footprint files read inside one add-on folder."""
+
+    def __init__(self, monkeypatch, third: Path):
+        from kicad_lib_manager import kicad_files
+
+        self.symbols = 0
+        self.footprints = 0
+        self.parses = 0
+        root = str(third)
+        real_source, real_parse, real_symbol = kicad_files.read_source, kicad_files.parse, library_scanner._symbol_file_facts
+
+        def source(path):
+            if str(path).startswith(root):
+                self.footprints += 1
+            return real_source(path)
+
+        def parse(*args, **kwargs):
+            self.parses += 1
+            return real_parse(*args, **kwargs)
+
+        def symbol(path):
+            if str(path).startswith(root):
+                self.symbols += 1
+            return real_symbol(path)
+
+        monkeypatch.setattr(kicad_files, "read_source", source)
+        monkeypatch.setattr(kicad_files, "parse", parse)
+        monkeypatch.setattr(library_scanner, "_symbol_file_facts", symbol)
+
+    def counts(self):
+        return (self.symbols, self.footprints, self.parses)
+
+
+def test_a_second_read_with_nothing_changed_reads_no_file(make_window, tmp_path, monkeypatch):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    window = make_window()
+    make_window.wait_read(window)
+    cache = window._addon_cache
+    before = snapshot(third)
+
+    reads = LibraryReads(monkeypatch, third)
+    window._start_addon_read()
+    make_window.wait_read(window)
+
+    assert reads.counts() == (0, 0, 0)
+    assert window._addon_cache is cache
+    group = group_of(window._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["Demo Library"]
+    assert row_of(group, "PCM_Demo") is not None
+    assert snapshot(third) == before
+
+
+def test_a_new_package_is_the_only_one_read_again(make_window, tmp_path, monkeypatch):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    window = make_window()
+    make_window.wait_read(window)
+
+    put_package(third, "com_github_acme_second")
+    reads = LibraryReads(monkeypatch, third)
+    window._start_addon_read()
+    make_window.wait_read(window)
+
+    assert reads.counts() == (1, 1, 0)
+    group = group_of(window._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["com_github_acme_second", "Demo Library"]
+
+
+def test_a_collection_change_flips_a_link_without_reading_a_file(make_window, tmp_path, monkeypatch, qtbot):
+    third = make_kicad(tmp_path)
+    put_package(third, symbol=SYMBOL_TEXT.replace('"Demo:R_0603"', '"Coll:R_0603"'))
+    collection = ScanResult(footprint_libs=[FootprintLibrary("Coll", "Custom/Footprints/Coll.pretty", "Custom")])
+    window = make_window([ScanResult(), collection])
+    make_window.wait_read(window)
+    assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "Missing FP"
+
+    reads = LibraryReads(monkeypatch, third)
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None and window._addon_read is None, timeout=30000)
+
+    assert make_window.scans == 2
+    assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "OK"
+    assert reads.counts() == (0, 0, 0)
