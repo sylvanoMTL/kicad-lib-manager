@@ -368,15 +368,18 @@ def test_updates_line_forms(names, line):
     assert status.updates_line(names) == line
 
 
-# -- the libraries of KiCad's add-on list (plan 17-25, D-33) -------------------------------------------
+# -- the libraries of KiCad's add-on list (plan 17-25, D-33; KiCad-way rows since plan 17-34, D-38) -------------------------------------------
 
 ADDON_FIXTURE = Path(__file__).parent / "fixtures" / "addons" / "packages.json"
 LISTINGS = addons.parse_packages(ADDON_FIXTURE.read_bytes())
 FOUR_MS_ID = "com.github.4ms.4ms-kicad-lib"
 FOUR_MS_URL = "https://github.com/4ms/4ms-kicad-lib.git"
+SPARKFUN_ID = "com.github.sparkfun.SparkFun-KiCad-Libraries"
+CB_ID = "com.github.circuitbreakersrobotics.CB-KiCAD-Libraries"
 
 
 def test_listing_rows(tmp_path):
+    """Without KiCad's view every listing is a KiCad-way row keyed by its identifier that waits for KiCad's settings (D-38)."""
     root = _collection(tmp_path)
     shown_curated = (SPARKFUN, WURTH)
     rows = status.row_statuses(root, Manifest(()), curated=shown_curated, listings=LISTINGS)
@@ -385,49 +388,69 @@ def test_listing_rows(tmp_path):
     assert [row.name for row in rows].count("SparkFun KiCad Libraries") == 0
     assert by_id["SparkFun"].origin == "curated" and by_id["SparkFun"].listing is None
     assert by_id["SparkFun"].description == SPARKFUN.description
-    four = by_id["4ms-4ms-kicad-lib"]
+    four = by_id[FOUR_MS_ID]
     assert four.name == "4ms Kicad Libraries" and four.origin == "addon" and four.state is status.State.NOT_INSTALLED
     assert four.licence_label == "Unlicense" and four.size_mb == 222 and four.size_text == "222 MB"
-    assert four.listing is not None and four.addable and four.reason == "" and four.entry is None and four.curated is None
-    alternate = by_id["DawidCislo-Alternate-KiCad-Library"]
+    assert four.listing is not None and four.entry is None and four.curated is None and four.kicad is None and four.offer is None
+    assert four.addable is False and four.reason == status.READING_KICAD_TEXT == "Reading KiCad's settings..."
+    alternate = by_id["com.github.dawidcislo.alternate-kicad-library"]
     assert alternate.name == "Alternate Kicad Library" and alternate.licence_label == "CC BY-SA"
     assert alternate.licence_class is licences.LicenceClass.SHARE_ALIKE
-    kikit = by_id["com.github.yaqwsx.kikit-library"]
-    assert kikit.addable is False and kikit.reason and kikit.origin == "addon" and kikit.state is status.State.NOT_INSTALLED
-    assert kikit.listing is not None and kikit.folder == root / "ThirdParty" / "com.github.yaqwsx.kikit-library"
+    # the owner-repo ids of the plan 17-25 rows are gone: every listing is keyed by KiCad's identifier
+    assert "4ms-4ms-kicad-lib" not in by_id and "DawidCislo-Alternate-KiCad-Library" not in by_id
+    assert all(
+        row.state is status.State.NOT_INSTALLED and not row.addable and row.reason == status.READING_KICAD_TEXT
+        for row in rows if row.origin == "addon"
+    )
     # a listing with no size has an unknown one
-    assert by_id["circuitbreakersrobotics-CB_KiCAD_Libraries"].size_text == "Unknown"
-    # every addable listing and every not addable one has a row, the plugin and the theme have none
-    assert len(rows) == len(shown_curated) + sum(1 for item in LISTINGS if item.identifier != "com.github.sparkfun.SparkFun-KiCad-Libraries")
+    assert by_id[CB_ID].size_text == "Unknown"
+    # every listing has a row, the plugin and the theme have none
+    assert len(rows) == len(shown_curated) + sum(1 for item in LISTINGS if item.identifier != SPARKFUN_ID)
     assert [row.name.casefold() for row in rows] == sorted(row.name.casefold() for row in rows)
 
 
-def test_a_recorded_library_takes_its_listing(tmp_path):
+def test_listing_rows_can_be_added_only_by_kicads_offer(tmp_path):
+    """With KiCad's view, addable and reason come from view.offers only; the listing's own addable is not read (D-38)."""
+    root = _collection(tmp_path)
+    view = _kicad(tmp_path)
+    by_id = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=view))
+    for item in LISTINGS:
+        row = by_id[item.identifier]
+        offer = view.offers[item.identifier]
+        assert row.offer == offer and (row.addable, row.reason) == (offer.reason == "", offer.reason), item.identifier
+    kikit = by_id["com.github.yaqwsx.kikit-library"]  # not addable by a git clone (plan 17-25), installable the KiCad way
+    kikit_listing = next(item for item in LISTINGS if item.identifier == "com.github.yaqwsx.kikit-library")
+    assert kikit_listing.addable is False and kikit.addable is (view.offers[kikit.id].reason == "")
+    # a view read before the listings has no offer for them: they wait for the next read
+    stale = _kicad(tmp_path / "stale", listings=())
+    row = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS, kicad=stale))[FOUR_MS_ID]
+    assert row.state is status.State.NOT_INSTALLED and not row.addable and row.reason == status.READING_KICAD_TEXT
+
+
+def test_a_recorded_library_never_takes_a_listing(tmp_path):
+    """A catalog.json entry of a listed library is a second copy, with or without KiCad's view (D-44); no merge."""
     root = _collection(tmp_path, "4ms-4ms-kicad-lib", "fork")
     by_url = _entry("4ms-4ms-kicad-lib", url=FOUR_MS_URL)
     by_id = replace(_entry("fork", url="https://github.com/someone/fork.git"), addon_id=FOUR_MS_ID)
-    rows = status.row_statuses(root, Manifest((by_url,)), curated=(SPARKFUN,), listings=LISTINGS)
-    row = _by_id(rows)["4ms-4ms-kicad-lib"]
-    four = next(item for item in LISTINGS if item.identifier == FOUR_MS_ID)
-    assert row.state is status.State.INSTALLED and row.entry == by_url and row.origin == "addon"
-    assert row.listing == four and row.description == four.description and row.name == "4ms Kicad Libraries"
-    assert [r.id for r in rows].count("4ms-4ms-kicad-lib") == 1  # the listing is not a second row
-    # matched by the add-on id when the address differs
-    rows = status.row_statuses(root, Manifest((by_id,)), curated=(SPARKFUN,), listings=LISTINGS)
-    row = _by_id(rows)["fork"]
-    assert row.listing == four and row.origin == "addon" and row.state is status.State.INSTALLED
-    assert "4ms-4ms-kicad-lib" in _by_id(rows)  # its own folder still gives the listing's row, which is not in the catalog
-    # the recorded name wins over KiCad's
+    for mf in (Manifest((by_url,)), Manifest((by_id,))):
+        rows = _by_id(status.row_statuses(root, mf, curated=(SPARKFUN,), listings=LISTINGS))
+        entry = mf.libraries[0]
+        assert rows[entry.id].state is status.State.SECOND_COPY and rows[entry.id].entry == entry
+        assert rows[entry.id].addable is False
+        four = rows[FOUR_MS_ID]  # the listing keeps its own row
+        assert four.entry is None and four.state is status.State.NOT_INSTALLED and four.reason == status.READING_KICAD_TEXT
+    # the recorded name wins over KiCad's on the second copy
     named = replace(by_url, name="My 4ms")
-    row = _by_id(status.row_statuses(root, Manifest((named,)), curated=(SPARKFUN,), listings=LISTINGS))["4ms-4ms-kicad-lib"]
-    assert row.name == "My 4ms"
+    assert _by_id(status.row_statuses(root, Manifest((named,)), curated=(SPARKFUN,), listings=LISTINGS))["4ms-4ms-kicad-lib"].name == "My 4ms"
 
 
-def test_listing_folder_without_an_entry_is_not_in_the_catalog(tmp_path):
+def test_listing_folder_without_an_entry_is_a_stray_folder(tmp_path):
+    """A ThirdParty folder named like a listing's old owner-repo id is a stray folder; the listing's row is apart."""
     root = _collection(tmp_path, "4ms-4ms-kicad-lib", "Stray")
     rows = _by_id(status.row_statuses(root, Manifest(()), curated=(SPARKFUN,), listings=LISTINGS))
     row = rows["4ms-4ms-kicad-lib"]
-    assert row.state is status.State.NOT_IN_CATALOG and row.name == "4ms Kicad Libraries" and row.listing is not None
+    assert row.state is status.State.NOT_IN_CATALOG and row.origin == "folder" and row.listing is None
+    assert rows[FOUR_MS_ID].state is status.State.NOT_INSTALLED and rows[FOUR_MS_ID].listing is not None
     assert rows["Stray"].origin == "folder" and rows["Stray"].listing is None
     assert _by_id(status.row_statuses(root, Manifest(()), curated=(), listings=()))["Stray"].origin == "folder"
 
@@ -441,8 +464,6 @@ def test_origins_without_listings(tmp_path):
 
 # -- KiCad's own record and version rules (plan 17-32; D-38, D-40, D-44, D-47) ---------------------------------
 
-SPARKFUN_ID = "com.github.sparkfun.SparkFun-KiCad-Libraries"
-CB_ID = "com.github.circuitbreakersrobotics.CB-KiCAD-Libraries"
 FOUR_MS_KEY = "4ms/4ms-kicad-lib"
 
 
@@ -527,10 +548,12 @@ def test_tracer_rows_from_kicads_record(tmp_path):
     assert len({row.id.casefold() for row in rows}) == len(rows)
 
 
-def test_without_a_view_the_listing_rows_are_as_before(tmp_path):
+def test_without_a_view_the_listing_rows_wait_for_kicad(tmp_path):
     root = _collection(tmp_path)
     rows = _by_id(status.row_statuses(root, Manifest(()), curated=(WURTH,), listings=LISTINGS))
-    assert SPARKFUN_ID not in rows and "sparkfun-SparkFun-KiCad-Libraries" in rows
+    assert SPARKFUN_ID in rows and "sparkfun-SparkFun-KiCad-Libraries" not in rows
+    spark = rows[SPARKFUN_ID]
+    assert spark.state is status.State.NOT_INSTALLED and not spark.addable and spark.reason == status.READING_KICAD_TEXT
     assert all(row.offer is None and row.kicad is None for row in rows.values())
 
 
@@ -629,13 +652,12 @@ def test_a_clone_that_is_not_a_listed_library_is_not_a_second_copy(tmp_path):
     assert rows["legacy"].state is status.State.INSTALLED and rows["legacy"].origin == "addon" and rows["legacy"].listing is None
 
 
-def test_without_a_view_nothing_changes(tmp_path):
+def test_without_a_view_a_clone_of_a_listing_is_still_a_second_copy(tmp_path):
     root = _collection(tmp_path, "fork")
     fork = replace(_entry("fork", url="https://github.com/someone/fork.git"), addon_id=FOUR_MS_ID)
     rows = _by_id(status.row_statuses(root, Manifest((fork,)), curated=(WURTH,), listings=LISTINGS))
-    four = next(item for item in LISTINGS if item.identifier == FOUR_MS_ID)
-    assert rows["fork"].state is status.State.INSTALLED and rows["fork"].listing == four and rows["fork"].origin == "addon"
-    assert all(row.state not in (status.State.SECOND_COPY, status.State.INSTALLED_IN_KICAD) for row in rows.values())
+    assert rows["fork"].state is status.State.SECOND_COPY and rows["fork"].listing.identifier == FOUR_MS_ID
+    assert all(row.state is not status.State.INSTALLED_IN_KICAD for row in rows.values())
     assert all(row.offer is None and row.kicad is None for row in rows.values())
 
 

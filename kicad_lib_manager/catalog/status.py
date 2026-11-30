@@ -23,6 +23,8 @@ from .licences import LicenceClass
 from .manifest import CatalogEntry, Manifest
 
 MB_PER_GB = 1000  # sizes are shown in decimal units, like the rest of the catalog
+# The reason a row of KiCad's add-on list cannot be added yet: the window has not read KiCad's settings and record
+READING_KICAD_TEXT = "Reading KiCad's settings..."
 _MAX_LINE_NAMES = 4
 
 
@@ -117,12 +119,6 @@ def _listing_keys(listing) -> tuple[str, ...]:
     return tuple(urls.repo_key(text) for text in (listing.url, listing.page) if text)
 
 
-def _listing_id(listing) -> str:
-    """The folder name of a listing that can be added (owner-repo, as an Add by address names it), else its identifier."""
-    ref = urls.parse_github_url(listing.url) if listing.url else None
-    return listing.identifier if ref is None or isinstance(ref, Issue) else ref.default_id
-
-
 def row_statuses(
     root: Path,
     mf: "Manifest | Issue",
@@ -140,23 +136,20 @@ def row_statuses(
 
     listings are the libraries of KiCad's add-on list (D-33; read by attribute, so any object with the fields of
     addons.Listing will do). A listing whose address or page is a curated library's repository is dropped (the
-    curated row wins: its licence, size and variables are used). Without kicad (the plan 17-25 behaviour): a
-    recorded library that is not curated takes the listing whose identifier is its add-on id, else whose repository
-    is its address; its row carries that listing, its description and the name KiCad gives it unless the record has
-    its own. Every other listing is a row of its own: an addable one has the id an Add by address gives it
-    (owner-repo), one that cannot be added yet has its identifier; it reads NOT_INSTALLED, or NOT_IN_CATALOG when a
-    ThirdParty folder of that id exists.
+    curated row wins: its licence, size and variables are used). Every other listing is a KiCad-way row of its own
+    (D-38): its identifier is its id, its Offer (from kicad) is row.offer, and it is never merged into a
+    catalog.json entry. A catalog.json entry whose add-on id is a listed identifier, or whose address is one of a
+    listing's repository keys, is SECOND_COPY (an old clone of a library KiCad's list offers; only Remove applies).
 
     kicad is the view of KiCad's own record (D-38, D-40, D-44, D-47; read by attribute: installed holds one
     InstalledPackage per identifier with a present flag, offers one Offer per listing, updates the version a
-    listed library can be updated to, setup where KiCad's add-on folder is). With it every listing is a row of its
-    own with its identifier as id and the Offer as row.offer, and it is never merged into a catalog.json entry:
-    INSTALLED when KiCad's record holds it and its folders exist (UPDATE_AVAILABLE when updates has it, and then
-    row.offer is the offer of that newer version), FOLDER_MISSING when they are gone, else NOT_INSTALLED, addable
-    when its offer has no reason. A library-type record of another repository, or of the official one but no longer
-    listed, is a read-only INSTALLED_IN_KICAD row; plugins, colour themes and other package types of the record
-    give no row. A catalog.json entry whose add-on id is a listed identifier, or whose address is one of a
-    listing's repository keys, is SECOND_COPY (only Remove applies).
+    listed library can be updated to, setup where KiCad's add-on folder is). A listing reads INSTALLED when KiCad's
+    record holds it and its folders exist (UPDATE_AVAILABLE when updates has it, and then row.offer is the offer
+    of that newer version), FOLDER_MISSING when they are gone, else NOT_INSTALLED; addable and reason come from
+    its offer only (no offer: not addable, READING_KICAD_TEXT). Without kicad (the window has not read KiCad's
+    settings yet) every listing reads NOT_INSTALLED and is not addable, with READING_KICAD_TEXT as its reason. A
+    library-type record of another repository, or of the official one but no longer listed, is a read-only
+    INSTALLED_IN_KICAD row; plugins, colour themes and other package types of the record give no row.
     """
     third = Path(root) / THIRD_PARTY_DIR
     folders = _folders(root)
@@ -167,7 +160,6 @@ def row_statuses(
     curated_keys = {urls.repo_key(known.url) for known in curated}
     listings = tuple(listings)
     free = [item for item in listings if curated_keys.isdisjoint(_listing_keys(item))]
-    used: set[str] = set()  # identifiers of the listings a recorded library took
     rows: list[Row] = []
     seen: set[str] = set()
 
@@ -224,8 +216,8 @@ def row_statuses(
             size, description = None, ""
         if state in (State.SECOND_COPY, State.INSTALLED_IN_KICAD):
             addable, reason = False, ""  # only Remove applies, or nothing at all (read-only)
-        elif listing is not None and entry is None:
-            addable, reason = (offer.reason == "", offer.reason) if offer is not None else (listing.addable, listing.reason)
+        elif listing is not None and entry is None:  # a row of KiCad's list: only KiCad's view says whether it can be added
+            addable, reason = (offer.reason == "", offer.reason) if offer is not None else (False, READING_KICAD_TEXT)
         else:
             addable, reason = True, ""
         if recorded is not None:
@@ -257,14 +249,6 @@ def row_statuses(
             )
         )
 
-    def listing_of(entry: CatalogEntry):
-        if entry.addon_id:
-            found = next((item for item in free if item.identifier == entry.addon_id), None)
-            if found is not None:
-                return found
-        key = urls.repo_key(entry.url)
-        return next((item for item in free if key in _listing_keys(item)), None)
-
     def copy_of(entry: CatalogEntry):
         """The listing a catalog.json entry is a second copy of (D-44): the same add-on id, else the same repository."""
         if entry.addon_id:
@@ -282,43 +266,29 @@ def row_statuses(
     for entry in entries:
         if entry.id.casefold() in seen:
             continue
-        if kicad is not None:
-            copy = copy_of(entry)
-            if copy is not None:  # an old clone of a library KiCad's list offers: flagged, never merged (D-44)
-                add(entry.id, entry.name or copy.name, entry, None, listing=copy, origin="url", state=State.SECOND_COPY)
-                continue
-            listing = None
-            origin = "addon" if entry.addon_id else "url"
-        else:
-            listing = listing_of(entry)
-            if listing is not None:
-                used.add(listing.identifier)
-            origin = "addon" if listing is not None or entry.addon_id else "url"
-        name = entry.name or (listing.name if listing is not None else "") or names.display_name(entry.id, entry, curated=curated)
-        add(entry.id, name, entry, None, listing=listing, origin=origin)
-    if kicad is not None:
-        listed = {item.identifier for item in listings}
-        for item in free:
-            if item.identifier.casefold() in seen:
-                continue
-            recorded = in_kicad.get(item.identifier)
-            if recorded is not None and not recorded.official:  # installed from another repository: read-only
-                add(item.identifier, recorded.name, None, None, origin="kicad", recorded=recorded, state=State.INSTALLED_IN_KICAD)
-                continue
-            offer = offers.get(item.identifier)
-            if recorded is not None and recorded.present and not recorded.pinned and item.identifier in kicad_updates and offer is not None:
-                offer = replace(offer, version=kicad_updates[item.identifier], reason="")  # the version the update goes to
-            state = None if recorded is not None else State.NOT_INSTALLED  # a listing's home is KiCad's record, not catalog.json
-            add(item.identifier, item.name, None, None, listing=item, origin="addon", recorded=recorded, state=state, offer=offer)
-        for identifier in sorted(in_kicad):
-            recorded = in_kicad[identifier]
-            if recorded.package_type == "library" and identifier not in listed and identifier.casefold() not in seen:
-                add(identifier, recorded.name, None, None, origin="kicad", recorded=recorded, state=State.INSTALLED_IN_KICAD)
-    else:
-        for item in free:
-            id = _listing_id(item)
-            if item.identifier not in used and id.casefold() not in seen:
-                add(id, item.name, None, None, listing=item, origin="addon")
+        copy = copy_of(entry)
+        if copy is not None:  # an old clone of a library KiCad's list offers: flagged, never merged (D-44)
+            add(entry.id, entry.name or copy.name, entry, None, listing=copy, origin="url", state=State.SECOND_COPY)
+            continue
+        name = entry.name or names.display_name(entry.id, entry, curated=curated)
+        add(entry.id, name, entry, None, origin="addon" if entry.addon_id else "url")
+    listed = {item.identifier for item in listings}
+    for item in free:  # every library of KiCad's list is a KiCad-way row, keyed by its identifier (D-38)
+        if item.identifier.casefold() in seen:
+            continue
+        recorded = in_kicad.get(item.identifier)
+        if recorded is not None and not recorded.official:  # installed from another repository: read-only
+            add(item.identifier, recorded.name, None, None, origin="kicad", recorded=recorded, state=State.INSTALLED_IN_KICAD)
+            continue
+        offer = offers.get(item.identifier)
+        if recorded is not None and recorded.present and not recorded.pinned and item.identifier in kicad_updates and offer is not None:
+            offer = replace(offer, version=kicad_updates[item.identifier], reason="")  # the version the update goes to
+        state = None if recorded is not None else State.NOT_INSTALLED  # a listing's home is KiCad's record, not catalog.json
+        add(item.identifier, item.name, None, None, listing=item, origin="addon", recorded=recorded, state=state, offer=offer)
+    for identifier in sorted(in_kicad):
+        recorded = in_kicad[identifier]
+        if recorded.package_type == "library" and identifier not in listed and identifier.casefold() not in seen:
+            add(identifier, recorded.name, None, None, origin="kicad", recorded=recorded, state=State.INSTALLED_IN_KICAD)
     for key, name in folders.items():
         if key not in seen:
             add(name, name, None, None, origin="folder")

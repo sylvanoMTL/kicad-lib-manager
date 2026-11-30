@@ -18,7 +18,7 @@ from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel
 
-from kicad_lib_manager.catalog import addons, curated, gitnet, manifest, status
+from kicad_lib_manager.catalog import addons, curated, gitnet, kicad_pcm, manifest, status
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
 from kicad_lib_manager.catalog.ops import NetStatus
 from kicad_lib_manager.models import Issue, Severity
@@ -1085,9 +1085,37 @@ def index(*listings, issue=None, from_cache=False, copy_date=""):
     return addons.IndexRead(tuple(listings), issue, from_cache, copy_date)
 
 
+def kicad_offers(reasons=None, installed=None):
+    """A stand-in for kicad_pcm.kicad_view: every listing installable unless reasons names why not; installed are KiCad's records."""
+    reasons = reasons or {}
+
+    def view(setup, record, listings):
+        offers = {item.identifier: kicad_pcm.Offer(None, reasons.get(item.identifier, "")) for item in listings}
+        return kicad_pcm.KicadView(None, None, dict(installed or {}), offers, {})
+
+    return view
+
+
+def kicad_record(identifier, name, *, pinned=False, official=True, present=True, version="1.0.0"):
+    """One entry of KiCad's record of installed add-ons, as kicad_pcm reads it."""
+    return kicad_pcm.InstalledPackage(
+        identifier, name, "library", version, pinned, "official" if official else "other", "KiCad official repository",
+        1700000000, official, present, "MIT", 2_000_000,
+    )
+
+
 def build_listed(qtbot, tmp_path, read, **kw):
+    """The window with a fake read of KiCad's list and of KiCad's view (every listing installable unless kw says otherwise)."""
+    kw.setdefault("kicad_view", kicad_offers())
     dialog = build(qtbot, tmp_path, read_index=read, **kw)
     qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
+    qtbot.waitUntil(
+        lambda: bool(
+            dialog._kicad_view is not None
+            and set(dialog._kicad_view.offers) == {item.identifier for item in dialog._listings}
+        ),
+        timeout=10000,
+    )
     return dialog
 
 
@@ -1168,17 +1196,80 @@ def test_offline_copy_is_shown_with_its_date(qtbot, tmp_path):
 
 
 def test_not_addable_rows(qtbot, tmp_path):
-    dialog = build_listed(qtbot, tmp_path, lambda: index(KIKIT, FOUR_MS))
+    """D-38: whether a listing can be added is KiCad's offer; its reason is the tooltip and the Details line."""
+    reason = kicad_pcm.NO_VERSION_TEXT
+    dialog = build_listed(qtbot, tmp_path, lambda: index(KIKIT, FOUR_MS), kicad_view=kicad_offers({KIKIT.identifier: reason}))
     item = by_name(dialog)["KiKit Library"]
-    assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == KIKIT.reason
+    assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == reason
     assert colour(item, 1) == hex_of(theme.MUTED)
     select(dialog, "KiKit Library")
-    assert dialog._detail_reason.text() == KIKIT.reason and not dialog._detail_reason.isHidden()
+    assert dialog._detail_reason.text() == reason and not dialog._detail_reason.isHidden()
     assert dialog._detail_reason.textFormat() == Qt.TextFormat.PlainText
     assert dialog._add_btn.isHidden() and dialog._reinstall_btn.isHidden()
     assert dialog._field_rows["repository"][1].url() == KIKIT.page
     select(dialog, "4ms Kicad Libraries")
     assert dialog._detail_reason.isHidden() and not dialog._add_btn.isHidden()
+    assert dialog.selected_id() == FOUR_MS.identifier  # keyed by KiCad's identifier
+
+
+def test_rows_of_kicads_list_wait_for_kicads_settings(qtbot, tmp_path):
+    """Until KiCad's settings and record are read off the GUI thread, a listing cannot be added (Reading KiCad's settings...)."""
+    gate = threading.Event()
+
+    def setup():
+        gate.wait(10)
+        return Issue(Severity.ERROR, "kicad.not_found", "KiCad's settings were not found.")
+
+    dialog = build(qtbot, tmp_path, read_index=lambda: index(FOUR_MS), kicad_setup=setup, kicad_view=kicad_offers())
+    qtbot.waitUntil(lambda: bool(dialog._index_state == "ok"), timeout=10000)
+    item = by_name(dialog)["4ms Kicad Libraries"]
+    assert dialog._kicad_view is None
+    assert item.text(1) == "Cannot be added yet" and item.toolTip(1) == "Reading KiCad's settings..." == status.READING_KICAD_TEXT
+    select(dialog, "4ms Kicad Libraries")
+    assert dialog._add_btn.isHidden() and dialog._detail_reason.text() == status.READING_KICAD_TEXT
+    gate.set()
+    qtbot.waitUntil(lambda: by_name(dialog)["4ms Kicad Libraries"].text(1) == "Not installed", timeout=10000)
+    assert not dialog._add_btn.isHidden() and dialog._add_btn.isEnabled()
+
+
+def test_kicad_way_status_cells(qtbot, tmp_path):
+    """D-40, D-44: KiCad's record decides the cells of KiCad's libraries; an old clone of one is a second copy."""
+    alternate = ADDON_LISTINGS["com.github.dawidcislo.alternate-kicad-library"]
+    records = {
+        FOUR_MS.identifier: kicad_record(FOUR_MS.identifier, "4ms Kicad Libraries"),
+        KIKIT.identifier: kicad_record(KIKIT.identifier, "KiKit Library", pinned=True),
+        "com.example.elsewhere": kicad_record("com.example.elsewhere", "Elsewhere Parts", official=False),
+    }
+    clone = replace(entry("old-alternate", url="https://github.com/someone/fork.git"), addon_id=alternate.identifier)
+    dialog = build_listed(
+        qtbot, tmp_path, lambda: index(FOUR_MS, KIKIT, alternate), kicad_view=kicad_offers(installed=records),
+        entries=(clone,), folders=("old-alternate",),
+    )
+    rows = by_name(dialog)
+    four = rows["4ms Kicad Libraries"]  # installed, no update, KiCad's list was read
+    assert (four.text(1), four.toolTip(1), colour(four, 1)) == ("✓ Installed", "✓ Installed", hex_of(theme.SUCCESS))
+    kikit = rows["KiKit Library"]  # pinned in KiCad
+    assert (kikit.text(1), kikit.toolTip(1), colour(kikit, 1)) == (
+        "Installed", "Pinned in KiCad: the app does not update it.", hex_of(theme.MUTED),
+    )
+    elsewhere = rows["Elsewhere Parts"]  # installed with KiCad's manager from another list
+    assert elsewhere.text(1) == "Installed in KiCad" == cd.INSTALLED_IN_KICAD_TEXT and colour(elsewhere, 1) == hex_of(theme.MUTED)
+    assert elsewhere.toolTip(1) == (
+        "Installed with KiCad's Plugin and Content Manager from another list, or no longer in KiCad's list. Manage it in KiCad."
+    )
+    tree = dialog._tree
+    items = {tree.topLevelItem(i).data(0, cd._ROW_ID): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
+    copy = items["old-alternate"]  # an old clone of a library of KiCad's list, named like it
+    assert copy.text(0) == alternate.name
+    assert copy.text(1) == "⚠ Problem: second copy" == cd.SECOND_COPY_TEXT and colour(copy, 1) == hex_of(theme.AMBER)
+    assert items[alternate.identifier].text(1) == "Not installed"  # the listing keeps its own row
+    # an installed KiCad-way row: its version is KiCad's, no Add, no folder size of its own
+    select(dialog, "4ms Kicad Libraries")
+    assert value(dialog, "version") == "1.0.0" and not shown(dialog, "updates") and not shown(dialog, "libraries")
+    assert dialog._add_btn.isHidden() and four.text(3) != "Calculating..."
+    # until KiCad's list is read (live or the kept copy), an installed row reads plain Installed
+    item = cd._status_cell(dialog.current_row(), list_read=False)
+    assert item[0] == "Installed"
 
 
 def test_listed_in_row(qtbot, tmp_path):

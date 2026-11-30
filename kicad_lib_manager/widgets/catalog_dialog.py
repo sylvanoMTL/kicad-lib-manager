@@ -77,6 +77,13 @@ UPDATE_AVAILABLE_TEXT = "⚠ Update available"
 FOLDER_MISSING_TEXT = "✖ Problem: folder missing"
 NOT_IN_CATALOG_TEXT = "⚠ Problem: not in the catalog"
 UNKNOWN_TEXT = catalog_pages.UNKNOWN_TEXT
+# The KiCad-way states (D-40, D-44): KiCad's own record of a library the app does not manage, an old clone, a pin
+INSTALLED_IN_KICAD_TEXT = "Installed in KiCad"
+INSTALLED_IN_KICAD_TIP = (
+    "Installed with KiCad's Plugin and Content Manager from another list, or no longer in KiCad's list. Manage it in KiCad."
+)
+SECOND_COPY_TEXT = "⚠ Problem: second copy"
+PINNED_TIP = "Pinned in KiCad: the app does not update it."
 CANNOT_ADD_TEXT = "Cannot be added yet"  # the status of a library of KiCad's list that the catalog cannot add; its reason is the tooltip
 
 # The line under the strips about KiCad's add-on list (D-33, D-36); muted, never logged
@@ -358,6 +365,8 @@ def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str 
         return NOT_INSTALLED_TEXT, theme.MUTED, NOT_INSTALLED_TEXT
     if state is State.INSTALLED:
         if row.kicad is not None:  # a library of KiCad's list, installed in KiCad's add-on folder
+            if getattr(row.kicad, "pinned", False):  # D-40: KiCad keeps a pinned library at its version
+                return INSTALLED_TEXT, theme.MUTED, PINNED_TIP
             if list_read:
                 return INSTALLED_CURRENT_TEXT, theme.SUCCESS, INSTALLED_CURRENT_TEXT
             return INSTALLED_TEXT, theme.MUTED, INSTALLED_TIP
@@ -370,6 +379,10 @@ def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str 
         return FOLDER_MISSING_TEXT, theme.ERROR, FOLDER_MISSING_TEXT
     if state is State.NOT_IN_CATALOG:
         return NOT_IN_CATALOG_TEXT, theme.AMBER, NOT_IN_CATALOG_TEXT
+    if state is State.INSTALLED_IN_KICAD:
+        return INSTALLED_IN_KICAD_TEXT, theme.MUTED, INSTALLED_IN_KICAD_TIP
+    if state is State.SECOND_COPY:
+        return SECOND_COPY_TEXT, theme.AMBER, SECOND_COPY_TEXT
     return UNKNOWN_TEXT, theme.MUTED, UNKNOWN_TEXT
 
 
