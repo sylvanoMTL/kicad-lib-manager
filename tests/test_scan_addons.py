@@ -81,7 +81,7 @@ def test_names_come_from_kicads_record_else_the_folder(tmp_path):
 
 
 @pytest.mark.parametrize("variable", ["KICAD9_3RD_PARTY", "KICAD10_3RD_PARTY", "KICAD6_3RD_PARTY"])
-def test_any_kicad_version_add_on_variable_finds_the_file(tmp_path, variable):
+def test_a_package_of_any_kicad_version_finds_its_model(tmp_path, variable):
     package(tmp_path, models=(f"${{{variable}}}/3dmodels/{FOLDER}/R_0603.step",))
     assert scan_addons(tmp_path, prefix=PREFIX).issues == []
 
