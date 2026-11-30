@@ -482,6 +482,23 @@ def _no_addon_list_network(monkeypatch):
     monkeypatch.setattr(addons, "_default_opener", offline)
 
 
+@pytest.fixture(autouse=True)
+def _no_package_network(monkeypatch):
+    """A package download without an opener answers as offline: the suite never reaches the network.
+
+    The tests of the downloader hand download_package an opener stand-in (a fake server). Any other download
+    (for example stage_install with its default fetch) gets the offline answer.
+    """
+    import urllib.error
+
+    from kicad_lib_manager.catalog import pcm_download
+
+    def offline(request, timeout):
+        raise urllib.error.URLError("the tests use no network")
+
+    monkeypatch.setattr(pcm_download, "_default_opener", offline)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _qsettings_sandbox(tmp_path_factory):
     """Point QSettings at a throwaway folder for code that builds one outside a test (session fixtures).

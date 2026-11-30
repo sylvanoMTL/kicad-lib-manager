@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .. import fsutil, kicad_process
 from ..models import Issue, Severity
-from . import kicad_pcm, pcm_zip
+from . import kicad_pcm, pcm_download, pcm_zip
 
 KICAD_RUNNING_TEXT = (
     "Close KiCad first ({names}): it keeps its own list of installed add-ons and would undo this change. "
@@ -33,7 +33,8 @@ _MB = 1024 * 1024
 _SPACE_FLOOR_MB = 500  # the smallest safety margin, as the git side keeps
 _RENAME_TRIES = 10
 _RENAME_DELAY = 0.1
-_MAX_PACKAGE_BYTES = 600 * _MB
+DOWNLOAD_STEP = "download"  # the step name stage_install reports while the zip arrives
+CHECK_STEP = "check"  # and while the zip is checked and unpacked
 
 
 def _kicad_state(running: Callable[[], list[str] | None]) -> tuple[Issue | None, tuple[str, ...]]:
@@ -178,22 +179,37 @@ def _remove(folder: Path, inside: Path) -> None:
 def stage_install(
     plan: InstallPlan,
     *,
-    fetch: Callable,
+    fetch: Callable | None = None,
     progress: Callable | None = None,
     cancel=None,
 ) -> Staged | Issue:
-    """Fetch the package zip and unpack its library folders into the staging folder; an Issue leaves nothing behind."""
+    """Download the package zip and unpack its library folders into the staging folder; an Issue leaves nothing behind.
+
+    fetch(url, dest, *, sha256, max_bytes, progress, cancel) -> Issue | None defaults to
+    pcm_download.download_package. progress(step, done, total) is called with DOWNLOAD_STEP while the zip arrives
+    (total 0 when unknown) and once with CHECK_STEP, 0, 0 before the unpack.
+    """
+    fetch = fetch or pcm_download.download_package
     staging = plan.setup.third_party / kicad_pcm.STAGING_FOLDER
     folder = staging / f"{plan.folder_id}.{uuid.uuid4().hex[:8]}"
     try:
         folder.mkdir(parents=True)
     except OSError as e:
         return Issue(Severity.ERROR, "catalog.stage_failed", f"Could not prepare a folder for the download: {e.strerror or e}")
-    max_bytes = min(int(plan.download_size * 1.05) + 64 * 1024, _MAX_PACKAGE_BYTES)
-    issue = fetch(plan.download_url, folder / "package.zip", sha256=plan.download_sha256, max_bytes=max_bytes, progress=progress, cancel=cancel)
+    max_bytes = pcm_download.MAX_BYTES
+    if plan.download_size > 0:
+        max_bytes = min(plan.download_size * 105 // 100 + 64 * 1024, pcm_download.MAX_BYTES)
+
+    def downloading(done: int, total: int) -> None:
+        if progress is not None:
+            progress(DOWNLOAD_STEP, done, total)
+
+    issue = fetch(plan.download_url, folder / "package.zip", sha256=plan.download_sha256, max_bytes=max_bytes, progress=downloading, cancel=cancel)
     if issue is not None:
         _remove(folder, staging)
         return issue
+    if progress is not None:
+        progress(CHECK_STEP, 0, 0)
     tree = folder / "tree"
     extracted = pcm_zip.extract_checked(folder / "package.zip", tree, install_size=plan.install_size)
     if isinstance(extracted, Issue):

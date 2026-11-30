@@ -76,7 +76,9 @@ ALLOWED: dict[str, set[str]] = {
     # unpacks the library folders of a package zip into a staging tree
     "catalog.pcm_zip": {"models", "fsutil", "catalog.kicad_pcm"},
     # plan, stage and apply an install of a listed library; starts no process itself (kicad_process does)
-    "catalog.pcm_ops": {"models", "fsutil", "kicad_process", "catalog.kicad_pcm", "catalog.pcm_zip"},
+    "catalog.pcm_ops": {"models", "fsutil", "kicad_process", "catalog.kicad_pcm", "catalog.pcm_zip", "catalog.pcm_download"},
+    # downloads a package zip from the internet, hashed while it streams: a network module (starts no process)
+    "catalog.pcm_download": {"models", "fsutil"},
 }
 
 FORBIDDEN_TOP = ("PySide6", "shiboken6", "subprocess", "kicad_lib_manager")
@@ -85,7 +87,7 @@ COMMIT_NAMES = frozenset(
     {"commit_paths", "commit_gitlink", "add_intent", "unstage", "create_tag", "init_repository", "run_git"}
 )
 # the modules only the network side may import
-NETWORK_MODULES = ("catalog.gitnet", "catalog.githubapi", "catalog.addons")
+NETWORK_MODULES = ("catalog.gitnet", "catalog.githubapi", "catalog.addons", "catalog.pcm_download")
 # the commit path: these modules, and every importer module
 COMMIT_ROOTS = (
     "gitops",
