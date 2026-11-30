@@ -1531,15 +1531,11 @@ def _check_addon_models(third_party: Path, mod_files: list[Path], scan: AddonSca
             progress(f"Checking 3D paths: {mod_file.stem}", done, total)
         done += 1
         rel = mod_file.relative_to(third_party).as_posix()
-        loaded = kicad_files.load(mod_file)
-        if isinstance(loaded, Issue):
-            scan.issues.append(Issue(Severity.WARNING, "scan.unreadable", f"[{rel}] {loaded.text}"))
+        models = kicad_files.read_footprint_models(mod_file)
+        if isinstance(models, Issue):
+            scan.issues.append(Issue(Severity.WARNING, "scan.unreadable", f"[{rel}] {models.text}"))
             continue
-        name = kicad_files.footprint_name(loaded.root)
-        if name is None:
-            continue
-        for model in kicad_files.find_models(name.node):
-            path = model.path
+        for path in models.paths:
             if path.startswith(EMBEDDED_MODEL_PREFIX):
                 continue
             match = _ADDON_VAR_RE.match(path)

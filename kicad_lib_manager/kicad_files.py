@@ -82,6 +82,110 @@ def load(path: Path) -> LoadedFile | Issue:
     return _parse(read_source(path), path.name)
 
 
+@dataclass(frozen=True)
+class FootprintModels:
+    name: str | None
+    paths: tuple[str, ...]
+
+
+# A string token from an opening quote on. It always succeeds: it ends at its closing quote or, when it has
+# none, at the end of the text (an unterminated string, with a lone final backslash eaten), so one unterminated
+# string full of escaped quotes costs one linear pass and is never retried at a later quote.
+# _LIGHT_STRING_SUB names the closing quote so a substitution can keep only that; _LIGHT_STRING_FIND is its
+# group-free twin, whose matches are the whole tokens.
+_LIGHT_STRING_SUB = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:\\)?(?P<q>")?', re.S)
+_LIGHT_STRING_FIND = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:\\)?"?', re.S)
+_NON_PAREN = re.compile(r"[^()]+")
+# A footprint list's head atom and what follows it: the next atom, or one of ( ) "
+_LIGHT_HEAD = re.compile(
+    r'[ \t\r\n]*\([ \t\r\n]*([^ \t\r\n()"]+)[ \t\r\n]*(?:(?P<atom>[^ \t\r\n()"]+)|(?P<other>[()"]))'
+)
+# A (model list head and the token after it
+_LIGHT_MODEL = re.compile(
+    r'\([ \t\r\n]*model(?=[ \t\r\n()"])[ \t\r\n]*(?:(?P<atom>[^ \t\r\n()"]+)|(?P<str>")|(?P<other>[()]))'
+)
+# KiCad footprints nest about 7 deep; a file deeper than this is left to the full parse
+_LIGHT_NESTING_CAP = 64
+
+
+def _light_footprint_models(text: str) -> FootprintModels | None:
+    """The name and direct model paths of a footprint text, or None when only the full parse can decide.
+
+    Decides only a text proven to hold exactly one balanced top-level list with every string closed, which is
+    when sexpr.parse cannot fail. Only C-level string and regex operations run per file.
+    """
+    # Every string becomes "" (closed) or a lone " (unterminated); no other quote remains, so an odd count means
+    # an unterminated string
+    shape = _LIGHT_STRING_SUB.sub('"\\g<q>', text)
+    if shape.count('"') % 2:
+        return None
+    shape = shape.strip(" \t\r\n")
+    if not shape:
+        return FootprintModels(None, ())
+    if shape[0] != "(" or shape[-1] != ")":
+        return None
+    parens = _NON_PAREN.sub("", shape)[1:-1]
+    for _ in range(_LIGHT_NESTING_CAP):
+        if not parens:
+            break
+        reduced = parens.replace("()", "")
+        if len(reduced) == len(parens):
+            break
+        parens = reduced
+    if parens:
+        return None
+
+    head = _LIGHT_HEAD.match(shape)
+    if head is None or head.group(1) not in ("footprint", "module"):
+        return FootprintModels(None, ())
+    if head.group("atom") is not None:
+        name = head.group("atom")
+    elif head.group("other") == '"':
+        # The first string of the text is the name: only the head atom stands before it
+        name = unquote(_LIGHT_STRING_FIND.search(text).group(0))
+    else:
+        return FootprintModels(None, ())
+    if "model" not in shape:
+        return FootprintModels(name, ())
+
+    strings = _LIGHT_STRING_FIND.findall(text)
+    paths = []
+    depth = 0
+    quotes = 0
+    last = 0
+    for match in _LIGHT_MODEL.finditer(shape):
+        segment = shape[last:match.start()]
+        depth += segment.count("(") - segment.count(")")
+        quotes += segment.count('"')
+        last = match.start()
+        # Direct children of the footprint list only; the (model list itself opens at depth 1
+        if depth != 1:
+            continue
+        if match.group("atom") is not None:
+            paths.append(match.group("atom"))
+        elif match.group("str") is not None:
+            # The path string is the match's last character; every string before it left two quotes
+            paths.append(unquote(strings[quotes // 2]))
+    return FootprintModels(name, tuple(paths))
+
+
+def read_footprint_models(path: Path) -> FootprintModels | Issue:
+    """Read a footprint file's name and direct (model ...) paths; the full parse runs only when the text is not provably simple."""
+    source = read_source(path)
+    if isinstance(source, Issue):
+        return source
+    light = _light_footprint_models(source.text)
+    if light is not None:
+        return light
+    loaded = _parse(source, path.name)
+    if isinstance(loaded, Issue):
+        return loaded
+    name = footprint_name(loaded.root)
+    if name is None:
+        return FootprintModels(None, ())
+    return FootprintModels(name.name, tuple(model.path for model in find_models(name.node)))
+
+
 def _top_level(root: Node, match: Callable[[str], bool]) -> Node | None:
     """Return the first top-level list whose head satisfies match."""
     for child in root.children:
