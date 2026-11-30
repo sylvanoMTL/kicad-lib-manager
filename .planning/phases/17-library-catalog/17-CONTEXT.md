@@ -94,7 +94,7 @@ The owner saw the catalog say "Not installed" for Alternate KiCad Library, the A
 - **D-43:** **Safety for writes in KiCad's folders:**
   - **KiCad closed:** Install, Update and Remove are refused, with a plain reason, while KiCad runs, because KiCad rewrites `installed_packages.json` and the tables when it closes.
   - **Backup and atomic write:** `installed_packages.json` is backed up before every write, in the app's backups folder next to the `kicad_common.json` backups, and written atomically. A layout the app does not know (no `packages` list, or an entry without `package.identifier` / `current_version`) refuses the write.
-  - **Checked unpack:** the zip is unpacked into a staging folder and checked before it is moved in. Every path must stay inside the folder, only `symbols/`, `footprints/`, `3dmodels/`, `resources/` and `metadata.json` are allowed, and the size must be within limits.
+  - **Checked unpack:** the zip is unpacked into a staging folder and checked before it is moved in. Every path must stay inside the folder, and the size must be within limits. Only `symbols/`, `footprints/`, `3dmodels/` and `resources/` are unpacked. `metadata.json` and other harmless top-level files (a readme, docs) are left out with one warning, as KiCad itself ignores them; the code-carrying folders of D-48 are refused. (Amended 2026-11-30 at plan check.)
   - **Narrow Remove:** Remove deletes only the package's own `<kind>/<identifier_>` folders, its record and, under `lib_auto_remove`, its rows.
   - **Preview first:** every write shows a preview first, as everywhere else.
 
