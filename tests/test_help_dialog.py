@@ -1451,3 +1451,25 @@ def test_help_importing_result_two_columns():
     assert "below the install summary" not in page
     for name in ("Warnings", "Library list", "Library tables", "Files written", "Backup folder", "Open folder"):
         assert name in page, name
+
+
+def test_catalog_page_explains_the_page_layout_and_the_states_of_17_39():
+    """Plan 17-39 (owner check 17-38): the fixed bar, the result rule, the pin, Folders gone, the busy line."""
+    intro = _catalog_section("What the catalog is")
+    for claim in (
+        "go into KiCad's add-on folder", "the others go into", "Installed, pinned", "Folders gone",
+        "fixed bar", "message area", "only the facts above it scroll", "another library", "state changes",
+        "close the window",
+    ):
+        assert claim in intro, claim
+    kicad = _catalog_section("Libraries from KiCad's add-on list")
+    for claim in (
+        "KiCad is open. Close KiCad, then try again", "Refreshing the KiCad add-ons list in the main window...",
+        "waiting bar", "Installed, pinned", "pin", "Folders gone", "Remove This Library", "not known",
+        "Left out", "Same names",
+    ):
+        assert claim in kicad, claim
+    problems = _catalog_section("If a library shows a problem")
+    assert "from KiCad's list" not in problems  # Reinstall is for the libraries of ThirdParty only
+    by_url = _catalog_section("Adding by web address")
+    assert "already installed" in by_url

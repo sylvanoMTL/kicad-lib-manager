@@ -901,3 +901,48 @@ Not applicable. This is a PySide6 desktop app: there is no component registry, n
 - [x] Dimension 7 Inventory Provenance: PASS
 
 **Approval:** approved 2026-11-27 (gsd-ui-checker, 7/7 PASS; the non-blocking Dimension 7 flag is addressed)
+
+
+## Addendum 2026-11-30 (17-39): page layout contract (owner-approved)
+
+This addendum records the layout the owner approved after the KiCad-way check (17-38, findings 1 to 12) and the copy as built by plan 17-39 (the texts are quoted from the code). It supersedes, for the detail pane, the earlier placement of the result strip, the problem strip, the reason line and every page-level message.
+
+**Rule A.** Every page of the catalog's detail pane (the Details page of a row, the empty page with the result of a row that left the list, the address page, the licence page, the git Add preview and its refusal mode, the package preview, both update previews, both Remove pages) has a fixed bottom bar outside its scroll area, under a 1 px line in `BORDER`: one message area, then the button row. Only the data above scrolls. Buttons are right-aligned, the primary rightmost; Back, Keep and Discard sit left of it. Every refusal, error, page-level warning and step result appears in that message area, the newest replacing the older one; none sits at the top of the data or inside the scroll. A note that qualifies one row stays with its row: the licence note and its tick under the licence link, the clash sentence, list and note, the names-taken and auto-add-off lines under Names in KiCad, and `Projects that use a removed library lose those parts.` under Libraries removed. The data rows of a page (Repository, Listed in, Licence, Branch, Version, Size, Libraries, Installed version, Updates, Folder, Will be installed in) are one two-column grid, label column 120 px, rows `SP_XS` apart (`ROW_SPACING`); `SECTION_SPACING` only separates blocks.
+
+**The message area.** Lines are `(text, level)`: `error` `✖ ` in `ERROR`, `warning` `⚠ ` in `AMBER`, `success` `✓ ` in `SUCCESS`, `info` no glyph in `MUTED`; the catalog.json note is one muted line under them; a busy line (muted) with an indeterminate bar sits under them. The lines grow to `MESSAGE_MAX_LINES` = 4 lines of the font, then scroll inside the area; the area hides itself when it shows nothing.
+
+**Rule B.** A geometry test opens every page at 760 x 520 (the window minimum) and at 900 x 580 (a 1920 x 1080 screen at 175 %, less the title bar and the taskbar) and fails unless every visible button of the bottom bar lies fully inside the window, unclipped, outside any scroll area, and the message area is visible and unclipped. The pane never gets shorter than its margins, its bar and one control height; short of room, the list keeps 120 px and the pane takes the rest.
+
+**Mockups (approved).**
+
+```
+Details:            [data grid scrolls] -- line -- "⚠ A newer version is available (0.5.0 -> 0.6.0)."  [Remove This Library] [Update This Library]
+Step 1 refused:     [data grid] -- line -- "✖ KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change."  [Back to List]
+Add preview:        "Version 0.6.0 · Licence CC0 1.0 · about 1 MB"; What will be added: "2 symbol libraries | …/symbols/{id}/", "Icon for KiCad | …/resources/{id}/", "KiCad's record | …/<KiCad's settings folder>/<KiCad's record file>"; "Names in KiCad  PCM_Generic, PCM_Generic-50"; "Same names  ✓ None"; "Left out  metadata.json (KiCad does not read it)" (muted) -- line -- "✓ Downloaded and checked. Keep KiCad closed until this ends."  [Discard Download] [Add Library]
+After a KiCad-way job: the result in the message area; no window-wide hold; "Refreshing the KiCad add-ons list in the main window..." with an indeterminate bar while the main window reads its group.
+List:               "📌 Installed, pinned" (plain "Installed, pinned" without a font that draws the pin); the Updates row keeps its pinned text with the pin.
+Header line:        "Libraries from KiCad's add-on list go into KiCad's add-on folder; the others go into {collection}/ThirdParty" (the path elided in the middle, full path as tooltip; the sentence takes two lines only when the path would keep less than 160 px beside it).
+```
+
+**The result rule (finding 6).** A job's result stays in the Details message area while the row's state is the one it had when the result was shown (the job's own re-read has not answered) or the state the job leaves it in (from then on it is settled); any other state, or a change after it settled, drops it; selecting another row and closing the window drop it too.
+
+### New and changed copy (17-39)
+
+| Name | Text |
+|------|------|
+| `INSTALLED_IN_TEXT` (header) | `Libraries from KiCad's add-on list go into KiCad's add-on folder; the others go into ` + `{collection}/ThirdParty` |
+| `ADDON_REFRESH_TEXT` | `Refreshing the KiCad add-ons list in the main window...` |
+| `PINNED_TEXT` | `Installed, pinned` (after `PIN_GLYPH` `📌 ` when Segoe UI Emoji, Segoe UI Symbol or the app's font draws U+1F4CC) |
+| `KICAD_GONE_TEXT` | `⚠ Folders gone` (`AMBER`; tooltip `KICAD_GONE_STRIP`) |
+| `KICAD_GONE_STRIP` | `KiCad's list of installed add-ons still names {name}, but its folders are gone. If you removed it in KiCad, close KiCad's Plugin and Content Manager and this will read Not installed. If you deleted its folders yourself, Remove This Library takes {name} off KiCad's list.` (warning; Remove This Library only; Folder, Libraries, Installed version and Updates hidden) |
+| `KICAD_UPDATES_UNKNOWN_TEXT` | `Not known: version {version} is in neither KiCad's add-on list nor KiCad's list of installed add-ons, so the app cannot tell whether a newer version is an update.` (Updates row, cell tooltip of a plain muted `Installed`, disabled Update button tooltip) |
+| `KICAD_RUNNING_TEXT` (the KiCad-open refusal) | `KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change.` |
+| `ON_KICAD_LIST_INSTALLED_TEXT` | `{name} is already installed from KiCad's add-on list. Select it in the list to see it.` |
+| `SUMMARY_TEXT` | `Version {version} · Licence {licence} · {size}` |
+| `WHAT_ICON_TEXT` | `Icon for KiCad` |
+| `WHAT_RECORD_TEXT` | `KiCad's record` (tooltip `KICAD_RECORD_TEXT`) |
+| `SAME_NAMES_LABEL` | `Same names` (value `✓ None`, or the clash sentence, list and `KICAD_CLASH_NOTE`) |
+| `LEFT_OUT_LABEL` | `Left out` (value `LEFT_OUT_TEXT` `{names} (KiCad does not read it)`, muted, the first 5 names then `and {n} more`) |
+| `PACKAGE_READY_TEXT` | `Downloaded and checked. Keep KiCad closed until this ends.` (success, after any other staged warning) |
+
+The status table of the earlier addendum changes in two rows: a pinned package reads `📌 Installed, pinned` (`MUTED`, tooltip `Pinned in KiCad: the app does not update it.`), and a KiCad-way row whose record has no folders reads `⚠ Folders gone` with `Remove This Library` only (no Reinstall: Reinstall This Library stays for the `catalog.json` rows of the collection, D-05).
