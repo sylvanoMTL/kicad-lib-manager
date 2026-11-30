@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_manager.catalog import addons
+from kicad_lib_manager.catalog import addons, kicad_pcm
 from kicad_lib_manager.catalog.addons import Listing, parse_packages, read_index
 from kicad_lib_manager.models import Issue, Severity
 
@@ -617,3 +617,91 @@ def test_suite_never_reads_the_list(tmp_path):
     kept = read_index(cache_file=cache)
     _issue(kept, OFFLINE_TEXT)
     assert len(kept.listings) == 11 and kept.from_cache is True
+
+
+# -- what the KiCad way needs of a listing (plan 17-32; D-38, D-44, D-47) ---------------------------------------
+
+
+def _version(version="1.0", **changes) -> dict:
+    version = {"version": version, "status": "stable", "kicad_version": "6.0", **changes}
+    return {key: value for key, value in version.items() if value is not None}
+
+
+def test_a_listing_carries_the_package_as_json_text_and_its_versions():
+    package = _package(
+        "org.example.v",
+        description="Café parts",
+        versions=[_version("1.1", download_url="https://example.org/a.zip", download_sha256="Ab" * 32, download_size=10, install_size=20)],
+    )
+    listing = _parse_one(**package)
+    assert isinstance(listing.package_json, str)
+    assert json.loads(listing.package_json) == package
+    assert "Café" in listing.package_json  # not escaped
+    (version,) = listing.versions
+    assert (version.version, version.status, version.kicad_version) == ("1.1", "stable", "6.0")
+    assert version.download_sha256 == "ab" * 32  # lower case
+    assert (version.download_size, version.install_size) == (10, 20)
+    hash(listing)  # a frozen value inside tuples and sets
+
+
+def test_parse_versions_skips_what_is_malformed_and_keeps_the_order():
+    raw = [
+        _version("3.0"),
+        "not a version",
+        7,
+        _version("2.9", status=7),
+        _version("2.8", status="shipped"),  # a status KiCad does not know
+        _version("2.7", kicad_version=None),
+        {"status": "stable", "kicad_version": "6.0"},  # no version
+        _version("2.6", version_epoch=True, platforms="windows"),  # platforms must be a list
+        _version("2.5", platforms=[7]),
+        _version("2.4", kicad_version_max=7),
+        _version("2.3", platforms=["linux"] * 21),
+        _version("x" * 301),
+        _version("2.0", download_sha256="12345", download_url="https://example.org/a b.zip", download_size=True, install_size=-1),
+        _version("1.0", platforms=["Windows", "LINUX"], version_epoch=2, keep_on_update=["x"], kicad_version_max="10"),
+        _version("0.9", version_epoch="2", download_url="h" * 301),
+    ]
+    versions = kicad_pcm.parse_versions(raw)
+    assert [v.version for v in versions] == ["3.0", "2.0", "1.0", "0.9"]
+    odd = versions[1]  # an odd check value, address or size reads as missing, never as a different value
+    assert (odd.download_sha256, odd.download_url, odd.download_size, odd.install_size) == ("", "", None, None)
+    kept = versions[2]
+    assert kept.platforms == ("windows", "linux") and kept.version_epoch == 2 and kept.keep_on_update is True
+    assert kept.kicad_version_max == "10"
+    assert versions[3].version_epoch == 0 and versions[3].download_url == ""
+    assert kicad_pcm.parse_versions(None) == () and kicad_pcm.parse_versions("1.0") == ()
+    # the listing keeps the same versions, in the list's order
+    listing = _parse_one(versions=raw)
+    assert [v.version for v in listing.versions] == ["3.0", "2.0", "1.0", "0.9"]
+
+
+def test_repo_keys_hold_every_github_link_and_every_github_download_address():
+    listing = _parse_one(
+        resources={
+            "github": "https://github.com/Acme/Lib.git",
+            "homepage": "https://github.com/acme/other/tree/main",
+            "Website": "https://github.com/acme/website",  # a Website link is never taken
+            "issues": "https://github.com/acme/issues",
+            "git": "https://gitlab.com/acme/lib",  # not GitHub
+            "repository": "https://github.com/acme/lib",  # the same repository as the first link
+        },
+        versions=[
+            _version("2.0", download_url="https://github.com/acme/lib/releases/download/2.0/lib.zip"),
+            _version("1.0", download_url="https://github.com/Elsewhere/Pkg/releases/download/1.0/pkg.zip"),
+            _version("0.5", download_url="https://github.com/acme/lib/raw/main/lib.zip"),  # not a release address
+            _version("0.4", download_url="https://example.org/lib.zip"),
+        ],
+    )
+    assert listing.repo_keys == ("acme/lib", "acme/other", "elsewhere/pkg")
+    assert _parse_one(resources={"github": "https://example.org/x"}).repo_keys == ()
+    assert _parse_one(resources={}).repo_keys == ()
+
+
+def test_the_fixture_listings_have_their_repository_keys():
+    listings = _fixture_listings()
+    sparkfun = listings["com.github.sparkfun.SparkFun-KiCad-Libraries"]
+    assert "sparkfun/sparkfun-kicad-libraries" in sparkfun.repo_keys
+    assert listings["com.github.4ms.4ms-kicad-lib"].repo_keys == ("4ms/4ms-kicad-lib",)
+    assert listings["com.gitlab.franzee.kicad-addons.generic"].repo_keys == ()
+    assert [len(item.versions) for item in listings.values()].count(0) == 1  # only the library with an empty list

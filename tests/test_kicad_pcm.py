@@ -3,13 +3,14 @@
 import json
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 
 import pcmfixtures
 import pytest
 
 from kicad_lib_manager import userdirs
-from kicad_lib_manager.catalog import kicad_pcm
+from kicad_lib_manager.catalog import addons, kicad_pcm
 from kicad_lib_manager.catalog.kicad_pcm import documents_folder as real_documents_folder
 from kicad_lib_manager.models import Issue, Severity
 
@@ -368,3 +369,212 @@ def test_kicad_view_marks_present_and_official(tmp_path):
     assert (theirs.official, theirs.present) == (False, False)
     refused = kicad_pcm.kicad_view(setup, Issue(Severity.ERROR, "kicad.installed_unknown", "x"))
     assert refused.issue is not None and dict(refused.installed) == {}
+
+
+# -- KiCad's rules for choosing a version (plan 17-32; D-47) --------------------------------------------------
+
+KICAD10 = (10, 0, 0)
+SHA = "ab" * 32
+FIXTURE = Path(__file__).parent / "fixtures" / "addons" / "packages.json"
+
+
+def _versions(*items):
+    """parse_versions of items, each a (version, status, kicad_version) tuple or a dict of fields."""
+    raw = [
+        item if isinstance(item, dict) else {"version": item[0], "status": item[1], "kicad_version": item[2]}
+        for item in items
+    ]
+    parsed = kicad_pcm.parse_versions(raw)
+    assert len(parsed) == len(raw)
+    return parsed
+
+
+def test_version_key():
+    assert kicad_pcm.version_key("1.2.3") == (0, 1, 2, 3)
+    assert kicad_pcm.version_key("10.0") == (0, 10, 0, 0)
+    assert kicad_pcm.version_key("1.x.3") == (0, 1, 0, 3)  # a part that is not a number is 0
+    assert kicad_pcm.version_key("2") == (0, 2, 0, 0)
+    assert kicad_pcm.version_key("1.0", 2) > kicad_pcm.version_key("99.0", 1)  # a later epoch beats any version of an earlier one
+    assert kicad_pcm.version_key("1.10") > kicad_pcm.version_key("1.9")  # numbers, not text
+
+
+def test_compatibility():
+    def fits(platform="windows", **fields):
+        (version,) = _versions({"version": "1", "status": "stable", **fields})
+        return kicad_pcm.compatible(version, KICAD10, platform)
+
+    assert fits(kicad_version="10.0") and fits(kicad_version="6.0") and fits(kicad_version="9.99")
+    assert not fits(kicad_version="10.0.3")  # the patch is known to be 0
+    assert not fits(kicad_version="11.0") and not fits(kicad_version="10.1")
+    assert not fits(kicad_version="6.0", kicad_version_max="9.99")
+    assert fits(kicad_version="6.0", kicad_version_max="10")  # a missing part of the maximum counts as 999
+    assert fits(kicad_version="6.0", kicad_version_max="10.0")
+    assert not fits(kicad_version="6.0", kicad_version_max="9")
+    assert not fits(kicad_version="6.0", platforms=["linux"])
+    assert fits(kicad_version="6.0", platforms=["linux", "windows"]) and fits(kicad_version="6.0", platforms=[])
+    assert fits(kicad_version="6.0", platforms=["Windows"])  # letter case is ignored
+
+
+def test_preferred_version():
+    def pick(versions, platform="windows"):
+        return kicad_pcm.preferred_version(versions, KICAD10, platform)
+
+    stable_first = _versions(("2.0", "testing", "6.0"), ("1.0", "stable", "6.0"), ("0.9", "stable", "6.0"))
+    assert pick(stable_first).version == "1.0"  # stable beats a newer testing version
+    assert kicad_pcm.version_label(pick(stable_first)) == ""
+    newest_stable = _versions(("1.0", "stable", "6.0"), ("1.2", "stable", "6.0"), ("1.1", "stable", "6.0"))
+    assert pick(newest_stable).version == "1.2"  # the list's order does not matter
+    testing = pick(_versions(("1.0", "development", "6.0"), ("1.1", "testing", "6.0")))
+    assert testing.version == "1.1" and kicad_pcm.version_label(testing) == "testing version"
+    development = pick(_versions(("1.0", "development", "6.0")))
+    assert kicad_pcm.version_label(development) == "development version"
+    assert pick(_versions(("1.0", "deprecated", "6.0"), ("0.5", "deprecated", "6.0"))) is None  # never a deprecated one
+    assert pick(_versions(("2.0", "deprecated", "6.0"), ("1.0", "testing", "6.0"))).version == "1.0"
+    assert pick(()) is None
+    assert pick(_versions(("2.0", "stable", "11.0"), ("1.0", "stable", "6.0"))).version == "1.0"  # incompatible ones are skipped
+    assert pick(_versions({"version": "1", "status": "stable", "kicad_version": "6.0", "platforms": ["linux"]})) is None
+    epoch = _versions(("9.0", "stable", "6.0"), {"version": "1.0", "status": "stable", "kicad_version": "6.0", "version_epoch": 1})
+    assert pick(epoch).version == "1.0"
+
+
+def test_update_version():
+    def update(status, current, versions, **extra):
+        return kicad_pcm.update_version(status, current, versions, KICAD10, "windows", **extra)
+
+    versions = _versions(("1.0", "stable", "6.0"), ("1.1", "stable", "6.0"), ("1.2", "testing", "6.0"))
+    assert update("stable", "1.0", versions).version == "1.1"  # not the testing 1.2
+    assert update("stable", "1.1", versions) is None
+    assert update("testing", "1.0", versions).version == "1.2"  # a testing install is offered the newest testing or stable
+    assert update("testing", "1.2", versions) is None
+    stable_newer = _versions(("1.0", "testing", "6.0"), ("1.1", "stable", "6.0"))
+    assert update("testing", "1.0", stable_newer).version == "1.1"
+    assert update("development", "1.0", _versions(("1.0", "development", "6.0"), ("1.1", "testing", "6.0"))).version == "1.1"
+    assert update("stable", "1.0", _versions(("1.0", "stable", "6.0"), ("1.1", "deprecated", "6.0"))) is None
+    assert update("stable", "1.0", _versions(("1.0", "stable", "6.0"), ("1.1", "stable", "11.0"))) is None  # needs a newer KiCad
+    other_system = {"version": "1.1", "status": "stable", "kicad_version": "6.0", "platforms": ["linux"]}
+    assert update("stable", "1.0", _versions(("1.0", "stable", "6.0"), other_system)) is None
+    # the installed version was not found anywhere: nothing is known, so no update
+    assert update(None, "7.7", versions) is None
+    assert update("unheard-of", "1.0", versions) is None
+    # the installed epoch counts: version 1.1 of epoch 1 is not older than 1.2 of epoch 0
+    later = _versions({"version": "1.2", "status": "stable", "kicad_version": "6.0"})
+    assert update("stable", "1.1", later, epoch=1) is None and update("stable", "1.1", later).version == "1.2"
+
+
+def test_the_records_versions_are_searched_before_the_lists():
+    in_record = _versions(("1.0", "testing", "6.0"))
+    in_list = _versions(("1.0", "stable", "6.0"), ("1.1", "stable", "6.0"))
+    assert kicad_pcm.find_version("1.0", in_record, in_list).status == "testing"
+    assert kicad_pcm.find_version("1.0", (), in_list).status == "stable"
+    assert kicad_pcm.find_version("0.1", in_record, in_list) is None
+
+
+def test_install_reasons(tmp_path):
+    setup = replace(_setup(tmp_path, installed=[]), platform="windows")
+    installed = kicad_pcm.read_installed(setup)
+
+    def reason(*versions, setup=setup, installed=installed):
+        return kicad_pcm.install_reason(_versions(*versions), setup, installed)
+
+    good = {
+        "version": "1.0", "status": "stable", "kicad_version": "6.0",
+        "download_url": "https://example.org/a.zip", "download_sha256": SHA,
+    }
+    assert reason(good) == ""
+    assert kicad_pcm.install_reason((), setup, installed) == (
+        "KiCad's add-on list names no version of this library, so there is nothing to install."
+    )
+    assert reason({**good, "status": "deprecated"}) == kicad_pcm.NO_VERSION_TEXT
+    assert reason({**good, "kicad_version": "11.0"}) == "Every version of this library needs a newer KiCad than 10.0."
+    assert reason({**good, "kicad_version_max": "9"}) == "No version of this library works with KiCad 10.0."
+    assert reason({**good, "platforms": ["linux"]}) == "No version of this library is made for this system."
+    unsafe = "KiCad's add-on list gives no safe download address for this library, so it cannot be installed."
+    assert reason({**good, "download_url": "http://example.org/a.zip"}) == unsafe
+    assert reason({**good, "download_url": "https://127.0.0.1/a.zip"}) == unsafe
+    assert reason({**good, "download_url": "https://user@example.org/a.zip"}) == unsafe
+    assert reason({**good, "download_url": ""}) == unsafe
+    no_check = (
+        "KiCad's add-on list gives no check value (SHA-256) for this library's download, so the app cannot be sure "
+        "the file is the right one and does not install it."
+    )
+    assert reason({**good, "download_sha256": ""}) == no_check
+    assert reason({**good, "download_sha256": "12345"}) == no_check  # a check value that is not 64 hex characters is none
+    # KiCad's own problems are the reason, in their own words
+    missing = kicad_pcm.locate(config_base=tmp_path / "nothing")
+    assert isinstance(missing, Issue)
+    assert reason(good, setup=missing) == missing.text
+    unreadable = Issue(Severity.ERROR, "kicad.installed_unknown", kicad_pcm.UNKNOWN_LAYOUT_TEXT)
+    assert reason(good, installed=unreadable) == kicad_pcm.UNKNOWN_LAYOUT_TEXT
+
+
+def test_fixture_libraries_resolve_on_kicad_10(tmp_path):
+    listings = addons.parse_packages(FIXTURE.read_bytes())
+    assert not isinstance(listings, Issue)
+    setup = replace(_setup(tmp_path, installed=[]), platform="windows")
+    view = kicad_pcm.kicad_view(setup, kicad_pcm.read_installed(setup), listings)
+    assert set(view.offers) == {item.identifier for item in listings}
+    with_versions = [item for item in listings if item.versions]
+    assert len(with_versions) == 10
+    for item in with_versions:
+        offer = view.offers[item.identifier]
+        assert offer.reason == "" and offer.version is not None, item.identifier
+    for item in listings:
+        if not item.versions:
+            assert view.offers[item.identifier].reason == kicad_pcm.NO_VERSION_TEXT
+    assert view.offers["com.github.4ms.4ms-kicad-lib"].version.version == "1.1.0"
+    assert view.updates == {}
+
+
+def test_the_view_gives_every_listing_the_reason_of_a_kicad_problem(tmp_path):
+    listings = addons.parse_packages(FIXTURE.read_bytes())
+    missing = kicad_pcm.locate(config_base=tmp_path / "nothing")
+    view = kicad_pcm.kicad_view(missing, Issue(Severity.ERROR, "x", "y"), listings)
+    assert view.setup is None and view.issue is missing and dict(view.installed) == {} and dict(view.updates) == {}
+    assert {offer.reason for offer in view.offers.values()} == {missing.text}
+    setup = _setup(tmp_path, installed=[])
+    broken = Issue(Severity.ERROR, "kicad.installed_unknown", kicad_pcm.UNKNOWN_LAYOUT_TEXT)
+    view = kicad_pcm.kicad_view(setup, broken, listings)
+    assert view.issue is broken and {offer.reason for offer in view.offers.values()} == {kicad_pcm.UNKNOWN_LAYOUT_TEXT}
+    assert dict(view.updates) == {}
+
+
+def test_updates_follow_the_record_and_the_list(tmp_path):
+    def record(identifier, current, status="stable", **changes):
+        entry = _entry(identifier, current_version=current, **changes)
+        entry["package"]["versions"] = [{"version": current, "status": status, "kicad_version": "6.0"}]
+        return entry
+
+    def listing(identifier, *versions):
+        package = pcmfixtures.make_package(identifier, sha256=SHA, size=1, install_size=1)
+        package["versions"] = [
+            {"version": v, "status": s, "kicad_version": "6.0", "download_url": "https://example.org/a.zip", "download_sha256": SHA}
+            for v, s in versions
+        ]
+        (found,) = addons.parse_packages(json.dumps({"packages": [package]}).encode("utf-8"))
+        return found
+
+    names = ["com.example.a", "com.example.b", "com.example.pinned", "com.example.elsewhere", "com.example.unknown", "com.example.testing"]
+    listings = [
+        listing(names[0], ("1.0", "stable"), ("1.1", "stable")),
+        listing(names[1], ("1.0", "stable")),
+        listing(names[2], ("1.0", "stable"), ("1.1", "stable")),
+        listing(names[3], ("1.0", "stable"), ("1.1", "stable")),
+        listing(names[4], ("2.0", "stable")),
+        listing(names[5], ("1.0", "stable"), ("1.1", "stable")),
+    ]
+    records = [
+        record(names[0], "1.0"),
+        record(names[1], "1.0"),
+        record(names[2], "1.0", pinned=True),
+        record(names[3], "1.0", repository_id="0123456789abcdef"),
+        record(names[4], "7.7"),  # the record's own versions hold 7.7 too, but the list does not: see below
+        record(names[5], "1.0", status="testing"),  # the record knows it as a testing version; the list says stable
+    ]
+    records[4]["package"]["versions"] = [{"version": "8.8", "status": "stable", "kicad_version": "6.0"}]  # not 7.7
+    setup = _setup(tmp_path, installed=records)
+    view = kicad_pcm.kicad_view(setup, kicad_pcm.read_installed(setup), listings)
+    # names[4] is installed at 7.7, which is in neither the record's versions nor the list's: unknown, no update
+    # names[5] is a testing install by the record (the list calls 1.0 stable): its update is 1.1
+    assert {key: value.version for key, value in view.updates.items()} == {names[0]: "1.1", names[5]: "1.1"}
+    assert view.installed[names[2]].pinned and names[2] not in view.updates
+    assert not view.installed[names[3]].official and names[3] not in view.updates
