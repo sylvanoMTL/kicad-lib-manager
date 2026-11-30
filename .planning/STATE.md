@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 17
 current_phase_name: Library Catalog
 status: executing
-stopped_at: Completed 17-32-PLAN.md
-last_updated: "2026-11-30T15:38:37.716Z"
+stopped_at: Completed 17-33-PLAN.md
+last_updated: "2026-11-30T15:59:50.668Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: 6820a93b04cff883d06767639983973e6db13fda
+state_head: dcc1d407631f84657842caafef86c1d061887638
 progress:
   total_phases: 8
   completed_phases: 3
   total_plans: 78
-  completed_plans: 72
+  completed_plans: 73
   percent: 38
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 17 (Library Catalog) — EXECUTING
-Plan: 33 of 38
+Plan: 34 of 38
 Status: Ready to execute
 Last activity: 2026-11-30 — Phase 17 execution started
 
@@ -111,6 +111,7 @@ Progress: [████░░░░░░] 38%
 | Phase 17 P30 | 25 min | 3 tasks | 9 files |
 | Phase 17 P31 | 35 min | 3 tasks | 7 files |
 | Phase 17 P32 | 35 min | 3 tasks | 7 files |
+| Phase 17 P33 | 16 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -183,6 +184,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-30: pcm_download is written complete (safe address, redirect rule, caps, cancel) so no unsafe default opener exists; a top-level code folder is refused whatever its letter case; stage_install's path-length base is the larger of the staging and final path.
 - [Phase 17]: 17-31: the KiCad add-ons group is read-only by item role (no check state), kept beside ScanResult as AddonScan; links resolve against add-on folder, KiCad stock and the collection; ${KICAD<n>_3RD_PARTY} models are looked up by exact name inside the add-on folder
 - [Phase 17]: 17-32: InstalledPackage carries license, install_size and the record's own versions; update_version takes the installed status and epoch, find_version searches the record before the list; a listing row with a KicadView reads only from KiCad's record (not catalog.json or a stray ThirdParty folder)
+- [Phase 17]: 17-33 pcm_ops: every KiCad-way apply asks KiCad's state first, re-reads and backs up the record, sets folders aside before moving in, writes the record last and undoes in reverse; only set-aside folders are deleted, inside the staging folder (D-43, D-49)
+- [Phase 17]: 17-33 Reinstall goes through plan_install(reinstall=True): refused when not recorded, of another repository or with a folder present (catalog.kicad_not_installed, kicad_other_repository, kicad_present); success code catalog.kicad_reinstalled; the entry keeps pinned and the repository
+- [Phase 17]: 17-33 kicad_pcm.names_preview(folder=) does not count a package's own rows as taken; clashes come from validate.find_collisions (CAT-08, D-20); Staged.names carries it
 
 ### Pending Todos
 
@@ -234,8 +238,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T15:38:36.863Z
-Stopped at: Completed 17-32-PLAN.md
+Last session: 2026-11-30T15:59:35.104Z
+Stopped at: Completed 17-33-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
