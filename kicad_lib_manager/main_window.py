@@ -943,6 +943,7 @@ class MainWindow(QMainWindow):
         self._populate_dest_combo()
         # Not currentTextChanged: that fires on every keystroke of a typed path
         self._dest_combo.textActivated.connect(self._on_dest_changed)
+        self._dest_combo.lineEdit().editingFinished.connect(self._keep_typed_destination)
         self._dest_combo.lineEdit().editingFinished.connect(self._on_dest_changed)
         toolbar.addWidget(self._dest_combo)
 
@@ -1295,6 +1296,27 @@ class MainWindow(QMainWindow):
         self._dest_combo.clear()
         self._dest_combo.addItems(kept)
         self._dest_combo.setCurrentIndex(kept.index(current) if current in kept else 0)
+        if current.strip() and current not in kept:
+            # A typed folder that is not one of the entries stays the Destination (finding 12 of 17-38): only the
+            # entries that are gone leave the box, never the text the owner typed
+            self._dest_combo.setEditText(current)
+        self._dest_combo.blockSignals(False)
+
+    def _keep_typed_destination(self):
+        """A typed folder that is none of the entries becomes the box's current entry when editing ends (finding 12).
+
+        Display only: it is never written to the history (that still changes only through Generate Tables,
+        Browse... and the switch rule), so a later refill of the box does not lose it either.
+        """
+        text = self._dest_combo.currentText()
+        if not text.strip():
+            return
+        items = [self._dest_combo.itemText(i) for i in range(self._dest_combo.count())]
+        if text in items:
+            return
+        self._dest_combo.blockSignals(True)
+        self._dest_combo.insertItem(0, text)
+        self._dest_combo.setCurrentIndex(0)
         self._dest_combo.blockSignals(False)
 
     def _detect_kicad(self):
@@ -3061,13 +3083,13 @@ class MainWindow(QMainWindow):
             # A library of KiCad's list was added, updated, reinstalled or removed in KiCad's add-on folder (D-38,
             # D-46): nothing in the collection changed, so there is no source to rescan, no path variable to offer
             # and no overlay; KiCad adds and drops the rows itself. The read-only KiCad add-ons group is read again
-            # while the catalog window shows its finishing state
+            # in the background; the catalog window is not held (finding 4 of 17-38) and shows a busy line meanwhile
             if not getattr(outcome, "ok", False) or self._closing or self._catalog is None:
                 return False
-            self._catalog.set_finishing(True)
-            self._start_addon_read(then=self._end_catalog_finishing)
+            self._catalog.set_addon_refresh(True)
+            self._start_addon_read(then=self._end_addon_refresh)
             self._start_addon_check(log=False)  # the menu's count follows KiCad's record (D-49)
-            return True
+            return False  # nothing waits: a close asked during the job goes on at once
         if (
             not getattr(outcome, "ok", False) or kind not in _CATALOG_FOLLOWUP_KINDS or self._catalog is None
             or self._catalog_followup is not None or self._closing
@@ -3245,6 +3267,11 @@ class MainWindow(QMainWindow):
         self._catalog_finish_after_vars = True
         self._sync_path_vars()
         return True
+
+    def _end_addon_refresh(self):
+        """The KiCad add-ons group answered (or its read failed): the catalog window's busy line goes."""
+        if self._catalog is not None:
+            self._catalog.set_addon_refresh(False)
 
     def _end_catalog_finishing(self):
         self._catalog_finish_after_vars = False

@@ -8,6 +8,7 @@ folders is refused while KiCad runs and when the app cannot tell whether it runs
 the start of every apply. Qt-free; Issues, never exceptions; no process is started here.
 """
 
+import functools
 import json
 import math
 import os
@@ -22,9 +23,9 @@ from .. import fsutil, kicad_process
 from ..models import Issue, Severity
 from . import kicad_pcm, pcm_download, pcm_zip
 
+# No process name: the owner reads "KiCad is open" (finding 10b); _kicad_state still returns the names for the log
 KICAD_RUNNING_TEXT = (
-    "Close KiCad first ({names}): it keeps its own list of installed add-ons and would undo this change. "
-    "Then try again."
+    "KiCad is open. Close KiCad, then try again: it keeps its own list of installed add-ons and would undo this change."
 )
 KICAD_UNKNOWN_TEXT = (
     "The app could not check whether KiCad is open, so it changes nothing in KiCad's folders. "
@@ -62,7 +63,7 @@ def _kicad_state(running: Callable[[], list[str] | None]) -> tuple[Issue | None,
         return Issue(Severity.ERROR, "catalog.kicad_unknown", KICAD_UNKNOWN_TEXT), ()
     if names:
         found = tuple(names)
-        return Issue(Severity.ERROR, "catalog.kicad_running", KICAD_RUNNING_TEXT.format(names=", ".join(found))), found
+        return Issue(Severity.ERROR, "catalog.kicad_running", KICAD_RUNNING_TEXT), found
     return None, ()
 
 
@@ -310,6 +311,53 @@ def _remove(folder: Path, inside: Path) -> Issue | None:
     return fsutil.remove_tree(folder, inside=inside)
 
 
+def drop_empty_staging(third_party: Path | None) -> None:
+    """Remove the app's own staging folder in KiCad's add-on folder when it is empty (finding 8 of 17-38, D-43).
+
+    Only <third_party>/STAGING_FOLDER, only with os.rmdir (never recursive, so a folder that holds anything, such
+    as a younger download of another copy of the app, stays), never when it is a link or a junction; any error
+    (not empty, in use, gone) leaves it as it is. Nothing else in KiCad's add-on folder is ever removed here.
+    """
+    if third_party is None:
+        return
+    staging = Path(third_party) / kicad_pcm.STAGING_FOLDER
+    try:
+        if os.path.islink(staging) or os.path.isjunction(staging) or not staging.is_dir():
+            return
+        os.rmdir(staging)
+    except OSError:
+        pass
+
+
+def _drops_empty_staging(third_party_of: Callable) -> Callable:
+    """Run drop_empty_staging on the add-on folder third_party_of(*args) names, after the job on every return path."""
+
+    def wrap(job: Callable) -> Callable:
+        @functools.wraps(job)
+        def run(*args, **kwargs):
+            try:
+                return job(*args, **kwargs)
+            finally:
+                try:
+                    third = third_party_of(*args, **kwargs)
+                except AttributeError:  # a plan without KiCad's settings has no add-on folder
+                    third = None
+                drop_empty_staging(third)
+
+        return run
+
+    return wrap
+
+
+def _third_of_plan(plan, *_args, **_kwargs) -> Path | None:
+    return plan.setup.third_party if plan.setup is not None else None
+
+
+def _third_of_staged(staged, *_args, **_kwargs) -> Path | None:
+    return staged.plan.setup.third_party if staged.plan.setup is not None else None
+
+
+@_drops_empty_staging(_third_of_plan)
 def stage_install(
     plan: InstallPlan,
     *,
@@ -436,6 +484,7 @@ def _success_tail(setup: kicad_pcm.KicadSetup) -> str:
     return AUTO_ADD_TEXT if setup.lib_auto_add else NO_AUTO_ADD_TEXT
 
 
+@_drops_empty_staging(_third_of_staged)
 def apply_install(
     staged: Staged,
     *,
@@ -671,6 +720,7 @@ def stage_update(plan: UpdatePlan, **stage) -> Staged | Issue:
     return stage_install(plan.install, **stage)
 
 
+@_drops_empty_staging(_third_of_staged)
 def apply_update(
     staged: Staged,
     plan: UpdatePlan,
@@ -892,6 +942,7 @@ def plan_remove(
     )
 
 
+@_drops_empty_staging(_third_of_plan)
 def apply_remove(
     plan: RemovePlan,
     *,
@@ -951,6 +1002,7 @@ def apply_remove(
 
 # ── Staging folder ───────────────────────────────────────────────────
 
+@_drops_empty_staging(_third_of_staged)
 def discard(staged: Staged) -> Issue | None:
     """Delete a download that was not applied (or left by an undone apply); a folder outside the staging folder is left alone."""
     folder = Path(staged.folder)
@@ -983,4 +1035,5 @@ def clean_staging(third_party: Path, *, older_than_s: float = 3600.0, now: Calla
         failure = _remove(child, staging)
         if failure is not None:
             issues.append(failure)
+    drop_empty_staging(third_party)
     return issues

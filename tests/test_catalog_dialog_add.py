@@ -97,7 +97,7 @@ class Fakes:
         self.plan_calls += 1
         return ops.plan_reinstall(root, entry, mf, free_space=free_space, running=running)
 
-    def check_repository(self, root, text, mf, net, *, repo_info=None, cancel=None, listings=()):
+    def check_repository(self, root, text, mf, net, *, repo_info=None, cancel=None, listings=(), installed=frozenset()):
         self.check_calls.append(text)
         self.check_listings.append(tuple(listings))
         self.check_started.set()

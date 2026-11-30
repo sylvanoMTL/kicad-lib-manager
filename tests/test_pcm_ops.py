@@ -144,8 +144,8 @@ def test_running_kicad_refuses_a_plan_and_an_apply(tmp_path):
     installed = kicad_pcm.read_installed(setup)
     plan = pcm_ops.plan_install(setup, package, installed, running=lambda: ["kicad"], free_space=PLENTY)
     assert [i.code for i in plan.refusals] == ["catalog.kicad_running"]
-    assert plan.kicad_open == ("kicad",)
-    assert "kicad" in plan.refusals[0].text
+    assert plan.kicad_open == ("kicad",)  # the names stay in the plan (the log names them)
+    assert plan.refusals[0].text == pcm_ops.KICAD_RUNNING_TEXT and "(kicad" not in plan.refusals[0].text  # finding 10b
 
 
 # -- plan 17-33: the full install path (D-43, D-46, D-47) ----------------------

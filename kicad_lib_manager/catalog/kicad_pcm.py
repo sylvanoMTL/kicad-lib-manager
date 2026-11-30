@@ -814,7 +814,9 @@ class KicadView:
     installed the entries of KiCad's record by identifier, offers what can be installed of each listed library
     (by identifier), updates the version each installed, listed library can be updated to (by identifier) and
     libraries the (symbol libraries, footprint libraries) count of each installed library package whose folders
-    are in the add-on folder (by identifier; D-40).
+    are in the add-on folder (by identifier; D-40). unknown_updates holds the installed, listed, official, unpinned
+    library packages whose installed version neither KiCad's record nor KiCad's list knows: no update is known for
+    them, and neither is that they are current.
     """
 
     setup: KicadSetup | None
@@ -823,6 +825,9 @@ class KicadView:
     offers: Mapping[str, Offer] = field(default_factory=dict)
     updates: Mapping[str, PackageVersion] = field(default_factory=dict)
     libraries: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    # installed, listed, official, unpinned library packages whose installed version is in neither KiCad's record nor
+    # KiCad's list: whether a newer version is an update cannot be told (finding 10a of 17-38)
+    unknown_updates: frozenset[str] = frozenset()
 
 
 def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, listings: Iterable = ()) -> KicadView:
@@ -830,7 +835,8 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
 
     An Issue in either gives an empty installed mapping; every listing then has an offer whose reason is that
     Issue's text. An update is known for an installed library package of KiCad's official repository that is not
-    pinned and whose installed version is in the record or in the list (D-40). The libraries of every installed
+    pinned and whose installed version is in the record or in the list (D-40); when it is in neither, the package
+    is in unknown_updates. The libraries of every installed
     library package whose folders exist are counted with library_names (read only). listings are read by
     attribute (identifier, versions), so any object with the fields of addons.Listing will do.
     """
@@ -850,12 +856,14 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
     records = {item.identifier: replace(item, present=_present(setup, item.identifier)) for item in installed.packages}
     listed = {item.identifier: getattr(item, "versions", ()) for item in listings}
     updates: dict[str, PackageVersion] = {}
+    unknown: set[str] = set()
     for identifier, record in records.items():
         if identifier not in listed or not record.official or record.pinned or record.package_type != "library":
             continue
         own = find_version(record.version, record.versions, listed[identifier])  # the record's versions are searched first
         if own is None:
-            continue  # the installed version is in neither: no update is known
+            unknown.add(identifier)  # the installed version is in neither: no update is known, nor that it is current
+            continue
         found = update_version(own.status, own.version, listed[identifier], kicad, setup.platform, epoch=own.version_epoch)
         if found is not None:
             updates[identifier] = found
@@ -864,7 +872,7 @@ def kicad_view(setup: KicadSetup | Issue, installed: InstalledFile | Issue, list
         if record.package_type == "library" and record.present:
             symbols, footprints = library_names(setup.third_party, folder_id(identifier))
             libraries[identifier] = (len(symbols), len(footprints))
-    return KicadView(setup, None, records, offers, updates, libraries)
+    return KicadView(setup, None, records, offers, updates, libraries, frozenset(unknown))
 
 
 _UPDATE_LINE_NAMES = 4  # the names the update line shows before "and {n} more" (as status.updates_line)

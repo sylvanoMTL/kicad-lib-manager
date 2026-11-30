@@ -137,6 +137,9 @@ GIT_MISSING_TIP = "Git was not found."
 GIT_TOO_OLD_TIP = "Your Git is too old for the catalog."
 GIT_CHECKING_TIP = "Looking for Git..."
 FINISHING_TIP = "Finishing the last change..."
+# After a job in KiCad's add-on folder the window carries on; this busy line shows while the main window re-reads its
+# KiCad add-ons group (finding 4 of 17-38, D-18, D-41)
+ADDON_REFRESH_TEXT = "Refreshing the KiCad add-ons list in the main window..."
 
 GENERATE_TEXT = "Generate Tables"
 MANIFEST_NOTE_TEXT = "catalog.json in {collection} changed. The app does not commit it for you."
@@ -192,6 +195,19 @@ KICAD_VERSION_TEXT = "{version} (added {date})"
 KICAD_UPDATES_CURRENT_TEXT = "Up to date with KiCad's add-on list"
 KICAD_UPDATES_COPY_TEXT = "KiCad's add-on list from {date}: up to date"
 KICAD_UPDATES_NEWER_TEXT = "KiCad's add-on list has version {version}"
+# KiCad's record still names a package whose folders are gone (removed in KiCad while its manager is open, or deleted
+# by hand): its own state, never the collection's folder-missing wording, and only Remove (finding 9 of 17-38)
+KICAD_GONE_TEXT = "⚠ Folders gone"
+KICAD_GONE_STRIP = (
+    "KiCad's list of installed add-ons still names {name}, but its folders are gone. If you removed it in KiCad, "
+    "close KiCad's Plugin and Content Manager and this will read Not installed. If you deleted its folders yourself, "
+    "Remove This Library takes {name} off KiCad's list."
+)
+# The installed version is in neither KiCad's record nor KiCad's list (finding 10a of 17-38, D-40)
+KICAD_UPDATES_UNKNOWN_TEXT = (
+    "Not known: version {version} is in neither KiCad's add-on list nor KiCad's list of installed add-ons, so the app "
+    "cannot tell whether a newer version is an update."
+)
 KICAD_PINNED_TEXT = (
     "Pinned in KiCad, so the app does not update it. Unpin it in KiCad's Plugin and Content Manager to update it here."
 )
@@ -430,11 +446,14 @@ class CatalogServices:
     kicad_running_strict: Callable = kicad_process.kicad_running_strict
 
 
-def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str | None, str]:
+def _status_cell(
+    row: status.Row, *, list_read: bool = False, unknown: frozenset = frozenset(),
+) -> tuple[str, str | None, str]:
     """(text, colour token or None for the default text colour, tooltip) of a row's Status cell.
 
     list_read is True once KiCad's add-on list was read (live or the kept copy): a library KiCad's record holds is
-    then known to be current when no update is known for it.
+    then known to be current when no update is known for it, unless its installed version is one neither KiCad's
+    record nor its list knows (unknown, finding 10a).
     """
     state = row.state
     if state is State.NOT_INSTALLED:
@@ -445,6 +464,8 @@ def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str 
         if row.kicad is not None:  # a library of KiCad's list, installed in KiCad's add-on folder
             if getattr(row.kicad, "pinned", False):  # D-40: KiCad keeps a pinned library at its version (finding 5)
                 return pinned_prefix() + PINNED_TEXT, theme.MUTED, PINNED_TIP
+            if row.id in unknown:  # finding 10a: never "up to date" for a version the app cannot place
+                return INSTALLED_TEXT, theme.MUTED, KICAD_UPDATES_UNKNOWN_TEXT.format(version=row.kicad.version)
             if list_read:
                 return INSTALLED_CURRENT_TEXT, theme.SUCCESS, INSTALLED_CURRENT_TEXT
             return INSTALLED_TEXT, theme.MUTED, INSTALLED_TIP
@@ -454,6 +475,8 @@ def _status_cell(row: status.Row, *, list_read: bool = False) -> tuple[str, str 
     if state is State.UPDATE_AVAILABLE:
         return UPDATE_AVAILABLE_TEXT, theme.AMBER, UPDATE_AVAILABLE_TEXT
     if state is State.FOLDER_MISSING:
+        if row.kicad is not None and row.entry is None:  # KiCad's record without its folders (finding 9)
+            return KICAD_GONE_TEXT, theme.AMBER, KICAD_GONE_STRIP.format(name=row.name)
         return FOLDER_MISSING_TEXT, theme.ERROR, FOLDER_MISSING_TEXT
     if state is State.NOT_IN_CATALOG:
         return NOT_IN_CATALOG_TEXT, theme.AMBER, NOT_IN_CATALOG_TEXT
@@ -1220,7 +1243,9 @@ class CatalogDialog(QDialog):
     # ── The list ──────────────────────────────────────────────────────────────────────────────
 
     def _make_item(self, row: status.Row) -> QTreeWidgetItem:
-        text, token, tip = _status_cell(row, list_read=self._index_state in ("ok", "copy"))
+        text, token, tip = _status_cell(
+            row, list_read=self._index_state in ("ok", "copy"), unknown=self._unknown_updates(),
+        )
         item = QTreeWidgetItem([row.name, text, row.licence_label, ""])
         item.setData(0, _ROW_ID, row.id)
         item.setToolTip(0, row.name)
@@ -1233,6 +1258,14 @@ class CatalogDialog(QDialog):
         self._set_size_cell(item, row)
         item.setTextAlignment(3, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return item
+
+    def _unknown_updates(self) -> frozenset:
+        return getattr(self._kicad_view, "unknown_updates", frozenset()) or frozenset()
+
+    @staticmethod
+    def _kicad_gone(row: status.Row) -> bool:
+        """KiCad's record names this package but its folders are gone (finding 9): Folders gone, Remove only."""
+        return row.state is State.FOLDER_MISSING and row.kicad is not None and row.entry is None
 
     @staticmethod
     def _on_disk(row: status.Row) -> bool:
@@ -1351,7 +1384,7 @@ class CatalogDialog(QDialog):
         row = self.current_row()
         if row is None:
             self._render_result(self._result, self._empty_message, self._empty_generate_btn)
-            self._empty_bar.setVisible(self._result is not None)
+            self._empty_bar.setVisible(self._result is not None or not self._empty_message.is_empty())
             self._show_page(self._empty_page)
             return
         self._render_result(None, self._empty_message, self._empty_generate_btn)  # a row is shown: the empty page's result goes
@@ -1382,20 +1415,21 @@ class CatalogDialog(QDialog):
         self._fill_version(row)
         self._set_value("updates", self._updates_text(row))
         folder = self._field_rows["folder"][1]
-        folder.set_full_text(row.folder.as_posix())
+        gone = self._kicad_gone(row)  # no folder, libraries or version to show: only the message and Remove
+        folder.set_full_text("" if gone else row.folder.as_posix())  # never KiCad's whole add-on folder (finding 9)
 
         self._show_field("repository", bool(url))
         self._show_field("listed", bool(listed))
         for key in ("licence", "size", "libraries", "vars"):
             self._show_field(key, True)
+        self._show_field("libraries", not gone)
         self._show_field("version", installed or in_kicad)
         self._show_field("updates", installed)
-        self._show_field("folder", installed or problem or in_kicad)
+        self._show_field("folder", (installed or problem or in_kicad) and not gone)
         addable = row.curated is not None or (row.listing is not None and row.addable)
         self._add_btn.setVisible(row.state is State.NOT_INSTALLED and addable)
-        self._reinstall_btn.setVisible(
-            row.state is State.FOLDER_MISSING and (row.entry is not None or (kicad_way and row.listing is not None))
-        )
+        # Reinstall is the collection's (D-05): never for a library of KiCad's list whose folders are gone (finding 9)
+        self._reinstall_btn.setVisible(row.state is State.FOLDER_MISSING and row.entry is not None)
         # the app manages a library its catalog.json lists, or one of KiCad's list that KiCad's record holds (D-40);
         # an Installed in KiCad row is KiCad's alone: no button at all
         managed = row.entry is not None or (kicad_way and row.kicad is not None and row.listing is not None)
@@ -1633,6 +1667,8 @@ class CatalogDialog(QDialog):
         """The Updates row of a library installed the KiCad way: what KiCad's list says, or why the app leaves it (D-40)."""
         if getattr(row.kicad, "pinned", False):
             return pinned_prefix() + KICAD_PINNED_TEXT
+        if row.id in self._unknown_updates() and row.state is not State.UPDATE_AVAILABLE:
+            return KICAD_UPDATES_UNKNOWN_TEXT.format(version=getattr(row.kicad, "version", "") or UNKNOWN_TEXT)
         if row.state is State.UPDATE_AVAILABLE:
             version = getattr(getattr(row.offer, "version", None), "version", "")
             return KICAD_UPDATES_NEWER_TEXT.format(version=version or UNKNOWN_TEXT)
@@ -1660,6 +1696,8 @@ class CatalogDialog(QDialog):
 
     def _state_message(self, row: status.Row) -> list[tuple[str, str]]:
         """The row's own message for the Details message area, as (text, level) lines; [] when its state needs none."""
+        if self._kicad_gone(row):  # never the collection's wording, never KiCad's whole add-on folder (finding 9)
+            return [(KICAD_GONE_STRIP.format(name=row.name), "warning")]
         if row.state is State.FOLDER_MISSING:
             return [(FOLDER_MISSING_STRIP.format(folder=row.folder.as_posix(), repository=self._repository_url(row)), "error")]
         if row.state is State.NOT_IN_CATALOG:
@@ -1863,7 +1901,12 @@ class CatalogDialog(QDialog):
         elif update or row is None:
             tip = ""
         elif kicad_way and row.kicad is not None:  # KiCad's list has no newer version, or KiCad keeps it pinned (D-40)
-            tip = PINNED_TIP if getattr(row.kicad, "pinned", False) else UPDATE_CURRENT_TIP
+            if getattr(row.kicad, "pinned", False):
+                tip = PINNED_TIP
+            elif row.id in self._unknown_updates():  # finding 10a: the state is not known, so not "up to date"
+                tip = KICAD_UPDATES_UNKNOWN_TEXT.format(version=getattr(row.kicad, "version", "") or UNKNOWN_TEXT)
+            else:
+                tip = UPDATE_CURRENT_TIP
         elif row.update is not None and row.update.check is Check.CURRENT:
             tip = UPDATE_CURRENT_TIP
         else:
@@ -1975,6 +2018,18 @@ class CatalogDialog(QDialog):
 
     def is_finishing(self) -> bool:
         return self._finishing
+
+    def set_addon_refresh(self, on: bool) -> None:
+        """While the main window re-reads its KiCad add-ons group after a KiCad-way job: a busy line with a waiting bar
+        in the message area of every page (the shown one carries it); no button is held (finding 4 of 17-38)."""
+        text = ADDON_REFRESH_TEXT if on else None
+        for area in (self._detail_message, self._empty_message, *(page.message_area() for page in self._all_review_pages())):
+            area.set_busy(text)
+        if on and self._pages.currentWidget() is self._empty_page:
+            self._empty_bar.show()
+        elif not on and self._result is None and self._pages.currentWidget() is self._empty_page:
+            self._empty_bar.setVisible(not self._empty_message.is_empty())
+        self._fit_timer.start()
 
     def set_finishing(self, on: bool) -> None:
         """The main window rescans and asks about path variables after a change; every action waits (D-18)."""
@@ -2301,10 +2356,8 @@ class CatalogDialog(QDialog):
         row = self.current_row()
         if row is None or row.state is not State.FOLDER_MISSING:
             return
-        if row.entry is not None:
+        if row.entry is not None:  # a library of KiCad's list is never reinstalled from here (finding 9: Remove only)
             self._begin_flow("reinstall", row)
-        elif self._is_kicad_row(row) and row.kicad is not None and row.listing is not None:
-            self._begin_kicad_flow("reinstall", row)
 
     def _begin_flow(self, kind: str, row: status.Row) -> None:
         """Plan the Add or Reinstall off the GUI thread (free space and running KiCad are read there), then open the licence page."""
@@ -2334,7 +2387,7 @@ class CatalogDialog(QDialog):
     # -- the KiCad way: a library of KiCad's add-on list (D-38, D-39, D-43, D-46, D-47) --
 
     def _begin_kicad_flow(self, kind: str, row: status.Row) -> None:
-        """Plan the install (or reinstall) of a library of KiCad's list off the GUI thread, then open the licence page.
+        """Plan the install of a library of KiCad's list off the GUI thread, then open the licence page.
 
         The plan asks KiCad's state with the strict check (a process list that cannot be read counts as KiCad open,
         D-43), reads KiCad's record again and checks the free space; nothing is written.
@@ -2358,7 +2411,6 @@ class CatalogDialog(QDialog):
             return
         services = self._services
         setup = view.setup if view.setup is not None else view.issue
-        reinstall = kind == "reinstall"
         self._flow = _Flow(kind, row.id, row.name, kicad=True, row=row)
         self._lock_list(True)
 
@@ -2367,7 +2419,6 @@ class CatalogDialog(QDialog):
             installed = target if isinstance(target, Issue) else services.read_installed(target)
             return services.pcm_plan_install(
                 target, package, installed, running=services.kicad_running_strict, free_space=services.free_space,
-                reinstall=reinstall,
             )
 
         self._start_job("plan", kind, row.name, plan, self._on_kicad_planned)
@@ -2489,10 +2540,11 @@ class CatalogDialog(QDialog):
         """The job of the repository check and the plan that follows it, for a typed address (one of KiCad's list is refused, D-44)."""
         mf, net, services, root = self._mf, self._net_status, self._services, self._root
         git, listings = net.net, self._listings
+        installed = frozenset(getattr(self._kicad_view, "installed", None) or ())  # KiCad's record (empty before it is read)
 
         def check(progress, cancel):
             checked = services.check_repository(
-                root, text, mf, git, repo_info=services.repo_info, cancel=cancel, listings=listings
+                root, text, mf, git, repo_info=services.repo_info, cancel=cancel, listings=listings, installed=installed,
             )
             if isinstance(checked, Issue) or cancel.is_set():
                 return checked

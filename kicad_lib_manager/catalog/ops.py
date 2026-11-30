@@ -291,6 +291,7 @@ ON_KICAD_LIST_TEXT = (
     "This library is on KiCad's add-on list, so it is installed the way KiCad installs it. "
     "Select {name} in the list to add it."
 )
+ON_KICAD_LIST_INSTALLED_TEXT = "{name} is already installed from KiCad's add-on list. Select it in the list to see it."
 
 
 def _listing_keys(listing) -> tuple[str, ...]:
@@ -308,12 +309,14 @@ def check_repository(
     repo_info: Callable = githubapi.repo_info,
     cancel=None,
     listings: Iterable = (),
+    installed: Collection[str] = frozenset(),
 ) -> CheckedRepo | Issue:
     """Check a typed address before the licence page: the address, a repository already known, GitHub's answer.
 
     listings are the libraries of KiCad's add-on list: an address one of them is known by (its repository keys,
     letter case and a .git ending or a /tree/<branch> tail ignored) is refused with catalog.on_kicad_list before
-    GitHub is asked, pointing to the listing's row (D-44). This module reads their attributes and never imports the
+    GitHub is asked, pointing to the listing's row (D-44); installed holds the identifiers of KiCad's record, and a
+    listing among them is said to be installed already (ON_KICAD_LIST_INSTALLED_TEXT). This module reads their attributes and never imports the
     network module that reads the list.
 
     The curated list and the catalog are compared by repository (letter case ignored), so the same library under
@@ -333,7 +336,8 @@ def check_repository(
             return _already_listed(known.name)
     listing = next((item for item in listings if key in _listing_keys(item)), None)
     if listing is not None:  # installed the KiCad way from its own row, never a second copy by address (D-44)
-        return Issue(Severity.ERROR, "catalog.on_kicad_list", ON_KICAD_LIST_TEXT.format(name=listing.name))
+        template = ON_KICAD_LIST_INSTALLED_TEXT if listing.identifier in installed else ON_KICAD_LIST_TEXT
+        return Issue(Severity.ERROR, "catalog.on_kicad_list", template.format(name=listing.name))
     info: RepoInfo | None = None
     info_issue: Issue | None = None
     if ref.owner:  # a file:// address (tests) has no GitHub page to ask
