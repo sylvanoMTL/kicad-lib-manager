@@ -282,6 +282,25 @@ def test_help_describes_phase_12_behaviour():
         assert "kicad_common" not in text, key
 
 
+def test_generating_page_explains_project_lists():
+    # TBL-06 (D-13.3): the first section of the page says why the lists are per project and what the report means
+    sections = help_dialog.page_sections("generating")
+    assert sections[0][1] == "Project library lists"
+    text = _page_text("generating")
+    start = text.index("Project library lists")
+    section = text[start:text.index("What happens", start)].casefold()
+    for claim in (
+        "library lists", "shadows", "restore backup", "pcm_", "kicad_lib_github", "sym-lib-table", "fp-lib-table",
+        "before it reads its global lists", "backs up", "no longer in the collection", "names each one and says why",
+        "writes no row for them",
+    ):
+        assert claim in section, claim
+    # the numbered steps come before the section, and the section is the page's first h3
+    assert HELP_PAGES["generating"].index("<h3>Project library lists</h3>") < HELP_PAGES["generating"].index(
+        "<h3>What happens</h3>"
+    )
+
+
 def test_user_guide_names_only_what_the_user_sees():
     # Phase 18 wording rule: the file names sym-lib-table, fp-lib-table and .kicad_pro may appear; an Issue code,
     # a Python identifier, a settings key, the lock-file name pattern and KiCad's settings file never do
@@ -851,7 +870,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert numbers["importing#conflicts"] == "4.4.7"
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
-        25 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
+        26 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
     )
     first = outline[0]
     assert (first.key, first.text, first.parent, first.page, first.anchor) == ("overview", "1 Overview", None, "overview", None)
