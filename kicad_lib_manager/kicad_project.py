@@ -4,12 +4,17 @@ The library lists (sym-lib-table, fp-lib-table) belong to a KiCad project: a fol
 `resolve` turns the box text into a ProjectState; `check_write` is the one shared check every table write runs
 before it touches a file (the box, the folder, KiCad's global settings folder, the .kicad_pro, the ticks, and
 whether KiCad has the project open). A refusal is an Issue, never an exception and never a dialog.
+The lock rule is KiCad's own: a lock of this user and host with no KiCad running is stale (KiCad overrides it
+itself), and a lock entry that is not a regular file (a folder, a symlink, a junction) is never followed and
+counts as unreadable. The app never writes, renames or deletes a lock file.
 Qt-free.
 """
 
 import getpass
+import json
 import os
 import socket
+import stat
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +33,7 @@ PROJECT = "project"
 PROJECT_SUFFIX = ".kicad_pro"
 LOCK_PREFIX = "~"
 LOCK_SUFFIX = ".kicad_pro.lck"
+MAX_LOCK_BYTES = 4096  # KiCad's lock file holds two short names; anything longer is not one
 
 _NAMES_SHOWN = 5
 
@@ -183,19 +189,81 @@ def lock_files(folder: Path) -> list[Path] | None:
         return None
 
 
+def read_lock(path: Path) -> tuple[str, str] | None:
+    """(username, hostname) of a KiCad lock file; None when it cannot be read as one. Never raises, never writes.
+
+    An entry that is not a regular file (a folder, a symlink, a junction) is never opened or followed. At most
+    MAX_LOCK_BYTES are read, the content must be JSON, and both fields must be text.
+    """
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_LOCK_BYTES + 1)
+        if len(raw) > MAX_LOCK_BYTES:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        username, hostname = data["username"], data["hostname"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if isinstance(username, str) and isinstance(hostname, str):
+        return username, hostname
+    return None
+
+
+def _undecided(running: Callable[[], list[str] | None]) -> Issue | None:
+    """The answer when a lock file cannot be judged: the process list decides (D-05), and a list that cannot be read refuses."""
+    names = running()
+    if names is None:
+        return Issue(Severity.WARNING, "generate.project_open_unknown", CHECK_FAILED_TEXT)
+    if names:
+        return Issue(
+            Severity.WARNING, "generate.project_open_unknown",
+            KICAD_OPEN_UNKNOWN_TEXT.format(names=", ".join(names)),
+        )
+    return None
+
+
 def judge_lock(folder: Path, *,
                running: Callable[[], list[str] | None] | None = None,
                user: str | None = None,
                hosts: Collection[str] | None = None) -> Issue | None:
     """None when the project may be written, else the Issue that says why not (D-05).
 
-    The process list is read only when a lock file exists. The lock rules follow in the next step; here a lock
-    file that is not judged refuses.
+    KiCad marks an open project with ~<name>.kicad_pro.lck in the project folder (no process id, no time stamp:
+    the file holds the user and host name). The decision, one case per row of the research table:
+    - no lock file: go ahead, and the process list is not read;
+    - a lock file of another user or host: refuse, the project is open somewhere else;
+    - a lock file of this user and host: refuse while KiCad runs, go ahead when it does not (a stale lock left
+      by a crash, which KiCad itself overrides at its next open), refuse when the process list cannot be read;
+    - a lock entry that cannot be read as a lock (unreadable, over 4 KiB, malformed, or not a regular file: a
+      folder, a symlink or a junction is never opened or followed): the process list decides, with the same
+      refusals.
+    The app never deletes, renames or writes a lock file, stale or not. Several projects in one folder share
+    the lists, so a lock of any project in the folder counts.
     """
+    running = process_check if running is None else running
     locks = lock_files(folder)
-    if locks is not None and not locks:
+    if locks is None:
+        return _undecided(running)
+    if not locks:
         return None
-    return Issue(Severity.WARNING, "generate.project_open_unknown", CHECK_FAILED_TEXT)
+    owners = [read_lock(path) for path in locks]
+    user = current_user() if user is None else user
+    hosts = current_hosts() if hosts is None else hosts
+    my_hosts = {host.casefold() for host in hosts}
+    readable = [owner for owner in owners if owner is not None]
+    for username, hostname in readable:
+        if username.casefold() != user.casefold() or hostname.casefold() not in my_hosts:
+            return Issue(Severity.WARNING, "generate.project_open", PROJECT_OPEN_TEXT)
+    if len(readable) != len(owners):
+        return _undecided(running)
+    names = running()
+    if names is None:
+        return Issue(Severity.WARNING, "generate.project_open_unknown", CHECK_FAILED_TEXT)
+    if names:
+        return Issue(Severity.WARNING, "generate.project_open", PROJECT_OPEN_TEXT)
+    return None
 
 
 def check_write(text: str, *, global_folders: Collection[Path], ticked: bool = True,

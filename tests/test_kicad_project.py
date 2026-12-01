@@ -257,3 +257,227 @@ def test_kicad_global_folders_without_a_base_or_folders_is_empty(tmp_path, monke
     monkeypatch.delenv("KICAD_CONFIG_HOME", raising=False)
     assert library_scanner.kicad_global_folders(tmp_path / "nothing") == []
     assert os.path.isdir(tmp_path)
+
+
+# -- the lock judgement of D-05: one test per row of the decision table -------------------------------------
+
+ME = "me"
+HOSTS = {"PC1"}
+OPEN_UNKNOWN_KICAD = (
+    "KiCad is open (kicad), and the app cannot tell whether it has this project open. "
+    "Close KiCad, then try again."
+)
+
+
+def project_folder(tmp_path, name="board"):
+    return touch(tmp_path / "project", f"{name}.kicad_pro")
+
+
+def put_lock(folder, username=ME, hostname="PC1", name="~board.kicad_pro.lck"):
+    import json
+
+    path = folder / name
+    path.write_text(json.dumps({"username": username, "hostname": hostname}), encoding="utf-8")
+    return path
+
+
+def judge(folder, running):
+    return kicad_project.judge_lock(folder, running=running, user=ME, hosts=HOSTS)
+
+
+def assert_open(issue):
+    assert issue is not None
+    assert (issue.code, issue.severity, issue.text) == (
+        "generate.project_open", Severity.WARNING, kicad_project.PROJECT_OPEN_TEXT,
+    )
+
+
+def assert_check_failed(issue):
+    assert issue is not None
+    assert (issue.code, issue.severity, issue.text) == (
+        "generate.project_open_unknown", Severity.WARNING, kicad_project.CHECK_FAILED_TEXT,
+    )
+
+
+def assert_unknown_kicad_open(issue):
+    assert issue is not None
+    assert (issue.code, issue.severity, issue.text) == (
+        "generate.project_open_unknown", Severity.WARNING, OPEN_UNKNOWN_KICAD,
+    )
+
+
+def assert_undecided_lock_answers(folder):
+    """The three answers of rows 2 and 3: the process list decides."""
+    assert_check_failed(judge(folder, Recorder(None)))
+    assert_unknown_kicad_open(judge(folder, Recorder(["kicad"])))
+    assert judge(folder, Recorder([])) is None
+
+
+def test_lock_row1_no_lock_reads_no_process_list(tmp_path):
+    folder = project_folder(tmp_path)
+    recorder = Recorder(["kicad"])
+    assert judge(folder, recorder) is None
+    assert recorder.calls == 0
+    # an entry that only looks like a lock does not count
+    touch(folder, "x.kicad_pro.lck", "~x.kicad_pro", "~x.lck")
+    assert judge(folder, recorder) is None
+    assert recorder.calls == 0
+
+
+def test_lock_row2_unreadable_lock(tmp_path):
+    folder = project_folder(tmp_path)
+    big = folder / "~board.kicad_pro.lck"
+    big.write_text('{"username": "me", "hostname": "PC1", "pad": "' + "x" * 5000 + '"}', encoding="utf-8")
+    assert_undecided_lock_answers(folder)
+    big.unlink()
+    (folder / "~board.kicad_pro.lck").mkdir()  # a folder named like a lock: never opened
+    assert_undecided_lock_answers(folder)
+
+
+def test_lock_row3_malformed_lock(tmp_path):
+    folder = project_folder(tmp_path)
+    lock = folder / "~board.kicad_pro.lck"
+    for content in ("not json at all", '{"username": "me"}', '{"username": 7, "hostname": "PC1"}', "[]", ""):
+        lock.write_text(content, encoding="utf-8")
+        assert_undecided_lock_answers(folder)
+    lock.write_bytes(b"\xff\xfe\x00")  # not UTF-8
+    assert_undecided_lock_answers(folder)
+
+
+def test_lock_row4_other_owner(tmp_path):
+    folder = project_folder(tmp_path)
+    for username, hostname in (("you", "PC1"), (ME, "PC2")):
+        put_lock(folder, username, hostname)
+        recorder = Recorder([])
+        assert_open(judge(folder, recorder))
+        assert recorder.calls == 0  # closing KiCad here cannot fix it: the process list is not read
+
+
+def test_lock_row5_mine_and_kicad_running(tmp_path):
+    folder = project_folder(tmp_path)
+    put_lock(folder)
+    assert_open(judge(folder, Recorder(["eeschema"])))
+
+
+def test_lock_row6_mine_and_kicad_closed(tmp_path):
+    folder = project_folder(tmp_path)
+    lock = put_lock(folder)
+    before = lock.read_bytes()
+    assert judge(folder, Recorder([])) is None  # a stale lock: KiCad itself overrides it
+    assert lock.read_bytes() == before  # and the app leaves it where it is
+
+
+def test_lock_row7_mine_and_process_list_unreadable(tmp_path):
+    folder = project_folder(tmp_path)
+    put_lock(folder)
+    assert_check_failed(judge(folder, Recorder(None)))
+
+
+def test_lock_compares_user_and_host_ignoring_letter_case(tmp_path):
+    folder = project_folder(tmp_path)
+    put_lock(folder, "ME", "pc1")
+    assert judge(folder, Recorder([])) is None
+    assert_open(judge(folder, Recorder(["kicad"])))
+
+
+def test_lock_of_another_project_in_the_folder_counts(tmp_path):
+    folder = project_folder(tmp_path)
+    put_lock(folder, "you", "PC1", name="~other.kicad_pro.lck")
+    assert_open(judge(folder, Recorder([])))
+
+
+def test_lock_of_another_owner_wins_over_an_unreadable_one(tmp_path):
+    folder = project_folder(tmp_path)
+    (folder / "~a.kicad_pro.lck").write_text("garbage", encoding="utf-8")
+    put_lock(folder, "you", "PC1", name="~b.kicad_pro.lck")
+    recorder = Recorder([])
+    assert_open(judge(folder, recorder))
+    assert recorder.calls == 0
+
+
+def test_lock_with_an_unknown_user_is_never_mine(tmp_path):
+    folder = project_folder(tmp_path)
+    put_lock(folder)
+    assert_open(kicad_project.judge_lock(folder, running=Recorder([]), user="", hosts=HOSTS))
+
+
+def test_check_write_default_process_check_is_looked_up_at_call_time(tmp_path, monkeypatch):
+    folder = project_folder(tmp_path)
+    put_lock(folder)
+    seen = Recorder([])
+    monkeypatch.setattr(kicad_project, "process_check", seen)
+    check = check_write(str(folder), global_folders=[], user=ME, hosts=HOSTS)
+    assert check.issue is None  # mine, and nobody runs KiCad
+    assert seen.calls == 1
+    seen.answer = ["kicad"]
+    assert_open(check_write(str(folder), global_folders=[], user=ME, hosts=HOSTS).issue)
+
+
+def test_check_write_never_touches_the_lock(tmp_path):
+    folder = project_folder(tmp_path)
+    lock = put_lock(folder)
+    before = (lock.read_bytes(), lock.stat().st_mtime_ns)
+    check_write(str(folder), global_folders=[], running=Recorder([]), user=ME, hosts=HOSTS)
+    check_write(str(folder), global_folders=[], running=Recorder(["kicad"]), user=ME, hosts=HOSTS)
+    assert (lock.read_bytes(), lock.stat().st_mtime_ns) == before
+    assert sorted(p.name for p in folder.iterdir()) == ["board.kicad_pro", "~board.kicad_pro.lck"]
+
+
+def make_junction(target, link):
+    """A directory junction (Windows) or symlink to target; skipped when the OS refuses to make one."""
+    try:
+        import _winapi
+    except ImportError:
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            pytest.skip(f"this OS refuses to make a link here: {error}")
+        return
+    try:
+        _winapi.CreateJunction(str(target), str(link))
+    except OSError as error:
+        pytest.skip(f"this OS refuses to make a junction here: {error}")
+
+
+def test_lock_entry_that_is_not_a_file(tmp_path):
+    """A folder named like a lock is never opened: it counts as an unreadable lock."""
+    folder = project_folder(tmp_path)
+    (folder / "~board.kicad_pro.lck").mkdir()
+    assert_undecided_lock_answers(folder)
+
+
+def test_lock_entry_that_is_a_symlink(tmp_path):
+    """A symlink to a valid lock of another user is never followed, so it is not 'open elsewhere' either."""
+    folder = project_folder(tmp_path)
+    target = put_lock(folder, "you", "PC9", name="real.lck")
+    try:
+        os.symlink(target, folder / "~board.kicad_pro.lck")
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"this OS refuses to make a symlink here: {error}")
+    assert_undecided_lock_answers(folder)
+
+
+def test_lock_entry_that_is_a_junction(tmp_path):
+    folder = project_folder(tmp_path)
+    target = touch(tmp_path / "elsewhere", "real.lck")
+    (target / "real.lck").write_text('{"username": "you", "hostname": "PC9"}', encoding="utf-8")
+    make_junction(target, folder / "~board.kicad_pro.lck")
+    assert_undecided_lock_answers(folder)
+
+
+def test_global_folder_through_a_link(tmp_path):
+    version = touch(tmp_path / "kicad" / "10.0", "sym-lib-table")  # only a list: no kicad_common.json
+    link = tmp_path / "elsewhere" / "linked"
+    link.parent.mkdir()
+    make_junction(version, link)
+    assert kicad_project.resolve(str(link), [version]).kind == GLOBAL
+    refused = check_write(str(link), global_folders=[version], running=Recorder([]), user=ME, hosts=HOSTS)
+    assert refused.issue.code == "generate.global_folder"
+
+
+def test_read_lock_reads_at_most_four_kib_and_never_raises(tmp_path):
+    path = tmp_path / "lock"
+    path.write_text('{"username": "me", "hostname": "PC1"}', encoding="utf-8")
+    assert kicad_project.read_lock(path) == ("me", "PC1")
+    assert kicad_project.read_lock(tmp_path / "gone") is None
+    assert kicad_project.MAX_LOCK_BYTES == 4096

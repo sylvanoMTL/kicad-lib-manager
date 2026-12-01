@@ -230,3 +230,54 @@ def test_a_refusal_is_returned_as_its_issue(qtbot, make_window):
     issues = window._on_generate()
     assert [(issue.code, issue.severity) for issue in issues] == [("generate.global_folder", Severity.ERROR)]
     assert os.path.isdir(make_window.global_folder)
+
+
+def put_lock(project: Path) -> Path:
+    import json
+
+    lock = project / "~board.kicad_pro.lck"
+    lock.write_text(json.dumps({"username": "me", "hostname": "PC1"}), encoding="utf-8")
+    return lock
+
+
+def test_generate_refuses_an_open_project(qtbot, make_window, monkeypatch):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    lock = put_lock(project)
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+    window._dest_combo.setEditText(str(project))
+    before = folder_state(project)
+
+    window._on_generate()
+
+    assert kicad_project.PROJECT_OPEN_TEXT in log_text(window)
+    assert COLORS["warning"].lower() in line_of(window, kicad_project.PROJECT_OPEN_TEXT).lower()
+    assert folder_state(project) == before  # no list, no backup, and the lock is left alone
+    assert lock.exists()
+    assert make_window.questions == []
+
+    # KiCad closed: the stale lock is left in place and the same Generate writes
+    monkeypatch.setattr(kicad_project, "process_check", lambda: [])
+    window._on_generate()
+    settle(qtbot, window)
+    assert (project / "sym-lib-table").is_file()
+    assert lock.exists()
+    assert "Wrote the library lists of board" in log_text(window)
+
+
+def test_generate_refuses_when_the_process_list_cannot_be_read(qtbot, make_window, monkeypatch):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    put_lock(project)
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: None)
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+
+    assert kicad_project.CHECK_FAILED_TEXT in log_text(window)
+    assert not (project / "sym-lib-table").exists()
+    assert make_window.questions == []
