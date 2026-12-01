@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-03-PLAN.md
-last_updated: "2026-12-01T17:02:23.058Z"
+stopped_at: Completed 18-04-PLAN.md
+last_updated: "2026-12-01T17:25:30.741Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 18 execution started
-state_head: c72529206183e222a4370bd2c3e047fe07814102
+state_head: 0e04c1a014fa07000144860c020c80471a92518e
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 87
-  completed_plans: 82
+  completed_plans: 83
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 4 of 8
+Plan: 5 of 8
 Status: Ready to execute
 Last activity: 2026-12-01 — Phase 18 execution started
 
@@ -121,6 +121,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P01 | 11 min | 2 tasks | 14 files |
 | Phase 18 P02 | 14 min | 3 tasks | 9 files |
 | Phase 18 P03 | 13 min | 3 tasks | 11 files |
+| Phase 18 P04 | 55 min | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -216,6 +217,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-01: Generate refusal codes added: generate.global_folder, not_a_project, several_projects, project_open, project_open_unknown; the shared check kicad_project.check_write returns WriteCheck(state, Issue|None)
 - [Phase 18]: 18-02: the kicad_project layering entry is the plan's literal set including kicad_files (subset check); Install Part's refusal fills the Library tables row for new and existing libraries
 - [Phase 18]: 18-03: a managed row blocked by an external row of the same nickname is not reported as removed (table.external_clash tells it); the migration relink note keys on table.removed_gone; the split rule A5 uses the ticked rel_paths per source
+- [Phase 18]: 18-04: the KiCad project box items are Name (folder) with the .kicad_pro path as data; dest_history stores .kicad_pro paths; the box is empty and Generate disabled when no project is remembered; a library-folder switch never changes the box
 
 ### Pending Todos
 
@@ -270,8 +272,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T17:02:21.375Z
-Stopped at: Completed 18-03-PLAN.md
+Last session: 2026-12-01T17:25:28.866Z
+Stopped at: Completed 18-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
