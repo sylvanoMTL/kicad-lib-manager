@@ -21,6 +21,7 @@ ATOMIC_DESCRIPTION_PREFIX = "Atomic parts: "
 
 
 _MOVED_NAMES_SHOWN = 5  # names in the "Moved ..." log line
+_NAMES_SHOWN = 5  # names in a "Removed ..." log line
 
 # KiCad's own settings file: a folder that holds it is KiCad's global settings folder, never a project (D-02)
 KICAD_SETTINGS_FILE = "kicad_common.json"
@@ -131,21 +132,25 @@ def _whole_line(text: str, start: int, end: int) -> tuple[int, int] | None:
 
 class MergeResult:
     """Result of a table merge operation."""
-    __slots__ = ("content", "preserved", "added", "removed", "issues", "moved", "written")
+    __slots__ = ("content", "preserved", "added", "removed", "issues", "moved", "written", "gone")
 
     def __init__(self, content: str, preserved: int, added: int,
                  removed: list[str] | None = None,
                  issues: list[Issue] | None = None,
                  moved: list[str] | None = None,
-                 written: list[str] | None = None):
+                 written: list[str] | None = None,
+                 gone: list[str] | None = None):
         self.content = content
         self.preserved = preserved
         self.added = added
+        # Managed entries whose library is in the scan but not ticked (file order)
         self.removed = removed or []
         self.issues = issues or []
         self.moved = moved or []
         # The nicknames of the libraries the table now holds from this write (ticked, none blocked by an external row)
         self.written = written or []
+        # Managed entries whose library is not in the scan at all: it left the collection (file order)
+        self.gone = gone or []
 
 
 def _is_managed(entry: kicad_files.LibEntry) -> bool:
@@ -286,19 +291,23 @@ def _merge_table(tag: str, existing: LoadedFile | None,
     block = "".join(f"  {_line(lib)}{eol}" for lib in generated)
 
     scanned_paths = {lib.rel_path for lib in libs}
+    selected_paths = {lib.rel_path for lib in selected}
     removed: list[str] = []
+    gone: list[str] = []
     for entry in managed:
         if id(entry) in moved_entries:
             continue
         tail = _tail(entry)
         if tail not in scanned_paths:
+            gone.append(entry.name)
             issues.append(Issue(
                 Severity.WARNING,
                 "table.stale_managed",
                 f"{filename}: removed stale entry '{entry.name}' ({entry.uri}); "
                 "that library no longer exists in the repo (the backup still has it)",
             ))
-        elif tail not in generated_paths:
+        elif tail not in selected_paths:
+            # A selected library blocked by an external row is told by table.external_clash alone
             removed.append(entry.name)
 
     edits: list[Edit] = []
@@ -323,6 +332,7 @@ def _merge_table(tag: str, existing: LoadedFile | None,
         issues,
         moved,
         [lib.nickname for lib in generated],
+        gone,
     )
 
 
@@ -372,15 +382,49 @@ class WriteResult:
     fp_written: tuple[str, ...] = ()
     changed: bool = False  # a table was written
     failed: bool = False  # a table could not be read, merged, backed up or written
+    # The managed rows a written table lost, by reason: the library is unticked, or it left the collection
+    sym_unticked: tuple[str, ...] = ()
+    fp_unticked: tuple[str, ...] = ()
+    sym_gone: tuple[str, ...] = ()
+    fp_gone: tuple[str, ...] = ()
+
+
+def _kind_count(count: int, kind: str) -> str:
+    """'1 symbol library', '2 footprint libraries'."""
+    return f"{count} {kind} {'library' if count == 1 else 'libraries'}"
+
+
+def _removed_issues(name: str, outcome: WriteResult) -> list[Issue]:
+    """The log lines for the rows a write dropped (TBL-05, D-10): per reason, symbols before footprints."""
+    issues: list[Issue] = []
+    for names, kind in ((outcome.sym_unticked, "symbol"), (outcome.fp_unticked, "footprint")):
+        if names:
+            verb = "it is" if len(names) == 1 else "they are"
+            issues.append(Issue(
+                Severity.INFO, "table.removed_unticked",
+                f"Removed {_kind_count(len(names), kind)} from the library lists of {name} "
+                f"because {verb} not ticked: {capped_names(list(names), _NAMES_SHOWN)}.",
+            ))
+    for names, kind in ((outcome.sym_gone, "symbol"), (outcome.fp_gone, "footprint")):
+        if names:
+            verb, pronoun = ("it is", "it") if len(names) == 1 else ("they are", "them")
+            issues.append(Issue(
+                Severity.WARNING, "table.removed_gone",
+                f"Removed {_kind_count(len(names), kind)} from the library lists of {name} "
+                f"because {verb} no longer in your collection: {capped_names(list(names), _NAMES_SHOWN)}. "
+                f"Parts from {pronoun} stop loading in this project.",
+            ))
+    return issues
 
 
 def write_project_tables(dest_folder: Path,
                          sym_libs: list[SymbolLibrary],
                          fp_libs: list[FootprintLibrary],
-                         *, stock: Mapping[str, str] | None = None) -> WriteResult:
+                         *, name: str, stock: Mapping[str, str] | None = None) -> WriteResult:
     """Write the two library lists into dest_folder and report what was written (Phase 18).
 
     A folder holding kicad_common.json is KiCad's own settings folder and is refused here, whoever calls (D-02).
+    name is the project's name for the lines that tell which libraries left its lists (TBL-05).
     """
     outcome = WriteResult()
     issues = outcome.issues
@@ -425,7 +469,7 @@ def write_project_tables(dest_folder: Path,
         if existing is not None and result.content == existing.source.text:
             issues.append(Issue(Severity.INFO, "table.unchanged",
                                 f"{filename} is already up to date; not rewritten"))
-            issues.extend(result.issues)
+            issues.extend(_without_stale(result.issues))
             _record_written(outcome, tag, result)
             continue
 
@@ -460,14 +504,20 @@ def write_project_tables(dest_folder: Path,
                     f"{capped_names(result.moved, _MOVED_NAMES_SHOWN)}"
                 )
             issues.append(Issue(Severity.INFO, "table.moved", text))
-        if result.removed:
-            issues.append(Issue(
-                Severity.INFO, "table.removed",
-                f"Removed from {filename} (deselected): {', '.join(result.removed)}",
-            ))
-        issues.extend(result.issues)
+        # The dropped rows count only for a table that was written; the per-entry stale lines give way to them
+        if tag == "sym_lib_table":
+            outcome.sym_unticked, outcome.sym_gone = tuple(result.removed), tuple(result.gone)
+        else:
+            outcome.fp_unticked, outcome.fp_gone = tuple(result.removed), tuple(result.gone)
+        issues.extend(_without_stale(result.issues))
 
+    issues.extend(_removed_issues(name, outcome))
     return outcome
+
+
+def _without_stale(issues: list[Issue]) -> list[Issue]:
+    """The merge's Issues without the per-entry stale lines (write_project_tables names them by reason instead)."""
+    return [issue for issue in issues if issue.code != "table.stale_managed"]
 
 
 def _record_written(outcome: WriteResult, tag: str, result: MergeResult) -> None:
@@ -482,7 +532,7 @@ def write_tables(dest_folder: Path,
                  sym_libs: list[SymbolLibrary],
                  fp_libs: list[FootprintLibrary],
                  *, stock: Mapping[str, str] | None = None) -> list[Issue]:
-    return write_project_tables(dest_folder, sym_libs, fp_libs, stock=stock).issues
+    return write_project_tables(dest_folder, sym_libs, fp_libs, name=dest_folder.name, stock=stock).issues
 
 
 def _same_rel(a: str, b: str, *, fold: bool | None = None) -> bool:

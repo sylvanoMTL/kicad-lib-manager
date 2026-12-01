@@ -2702,9 +2702,9 @@ class MainWindow(QMainWindow):
         self._mirror_destination()
         text, severity = self._generate_outcome(issues, self._dest_path())
         self._set_migration_status(text, severity)
-        if any(issue.code == "table.stale_managed" for issue in issues):
+        if any(issue.code == "table.removed_gone" for issue in issues):
             self._log.log(
-                "The old library names were removed from the tables; KiCad projects that "
+                "The old library names were removed from the library lists; KiCad projects that "
                 "used them need the relink steps in MIGRATION-ATOMIC.md",
                 "info",
             )
@@ -2735,7 +2735,7 @@ class MainWindow(QMainWindow):
 
         written = write_project_tables(
             project.folder, self._scan_result.symbol_libs, self._scan_result.footprint_libs,
-            stock=self._stock_descriptions(),
+            name=check.state.name, stock=self._stock_descriptions(),
         )
         issues = list(written.issues)
         counts = library_counts(len(written.sym_written), len(written.fp_written))

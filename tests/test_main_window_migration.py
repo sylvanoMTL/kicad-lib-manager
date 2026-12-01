@@ -284,9 +284,17 @@ def test_generate_after_migration_keeps_atomic_libraries(qtbot, make_window, tmp
     assert "IC_LDO_TI" not in fp_table
 
     log_text = w._log._text.toPlainText()
-    assert "removed stale entry 'IC_LDO_TI'" in log_text
     assert (
-        "The old library names were removed from the tables; KiCad projects that used "
+        "Removed 1 symbol library from the library lists of proj because it is no longer in your collection: "
+        "IC_LDO_TI. Parts from it stop loading in this project."
+    ) in log_text
+    assert (
+        "Removed 1 footprint library from the library lists of proj because it is no longer in your collection: "
+        "IC_LDO_TI. Parts from it stop loading in this project."
+    ) in log_text
+    assert "removed stale entry" not in log_text
+    assert (
+        "The old library names were removed from the library lists; KiCad projects that used "
         "them need the relink steps in MIGRATION-ATOMIC.md"
     ) in log_text
 

@@ -233,8 +233,87 @@ def test_deselecting_a_library_is_reported_once_as_removed(tmp_path):
 
     deselected = SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=False)
     issues = tg.write_tables(tmp_path, [deselected], [])
-    (removed,) = [i for i in issues if i.code == "table.removed"]
+    (removed,) = [i for i in issues if i.code == "table.removed_unticked"]
     assert removed.severity is Severity.INFO and "New" in removed.text
+    assert removed.text == (
+        f"Removed 1 symbol library from the library lists of {tmp_path.name} because it is not ticked: New."
+    )
+
+
+def _seed_managed(folder, sym_names, fp_names):
+    """Write a project's two lists holding managed rows for the given library names."""
+    tg.write_tables(
+        folder, [_sym(name) for name in sym_names], [_fp(name) for name in fp_names],
+    )
+
+
+def _unticked(libs):
+    return [type(lib)(lib.nickname, lib.rel_path, lib.source, selected=False) for lib in libs]
+
+
+def test_removed_rows_are_named_by_reason_after_the_per_file_lines(tmp_path):
+    _seed_managed(tmp_path, ["A", "B", "G", "Keep"], ["F", "H", "KeepFP"])
+    # A, B and F are scanned but unticked; G and H have left the collection (not in the scan)
+    syms = _unticked([_sym("A"), _sym("B")]) + [_sym("Keep")]
+    fps = _unticked([_fp("F")]) + [_fp("KeepFP")]
+
+    result = tg.write_project_tables(tmp_path, syms, fps, name="board")
+
+    codes = [(i.code, i.severity) for i in result.issues]
+    tail = codes[-4:]
+    assert tail == [
+        ("table.removed_unticked", Severity.INFO),
+        ("table.removed_unticked", Severity.INFO),
+        ("table.removed_gone", Severity.WARNING),
+        ("table.removed_gone", Severity.WARNING),
+    ]
+    texts = [i.text for i in result.issues[-4:]]
+    assert texts == [
+        "Removed 2 symbol libraries from the library lists of board because they are not ticked: A, B.",
+        "Removed 1 footprint library from the library lists of board because it is not ticked: F.",
+        "Removed 1 symbol library from the library lists of board because it is no longer in your collection: G. "
+        "Parts from it stop loading in this project.",
+        "Removed 1 footprint library from the library lists of board because it is no longer in your collection: H. "
+        "Parts from it stop loading in this project.",
+    ]
+    # the per-entry stale lines and the old deselected line are gone
+    assert not [i for i in result.issues if i.code in ("table.stale_managed", "table.removed")]
+    assert result.sym_unticked == ("A", "B") and result.fp_unticked == ("F",)
+    assert result.sym_gone == ("G",) and result.fp_gone == ("H",)
+
+
+def test_gone_lines_pluralise_and_cap_their_names(tmp_path):
+    names = [f"L{n}" for n in range(1, 8)]
+    _seed_managed(tmp_path, names, [])
+    syms = [_sym(n) for n in names[:5]]  # L6 and L7 leave the collection
+
+    result = tg.write_project_tables(tmp_path, syms, [], name="board")
+
+    (line,) = [i for i in result.issues if i.code == "table.removed_gone"]
+    assert line.text == (
+        "Removed 2 symbol libraries from the library lists of board because they are no longer in your collection: "
+        "L6, L7. Parts from them stop loading in this project."
+    )
+
+    _seed_managed(tmp_path, names, [])
+    result = tg.write_project_tables(tmp_path, _unticked([_sym(n) for n in names]), [], name="board")
+    (line,) = [i for i in result.issues if i.code == "table.removed_unticked"]
+    assert line.text == (
+        "Removed 7 symbol libraries from the library lists of board because they are not ticked: "
+        "L1, L2, L3, L4, L5 and 2 more."
+    )
+
+
+def test_a_table_that_could_not_be_written_reports_no_removal(tmp_path, monkeypatch):
+    _seed_managed(tmp_path, ["A", "G"], [])
+    syms = _unticked([_sym("A")])
+    _fail_replace_for(monkeypatch, "sym-lib-table", PermissionError(errno.EACCES, "in use"))
+
+    result = tg.write_project_tables(tmp_path, syms, [], name="board")
+
+    assert result.failed is True
+    assert not [i for i in result.issues if i.code.startswith("table.removed")]
+    assert (result.sym_unticked, result.sym_gone) == ((), ())
 
 
 def test_restore_makes_both_safety_copies_on_one_shared_number(tmp_path):
@@ -288,7 +367,7 @@ def test_writers_refuse_kicads_settings_folder(tmp_path):
 
     issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
     assert [(i.code, i.severity, i.text) for i in issues] == refusal
-    written = tg.write_project_tables(tmp_path, [_sym()], [_fp()])
+    written = tg.write_project_tables(tmp_path, [_sym()], [_fp()], name="board")
     assert [(i.code, i.severity, i.text) for i in written.issues] == refusal
     assert written.failed is True and written.changed is False
     assert state() == before  # bytes and modification times, and no backup file
@@ -363,7 +442,7 @@ def test_the_moved_line_names_five_entries_then_counts_the_rest(tmp_path):
 
 
 def test_write_project_tables_reports_what_it_wrote(tmp_path):
-    result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+    result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")], name="board")
 
     assert [(i.code, i.severity) for i in result.issues] == [
         ("table.written", Severity.SUCCESS),
@@ -388,16 +467,16 @@ def test_write_project_tables_issues_equal_write_tables(tmp_path):
             encoding="utf-8",
         )
     expected = tg.write_tables(first, [_sym("A")], [_fp("B")])
-    result = tg.write_project_tables(second, [_sym("A")], [_fp("B")])
+    result = tg.write_project_tables(second, [_sym("A")], [_fp("B")], name=first.name)
     assert [(i.code, i.severity, i.text.replace(str(second), str(first))) for i in result.issues] == [
         (i.code, i.severity, i.text) for i in expected
     ]
 
 
 def test_write_project_tables_second_identical_call_changes_nothing(tmp_path):
-    tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+    tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")], name="board")
 
-    again = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+    again = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")], name="board")
 
     assert again.changed is False
     assert again.failed is False
@@ -411,7 +490,7 @@ def test_write_project_tables_read_only_table_is_a_failure(tmp_path):
     path.write_text("(sym_lib_table\n  (version 7)\n)\n", encoding="utf-8")
     os.chmod(path, stat.S_IREAD)
     try:
-        result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+        result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")], name="board")
     finally:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
 

@@ -281,3 +281,94 @@ def test_generate_refuses_when_the_process_list_cannot_be_read(qtbot, make_windo
     assert kicad_project.CHECK_FAILED_TEXT in log_text(window)
     assert not (project / "sym-lib-table").exists()
     assert make_window.questions == []
+
+
+# -- Removed rows (TBL-05, D-10, D-11) ------------------------------------------------------
+
+def _lines(window) -> list[str]:
+    return [line.split("] ", 1)[-1] for line in log_text(window).splitlines()]
+
+
+def _managed_row(name: str, rel: str) -> str:
+    return f'  (lib (name "{name}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{rel}")(options "")(descr ""))\n'
+
+
+KIPRJMOD_ROW = '  (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/local.kicad_sym")(options "")(descr "mine"))\n'
+PCM_ROW = (
+    '  (lib (name "PCM_Foo")(type "KiCad")(uri "${KICAD10_3RD_PARTY}/symbols/foo/Foo.kicad_sym")'
+    '(options "")(descr "from KiCad"))\n'
+)
+USER_G_ROW = '  (lib (name "G")(type "KiCad")(uri "/somewhere/else/G.kicad_sym")(options "")(descr "mine too"))\n'
+
+
+def test_generate_names_removed_libraries(qtbot, make_window):
+    scan = ScanResult(
+        symbol_libs=[
+            SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True),
+            SymbolLibrary("U", "Custom/Symbols/U.kicad_sym", "Custom", selected=False),
+        ],
+        footprint_libs=[FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom", selected=True)],
+    )
+    window = make_window(scan)
+    project = make_window.project
+    old = (
+        "(sym_lib_table\n  (version 7)\n"
+        + KIPRJMOD_ROW
+        + _managed_row("U", "Custom/Symbols/U.kicad_sym")
+        + PCM_ROW
+        + _managed_row("G", "Custom/Symbols/G.kicad_sym")
+        + USER_G_ROW
+        + ")\n"
+    ).encode("utf-8")
+    (project / "sym-lib-table").write_bytes(old)
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    text = (project / "sym-lib-table").read_text(encoding="utf-8")
+    # the managed rows of U and G are gone; the three other rows are byte for byte there, in their order
+    assert "Custom/Symbols/U.kicad_sym" not in text
+    assert "${KICAD_LIB_GITHUB}/Custom/Symbols/G.kicad_sym" not in text
+    kept = [line + "\n" for line in text.splitlines() if line in (KIPRJMOD_ROW.rstrip("\n"), PCM_ROW.rstrip("\n"), USER_G_ROW.rstrip("\n"))]
+    assert kept == [KIPRJMOD_ROW, PCM_ROW, USER_G_ROW]
+    assert '(uri "${KICAD_LIB_GITHUB}/Custom/Symbols/New.kicad_sym")' in text
+    # the numbered backup holds the old file
+    assert (project / "sym-lib-table_backup_1").read_bytes() == old
+
+    unticked = "Removed 1 symbol library from the library lists of board because it is not ticked: U."
+    gone = (
+        "Removed 1 symbol library from the library lists of board because it is no longer in your collection: G. "
+        "Parts from it stop loading in this project."
+    )
+    lines = _lines(window)
+    start = lines.index("Generating the library lists of board (1 symbol and 1 footprint library)...")
+    backup = lines.index("Backed up sym-lib-table -> sym-lib-table_backup_1")
+    removed_info = lines.index(unticked)
+    removed_gone = lines.index(gone)
+    done = lines.index("Wrote the library lists of board: 1 symbol and 1 footprint library.")
+    assert start < backup < removed_info < removed_gone < done
+    assert COLORS["info"].lower() in line_of(window, unticked).lower()
+    assert COLORS["warning"].lower() in line_of(window, "no longer in your collection").lower()
+
+
+def test_nothing_ticked_changes_nothing(qtbot, make_window):
+    scan = ScanResult(
+        symbol_libs=[SymbolLibrary("U", "Custom/Symbols/U.kicad_sym", "Custom", selected=False)],
+        footprint_libs=[FootprintLibrary("UFP", "Custom/Footprints/UFP.pretty", "Custom", selected=False)],
+    )
+    window = make_window(scan)
+    project = make_window.project
+    (project / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + _managed_row("U", "Custom/Symbols/U.kicad_sym") + ")\n", encoding="utf-8",
+    )
+    window._dest_combo.setEditText(str(project))
+    before = folder_state(project)
+
+    window._on_generate()
+
+    assert "No libraries selected." in log_text(window)
+    assert not any("Removed " in line for line in _lines(window))
+    assert folder_state(project) == before  # the list keeps its bytes and no backup file appears
+    assert not list(project.glob("*_backup_*"))
+    assert make_window.questions == []

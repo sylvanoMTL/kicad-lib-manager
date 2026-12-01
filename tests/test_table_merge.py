@@ -287,6 +287,29 @@ def test_stale_managed_entry_warns_and_deselected_one_is_listed_as_removed():
     assert "Fixture_A" not in issue.text
 
 
+def test_gone_lists_managed_entries_whose_library_is_not_in_the_scan():
+    # Fixture_A is scanned but unticked (removed); Fixture_B is not in the scan at all (gone); file order kept
+    result = tg.generate_sym_lib_table(
+        [_sym("Fixture_A", selected=False)], _load("basic.sym-lib-table")
+    )
+    assert result.removed == ["Fixture_A"]
+    assert result.gone == ["Fixture_B"]
+    # the per-entry warning of each gone entry stays in issues
+    assert _codes(result) == ["table.stale_managed"]
+
+    nothing = tg.generate_sym_lib_table([_sym("Fixture_A"), _sym("Fixture_B")], _load("basic.sym-lib-table"))
+    assert (nothing.removed, nothing.gone) == ([], [])
+
+
+def test_a_selected_library_blocked_by_an_external_row_is_not_reported_as_removed():
+    old = _managed_line("Dup", "Custom/Symbols/Dup.kicad_sym", "", "")
+    text = f"(sym_lib_table\n  (version 7)\n  {EXT_DUP}\n  {old}\n)\n"
+    result = tg.generate_sym_lib_table([_sym("Dup")], _parse(text))
+    assert _codes(result) == ["table.external_clash"]
+    assert (result.removed, result.gone) == ([], [])
+    assert result.content == f"(sym_lib_table\n  (version 7)\n  {EXT_DUP}\n)\n"
+
+
 def test_regenerated_managed_entries_keep_their_flags_and_extra_fields():
     result = tg.generate_fp_lib_table(
         [_fp("Disabled_Lib"), _fp("Hidden_Lib"), _fp("Future_Lib")],
