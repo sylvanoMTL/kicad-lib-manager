@@ -339,7 +339,13 @@ HELP_PAGES["generating"] = _wrap(
     "When the library folder is a git worktree the app never changes them, and the log "
     "says why. When <code>KICAD_LIB_GITHUB</code> names another folder, the change is "
     "offered the same way, with No as the default</li>"
-    "<li>With an empty Destination box nothing is written, and the log says so</li>"
+    "<li>The lists are written only into the KiCad project in the Destination box, never into "
+    "KiCad's own global lists. With no KiCad project picked, a folder that is not a KiCad "
+    "project, a folder that holds several projects or KiCad's own settings folder, nothing "
+    "is written and the log says why</li>"
+    "<li>A project that is open in KiCad is refused: close it in KiCad first, then press "
+    "<b>Generate Tables</b> again. A lock that KiCad left behind after a crash does not block "
+    "once KiCad is closed</li>"
     "<li>When KiCad reads its libraries from a different folder than this one "
     "(<code>KICAD_LIB_GITHUB</code>), an amber notice above the library tree names "
     "both folders. The tables are still written; nothing is blocked. KiCad will see "
@@ -561,8 +567,10 @@ HELP_PAGES["importing"] = _wrap(
     "<p>If an entry the app added earlier under the same name points at a library that "
     "no longer exists, it is pointed at the installed library, after a backup of the "
     "table. A name that already points at another library that exists, or at an entry "
-    "you added by hand, is left alone and a warning says so. With an empty Destination "
-    "box no table is written.</p>"
+    "you added by hand, is left alone and a warning says so. The install writes into the "
+    "<code>sym-lib-table</code> and <code>fp-lib-table</code> of the KiCad project picked in "
+    "the Destination box. With no KiCad project picked, or a folder that is not one, no list "
+    "is written and the Library tables row and the log say why.</p>"
 )
 
 HELP_PAGES["catalog"] = _wrap(

@@ -262,14 +262,14 @@ def test_help_describes_phase_12_behaviour():
     generating = _page_text("generating").lower()
     for claim in (
         "checks whether kicad is open", "retry", "change anyway", "not now", "only these two paths",
-        "empty destination",
+        "no kicad project picked", "close it in kicad first",
     ):
         assert claim in generating, claim
 
     importing = _page_text("importing").lower()
     for claim in (
         import_dialog.FINISHING_TEXT.lower(), "press cancel to stay",
-        "points at a library that no longer exists", "added by hand", "empty destination",
+        "points at a library that no longer exists", "added by hand", "no kicad project picked",
         "install part waits", "the kicad command-line tool is slow to respond",
     ):
         assert claim in importing, claim
@@ -280,6 +280,19 @@ def test_help_describes_phase_12_behaviour():
         assert "ki_" not in text, key
         assert "kicad-cli" not in text, key
         assert "kicad_common" not in text, key
+
+
+def test_user_guide_names_only_what_the_user_sees():
+    # Phase 18 wording rule: the file names sym-lib-table, fp-lib-table and .kicad_pro may appear; an Issue code,
+    # a Python identifier, a settings key, the lock-file name pattern and KiCad's settings file never do
+    issue_code = re.compile(r"(?<![\w.-])(generate|table|fs|chooser)\.[a-z_]{3,}\b")
+    identifier = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\(")  # a call such as check_write(
+    for key in ("library_folder", "generating", "importing", "migrating", "restoring"):
+        text = _page_text(key).casefold()
+        assert not issue_code.search(text), (key, issue_code.search(text))
+        assert not identifier.search(text), (key, identifier.search(text))
+        for banned in ("kicad_common", ".kicad_pro.lck", "dest_history", "check_write"):
+            assert banned not in text, (key, banned)
 
 
 def _panel_texts(panel) -> list[str]:
