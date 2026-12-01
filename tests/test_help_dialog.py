@@ -1512,3 +1512,16 @@ def test_catalog_page_explains_the_page_layout_and_the_states_of_17_39():
     assert "from KiCad's list" not in problems  # Reinstall is for the libraries of ThirdParty only
     by_url = _catalog_section("Adding by web address")
     assert "already installed" in by_url
+
+
+def test_user_guide_describes_install_pin_and_restore_with_the_project_rules():
+    # plan 18-06: Install Part's shadowing note, Pin without a project, Restore Backup in KiCad's global folder
+    importing = _page_text("importing").casefold()
+    for claim in ("global lists", "amber note", "top of the recent list"):
+        assert claim in importing, claim
+    restoring = _page_text("restoring").casefold()
+    for claim in ("global settings folder", "grey line", "nothing is refused", "folder of the picked kicad project"):
+        assert claim in restoring, claim
+    assert "defaults to the destination" not in restoring
+    generating = _page_text("generating").casefold()
+    assert "pins nothing" in generating

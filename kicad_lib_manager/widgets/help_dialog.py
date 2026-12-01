@@ -417,7 +417,9 @@ HELP_PAGES["generating"] = _wrap(
     "it offers <b>Retry</b> (close KiCad first, then press it), <b>Change anyway</b> or "
     "<b>Not now</b>, the same choice as the path-variable change. It never runs on a "
     "library folder that is a git worktree or that is not the folder your KiCad settings "
-    "point at, and changes nothing when they are already pinned.</p>"
+    "point at, and changes nothing when they are already pinned. With no KiCad project "
+    "picked it says so and pins nothing, because it reads the <code>Atomic_</code> names "
+    "from the library lists of the picked project.</p>"
 )
 
 HELP_PAGES["importing"] = _wrap(
@@ -619,6 +621,11 @@ HELP_PAGES["importing"] = _wrap(
     "<code>sym-lib-table</code> and <code>fp-lib-table</code> of the KiCad project picked in "
     "the KiCad project box. With no KiCad project picked, or a folder that is not one, no list "
     "is written and the Library tables row and the log say why.</p>"
+    "<p>When KiCad's global lists also hold a library this install wrote or pointed at the "
+    "installed library, the Library tables row and the log add an amber note naming it: the "
+    "project uses its own row, which wins over the global one. The install never changes a "
+    "global list. After a write the project moves to the top of the recent list in the KiCad "
+    "project box.</p>"
 )
 
 HELP_PAGES["catalog"] = _wrap(
@@ -957,13 +964,17 @@ HELP_PAGES["restoring"] = _wrap(
     "<b>both</b> the sym-lib-table and fp-lib-table together to ensure consistency.</p>"
     "<h3>Restore process</h3>"
     "<ol>"
-    "<li>Select the folder containing your tables (defaults to the destination)</li>"
+    "<li>Select the folder containing your tables (it starts in the folder of the picked KiCad "
+    "project, and is blank when none is picked)</li>"
     "<li>The dialog lists all backup pairs found (e.g.&nbsp;<i>Backup #1</i>, "
     "<i>Backup #2</i>)</li>"
     "<li>Select a backup and click <b>Restore</b></li>"
     "<li>The current tables are backed up first, then the selected backup is "
     "restored</li>"
     "</ol>"
+    "<p>Restore Backup still works in KiCad's global settings folder, to undo an earlier write "
+    "there. The dialog says so with a grey line when the folder you chose is that folder; "
+    "nothing is refused.</p>"
 )
 
 HELP_PAGES["filter"] = _wrap(
