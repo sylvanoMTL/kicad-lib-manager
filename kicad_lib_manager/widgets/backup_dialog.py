@@ -1,16 +1,23 @@
+from collections.abc import Sequence
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QListWidget, QDialogButtonBox, QFileDialog,
 )
 
+from ..kicad_project import is_global_folder
 from ..table_generator import list_backup_pairs
+from .theme import MUTED
+
+GLOBAL_FOLDER_NOTE = "This is KiCad's global settings folder. Restoring here undoes an earlier write by this app."
 
 
 class BackupDialog(QDialog):
-    def __init__(self, default_folder: str = "", parent=None):
+    def __init__(self, default_folder: str = "", parent=None, *, global_folders: Sequence[Path] = ()):
         super().__init__(parent)
+        self._global_folders = list(global_folders)
         self.setWindowTitle("Restore Backup")
         self.setMinimumWidth(500)
         self.setMinimumHeight(350)
@@ -29,6 +36,15 @@ class BackupDialog(QDialog):
         browse_btn.clicked.connect(self._browse_folder)
         folder_row.addWidget(browse_btn)
         layout.addLayout(folder_row)
+
+        # D-02: restoring stays allowed in KiCad's global settings folder, so an earlier write there can be undone;
+        # the dialog only says which folder it is
+        self._global_note = QLabel(GLOBAL_FOLDER_NOTE)
+        self._global_note.setTextFormat(Qt.TextFormat.PlainText)
+        self._global_note.setWordWrap(True)
+        self._global_note.setStyleSheet(f"color: {MUTED};")
+        self._global_note.hide()
+        layout.addWidget(self._global_note)
 
         scan_btn = QPushButton("Scan for backups")
         scan_btn.clicked.connect(self._scan)
@@ -69,7 +85,9 @@ class BackupDialog(QDialog):
         self._list.clear()
         self._pairs.clear()
         folder = self._folder()
-        if folder is not None and folder.exists():
+        exists = folder is not None and folder.exists()
+        self._global_note.setVisible(exists and is_global_folder(folder, self._global_folders))
+        if exists:
             self._pairs = list_backup_pairs(folder)
             for num, sym_path, fp_path in self._pairs:
                 parts = []

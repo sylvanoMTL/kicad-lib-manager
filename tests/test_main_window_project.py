@@ -1334,3 +1334,32 @@ def test_every_write_goes_through_the_project_check(qtbot, make_window, tmp_path
     assert sorted(path.name for path in make_window.global_folder.iterdir()) == [
         "fp-lib-table", "kicad_common.json", "sym-lib-table",
     ]
+
+
+def test_restore_backup_opens_on_the_project_and_knows_the_global_folders(qtbot, make_window, monkeypatch):
+    window = make_window(ticked_scan())
+    calls = []
+
+    class FakeDialog:
+        selected_backup_num = None
+        selected_folder = None
+
+        def __init__(self, default_folder="", parent=None, *, global_folders=()):
+            calls.append((default_folder, list(global_folders)))
+
+        def setWindowModality(self, modality):
+            pass
+
+        def exec(self):
+            return 0
+
+    monkeypatch.setattr(main_window, "BackupDialog", FakeDialog)
+
+    window._dest_combo.setEditText(str(make_window.project))
+    window._on_restore_backup()
+    window._dest_combo.setEditText("")
+    window._on_restore_backup()
+
+    assert calls[0][0] == str(make_window.project)  # the project's folder
+    assert calls[1][0] == ""  # blank without a project
+    assert make_window.global_folder in calls[0][1] and calls[1][1] == calls[0][1]

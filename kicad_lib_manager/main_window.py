@@ -112,7 +112,10 @@ CATALOG_SERVICES: CatalogServices | None = None
 # Menu text and the Destination-blank warning for the pin action (D-17, D-18; renamed by
 # gap G-13-1-c, the name comes from kicad_setup.PIN_ACTION_TEXT)
 SETUP_CHOOSER_TEXT = f"&{PIN_ACTION_TEXT}..."
-_NO_DEST_CHOOSER_TEXT = "No destination folder set; the Atomic_ libraries were not pinned in KiCad"
+_NO_DEST_CHOOSER_TEXT = (
+    "No KiCad project picked, so the Atomic_ libraries were not pinned in KiCad. "
+    "Press Browse... and pick a project."
+)
 # Menu text, the enabled tooltip, the disabled-tooltip reason and the help topic key for
 # the migration action (D-13)
 MIGRATE_TEXT = "&Migrate to Atomic Libraries..."
@@ -3110,7 +3113,9 @@ class MainWindow(QMainWindow):
 
     def _on_restore_backup(self):
         dest = self._dest_path()
-        dialog = BackupDialog(str(dest) if dest is not None else "", parent=self)
+        dialog = BackupDialog(
+            str(dest) if dest is not None else "", parent=self, global_folders=self._global_folders(),
+        )
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         if dialog.exec() and dialog.selected_backup_num is not None:
             self._log_issues(restore_backup_pair(

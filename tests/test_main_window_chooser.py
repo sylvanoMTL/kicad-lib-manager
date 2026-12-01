@@ -371,5 +371,10 @@ def test_no_destination_writes_nothing(qtbot, make_window):
     w._act_setup_chooser.trigger()
 
     assert not w._chooser_busy
-    assert main_window._NO_DEST_CHOOSER_TEXT in w._log._text.toPlainText()
+    sentence = (
+        "No KiCad project picked, so the Atomic_ libraries were not pinned in KiCad. "
+        "Press Browse... and pick a project."
+    )
+    assert main_window._NO_DEST_CHOOSER_TEXT == sentence
+    assert sentence in w._log._text.toPlainText()
     assert make_window.check_threads == []
