@@ -16,8 +16,9 @@ Library conventions the app enforces: own symbol libraries are named `Atomic_<of
   - `importer/` — the part importer and the migration to atomic libraries
   - `catalog/` — the library catalog, with no Qt: the hardened git runner for the network work (`gitnet.py`), the address and name rules, the `catalog.json` record, the curated list, KiCad's add-on list (`addons.py`), the staging check, the status and update check, the Add / Update / Remove / Reinstall operations, and the KiCad way for KiCad's add-on list: KiCad's settings, add-on folder and record (`kicad_pcm.py`), the checked package download and unpack (`pcm_download.py`, `pcm_zip.py`) and its install / update / remove / reinstall (`pcm_ops.py`)
   - `widgets/` — the windows and panels (library table, log panel, backup dialog, first-run, import, migration, library catalog window and its pages, User Guide)
+  - `resources/` — the app icon (`app_icon.ico`, `app_icon.png`), made by `scripts/make_app_icon.py` from the owner's picture and set on every window (and the Windows taskbar) by `app_icon.py`
 - `tests/` — the test suite (see `tests/README.md`)
-- `scripts/` — `prepublish_scan.py`, `check_skip_budget.py`, `split/` (the one-off repo split scripts)
+- `scripts/` — `prepublish_scan.py`, `check_skip_budget.py`, `make_app_icon.py` (builds the app icon files from a picture), `split/` (the one-off repo split scripts)
   - `scripts/catalog/` — the one-off conversion of a collection's Würth Elektronik submodule to a catalog library, and the collection README and CLAUDE.md templates for the catalog layout
 - `.githooks/` — the repository hooks (enable them with `git config core.hooksPath .githooks`)
 - `.github/workflows/ci.yml` — Windows CI (`windows-latest`)
