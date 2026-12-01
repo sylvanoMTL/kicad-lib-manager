@@ -3166,21 +3166,34 @@ class MainWindow(QMainWindow):
             self._log.log_issue(value)
             self._catalog_full_scan(followup)
             return
-        merged, failure = value
-        if failure is not None:
-            self._log.log_issue(failure)
-        previous = self._scan_result
+        # WR-07: a GUI step that raises is logged and the follow-up still ends, so the window never stays
+        # "finishing" (busy controls, a refused folder switch, a close that waits forever)
         try:
-            self._select_catalog_source(merged, previous, followup, copy_ticks=True)
-            self._scan_result = merged
-            self._share_scan_with_catalog()
-            self._populate_tree(merged)
-            self._show_list_page(merged)
+            merged, failure = value
+            if failure is not None:
+                self._log.log_issue(failure)
+            previous = self._scan_result
+            try:
+                self._select_catalog_source(merged, previous, followup, copy_ticks=True)
+                self._scan_result = merged
+                self._share_scan_with_catalog()
+                self._populate_tree(merged)
+                self._show_list_page(merged)
+            finally:
+                self._end_refreshing()
+            self._log_catalog_rescanned(followup, merged, previous)
+            followup.applied = True
+        except Exception as e:
+            self._log.log(STEP_FAILED.format(text=f"{type(e).__name__}: {e}"), "error")
+            followup.applied = False
         finally:
             self._end_refreshing()
-        self._log_catalog_rescanned(followup, merged, previous)
-        followup.applied = True
-        self._finish_catalog_followup()
+        try:
+            self._finish_catalog_followup()
+        except Exception as e:
+            self._log.log(STEP_FAILED.format(text=f"{type(e).__name__}: {e}"), "error")
+            self._catalog_followup = None
+            self._end_catalog_finishing()
 
     def _on_catalog_rescan_failed(self, text: str):
         followup = self._catalog_followup

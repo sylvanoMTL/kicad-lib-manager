@@ -919,3 +919,26 @@ def test_an_unreadable_record_means_no_prefix_in_any_worker(harness):
     harness.wait(lambda: window._worker is None)
     assert acme_names(window)[1] == ["Land"]
     assert not any(line.startswith("Scan error") for line in log_lines(window))
+
+
+@pytest.mark.parametrize("step", ["_populate_tree", "_log_catalog_rescanned"])
+def test_a_failed_follow_up_step_never_leaves_the_window_finishing(harness, monkeypatch, step):
+    """WR-07: an exception in a GUI step after the source read is logged and the busy state ends."""
+    h = harness.h
+    root = make_collection(h.tmp_path / "lib")
+    acme(root)
+    window = harness(root)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("tree broke")
+
+    monkeypatch.setattr(window, step, broken)
+    harness.run(window, outcome("add"))
+
+    assert not window._catalog.is_finishing()
+    assert window._catalog_followup is None
+    assert not window._catalog_busy()
+    assert window._refresh_overlay.isHidden() and window._tree.isEnabled()
+    assert window._switch_refusal() is None  # a folder switch is no longer refused
+    assert any("Library catalog step failed:" in line and "tree broke" in line for line in log_lines(window))
+    assert window._rescan_btn.isEnabled()
