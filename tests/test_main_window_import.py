@@ -17,7 +17,7 @@ from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import QMessageBox
 from zipfixtures import UL_ZIP, footprint_library_for
 
-from kicad_lib_manager import library_scanner, main_window, settings
+from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
 from kicad_lib_manager import table_generator as tg
 from kicad_lib_manager.library_scanner import ConfirmAnswer
 from kicad_lib_manager.importer.layout import RepoLayout
@@ -45,7 +45,7 @@ NEW_LIB = "Atomic_Sensor_Temperature"
 NEW_FP_LIB = footprint_library_for(NEW_LIB)
 NEW_SYM_REL = f"Custom/Symbols/{NEW_LIB}.kicad_sym"
 NEW_FP_REL = f"Custom/Footprints/{NEW_FP_LIB}.pretty"
-NO_DEST = "No destination folder set; library tables not changed"
+NO_DEST = kicad_project.NO_PROJECT_TEXT
 
 
 @pytest.fixture(autouse=True)
@@ -60,10 +60,11 @@ def _isolated_settings(tmp_path):
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(results, repo=None, wait=True):
         repo = Path(repo) if repo is not None else tmp_path / "repo"
         repo.mkdir(parents=True, exist_ok=True)
+        make_project(repo)  # the library folder is also the KiCad project the lists are written into
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
         queue = list(results)
@@ -662,7 +663,7 @@ def test_tables_missing_destination_logs_error(qtbot, make_window, tmp_path):
     qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
     settle(qtbot, w)
 
-    assert f"Destination folder does not exist: {gone}" in log_text(w)
+    assert kicad_project.MISSING_TEXT.format(folder=gone) in log_text(w)
     assert not gone.exists()
     assert w._pending_post_install is None
 
@@ -693,6 +694,101 @@ def test_tables_blank_destination_writes_nothing(
     assert dialog.rows["tables"] == (NO_DEST, Severity.WARNING)
     assert w._pending_post_install is None
     assert len(make_window.questions) == questions_before
+
+
+# -- Install Part's Library tables step on the shared check (plan 18-02, TBL-03, D-02, D-04, D-05) --
+
+def folder_snapshot(folder: Path) -> dict:
+    """Every file of a folder with its bytes and modification time, to prove nothing was written."""
+    return {
+        path.name: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in sorted(folder.iterdir()) if path.is_file()
+    }
+
+
+def refusal_case(name, tmp_path, make_window, make_project, monkeypatch):
+    """The Destination text of a refusal, the folder the part is installed against, and the sentence and severity."""
+    repo = make_window.repo
+    if name == "empty":
+        return "", kicad_project.NO_PROJECT_TEXT, Severity.WARNING
+    if name == "missing":
+        gone = tmp_path / "gone"
+        return str(gone), kicad_project.MISSING_TEXT.format(folder=gone), Severity.ERROR
+    if name == "global":
+        folder = make_window.config_file.parent  # the synthetic KiCad 10.0 settings folder
+        return str(folder), tg.GLOBAL_LISTS_TEXT, Severity.ERROR
+    if name == "no_project":
+        folder = tmp_path / "plain"
+        folder.mkdir()
+        return str(folder), kicad_project.NOT_A_PROJECT_TEXT, Severity.ERROR
+    if name == "several":
+        folder = make_project(tmp_path / "many", "alpha")
+        make_project(folder, "beta")
+        text = kicad_project.SEVERAL_TEXT.format(names=tg.capped_names(["alpha", "beta"], 5))
+        return str(folder), text, Severity.ERROR
+    assert name == "open"
+    import json
+
+    (repo / "~proj.kicad_pro.lck").write_text(
+        json.dumps({"username": "me", "hostname": "PC1"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+    return str(repo), kicad_project.PROJECT_OPEN_TEXT, Severity.WARNING
+
+
+@pytest.mark.parametrize("new_library", [True, False], ids=["new_library", "existing_library"])
+@pytest.mark.parametrize("case", ["empty", "missing", "global", "no_project", "several", "open"])
+def test_install_refusals_fill_the_row(qtbot, make_window, make_project, tmp_path, monkeypatch, case, new_library):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo, shared_listed=False)
+    lib = NEW_LIB if new_library else LIB
+    w = make_window([scan_with(with_installed=False), scan_with(lib=lib)], repo=repo)
+    global_folder = make_window.config_file.parent
+    (global_folder / "sym-lib-table").write_bytes(b"(sym_lib_table\r\n  (version 7)\r\n)\r\n")
+    (global_folder / "fp-lib-table").write_bytes(b"(fp_lib_table\r\n  (version 7)\r\n)\r\n")
+    text, sentence, severity = refusal_case(case, tmp_path, make_window, make_project, monkeypatch)
+    w._dest_combo.setCurrentText(text)
+    watched = [repo, global_folder] + ([Path(text)] if text and Path(text).is_dir() else [])
+    before = [folder_snapshot(folder) for folder in watched]
+    questions_before = len(make_window.questions)
+
+    dialog, _ = run_install(qtbot, w, repo, lib, new_library)
+
+    assert dialog.rows["tables"] == (sentence, severity)
+    assert sentence in log_text(w)
+    assert [folder_snapshot(folder) for folder in watched] == before  # no list created, changed or backed up
+    assert (repo / "sym-lib-table").read_bytes() == old_sym
+    assert (repo / "fp-lib-table").read_bytes() == old_fp
+    assert not list(repo.glob("*_backup_*"))
+    assert w._pending_post_install is None
+    assert len(make_window.questions) == questions_before  # no path-variable question
+    assert dialog.rows["library_list"][1] is Severity.SUCCESS  # the part stays installed
+
+
+def test_install_writes_the_picked_project_lists(qtbot, make_window, make_project, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    usb_tables(repo, shared_listed=False)
+    w = make_window([scan_with(with_installed=False), scan_with(lib=NEW_LIB)], repo=repo)
+
+    dialog, _ = run_install(qtbot, w, repo, NEW_LIB, True)
+
+    added = f"Added {NEW_LIB} to sym-lib-table and {NEW_FP_LIB} to fp-lib-table"
+    assert dialog.rows["tables"] == (added, Severity.SUCCESS)
+    assert NEW_LIB in (repo / "sym-lib-table").read_text(encoding="utf-8")
+
+    # A picked project that has no lists yet gets one-library lists from the install
+    board = make_project(tmp_path / "board", "board")
+    w._dest_combo.setCurrentText(str(board))
+
+    dialog, _ = run_install(qtbot, w, repo, NEW_LIB, True)
+
+    assert dialog.rows["tables"] == (added, Severity.SUCCESS)
+    assert NEW_LIB in (board / "sym-lib-table").read_text(encoding="utf-8")
+    assert NEW_FP_LIB in (board / "fp-lib-table").read_text(encoding="utf-8")
 
 
 # -- drag and drop, toolbar button and busy state (plan 05-08, UX-01, D-03, D-19) -------------
@@ -1090,7 +1186,7 @@ def test_status_rows_destination_missing(qtbot, make_window, tmp_path):
 
     dialog, _ = run_install(qtbot, w, make_window.repo, NEW_LIB, True)
 
-    assert dialog.rows["tables"] == (f"Destination folder does not exist: {gone}", Severity.ERROR)
+    assert dialog.rows["tables"] == (kicad_project.MISSING_TEXT.format(folder=gone), Severity.ERROR)
 
 
 def test_status_rows_skipped_after_dialog_closed(qtbot, make_window, tmp_path):

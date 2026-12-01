@@ -107,8 +107,6 @@ MIGRATION_CORE: MigrationCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
-# Shown when the Destination box is blank: Path("") would be the working directory (REV-02)
-_NO_DEST_TEXT = "No destination folder set; library tables not changed"
 # Menu text and the Destination-blank warning for the pin action (D-17, D-18; renamed by
 # gap G-13-1-c, the name comes from kicad_setup.PIN_ACTION_TEXT)
 SETUP_CHOOSER_TEXT = f"&{PIN_ACTION_TEXT}..."
@@ -1904,18 +1902,16 @@ class MainWindow(QMainWindow):
                     "library_list", f"Updated; {library} was not found in the scan", Severity.WARNING
                 )
 
-        dest = self._dest_path()
-        if dest is None:
-            self._log.log(_NO_DEST_TEXT, "warning")
-            self._set_import_status("tables", _NO_DEST_TEXT, Severity.WARNING)
+        # The one shared check (Phase 18, D-02, D-04, D-05): a refusal writes nothing, makes no backup and asks
+        # nothing; the part stays installed and the row says why no list was written
+        check = kicad_project.check_write(
+            self._dest_combo.currentText(), global_folders=self._global_folders(),
+        )
+        if check.issue is not None:
+            self._log_issues([check.issue])
+            self._set_import_status("tables", check.issue.text, check.issue.severity)
             return
-        if not dest.is_dir():
-            self._log.log(f"Destination folder does not exist: {dest}", "error")
-            if pending.new_library:
-                self._set_import_status(
-                    "tables", f"Destination folder does not exist: {dest}", Severity.ERROR
-                )
-            return
+        dest = check.state.folder
 
         if pending.new_library:
             # The footprint library's entry is offered whenever it is a folder of this repo, new or not,
