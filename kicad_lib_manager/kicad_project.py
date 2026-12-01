@@ -19,8 +19,8 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import kicad_process
-from .models import Issue, Severity
+from . import kicad_files, kicad_process
+from .models import Issue, ScanResult, Severity
 from .table_generator import GLOBAL_LISTS_TEXT, KICAD_SETTINGS_FILE, MISSING_FOLDER_TEXT, capped_names
 
 EMPTY = "empty"
@@ -52,6 +52,13 @@ KICAD_OPEN_UNKNOWN_TEXT = (
 CHECK_FAILED_TEXT = (
     "The app could not check whether KiCad has this project open. Close KiCad, then try again."
 )
+SHADOWED_TEXT = "KiCad's global lists also hold {count} of these libraries; this project uses its own {rows}: {names}."
+SPLIT_TEXT = (
+    "{count} footprint {libraries} {verb} listed in {name} without a symbol library that uses {them}: {names}. "
+    "Symbol and footprint libraries belong on or off together."
+)
+GLOBAL_SYM_LIST = "sym-lib-table"
+GLOBAL_FP_LIST = "fp-lib-table"
 
 # The process list; a test replaces this module attribute, so a default `running` is looked up at call time
 process_check: Callable[[], list[str] | None] = kicad_process.kicad_running_strict
@@ -295,3 +302,88 @@ def check_write(text: str, *, global_folders: Collection[Path], ticked: bool = T
     if not ticked:
         return WriteCheck(state, Issue(Severity.WARNING, "generate.nothing_selected", NOTHING_SELECTED_TEXT))
     return WriteCheck(state, judge_lock(state.folder, running=running, user=user, hosts=hosts))
+
+
+# -- what a write leaves in the lists: shadowing of KiCad's global rows and a split pair (Phase 18) -----------------
+
+
+def global_nicknames(table_path: Path) -> set[str]:
+    """Every library name a KiCad lib table holds, enabled or disabled; an empty set for a table that cannot be read.
+
+    Never raises: a missing, empty, unparseable or unreadable table must not stop a Generate (D-12).
+    """
+    try:
+        loaded = kicad_files.load(table_path)
+        if isinstance(loaded, Issue):
+            return set()
+        table = kicad_files.lib_table(loaded.root)
+        if table is None:
+            return set()
+        return {entry.name for entry in table.entries if entry.name}
+    except (OSError, ValueError, RecursionError):  # the check is advice only: a list that cannot be read counts as empty
+        return set()
+
+
+def shadowed_names(sym_names: Collection[str], fp_names: Collection[str], config_dirs: Collection[Path]) -> list[str]:
+    """The names this write put in a project's lists that KiCad's global lists also hold (D-12, TBL-07).
+
+    For every KiCad settings folder of config_dirs the symbol names are matched against its sym-lib-table and the
+    footprint names against its fp-lib-table, exactly as KiCad compares nicknames (letter case counts), whoever
+    wrote the global row and whether or not it is disabled. The union over all folders is returned once per name,
+    sorted without regard to letter case. A list that cannot be read counts as empty.
+    """
+    found: set[str] = set()
+    for folder in config_dirs:
+        found.update(set(sym_names) & global_nicknames(Path(folder) / GLOBAL_SYM_LIST))
+        found.update(set(fp_names) & global_nicknames(Path(folder) / GLOBAL_FP_LIST))
+    return sorted(found, key=lambda name: (name.casefold(), name))
+
+
+def shadow_issue(names: list[str]) -> Issue | None:
+    """The one amber line that names the libraries a project's rows shadow in KiCad's global lists; None for none."""
+    if not names:
+        return None
+    return Issue(
+        Severity.WARNING, "generate.shadowed",
+        SHADOWED_TEXT.format(
+            count=len(names), rows="row" if len(names) == 1 else "rows", names=capped_names(list(names), _NAMES_SHOWN),
+        ),
+    )
+
+
+def split_footprints(result: ScanResult, sym_paths: Collection[str], fp_paths: Collection[str]) -> list[str]:
+    """The footprint libraries a project lists without any symbol library that uses them (D-08, assumption A5).
+
+    sym_paths and fp_paths are the rel_paths of the libraries the project lists. A listed footprint library is a
+    split when at least one symbol library of its own source links to it (by nickname) and none of those symbol
+    libraries is listed; a footprint library no symbol library links to is never one. Sorted without regard to
+    letter case, each name once.
+    """
+    listed_symbols = set(sym_paths)
+    listed_footprints = set(fp_paths)
+    found: set[str] = set()
+    for footprint in result.footprint_libs:
+        if footprint.rel_path not in listed_footprints:
+            continue
+        linking = [
+            symbol for symbol in result.symbol_libs
+            if symbol.source == footprint.source
+            and any(ref.library_name == footprint.nickname for ref in symbol.footprint_refs)
+        ]
+        if linking and not any(symbol.rel_path in listed_symbols for symbol in linking):
+            found.add(footprint.nickname)
+    return sorted(found, key=lambda name: (name.casefold(), name))
+
+
+def split_issue(name: str, footprints: list[str]) -> Issue | None:
+    """The amber line for a split pair in the lists of project name; None for none."""
+    if not footprints:
+        return None
+    one = len(footprints) == 1
+    return Issue(
+        Severity.WARNING, "generate.split_pair",
+        SPLIT_TEXT.format(
+            count=len(footprints), libraries="library" if one else "libraries", verb="is" if one else "are",
+            name=name, them="it" if one else "them", names=capped_names(list(footprints), _NAMES_SHOWN),
+        ),
+    )

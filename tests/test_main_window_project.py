@@ -13,7 +13,9 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QMessageBox
 
 from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
-from kicad_lib_manager.models import FootprintLibrary, ScanResult, Severity, SymbolLibrary
+from kicad_lib_manager.models import (
+    AddonPackage, AddonScan, FootprintLibrary, FootprintRef, ScanResult, Severity, SymbolLibrary,
+)
 from kicad_lib_manager.widgets.log_panel import COLORS
 
 
@@ -372,3 +374,115 @@ def test_nothing_ticked_changes_nothing(qtbot, make_window):
     assert folder_state(project) == before  # the list keeps its bytes and no backup file appears
     assert not list(project.glob("*_backup_*"))
     assert make_window.questions == []
+
+
+# -- The split warning, the shadowing line and the order of the Generate report (D-08, D-12) ---------------
+
+SHADOW_ROW = (
+    '  (lib (name "New")(type "KiCad")(uri "${KICAD_SYMBOL_DIR}/New.kicad_sym")(options "")(descr "global"))\n'
+)
+
+
+def _split_and_removed_scan() -> ScanResult:
+    return ScanResult(
+        symbol_libs=[
+            SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True),
+            SymbolLibrary("U", "Custom/Symbols/U.kicad_sym", "Custom", selected=False),
+            SymbolLibrary(
+                "S2", "Custom/Symbols/S2.kicad_sym", "Custom", selected=False,
+                footprint_refs=[FootprintRef("SplitFP", "x")],
+            ),
+        ],
+        footprint_libs=[
+            FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom", selected=True),
+            FootprintLibrary("SplitFP", "Custom/Footprints/SplitFP.pretty", "Custom", selected=True),
+        ],
+    )
+
+
+def test_generate_log_order(qtbot, make_window):
+    window = make_window(_split_and_removed_scan())
+    project = make_window.project
+    (project / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + _managed_row("U", "Custom/Symbols/U.kicad_sym") + ")\n", encoding="utf-8",
+    )
+    # KiCad's global symbol list already holds a library named like one written here
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    removed = "Removed 1 symbol library from the library lists of board because it is not ticked: U."
+    split = (
+        "1 footprint library is listed in board without a symbol library that uses it: SplitFP. "
+        "Symbol and footprint libraries belong on or off together."
+    )
+    wrote = "Wrote the library lists of board: 1 symbol and 2 footprint libraries."
+    shadow = "KiCad's global lists also hold 1 of these libraries; this project uses its own row: New."
+    lines = _lines(window)
+    start = lines.index("Generating the library lists of board (1 symbol and 2 footprint libraries)...")
+    per_file = lines.index("Backed up sym-lib-table -> sym-lib-table_backup_1")
+    written = [i for i, line in enumerate(lines) if line.startswith("Written fp-lib-table")]
+    assert written
+    positions = [start, per_file, written[0], lines.index(removed), lines.index(split), lines.index(wrote), lines.index(shadow)]
+    assert positions == sorted(positions) and len(set(positions)) == len(positions)
+    # the checkout and path-variable steps come after the report, never inside it
+    assert not [line for line in lines[positions[-1] + 1:] if line in (removed, split, wrote)]
+    assert COLORS["warning"].lower() in line_of(window, split).lower()
+    assert COLORS["warning"].lower() in line_of(window, shadow).lower()
+    assert COLORS["success"].lower() in line_of(window, wrote).lower()
+    # KiCad's global lists were only read
+    assert (make_window.global_folder / "sym-lib-table").read_text(encoding="utf-8").count("New.kicad_sym") == 1
+    assert not list(make_window.global_folder.glob("*_backup_*"))
+
+
+def test_no_shadowing_line_when_nothing_clashes(qtbot, make_window):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert "Wrote the library lists of board" in log_text(window)
+    assert "KiCad's global lists also hold" not in log_text(window)
+    assert "without a symbol library that uses" not in log_text(window)
+
+
+def test_shadowing_never_blocks(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    # KiCad's global symbol list cannot be read (a folder where the file should be)
+    global_sym = make_window.global_folder / "sym-lib-table"
+    global_sym.unlink()
+    global_sym.mkdir()
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert (project / "sym-lib-table").is_file() and (project / "fp-lib-table").is_file()
+    assert "Wrote the library lists of board: 1 symbol and 1 footprint library." in log_text(window)
+    assert "KiCad's global lists also hold" not in log_text(window)
+
+
+def test_kicad_addons_are_not_written(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    window._tree.set_addons(AddonScan(
+        third_party=tmp_path / "3rdparty", prefix="PCM_",
+        packages=[AddonPackage(
+            "demo", "Demo",
+            symbol_libs=[SymbolLibrary("PCM_Demo", "symbols/demo/Demo.kicad_sym", "KiCad add-ons", selected=True)],
+            footprint_libs=[FootprintLibrary("PCM_Demo", "footprints/demo/PCM_Demo.pretty", "KiCad add-ons", selected=True)],
+        )],
+    ))
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    for name in ("sym-lib-table", "fp-lib-table"):
+        assert "PCM_Demo" not in (project / name).read_text(encoding="utf-8")

@@ -195,6 +195,10 @@ def settle(qtbot, w):
     qtbot.waitUntil(lambda: w._worker is None and not w._path_var_busy, timeout=30000)
 
 
+# The Result view's status after a Generate of the two Atomic_ symbol libraries and Atomic_Footprints (the project is "proj")
+WROTE_ATOMIC = "Wrote the library lists of proj: 2 symbol and 1 footprint library."
+
+
 def _managed_table(tag, entries):
     lines = [f"({tag}", "  (version 7)"]
     for name, rel in entries:
@@ -536,7 +540,7 @@ def test_real_result_view_changes_the_destination_end_to_end(
     dialog._generate_btn.click()
     settle(qtbot, w)
     assert '(lib (name "Atomic_Connector")' in (picked / "sym-lib-table").read_text(encoding="utf-8")
-    assert dialog._result_status.text() == f"Library tables written to {picked}"
+    assert dialog._result_status.text() == WROTE_ATOMIC
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
 
 
@@ -559,7 +563,7 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     dialog.generate_requested.emit()
     settle(qtbot, w)
     assert '(lib (name "Atomic_Connector")' in (new / "sym-lib-table").read_text(encoding="utf-8")
-    assert dialog.statuses[-1] == (f"Library tables written to {new}", Severity.SUCCESS)
+    assert dialog.statuses[-1] == (WROTE_ATOMIC, Severity.SUCCESS)
 
 
 def test_blank_destination_is_reported_in_the_result_view(qtbot, make_window, tmp_path):
@@ -597,7 +601,53 @@ def test_deferred_generate_is_reported_in_the_result_view(qtbot, make_window, tm
 
     gate.set()
     settle(qtbot, w)
-    assert dialog.statuses[-1] == (f"Library tables written to {repo}", Severity.SUCCESS)
+    assert dialog.statuses[-1] == (WROTE_ATOMIC, Severity.SUCCESS)
+
+
+def test_open_project_is_reported_in_the_result_view_in_its_severity(qtbot, make_window, tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    w = make_window([_v1_result(), _atomic_result()], repo=repo)
+    w._open_migration()
+    dialog = FakeMigrationDialog.instances[0]
+    dialog.migrated.emit(object())
+    settle(qtbot, w)
+    (repo / "~proj.kicad_pro.lck").write_text('{"username": "me", "hostname": "PC1"}', encoding="utf-8")
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+
+    dialog.generate_requested.emit()
+
+    assert dialog.statuses[-1] == (kicad_project.PROJECT_OPEN_TEXT, Severity.WARNING)
+    assert not (repo / "sym-lib-table").exists()
+
+
+def test_shadowing_line_is_appended_to_the_result_views_status(qtbot, make_window, tmp_path):
+    repo = tmp_path / "repo"
+    w = make_window([_v1_result(), _atomic_result()], repo=repo)
+    # KiCad's global symbol list already holds Atomic_LED
+    global_folder = make_window.config_base / "10.0"
+    global_folder.mkdir(parents=True)
+    (global_folder / "sym-lib-table").write_bytes(
+        _managed_table("sym_lib_table", [("Atomic_LED", "Custom/Symbols/Atomic_LED.kicad_sym")])
+    )
+    w._open_migration()
+    dialog = FakeMigrationDialog.instances[0]
+    dialog.migrated.emit(object())
+    settle(qtbot, w)
+
+    dialog.generate_requested.emit()
+    settle(qtbot, w)
+
+    shadow = "KiCad's global lists also hold 1 of these libraries; this project uses its own row: Atomic_LED."
+    assert dialog.statuses[-1] == (f"{WROTE_ATOMIC} {shadow}", Severity.WARNING)
+    # a second run finds nothing to change: the info line is raised to a warning by the shadowing line
+    dialog.generate_requested.emit()
+    settle(qtbot, w)
+    assert dialog.statuses[-1] == (
+        f"The library lists of proj are already up to date: 2 symbol and 1 footprint library. {shadow}",
+        Severity.WARNING,
+    )
 
 
 def test_migration_window_is_window_modal(qtbot, make_window):

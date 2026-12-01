@@ -12,7 +12,7 @@ from kicad_lib_manager import kicad_project, library_scanner, userdirs
 from kicad_lib_manager.kicad_project import (
     EMPTY, GLOBAL, MISSING, NOT_A_PROJECT, PROJECT, SEVERAL, check_write, resolve,
 )
-from kicad_lib_manager.models import Severity
+from kicad_lib_manager.models import FootprintLibrary, FootprintRef, ScanResult, Severity, SymbolLibrary
 
 
 def touch(folder, *names):
@@ -481,3 +481,162 @@ def test_read_lock_reads_at_most_four_kib_and_never_raises(tmp_path):
     assert kicad_project.read_lock(path) == ("me", "PC1")
     assert kicad_project.read_lock(tmp_path / "gone") is None
     assert kicad_project.MAX_LOCK_BYTES == 4096
+
+
+# -- shadowing of KiCad's global lists (TBL-07, D-12) -----------------------------------------------------
+
+
+def _lib_row(name: str, *, disabled: bool = False) -> str:
+    flag = "(disabled)" if disabled else ""
+    return f'  (lib (name "{name}")(type "KiCad")(uri "${{KICAD_SYMBOL_DIR}}/{name}.kicad_sym")(options "")(descr ""){flag})\n'
+
+
+def _global_lists(folder, sym_rows=(), fp_rows=()):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + "".join(sym_rows) + ")\n", encoding="utf-8",
+    )
+    (folder / "fp-lib-table").write_text(
+        "(fp_lib_table\n  (version 7)\n" + "".join(fp_rows) + ")\n", encoding="utf-8",
+    )
+    return folder
+
+
+def test_shadowed_names_counts_enabled_disabled_and_pcm_rows_of_the_global_lists(tmp_path):
+    config = _global_lists(
+        tmp_path / "10.0",
+        [_lib_row("Atomic_Device"), _lib_row("WE_LED", disabled=True), _lib_row("PCM_Foo"), _lib_row("Other")],
+        [_lib_row("Atomic_Footprints")],
+    )
+
+    names = kicad_project.shadowed_names(
+        ["Atomic_Device", "WE_LED", "PCM_Foo", "Mine"], ["Atomic_Footprints"], [config],
+    )
+
+    assert names == ["Atomic_Device", "Atomic_Footprints", "PCM_Foo", "WE_LED"]
+
+
+def test_shadowed_names_compare_exactly_and_by_kind(tmp_path):
+    config = _global_lists(tmp_path / "10.0", [_lib_row("Atomic_Device")], [_lib_row("Atomic_Footprints")])
+
+    # another letter case is another name for KiCad
+    assert kicad_project.shadowed_names(["atomic_device"], ["ATOMIC_FOOTPRINTS"], [config]) == []
+    # a symbol name found only in the global footprint list does not count, and the other way round
+    assert kicad_project.shadowed_names(["Atomic_Footprints"], ["Atomic_Device"], [config]) == []
+
+
+def test_shadowed_names_reads_every_version_folder_once(tmp_path):
+    new = _global_lists(tmp_path / "10.0", [_lib_row("Atomic_Device"), _lib_row("Shared")])
+    old = _global_lists(tmp_path / "9.0", [_lib_row("Old9"), _lib_row("Shared")], [_lib_row("OldFP")])
+
+    names = kicad_project.shadowed_names(["Old9", "Atomic_Device", "Shared", "Mine"], ["OldFP"], [new, old])
+
+    assert names == ["Atomic_Device", "Old9", "OldFP", "Shared"]
+
+
+def test_shadowed_names_skips_a_list_it_cannot_read_and_never_raises(tmp_path):
+    missing = tmp_path / "missing"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "sym-lib-table").write_bytes(b"")
+    (empty / "fp-lib-table").write_bytes(b"")
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "sym-lib-table").write_bytes(b"(sym_lib_table\n  (version 7)\n")
+    (broken / "fp-lib-table").write_bytes(b"\xff\xfe not a table")
+    unreadable = tmp_path / "unreadable"
+    (unreadable / "sym-lib-table").mkdir(parents=True)  # a folder where the list should be
+    good = _global_lists(tmp_path / "good", [_lib_row("Atomic_Device")])
+
+    folders = [missing, empty, broken, unreadable]
+    assert kicad_project.shadowed_names(["Atomic_Device"], ["Atomic_Footprints"], folders) == []
+    assert kicad_project.shadowed_names(["Atomic_Device"], [], folders + [good]) == ["Atomic_Device"]
+    # no KiCad config folder at all
+    assert kicad_project.shadowed_names(["Atomic_Device"], ["Atomic_Footprints"], []) == []
+    assert kicad_project.global_nicknames(missing / "sym-lib-table") == set()
+    assert kicad_project.global_nicknames(unreadable / "sym-lib-table") == set()
+
+
+def test_shadow_issue_wording():
+    assert kicad_project.shadow_issue([]) is None
+
+    one = kicad_project.shadow_issue(["Atomic_Device"])
+    assert (one.severity, one.code) == (Severity.WARNING, "generate.shadowed")
+    assert one.text == "KiCad's global lists also hold 1 of these libraries; this project uses its own row: Atomic_Device."
+
+    many = kicad_project.shadow_issue(["A", "B", "C", "D", "E", "F", "G"])
+    assert many.text == (
+        "KiCad's global lists also hold 7 of these libraries; this project uses its own rows: "
+        "A, B, C, D, E and 2 more."
+    )
+    two = kicad_project.shadow_issue(["A", "B"])
+    assert two.text == "KiCad's global lists also hold 2 of these libraries; this project uses its own rows: A, B."
+
+
+# -- the split pair (D-08, assumption A5) -----------------------------------------------------------------
+
+
+def _sym(name, source, links=()):
+    return SymbolLibrary(
+        name, f"{source}/Symbols/{name}.kicad_sym", source,
+        footprint_refs=[FootprintRef(link, "x") for link in links],
+    )
+
+
+def _fp(name, source):
+    return FootprintLibrary(name, f"{source}/Footprints/{name}.pretty", source)
+
+
+def _split_scan():
+    return ScanResult(
+        symbol_libs=[
+            _sym("SymA", "Custom", ["Beta", "Alpha"]), _sym("SymB", "Custom", ["Beta"]),
+            _sym("SymWe", "Vendor", ["Beta"]),
+        ],
+        footprint_libs=[_fp("Alpha", "Custom"), _fp("Beta", "Custom"), _fp("beta2", "Custom"),
+                        _fp("Lonely", "Custom"), _fp("Beta", "Vendor")],
+    )
+
+
+def test_split_footprints_returns_listed_footprint_libraries_whose_symbols_are_all_absent():
+    result = _split_scan()
+    fp_paths = {"Custom/Footprints/Beta.pretty", "Custom/Footprints/Alpha.pretty", "Custom/Footprints/Lonely.pretty"}
+
+    # SymA and SymB link to Alpha and Beta; neither is listed; Lonely is linked by no symbol library
+    assert kicad_project.split_footprints(result, set(), fp_paths) == ["Alpha", "Beta"]
+    # one linking symbol library listed is enough, per footprint library
+    assert kicad_project.split_footprints(result, {"Custom/Symbols/SymB.kicad_sym"}, fp_paths) == ["Alpha"]
+    assert kicad_project.split_footprints(result, {"Custom/Symbols/SymA.kicad_sym"}, fp_paths) == []
+    # a footprint library that is not listed is never named
+    assert kicad_project.split_footprints(result, set(), {"Custom/Footprints/beta2.pretty"}) == []
+    assert kicad_project.split_footprints(result, set(), set()) == []
+
+
+def test_split_footprints_keeps_each_source_apart_and_sorts_without_case():
+    result = _split_scan()
+    # Beta of the source Vendor is linked only by SymWe (Vendor); Custom symbols do not count for it
+    vendor_fp = {"Vendor/Footprints/Beta.pretty"}
+    assert kicad_project.split_footprints(result, {"Custom/Symbols/SymA.kicad_sym"}, vendor_fp) == ["Beta"]
+    assert kicad_project.split_footprints(result, {"Vendor/Symbols/SymWe.kicad_sym"}, vendor_fp) == []
+
+    mixed = ScanResult(
+        symbol_libs=[_sym("S", "C", ["b", "A", "c"])],
+        footprint_libs=[_fp(n, "C") for n in ("b", "A", "c")],
+    )
+    assert kicad_project.split_footprints(mixed, set(), {f"C/Footprints/{n}.pretty" for n in "bAc"}) == ["A", "b", "c"]
+
+
+def test_split_issue_wording():
+    assert kicad_project.split_issue("board", []) is None
+
+    one = kicad_project.split_issue("board", ["Beta"])
+    assert (one.severity, one.code) == (Severity.WARNING, "generate.split_pair")
+    assert one.text == (
+        "1 footprint library is listed in board without a symbol library that uses it: Beta. "
+        "Symbol and footprint libraries belong on or off together."
+    )
+    many = kicad_project.split_issue("board", ["A", "B", "C", "D", "E", "F"])
+    assert many.text == (
+        "6 footprint libraries are listed in board without a symbol library that uses them: "
+        "A, B, C, D, E and 1 more. Symbol and footprint libraries belong on or off together."
+    )

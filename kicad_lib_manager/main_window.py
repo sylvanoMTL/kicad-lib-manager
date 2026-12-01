@@ -2674,8 +2674,12 @@ class MainWindow(QMainWindow):
         self._run_migration_generate()
 
     @staticmethod
-    def _generate_outcome(issues: list[Issue], dest: Path | None) -> tuple[str, Severity]:
-        """The line the migration Result view shows for a Generate Tables run, from its Issues."""
+    def _generate_outcome(issues: list[Issue]) -> tuple[str, Severity]:
+        """The line the migration Result view shows for a Generate Tables run, from its Issues.
+
+        The first error, else the first refusal as a warning, else the success or up-to-date line; a split or
+        shadowing line is appended after a space and raises a success or info line to a warning.
+        """
         for issue in issues:
             if issue.severity is Severity.ERROR:
                 return issue.text, Severity.ERROR
@@ -2685,11 +2689,19 @@ class MainWindow(QMainWindow):
                 "generate.project_open", "generate.project_open_unknown",
             ):
                 return issue.text, Severity.WARNING
-        if any(issue.code == "table.written" for issue in issues):
-            return f"Library tables written to {dest}", Severity.SUCCESS
-        if any(issue.code == "table.unchanged" for issue in issues):
-            return f"The library tables in {dest} were already up to date", Severity.INFO
-        return "Library tables checked", Severity.INFO
+        text, severity = "Library tables checked", Severity.INFO
+        for issue in issues:
+            if issue.code == "generate.written":
+                text, severity = issue.text, Severity.SUCCESS
+                break
+            if issue.code == "generate.unchanged":
+                text, severity = issue.text, Severity.INFO
+                break
+        for issue in issues:
+            if issue.code in ("generate.split_pair", "generate.shadowed"):
+                text = f"{text} {issue.text}"
+                severity = Severity.WARNING
+        return text, severity
 
     def _run_migration_generate(self):
         """Select the Atomic_ libraries, then run the normal Generate path (D-24)."""
@@ -2700,7 +2712,7 @@ class MainWindow(QMainWindow):
         # The write moved the Destination to the top of the history; show it first, because a
         # changed folder clears the status line
         self._mirror_destination()
-        text, severity = self._generate_outcome(issues, self._dest_path())
+        text, severity = self._generate_outcome(issues)
         self._set_migration_status(text, severity)
         if any(issue.code == "table.removed_gone" for issue in issues):
             self._log.log(
@@ -2740,6 +2752,12 @@ class MainWindow(QMainWindow):
         issues = list(written.issues)
         counts = library_counts(len(written.sym_written), len(written.fp_written))
         if not written.failed:
+            # D-08: a footprint library the list keeps without any symbol library that uses it
+            split = kicad_project.split_issue(project.name, kicad_project.split_footprints(
+                self._scan_result, [lib.rel_path for lib in sym_selected], [lib.rel_path for lib in fp_selected],
+            ))
+            if split is not None:
+                issues.append(split)
             if written.changed:
                 issues.append(Issue(
                     Severity.SUCCESS, "generate.written",
@@ -2750,6 +2768,12 @@ class MainWindow(QMainWindow):
                     Severity.INFO, "generate.unchanged",
                     f"The library lists of {project.name} are already up to date: {counts}.",
                 ))
+            # D-12: the project's own rows win over KiCad's global rows of the same name; advice only, read-only
+            shadow = kicad_project.shadow_issue(kicad_project.shadowed_names(
+                written.sym_written, written.fp_written, self._global_folders(),
+            ))
+            if shadow is not None:
+                issues.append(shadow)
         self._log_issues(issues)
 
         # D-26: warn, never block -- the tables above are already written
