@@ -6,10 +6,10 @@ current_phase: 18
 current_phase_name: Project-Local Table Model
 status: planning
 stopped_at: Phase 17 complete, ready to plan Phase 18
-last_updated: "2026-12-01T12:16:38.348Z"
+last_updated: "2026-12-01T13:48:16.762Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 17 complete, transitioned to Phase 18
-state_head: a5933a561c121b9838bd198fb102d94347bf15df
+state_head: 66b4c22333fd837ce2b029b0f9558d0a13a6ddf1
 progress:
   total_phases: 8
   completed_phases: 4
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 Phase: 18 — Project-Local Table Model
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-01 — Phase 17 complete, transitioned to Phase 18
+Last activity: 2026-12-01 - Completed quick task 261201-iqn: Give the app its icon (window and taskbar)
 
 Progress: [█████░░░░░] 50%
 
@@ -251,6 +251,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 8 | Wurth conversion check 1 lists stale disabled entries that Generate Tables removed (17-20 live dry run) | 2026-11-29 | 2a97f2e | — |
 | 261130-to4 | Fast read of KiCad's add-on folder: light 3D-path pass and reuse of unchanged packages (70.7 s -> 5 s first read, 0.1 s re-read) | 2026-11-30 | 48d3588 | [261130-to4-fast-read-of-kicad-s-add-on-folder](./quick/261130-to4-fast-read-of-kicad-s-add-on-folder/) |
 | 261201-eao | Keep the KiCad add-on read results across starts (unchanged start: 0.2 s load + 0.1 s read, no file read) | 2026-12-01 | a23694c | [261201-eao-keep-kicad-add-on-read-results-across-st](./quick/261201-eao-keep-kicad-add-on-read-results-across-st/) |
+| 261201-iqn | Give the app its icon (window and taskbar) | 2026-12-01 | 66b4c22 | [261201-iqn-give-the-app-its-icon-window-and-taskbar](./quick/261201-iqn-give-the-app-its-icon-window-and-taskbar/) |
 
 ## Deferred Items
 
