@@ -49,7 +49,18 @@ _SYSTEM_NAMES = frozenset(
         "PYTHONPATH", "PYTHONHOME", "NODE_OPTIONS",
     }
 )
-_SYSTEM_PREFIXES = ("LD_", "DYLD_", "PYTHON")
+# WR-06: an allow-rule first. A name the catalog maps names a library or 3D-model folder, so one of its words (split
+# at "_") is a library, model or folder word (WE_3DMODEL_DIR, SPARKFUN_KICAD_LIBRARY, KICAD_4MS_LIBS, ACME_3D)
+_LIBRARY_WORDS = frozenset({"LIB", "LIBS", "LIBRARY", "LIBRARIES", "MODEL", "MODELS", "SHAPES", "DIR"})
+# and never a name of a loader, certificate, toolkit or runtime family, even with such a word (SSL_CERT_DIR,
+# LIBGL_DRIVERS_DIR, TCL_LIBRARY, R_LIBS, GIT_DIR, XDG_DATA_DIR), nor a search path or a program's home
+_SYSTEM_PREFIXES = (
+    "LD_", "DYLD_", "PYTHON", "SSL_", "CURL_", "OPENSSL_", "GIT_", "GIO_", "GTK_", "GDK_", "GST_", "GSETTINGS_",
+    "QT_", "QML", "XDG_", "NODE_", "NPM_", "PERL", "RUBY", "GEM_", "JAVA_", "JDK_", "JRE_", "WX", "TCL_", "TK_",
+    "LIBGL_", "MESA_", "EGL_", "VK_", "R_LIBS", "LUA_", "GI_", "DBUS_", "FONTCONFIG_", "MAGICK_", "CONDA_",
+    "MSYS", "MINGW", "CYGWIN", "PKG_CONFIG", "DOTNET_", "COR_", "CORECLR_",
+)
+_SYSTEM_SUFFIXES = ("PATH", "_HOME")
 # KiCad's Plugin and Content Manager puts this in front of every library name it lists in the tables (D-33, D-34);
 # the literal is used, KiCad's own setting for it is never read
 PCM_PREFIX = "PCM_"
@@ -99,11 +110,15 @@ def entry_folder(root: Path, entry_or_id: "CatalogEntry | str") -> Path:
 def valid_var_name(name: str) -> bool:
     """True for a variable name a library may set (WE_3DMODEL_DIR, SPARKFUN_KICAD_LIBRARY).
 
-    KiCad's own names, the Plugin and Content Manager ones, this app's two and system names are refused (CAT-10).
+    One of its words must be a library, model or folder word (WR-06); KiCad's own names, the Plugin and Content
+    Manager ones, this app's two, system names and loader, certificate, toolkit and runtime families are refused
+    (CAT-10).
     """
     if not isinstance(name, str) or _VAR_RE.fullmatch(name) is None:
         return False
-    if name in _APP_OWN or name in _SYSTEM_NAMES or name.startswith(_SYSTEM_PREFIXES):
+    if not any(word in _LIBRARY_WORDS or word.startswith("3D") or word.endswith("3D") for word in name.split("_")):
+        return False  # no library, model or folder word: not a library variable (WR-06)
+    if name in _APP_OWN or name in _SYSTEM_NAMES or name.startswith(_SYSTEM_PREFIXES) or name.endswith(_SYSTEM_SUFFIXES):
         return False
     return not any(pattern.match(name) for pattern in _KICAD_OWN)
 

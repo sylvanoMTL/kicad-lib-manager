@@ -191,12 +191,14 @@ def test_libraries_must_be_a_list_of_objects(tmp_path):
         ({"vars": {"kicad9_3rd_party": ""}}, "path variable"),
         ({"vars": {"KICAD9_3RD_PARTY": ""}}, "path variable"),
         ({"vars": {"KICAD_LIB_GITHUB": ""}}, "path variable"),
-        ({"vars": {"OK_VAR": "../x"}}, "path variable"),
-        ({"vars": {"OK_VAR": "a/../x"}}, "path variable"),
-        ({"vars": {"OK_VAR": "C:/x"}}, "path variable"),
-        ({"vars": {"OK_VAR": "/x"}}, "path variable"),
-        ({"vars": {"OK_VAR": 5}}, "path variable"),
-        ({"vars": ["OK_VAR"]}, "path variable"),
+        ({"vars": {"SSL_CERT_DIR": ""}}, "path variable that cannot be used"),  # WR-06
+        ({"vars": {"GIO_MODULE_DIR": "x"}}, "path variable that cannot be used"),
+        ({"vars": {"OK_MODELS": "../x"}}, "path variable"),
+        ({"vars": {"OK_MODELS": "a/../x"}}, "path variable"),
+        ({"vars": {"OK_MODELS": "C:/x"}}, "path variable"),
+        ({"vars": {"OK_MODELS": "/x"}}, "path variable"),
+        ({"vars": {"OK_MODELS": 5}}, "path variable"),
+        ({"vars": ["OK_MODELS"]}, "path variable"),
         ({"licence": "MIT"}, "licence"),
         ({"licence": {"spdx": 5, "acknowledged": False, "acknowledged_on": ""}}, "licence"),
         ({"licence": {"spdx": None, "acknowledged": "yes", "acknowledged_on": ""}}, "licence"),
@@ -252,10 +254,10 @@ def test_the_same_id_twice_is_refused(tmp_path):
 def test_variables_that_pass_the_rules_are_loaded(tmp_path):
     _write(
         tmp_path,
-        [_entry(id="WurthElektronik", url=WURTH_URL, branch="master", vars={"WE_3DMODEL_DIR": "3dmodels", "ONE_MORE": "a/b"})],
+        [_entry(id="WurthElektronik", url=WURTH_URL, branch="master", vars={"WE_3DMODEL_DIR": "3dmodels", "ONE_MORE_LIB": "a/b"})],
     )
     entry = manifest.load(tmp_path).find("WurthElektronik")
-    assert entry.vars == {"WE_3DMODEL_DIR": "3dmodels", "ONE_MORE": "a/b"}
+    assert entry.vars == {"WE_3DMODEL_DIR": "3dmodels", "ONE_MORE_LIB": "a/b"}
 
 
 def test_a_file_url_is_refused_unless_the_caller_allows_it(tmp_path):

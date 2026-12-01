@@ -12,7 +12,18 @@ from kicad_lib_manager.catalog.manifest import CatalogEntry, path_vars, safe_var
 
 @pytest.mark.parametrize(
     "name",
-    ["WE_3DMODEL_DIR", "SPARKFUN_KICAD_LIBRARY", "KICAD_4MS_LIBS", "ABC", "MY_LIBS_2", "A" + "B" * 63],
+    [
+        "WE_3DMODEL_DIR",
+        "SPARKFUN_KICAD_LIBRARY",
+        "KICAD_4MS_LIBS",
+        "MY_LIBS_2",
+        "ACME_3D",
+        "ACME_DIR",
+        "LIB_DIR",
+        "MY_MODELS",
+        "KICAD_PACKAGES3D",
+        "A" * 55 + "_3DMODELS",
+    ],
 )
 def test_library_variables_are_accepted(name):
     assert valid_var_name(name) is True
@@ -54,6 +65,39 @@ def test_library_variables_are_accepted(name):
         "A-B-C",
         "A B C",
         "ABC\n",
+        # WR-06: no library, model or folder word, so not a library variable
+        "ABC",
+        "OK_VAR",
+        "MY_ROOT",
+        "A" + "B" * 63,
+        # WR-06: loader, certificate, toolkit and runtime names KiCad would export into its own process
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "CURL_CA_BUNDLE",
+        "OPENSSL_CONF",
+        "OPENSSL_MODULES",
+        "GIO_EXTRA_MODULES",
+        "GIO_MODULE_DIR",
+        "GTK_PATH",
+        "GST_PLUGIN_PATH",
+        "QT_PLUGIN_PATH",
+        "PERL5LIB",
+        "RUBYLIB",
+        "NODE_PATH",
+        "JAVA_TOOL_OPTIONS",
+        "GIT_DIR",
+        "GIT_EXEC_PATH",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_DIR",
+        "LIBGL_DRIVERS_DIR",
+        "GSETTINGS_SCHEMA_DIR",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+        "R_LIBS",
+        "LIBRARY_PATH",
+        "MY_LIB_PATH",
+        "JAVA_HOME",
+        "WXSUPPRESS_SIZER_FLAGS_CHECK",
     ],
 )
 def test_kicad_pcm_and_system_variables_are_refused(name):
@@ -106,11 +150,11 @@ def test_path_vars_of_nothing_is_empty():
 
 
 def test_path_vars_is_deterministic_whatever_the_entry_order():
-    a = CatalogEntry(id="alpha", url="u", branch="b", vars={"SAME_VAR": "x"})
-    b = CatalogEntry(id="Beta", url="u", branch="b", vars={"SAME_VAR": "y", "OTHER_VAR": ""})
+    a = CatalogEntry(id="alpha", url="u", branch="b", vars={"SAME_LIB": "x"})
+    b = CatalogEntry(id="Beta", url="u", branch="b", vars={"SAME_LIB": "y", "OTHER_LIB": ""})
     assert path_vars(_root(), [a, b]) == path_vars(_root(), [b, a])
 
 
 def test_path_vars_skips_a_variable_the_rules_refuse():
-    entry = CatalogEntry(id="Demo", url="u", branch="b", vars={"KICAD9_3RD_PARTY": "", "OK_VAR": "x", "BAD_DIR": "../x"})
-    assert path_vars(_root(), [entry]) == {"OK_VAR": f"{(_root().as_posix())}/ThirdParty/Demo/x"}
+    entry = CatalogEntry(id="Demo", url="u", branch="b", vars={"KICAD9_3RD_PARTY": "", "OK_MODELS": "x", "BAD_DIR": "../x", "SSL_CERT_DIR": "x"})
+    assert path_vars(_root(), [entry]) == {"OK_MODELS": f"{(_root().as_posix())}/ThirdParty/Demo/x"}

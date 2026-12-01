@@ -179,7 +179,7 @@ def test_sampling_stays_at_200_paths_and_still_maps_a_big_library(tmp_path):
 def test_models_inside_dot_git_are_not_looked_at(tmp_path):
     folder = _write(
         tmp_path / "d",
-        {"fp/Lib.pretty/a.kicad_mod": _mod("${GIT_DIR_VAR}/L.3dshapes/x.step"), ".git/L.3dshapes/x.step": "solid"},
+        {"fp/Lib.pretty/a.kicad_mod": _mod("${HIDDEN_3D_DIR}/L.3dshapes/x.step"), ".git/L.3dshapes/x.step": "solid"},
     )
     assert validate.detect_vars(folder, _mods(folder)) == ({}, 0, 0)
 
@@ -251,12 +251,46 @@ VAR_NAMES = [
     "lower_case",
     "1ABC",
     "OK_NAME_9",
+    # WR-06: the allow-rule and the loader families
+    "ACME_3D",
+    "ACME_DIR",
+    "MY_LIBS_2",
+    "KICAD_PACKAGES3D",
+    "ABC",
+    "OK_VAR",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "OPENSSL_MODULES",
+    "GIO_EXTRA_MODULES",
+    "QT_PLUGIN_PATH",
+    "GIT_DIR",
+    "XDG_DATA_DIRS",
+    "LIBGL_DRIVERS_DIR",
+    "TCL_LIBRARY",
+    "R_LIBS",
+    "MY_LIB_PATH",
+    "JAVA_HOME",
 ]
 
 
 @pytest.mark.parametrize("name", VAR_NAMES)
 def test_private_variable_rule_matches_the_manifest_rule(name):
     assert validate._mappable(name) == manifest.valid_var_name(name)
+
+
+@pytest.mark.parametrize("name", ["SSL_CERT_DIR", "GIO_MODULE_DIR", "LIBGL_DRIVERS_DIR", "OK_VAR"])
+def test_a_loader_or_unknown_variable_of_a_download_is_never_mapped(tmp_path, name):
+    """WR-06: a clone whose footprints name ${SSL_CERT_DIR} with a matching file does not get that variable."""
+    folder = _write(
+        tmp_path / "d",
+        {"fp/Lib.pretty/a.kicad_mod": _mod(f"${{{name}}}/certs/x.step"), "certs/x.step": "solid"},
+    )
+    assert validate.detect_vars(folder, _mods(folder)) == ({}, 0, 0)
+    good = _write(
+        tmp_path / "e",
+        {"fp/Lib.pretty/a.kicad_mod": _mod("${ACME_3D}/certs/x.step"), "certs/x.step": "solid"},
+    )
+    assert validate.detect_vars(good, _mods(good)) == ({"ACME_3D": ""}, 0, 0)
 
 
 @pytest.mark.parametrize(
