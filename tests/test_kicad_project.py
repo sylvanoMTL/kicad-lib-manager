@@ -677,3 +677,28 @@ def test_remembered_projects_holds_at_most_ten(tmp_path):
     states = kicad_project.remembered_projects(entries, [])
 
     assert [s.name for s in states] == [f"p{n}" for n in range(10)]
+
+
+def test_state_line(tmp_path):
+    folder = tmp_path / "gone"
+    assert kicad_project.state_line(kicad_project.ProjectState(EMPTY)) is None
+    assert kicad_project.state_line(kicad_project.ProjectState(PROJECT, folder=folder, name="p")) is None
+    assert (
+        kicad_project.state_line(kicad_project.ProjectState(MISSING, folder=folder))
+        == "This folder does not exist. Press Browse... and pick a KiCad project."
+    )
+    assert (
+        kicad_project.state_line(kicad_project.ProjectState(GLOBAL, folder=folder))
+        == kicad_project.GLOBAL_LISTS_TEXT
+    )
+    assert (
+        kicad_project.state_line(kicad_project.ProjectState(NOT_A_PROJECT, folder=folder))
+        == kicad_project.NOT_A_PROJECT_TEXT
+    )
+    several = kicad_project.ProjectState(SEVERAL, folder=folder, names=("a", "b"))
+    assert (
+        kicad_project.state_line(several)
+        == "This folder holds several KiCad projects: a, b. Press Browse... and pick one."
+    )
+    many = kicad_project.ProjectState(SEVERAL, folder=folder, names=tuple("abcdefg"))
+    assert "a, b, c, d, e and 2 more. Press Browse..." in kicad_project.state_line(many)

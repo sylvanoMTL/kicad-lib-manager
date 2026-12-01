@@ -735,3 +735,158 @@ def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
     assert combo.width() == width
     assert combo.sizeHint().width() < 700
     assert window._generate_btn.geometry().right() <= window.width()
+
+
+# -- Line A and line B under the toolbar (TBL-04, TBL-06, D-04, D-13.1) ------------------------------------
+
+MODEL_LINE = "Library lists are written into this KiCad project."
+MODEL_TIP = (
+    "KiCad reads a project's own library lists before its global lists, so each project can use a different "
+    "set of libraries."
+)
+
+
+def confirm(window, text: str):
+    """Type text into the box and confirm it, as Enter or leaving the box does."""
+    window._dest_combo.setEditText(text)
+    window._dest_combo.lineEdit().editingFinished.emit()
+
+
+def wait_for_line(qtbot, window):
+    """Wait until the project line has an answer (no 'Checking the folder...' any more)."""
+    qtbot.waitUntil(lambda: window._project_state.text() != "Checking the folder...", timeout=10000)
+
+
+def line_a_is_hidden(window) -> bool:
+    return all(label.isHidden() for label in (window._project_name, window._project_folder, window._project_state))
+
+
+def test_project_line_states(qtbot, make_window, tmp_path, make_project):
+    from kicad_lib_manager.widgets.theme import AMBER, MUTED
+
+    window = make_window(ticked_scan())
+    window.show()
+    qtbot.waitExposed(window)
+    project = make_window.project
+    many = make_project(tmp_path / "many", "alpha", remember=False)
+    (many / "beta.kicad_pro").write_text("{}\n", encoding="utf-8")
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    gone = tmp_path / "gone"
+
+    # the remembered project shows at the start, resolved without a wait
+    assert window._project_name.text() == "board"
+    assert window._project_folder.full_text() == str(project)
+    assert window._project_folder.toolTip() == str(project)
+    assert window._project_folder.font().family() == "Consolas"
+    assert window._project_state.isHidden()
+    assert window._model_line.text() == MODEL_LINE
+    assert window._model_line.toolTip() == MODEL_TIP
+    assert MUTED in window._model_line.styleSheet()
+    top = window._tree.mapTo(window, window._tree.rect().topLeft()).y()
+
+    cases = [
+        (str(gone), "⚠ This folder does not exist. Press Browse... and pick a KiCad project."),
+        (str(make_window.global_folder), "⚠ KiCad's global library lists are not written. Pick a KiCad project."),
+        (str(plain), "⚠ This folder is not a KiCad project (no .kicad_pro). Pick a project."),
+        (str(many), "⚠ This folder holds several KiCad projects: alpha, beta. Press Browse... and pick one."),
+    ]
+    for text, expected in cases:
+        confirm(window, text)
+        wait_for_line(qtbot, window)
+        assert window._project_state.text() == expected
+        assert AMBER in window._project_state.styleSheet()
+        assert window._project_name.isHidden() and window._project_folder.isHidden()
+        assert not window._project_state.isHidden()
+        assert window._model_line.text() == MODEL_LINE
+        assert window._tree.mapTo(window, window._tree.rect().topLeft()).y() == top
+
+    # a project again: name and folder, no amber
+    confirm(window, str(project))
+    wait_for_line(qtbot, window)
+    assert window._project_name.text() == "board"
+    assert window._project_state.isHidden()
+    assert window._tree.mapTo(window, window._tree.rect().topLeft()).y() == top
+
+    # an empty box hides line A and keeps its height; line B stays
+    confirm(window, "")
+    assert line_a_is_hidden(window)
+    assert window._model_line.text() == MODEL_LINE
+    assert window._model_line.toolTip() == MODEL_TIP
+    assert window._tree.mapTo(window, window._tree.rect().topLeft()).y() == top
+
+
+def test_empty_start_shows_only_the_model_line(qtbot, make_window):
+    window = make_window(ticked_scan(), remember=False)
+    assert line_a_is_hidden(window)
+    assert window._model_line.text() == MODEL_LINE
+    assert not window._model_line.isHidden()
+
+
+def test_project_line_checks_off_the_gui_thread(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    from kicad_lib_manager.widgets.theme import MUTED
+
+    window = make_window(ticked_scan())
+    first = make_project(tmp_path / "first", "first", remember=False)
+    second = make_project(tmp_path / "second", "second", remember=False)
+    gates = {str(first): threading.Event(), str(second): threading.Event()}
+    started = []
+    real = kicad_project.resolve
+
+    def slow(text, folders):
+        started.append(text)
+        gate = gates.get(kicad_project.clean_text(text))
+        if gate is not None:
+            gate.wait(10)
+        return real(text, folders)
+
+    monkeypatch.setattr(kicad_project, "resolve", slow)
+
+    confirm(window, str(first))
+    assert window._project_state.text() == "Checking the folder..."
+    assert MUTED in window._project_state.styleSheet()
+    assert window._project_name.isHidden() and window._project_folder.isHidden()
+    qtbot.waitUntil(lambda: bool(started), timeout=5000)
+    # the window answers while the check waits
+    window._dest_combo.setToolTip("still responsive")
+    assert window._dest_combo.toolTip() == "still responsive"
+
+    confirm(window, str(second))
+    qtbot.waitUntil(lambda: len(started) == 2, timeout=5000)
+    gates[str(second)].set()
+    qtbot.waitUntil(lambda: window._project_name.text() == "second", timeout=10000)
+    gates[str(first)].set()  # the older answer arrives late and is ignored
+    qtbot.wait(300)
+    assert window._project_name.text() == "second"
+    assert window._project_folder.full_text() == str(second)
+
+
+def test_typed_project_becomes_an_item(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    typed = make_project(tmp_path / "typed", "typed", remember=False)
+    history = settings.load_dest_history()
+
+    confirm(window, str(typed))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._dest_combo.currentText() == f"typed ({typed})", timeout=10000)
+
+    combo = window._dest_combo
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(typed / "typed.kicad_pro")
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(typed)
+    assert combo.itemText(combo.currentIndex()) == f"typed ({typed})"
+    assert settings.load_dest_history() == history  # the recent list changes only through Browse, Generate, Install
+
+
+def test_project_name_shown_as_typed(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    odd = make_project(tmp_path / "odd", "A&B 1", remember=False)
+
+    confirm(window, str(odd))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_name.text() == "A&B 1", timeout=10000)
+
+    assert window._project_name.textFormat() == Qt.TextFormat.PlainText
+    assert window._project_name.text() == "A&B 1"
+    assert window._model_line.textFormat() == Qt.TextFormat.PlainText

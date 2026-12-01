@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedLayout,
 )
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontMetrics, QKeySequence
 
 from . import kicad_project, scan_cache
 from .atomic_check import is_atomic
@@ -66,7 +66,7 @@ from .widgets.migration_dialog import MigrationCore, MigrationDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
 from .widgets.theme import (
-    AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM,
+    AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM, SP_XS,
 )
 
 APP_TITLE = "KiCad External Lib Manager"
@@ -174,6 +174,13 @@ _BUSY_CATALOG_DOWNLOAD = (
 _WAIT_FOR_CATALOG = "Wait for the library catalog to finish."
 # The KiCad project box: its placeholder, and the tooltip of Generate Tables while no project is picked (D-06)
 _PICK_PROJECT_TEXT = "Pick a KiCad project"
+# Line A and line B under the toolbar (TBL-04, TBL-06)
+_CHECKING_TEXT = "Checking the folder..."
+_MODEL_LINE_TEXT = "Library lists are written into this KiCad project."
+_MODEL_LINE_TIP = (
+    "KiCad reads a project's own library lists before its global lists, so each project can use a different "
+    "set of libraries."
+)
 _GENERATE_TIP = "Generate sym-lib-table and fp-lib-table from selected libraries"
 _CATALOG_WAIT_SCAN = "Wait for the scan in the main window to end."
 _CATALOG_WAIT_IMPORT = "Close the import window first."
@@ -556,6 +563,14 @@ class MainWindow(QMainWindow):
         self._recent_check: BackgroundTask | None = None
         # The existence check of the Destination entries after a switch (WR-08); a newer one replaces it
         self._dest_check: BackgroundTask | None = None
+        # The project the box resolves to (line A) and the check that is finding it out off the GUI thread; only the
+        # newest answer may show (_project_seq). _ticks_for is the .kicad_pro (normalised) the ticks were last read
+        # from or written to, _ticks_pending says a picked project waits for the running scan to end (D-07)
+        self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+        self._project_check: BackgroundTask | None = None
+        self._project_seq = 0
+        self._ticks_for: str | None = None
+        self._ticks_pending = False
         # The KiCad path-variable question after a switch (ROOT-10): armed by a switch (or by a first-run
         # start, switched=True), asked once when that scan has ended
         self._offer_vars_after_scan = switched
@@ -982,6 +997,35 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(toolbar)
 
+        # The project block (TBL-04, TBL-06): line A says which project the box resolves to or what is wrong with the
+        # folder, line B says that the library lists are written into it. Line A keeps its height when its labels are
+        # hidden, so the trees below never move.
+        project_block = QVBoxLayout()
+        project_block.setContentsMargins(0, 0, 0, 0)
+        project_block.setSpacing(SP_XS)
+        self._project_row = QWidget()
+        project_row = QHBoxLayout(self._project_row)
+        project_row.setContentsMargins(0, 0, 0, 0)
+        project_row.setSpacing(SP_SM)
+        self._project_name = QLabel()
+        self._project_name.setTextFormat(Qt.TextFormat.PlainText)
+        project_row.addWidget(self._project_name)
+        mono = QFont(MONO_FAMILY, MONO_PT)
+        self._project_folder = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+        self._project_folder.setFont(mono)
+        project_row.addWidget(self._project_folder, stretch=1)
+        self._project_state = ElidedLabel(full_tooltip=True)
+        project_row.addWidget(self._project_state, stretch=1)
+        self._project_row.setFixedHeight(max(self.fontMetrics().height(), QFontMetrics(mono).height()) + 4)
+        project_block.addWidget(self._project_row)
+        self._model_line = QLabel(_MODEL_LINE_TEXT)
+        self._model_line.setTextFormat(Qt.TextFormat.PlainText)
+        self._model_line.setStyleSheet(f"color: {MUTED};")
+        self._model_line.setToolTip(_MODEL_LINE_TIP)
+        project_block.addWidget(self._model_line)
+        layout.addLayout(project_block)
+        self._show_project(self._project)
+
         # D-26: the wrong-checkout notice, hidden until _check_checkout finds a mismatch
         self._checkout_banner = QFrame()
         self._checkout_banner.setObjectName("checkoutBanner")
@@ -1253,10 +1297,14 @@ class MainWindow(QMainWindow):
             self._import_btn.setFocus()
 
     def _populate_dest_combo(self):
-        self._set_dest_items(load_dest_history())
+        """Fill the box at construction; the project it then shows is already resolved, so line A has no wait."""
+        states = self._set_dest_items(load_dest_history())
+        self._project = states[0] if states else kicad_project.ProjectState(kicad_project.EMPTY)
 
-    def _set_dest_items(self, history: list[str]):
+    def _set_dest_items(self, history: list[str]) -> list[kicad_project.ProjectState]:
         """Refill the KiCad project box with the newest remembered project current; no project means an empty box.
+
+        Returns the projects now in the box, newest first.
 
         Display only. An entry is a .kicad_pro path (a folder from an older version is read through the folder
         rules); the box shows one item per remembered project, "Name (folder)", with the project file as its data
@@ -1267,7 +1315,8 @@ class MainWindow(QMainWindow):
         combo = self._dest_combo
         combo.blockSignals(True)
         combo.clear()
-        for state in kicad_project.remembered_projects(history, self._global_folders()):
+        states = kicad_project.remembered_projects(history, self._global_folders())
+        for state in states:
             combo.addItem(state.display, str(state.file))
             combo.setItemData(combo.count() - 1, str(state.folder), Qt.ItemDataRole.ToolTipRole)
         combo.setCurrentIndex(0 if combo.count() else -1)
@@ -1275,10 +1324,119 @@ class MainWindow(QMainWindow):
             combo.setEditText("")
         combo.blockSignals(False)
         self._refresh_generate_controls()
+        return states
 
     def _remember_project(self, state: kicad_project.ProjectState):
         """Put a written or picked project at the top of the recent list and show it (its .kicad_pro path is stored)."""
         self._set_dest_items(add_dest_to_history(str(state.file)))
+        self._project = state
+        self._show_project(state)
+
+    # ── The project line (line A, TBL-04) ────────────────────────────────────────────────────
+
+    def _set_project_line(self, text: str, color: str):
+        """Line A as one sentence in one colour, with the project's name and folder hidden."""
+        self._project_name.hide()
+        self._project_folder.hide()
+        self._project_state.set_full_text(text)
+        self._project_state.setStyleSheet(f"color: {color};")
+        self._project_state.show()
+
+    def _show_project(self, state: kicad_project.ProjectState):
+        """Fill line A from a state: the project's name and folder, an amber sentence, or nothing (the height stays)."""
+        if state.kind == kicad_project.PROJECT and state.name is not None and state.folder is not None:
+            self._project_name.setText(state.name)
+            self._project_folder.set_full_text(str(state.folder))
+            self._project_state.hide()
+            self._project_state.set_full_text("")
+            self._project_name.show()
+            self._project_folder.show()
+            return
+        sentence = kicad_project.state_line(state)
+        if sentence is None:
+            self._project_name.hide()
+            self._project_folder.hide()
+            self._project_state.hide()
+            self._project_state.set_full_text("")
+            return
+        self._set_project_line(f"⚠ {sentence}", AMBER)
+
+    def _resolve_project(self):
+        """Find out off the GUI thread what the box holds and show it on line A; the newest answer wins (TBL-04).
+
+        A blank box shows nothing at once. Otherwise line A reads "Checking the folder..." until the answer comes;
+        a folder on a dead network drive never freezes the window, and an older answer arriving late is dropped.
+        """
+        self._project_seq += 1
+        seq = self._project_seq
+        if self._project_check is not None:
+            self._project_check.cancel()
+            self._project_check = None
+        text = self._dest_text()
+        if not kicad_project.clean_text(text):
+            self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+            self._show_project(self._project)
+            return
+        self._set_project_line(_CHECKING_TEXT, MUTED)
+        config_base = CHECKOUT_CONFIG_BASE
+
+        def work():
+            return kicad_project.resolve(text, kicad_global_folders(config_base))
+
+        self._project_check = run_in_background(
+            work,
+            lambda state: self._on_project_resolved(seq, text, state),
+            lambda _text: self._on_project_failed(seq),
+            name="project-check",
+        )
+
+    def _on_project_failed(self, seq: int):
+        """The folder check itself failed: line A shows nothing; Generate Tables states the problem when pressed."""
+        if self._closing or seq != self._project_seq:
+            return
+        self._project_check = None
+        self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+        self._show_project(self._project)
+
+    def _on_project_resolved(self, seq: int, text: str, state: kicad_project.ProjectState):
+        """Show the newest answer; a project typed into the box becomes its item, and its ticks are read (D-07)."""
+        if self._closing or seq != self._project_seq:
+            return
+        self._project_check = None
+        self._project = state
+        self._show_project(state)
+        if state.kind != kicad_project.PROJECT:
+            return
+        self._adopt_project_item(text, state)
+
+    def _adopt_project_item(self, text: str, state: kicad_project.ProjectState):
+        """A typed project folder confirmed in the box becomes the current item "Name (folder)" (never saved).
+
+        Only while the box still holds exactly the text the answer is for. An item of that project already in the
+        list is used instead of a second one.
+        """
+        combo = self._dest_combo
+        index = combo.currentIndex()
+        if index < 0 or self._dest_text() != text or combo.itemText(index) != combo.currentText():
+            return
+        if combo.itemData(index, Qt.ItemDataRole.UserRole):
+            return
+        file = str(state.file)
+        combo.blockSignals(True)
+        same = next(
+            (i for i in range(combo.count()) if i != index and combo.itemData(i, Qt.ItemDataRole.UserRole) == file),
+            None,
+        )
+        if same is not None:
+            combo.removeItem(index)
+            combo.setCurrentIndex(same - 1 if same > index else same)
+        else:
+            combo.setItemText(index, state.display)
+            combo.setItemData(index, file, Qt.ItemDataRole.UserRole)
+            combo.setItemData(index, str(state.folder), Qt.ItemDataRole.ToolTipRole)
+            combo.setEditText(state.display)
+        combo.blockSignals(False)
+        self._refresh_generate_controls()
 
     def _prune_dest_items(self):
         """Check off the GUI thread which project items still exist, then drop the gone ones."""
@@ -1334,6 +1492,8 @@ class MainWindow(QMainWindow):
                 combo.setEditText("")
         combo.blockSignals(False)
         self._refresh_generate_controls()
+        if combo.currentText() != current:
+            self._resolve_project()
 
     def _keep_typed_destination(self):
         """A typed folder that is none of the entries becomes the box's current entry when editing ends (finding 12).
@@ -2931,10 +3091,12 @@ class MainWindow(QMainWindow):
             self._set_dest_items(add_dest_to_history(folder))
             self._dest_combo.setEditText(folder)
         self._log_existing_tables(self._dest_path())
+        self._resolve_project()
 
     def _on_dest_changed(self, *_args):
-        """Destination picked or typed: only report which tables exist there."""
+        """A project picked or a folder typed: report which library lists exist there and resolve what it is."""
         self._log_existing_tables(self._dest_path())
+        self._resolve_project()
 
     def _on_select_all(self):
         self._tree.select_all()
@@ -3558,6 +3720,8 @@ class MainWindow(QMainWindow):
             task.cancel()
         if self._dest_check is not None:
             self._dest_check.cancel()
+        if self._project_check is not None:
+            self._project_check.cancel()
         # An update check still asking GitHub is ended through its cancel event (its git process with it), never
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()

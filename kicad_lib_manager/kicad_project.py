@@ -43,6 +43,9 @@ NO_PROJECT_TEXT = (
 MISSING_TEXT = MISSING_FOLDER_TEXT
 NOT_A_PROJECT_TEXT = "This folder is not a KiCad project (no .kicad_pro). Pick a project."
 SEVERAL_TEXT = "This folder holds several KiCad projects: {names}. Press Browse... and pick the one you mean."
+# The sentences of line A under the toolbar (TBL-04): the state of a folder before anything is pressed
+MISSING_LINE_TEXT = "This folder does not exist. Press Browse... and pick a KiCad project."
+SEVERAL_LINE_TEXT = "This folder holds several KiCad projects: {names}. Press Browse... and pick one."
 NOTHING_SELECTED_TEXT = "No libraries selected."
 PROJECT_OPEN_TEXT = "Close this project in KiCad first: KiCad reads its library lists when it opens the project."
 KICAD_OPEN_UNKNOWN_TEXT = (
@@ -164,6 +167,19 @@ def resolve(text: str, global_folders: Collection[Path]) -> ProjectState:
         )
     only = projects[0]
     return ProjectState(PROJECT, folder=folder, name=only.name[: -len(PROJECT_SUFFIX)], file=only)
+
+
+def state_line(state: ProjectState) -> str | None:
+    """The sentence line A shows for a folder that is no project; None for an empty box and for a project (TBL-04)."""
+    if state.kind == MISSING:
+        return MISSING_LINE_TEXT
+    if state.kind == GLOBAL:
+        return GLOBAL_LISTS_TEXT
+    if state.kind == NOT_A_PROJECT:
+        return NOT_A_PROJECT_TEXT
+    if state.kind == SEVERAL:
+        return SEVERAL_LINE_TEXT.format(names=capped_names(list(state.names), _NAMES_SHOWN))
+    return None
 
 
 def current_user() -> str:
