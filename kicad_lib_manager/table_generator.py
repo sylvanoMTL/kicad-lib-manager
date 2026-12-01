@@ -353,6 +353,17 @@ def _next_backup_number(folder: Path) -> int:
     return highest + 1
 
 
+def _settings_folder_refusal(dest_folder: Path) -> Issue | None:
+    """The refusal for KiCad's settings folder (a folder holding kicad_common.json), None for any other folder."""
+    try:
+        is_settings_folder = (dest_folder / KICAD_SETTINGS_FILE).is_file()
+    except OSError:
+        return None
+    if is_settings_folder:
+        return Issue(Severity.ERROR, "table.global_folder", GLOBAL_LISTS_TEXT)
+    return None
+
+
 @dataclass
 class WriteResult:
     """What a write of a project's library lists did: the Issues, the libraries now in each list, the outcome."""
@@ -367,9 +378,17 @@ def write_project_tables(dest_folder: Path,
                          sym_libs: list[SymbolLibrary],
                          fp_libs: list[FootprintLibrary],
                          *, stock: Mapping[str, str] | None = None) -> WriteResult:
-    """Write the two library lists into dest_folder and report what was written (Phase 18)."""
+    """Write the two library lists into dest_folder and report what was written (Phase 18).
+
+    A folder holding kicad_common.json is KiCad's own settings folder and is refused here, whoever calls (D-02).
+    """
     outcome = WriteResult()
     issues = outcome.issues
+    refusal = _settings_folder_refusal(dest_folder)
+    if refusal is not None:
+        issues.append(refusal)
+        outcome.failed = True
+        return outcome
     try:
         dest_folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -599,8 +618,10 @@ def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = N
     that does not list the nickname gives "table.not_listed" (an install into an existing library).
     """
     if not dest_folder.is_dir():
-        return [Issue(Severity.ERROR, "table.dest_missing",
-                      f"Destination folder does not exist: {dest_folder}")]
+        return [Issue(Severity.ERROR, "table.dest_missing", MISSING_FOLDER_TEXT.format(folder=dest_folder))]
+    refusal = _settings_folder_refusal(dest_folder)
+    if refusal is not None:
+        return [refusal]
 
     issues: list[Issue] = []
     requested = [

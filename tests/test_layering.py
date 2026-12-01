@@ -25,6 +25,8 @@ ALLOWED = {
         "atomic_check", "changes", "collection", "fsutil", "kicad_files", "kicad_process", "models", "userdirs",
     },
     "kicad_process": {"procs"},
+    # the KiCad project behind a library-lists write (Phase 18): the shared check and the lock judgement
+    "kicad_project": {"kicad_files", "kicad_process", "models", "table_generator"},
     # the only module that starts a child process (Phase 15)
     "procs": set(),
     # the only module that starts git (Phase 6)
@@ -56,7 +58,7 @@ import kicad_lib_manager.table_generator, kicad_lib_manager.library_scanner, kic
 import kicad_lib_manager.gitops, kicad_lib_manager.manufacturers, kicad_lib_manager.atomic_check
 import kicad_lib_manager.changes, kicad_lib_manager.atomic_fixes, kicad_lib_manager.scan_cache
 import kicad_lib_manager.kicad_setup, kicad_lib_manager.procs, kicad_lib_manager.collection
-import kicad_lib_manager.userdirs
+import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)

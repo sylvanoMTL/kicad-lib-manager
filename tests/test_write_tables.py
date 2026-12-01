@@ -272,6 +272,36 @@ def test_destination_that_is_a_file_gives_one_error_and_no_exception(tmp_path):
     assert len(issues) == 1 and issues[0].severity is Severity.ERROR
 
 
+def test_writers_refuse_kicads_settings_folder(tmp_path):
+    # A folder holding kicad_common.json is KiCad's settings folder, whoever calls the writers (D-02)
+    sym = b"(sym_lib_table\r\n  (version 7)\r\n)\r\n"
+    fp = b"(fp_lib_table\r\n  (version 7)\r\n)\r\n"
+    (tmp_path / "kicad_common.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "sym-lib-table").write_bytes(sym)
+    (tmp_path / "fp-lib-table").write_bytes(fp)
+
+    def state():
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
+
+    before = state()
+    refusal = [("table.global_folder", Severity.ERROR, tg.GLOBAL_LISTS_TEXT)]
+
+    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    assert [(i.code, i.severity, i.text) for i in issues] == refusal
+    written = tg.write_project_tables(tmp_path, [_sym()], [_fp()])
+    assert [(i.code, i.severity, i.text) for i in written.issues] == refusal
+    assert written.failed is True and written.changed is False
+    assert state() == before  # bytes and modification times, and no backup file
+    assert not list(tmp_path.glob("*_backup_*"))
+
+    # Restore Backup keeps working in this folder (D-02)
+    (tmp_path / "sym-lib-table_backup_1").write_bytes(b"old-sym")
+    (tmp_path / "fp-lib-table_backup_1").write_bytes(b"old-fp")
+    assert not [i for i in tg.restore_backup_pair(tmp_path, 1) if i.severity is Severity.ERROR]
+    assert (tmp_path / "sym-lib-table").read_bytes() == b"old-sym"
+    assert (tmp_path / "fp-lib-table").read_bytes() == b"old-fp"
+
+
 def test_table_generator_has_no_leftover_direct_file_writes():
     assert not hasattr(tg, "backup_existing")
     assert not hasattr(tg, "shutil")

@@ -158,8 +158,23 @@ def test_add_entries_missing_destination(tmp_path):
 
     assert len(issues) == 1
     assert issues[0].severity is Severity.ERROR
-    assert issues[0].text.startswith("Destination folder does not exist:")
+    assert issues[0].code == "table.dest_missing"
+    assert issues[0].text == f"The folder {dest} does not exist. Press Browse... and pick a KiCad project."
     assert not dest.exists()
+
+
+def test_add_entries_refuse_kicads_settings_folder(tmp_path):
+    _seed(tmp_path)
+    (tmp_path / "kicad_common.json").write_text("{}\n", encoding="utf-8")
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
+
+    issues = _add_both(tmp_path)
+
+    assert [(i.code, i.severity, i.text) for i in issues] == [
+        ("table.global_folder", Severity.ERROR, tg.GLOBAL_LISTS_TEXT)
+    ]
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()} == before
+    assert not list(tmp_path.glob("*_backup_*"))
 
 
 def test_add_entries_read_only_table(tmp_path):
