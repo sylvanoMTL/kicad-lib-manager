@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-05-PLAN.md
-last_updated: "2026-12-01T17:48:48.875Z"
+stopped_at: Completed 18-06-PLAN.md
+last_updated: "2026-12-01T18:02:31.869Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 18 execution started
-state_head: adb284a0eba5816868ebc6d9cd4956a4e1090be1
+state_head: c915373182d6f9fe0d4317cda16d5f4740388842
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 87
-  completed_plans: 84
+  completed_plans: 85
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 6 of 8
+Plan: 7 of 8
 Status: Ready to execute
 Last activity: 2026-12-01 — Phase 18 execution started
 
@@ -123,6 +123,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P03 | 13 min | 3 tasks | 11 files |
 | Phase 18 P04 | 55 min | 3 tasks | 15 files |
 | Phase 18 P05 | 20 min | 3 tasks | 13 files |
+| Phase 18 P06 | 40 min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -220,6 +221,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-03: a managed row blocked by an external row of the same nickname is not reported as removed (table.external_clash tells it); the migration relink note keys on table.removed_gone; the split rule A5 uses the ticked rel_paths per source
 - [Phase 18]: 18-04: the KiCad project box items are Name (folder) with the .kicad_pro path as data; dest_history stores .kicad_pro paths; the box is empty and Generate disabled when no project is remembered; a library-folder switch never changes the box
 - [Phase 18]: 18-05: the read-back clears every tick, then ticks the managed rows of the project's lists (or the Atomic_ libraries when neither list exists), then the linked footprint libraries; Generate Tables marks the project it wrote so a later resolve of it does not read again
+- [Phase 18]: 18-06: Install Part's shadowing line is judged only on libraries add_project_entries added or repointed; a no-change install leaves the recent list alone and adds no line
+- [Phase 18]: 18-06: Pin keeps its _dest_path() condition (it reads the Atomic_ names from the box's lists) and only asks for a project in its sentence
 
 ### Pending Todos
 
@@ -274,8 +277,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T17:48:46.665Z
-Stopped at: Completed 18-05-PLAN.md
+Last session: 2026-12-01T18:02:30.195Z
+Stopped at: Completed 18-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
