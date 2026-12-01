@@ -9,8 +9,8 @@ import os
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox
 
 from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
 from kicad_lib_manager.models import (
@@ -486,3 +486,148 @@ def test_kicad_addons_are_not_written(qtbot, make_window, tmp_path):
 
     for name in ("sym-lib-table", "fp-lib-table"):
         assert "PCM_Demo" not in (project / name).read_text(encoding="utf-8")
+
+
+# -- the KiCad project box: items, Browse, the typed text (Phase 18, D-03, D-06) ------------------------------------
+
+
+def box_items(window) -> list[str]:
+    combo = window._dest_combo
+    return [combo.itemText(i) for i in range(combo.count())]
+
+
+def pick_returning(monkeypatch, answer: str) -> list[str]:
+    """Replace the Browse dialog by a stand-in that records its start folder and answers answer."""
+    starts: list[str] = []
+
+    def fake(parent, start):
+        starts.append(start)
+        return answer
+
+    monkeypatch.setattr(main_window, "pick_project_file", fake)
+    return starts
+
+
+def test_the_box_reads_kicad_project(qtbot, make_window):
+    window = make_window(ticked_scan())
+    combo = window._dest_combo
+
+    assert any(label.text() == "KiCad project:" for label in window.findChildren(QLabel))
+    assert not any(label.text() == "Destination:" for label in window.findChildren(QLabel))
+    assert combo.accessibleName() == "KiCad project"
+    assert combo.toolTip() == (
+        "The KiCad project the library lists are written into. Press Browse... or paste the project's folder."
+    )
+    assert combo.lineEdit().placeholderText() == "Pick a KiCad project"
+    assert window._browse_btn.toolTip() == "Pick the KiCad project the library lists go into"
+    assert window._browse_btn.accessibleName() == "Browse for a KiCad project"
+    assert combo.sizeAdjustPolicy() == QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+
+
+def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    window = make_window(ticked_scan())
+    picked = make_project(tmp_path / "picked", "picked", remember=False)
+    file = picked / "picked.kicad_pro"
+    starts = pick_returning(monkeypatch, str(file))
+    window._dest_combo.setEditText("")
+
+    window._browse_btn.click()
+
+    # no project in the box: the dialog starts in the home folder, never in the library folder
+    assert starts == [str(Path.home())]
+    combo = window._dest_combo
+    assert combo.currentText() == f"picked ({picked})"
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(file)
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(picked)
+    assert settings.load_dest_history()[0] == str(file)
+
+    window._on_generate()
+    settle(qtbot, window)
+    assert (picked / "sym-lib-table").is_file() and (picked / "fp-lib-table").is_file()
+    assert "Wrote the library lists of picked" in log_text(window)
+
+    # the next start shows the same project
+    again = main_window.MainWindow(tmp_path / "library")
+    qtbot.addWidget(again)
+    qtbot.waitUntil(lambda: again._worker is None, timeout=30000)
+    assert again._dest_combo.currentText() == f"picked ({picked})"
+
+    # a second Browse starts in the project's folder; Cancel changes nothing
+    starts = pick_returning(monkeypatch, "")
+    history = settings.load_dest_history()
+    window._browse_btn.click()
+    assert starts == [str(picked)]
+    assert window._dest_combo.currentText() == f"picked ({picked})"
+    assert settings.load_dest_history() == history
+
+
+def test_recent_items_show_name_and_folder(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    a = make_project(tmp_path / "a", "a", remember=False)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    c = tmp_path / "c"
+    c.mkdir()
+    stored = [str(a / "a.kicad_pro"), str(b), str(c), str(make_window.global_folder), str(tmp_path / "gone")]
+    settings.get_settings().setValue("dest_history", stored)
+    before = log_text(window)
+
+    window._populate_dest_combo()
+
+    assert box_items(window) == [f"a ({a})", f"b ({b})"]
+    combo = window._dest_combo
+    assert [combo.itemData(i, Qt.ItemDataRole.UserRole) for i in range(2)] == [
+        str(a / "a.kicad_pro"), str(b / "b.kicad_pro"),
+    ]
+    assert [combo.itemData(i, Qt.ItemDataRole.ToolTipRole) for i in range(2)] == [str(a), str(b)]
+    assert log_text(window) == before  # nothing about the dropped entries
+    assert settings.load_dest_history() == stored  # display only
+
+    # a typed folder that is none of the items stays the text after the existence check
+    typed = tmp_path / "typed"
+    window._dest_combo.setEditText(str(typed))
+    window._keep_typed_destination()
+    window._on_dest_existence({str(a / "a.kicad_pro"): False})
+    assert window._dest_combo.currentText() == str(typed)
+    assert f"a ({a})" not in box_items(window)
+
+
+def test_typed_text_reaches_the_write(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    listed = make_project(tmp_path / "listed", "listed", remember=False)
+    typed = make_project(tmp_path / "typed", "typed", remember=False)
+    settings.get_settings().setValue("dest_history", [str(listed / "listed.kicad_pro")])
+    window._populate_dest_combo()
+    combo = window._dest_combo
+
+    # a listed item current: the item's own file, never its display text read as a path
+    assert combo.currentText() == f"listed ({listed})"
+    assert window._dest_text() == str(listed / "listed.kicad_pro")
+    assert window._dest_path() == listed
+
+    # a typed folder confirmed with Enter
+    combo.setEditText(str(typed))
+    combo.lineEdit().editingFinished.emit()
+    assert window._dest_text() == str(typed)
+    window._on_generate()
+    settle(qtbot, window)
+    assert (typed / "sym-lib-table").is_file()
+    assert not (listed / "sym-lib-table").exists()
+
+    # an edited display text is typed text, not the item's data
+    combo.setCurrentIndex(combo.findText(f"listed ({listed})"))
+    combo.setEditText(f"listed ({listed})x")
+    assert window._dest_text() == f"listed ({listed})x"
+    window._on_generate()
+    assert not (listed / "sym-lib-table").exists()
+    assert not (listed / "fp-lib-table").exists()
+
+
+def test_a_typed_kicad_pro_path_means_its_folder(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan())
+    file = make_window.project / "board.kicad_pro"
+    window._dest_combo.setEditText(f' "{file}" ')
+    assert window._dest_path() == make_window.project
+    window._dest_combo.setEditText("relative/folder")
+    assert window._dest_path() is None
+    window._dest_combo.setEditText("   ")
+    assert window._dest_path() is None

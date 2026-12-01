@@ -640,3 +640,40 @@ def test_split_issue_wording():
         "6 footprint libraries are listed in board without a symbol library that uses them: "
         "A, B, C, D, E and 1 more. Symbol and footprint libraries belong on or off together."
     )
+
+
+# -- remembered_projects (the recent list of the KiCad project box, D-06) ------------------------------------------
+
+
+def test_remembered_projects_keeps_projects_once_in_order(tmp_path):
+    board = touch(tmp_path / "board", "board.kicad_pro")
+    other = touch(tmp_path / "b", "b.kicad_pro")
+    no_project = touch(tmp_path / "c", "readme.txt")
+    config = touch(tmp_path / "cfg" / "10.0", "kicad_common.json")
+    entries = [
+        str(board / "board.kicad_pro"), str(board), str(other), str(no_project), str(config),
+        str(tmp_path / "missing"), "  ",
+    ]
+
+    states = kicad_project.remembered_projects(entries, [config])
+
+    assert [s.kind for s in states] == [PROJECT, PROJECT]
+    assert [s.file for s in states] == [board / "board.kicad_pro", other / "b.kicad_pro"]
+    assert [s.display for s in states] == [f"board ({board})", f"b ({other})"]
+
+
+def test_remembered_projects_compares_a_file_by_its_normalised_case(tmp_path):
+    board = touch(tmp_path / "board", "board.kicad_pro")
+    entries = [str(board / "board.kicad_pro"), str(board / "board.kicad_pro").upper()]
+
+    states = kicad_project.remembered_projects(entries, [])
+
+    assert len(states) == 1
+
+
+def test_remembered_projects_holds_at_most_ten(tmp_path):
+    entries = [str(touch(tmp_path / f"p{n}", f"p{n}.kicad_pro") / f"p{n}.kicad_pro") for n in range(12)]
+
+    states = kicad_project.remembered_projects(entries, [])
+
+    assert [s.name for s in states] == [f"p{n}" for n in range(10)]

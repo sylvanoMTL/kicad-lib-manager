@@ -387,3 +387,32 @@ def split_issue(name: str, footprints: list[str]) -> Issue | None:
             name=name, them="it" if one else "them", names=capped_names(list(footprints), _NAMES_SHOWN),
         ),
     )
+
+
+# -- the recent list of the KiCad project box (Phase 18, D-06) ---------------------------------------------------
+
+MAX_REMEMBERED = 10
+
+
+def remembered_projects(entries: Collection[str], global_folders: Collection[Path]) -> list[ProjectState]:
+    """The projects the stored recent entries stand for, newest first, at most MAX_REMEMBERED (D-06).
+
+    An entry is a .kicad_pro path (what the app stores) or, from an older version, a folder; each goes through the
+    folder rules of resolve. Only PROJECT states are kept: blank entries, folders that are gone, KiCad's global
+    settings folder, folders with no project or several are dropped silently. A project listed twice (its file and
+    its folder) counts once, compared by os.path.normcase of its file.
+    """
+    found: list[ProjectState] = []
+    seen: set[str] = set()
+    for entry in entries:
+        state = resolve(entry, global_folders)
+        if state.kind != PROJECT or state.file is None:
+            continue
+        key = os.path.normcase(str(state.file))
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(state)
+        if len(found) == MAX_REMEMBERED:
+            break
+    return found

@@ -316,27 +316,26 @@ def test_destination_change_only_logs_and_never_on_keystrokes(make_window, tmp_p
     assert [lib.selected for lib in scan.footprint_libs] == [False]
 
 
-def test_destination_history_skips_folders_that_no_longer_exist(make_window, tmp_path):
+def test_destination_history_skips_folders_that_no_longer_exist(make_window, tmp_path, make_project):
     missing = tmp_path / "gone"
-    existing_a = tmp_path / "a"
-    existing_b = tmp_path / "b"
-    existing_a.mkdir()
-    existing_b.mkdir()
+    existing_a = make_project(tmp_path / "a", "a", remember=False)
+    existing_b = make_project(tmp_path / "b", "b", remember=False)
+    not_a_project = tmp_path / "plain"
+    not_a_project.mkdir()
     settings.get_settings().setValue(
-        "dest_history", [str(missing), "", str(existing_a), str(existing_b)],
+        "dest_history", [str(missing), "", str(existing_a), str(not_a_project), str(existing_b / "b.kicad_pro")],
     )
     saved = settings.load_dest_history()
 
     w = make_window([ScanResult()])
+    # the fixture remembers the library folder's own project in front of the saved entries
+    settings.get_settings().setValue("dest_history", saved)
+    w._populate_dest_combo()
 
     items = [w._dest_combo.itemText(i) for i in range(w._dest_combo.count())]
-    assert items == [str(existing_a), str(existing_b)]
-    assert w._dest_combo.currentText() == str(existing_a)
+    assert items == [f"a ({existing_a})", f"b ({existing_b})"]
+    assert w._dest_combo.currentText() == f"a ({existing_a})"
     assert settings.load_dest_history() == saved
-
-    settings.get_settings().setValue("dest_history", [str(missing)])
-    w2 = make_window([ScanResult()], repo=tmp_path / "repo2")
-    assert [w2._dest_combo.itemText(i) for i in range(w2._dest_combo.count())] == [str(make_window.repo)]
 
 
 NO_DEST = kicad_project.NO_PROJECT_TEXT
@@ -426,7 +425,7 @@ def test_generate_with_read_only_sym_table_logs_one_error_and_finishes(
     config = json.loads(make_window.config_file.read_text(encoding="utf-8"))
     assert config["environment"]["vars"]["KICAD_LIB_GITHUB"] == str(repo).replace("\\", "/")
     assert any("Updated" in ln for ln in lines)
-    assert w._dest_combo.itemText(0) == str(repo)
+    assert w._dest_combo.itemText(0) == f"proj ({repo})"
 
 
 def test_generate_declined_leaves_kicad_config_untouched(qtbot, make_window, tmp_path):

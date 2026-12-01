@@ -531,7 +531,7 @@ def test_real_result_view_changes_the_destination_end_to_end(
     # Browse... changes the main window's Destination and shows the new folder
     dialog._browse_dest_btn.click()
     assert picks and picks[0][0] is dialog
-    assert w._dest_combo.currentText() == str(picked)
+    assert w._dest_combo.currentText() == f"proj ({picked})"
     assert dialog._dest_edit.text() == str(picked)
     assert dialog._dest_note.isHidden()
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
@@ -556,8 +556,8 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     settle(qtbot, w)
 
     dialog.destination_changed.emit(str(new))
-    assert w._dest_combo.currentText() == str(new)
-    assert settings.load_dest_history()[0] == str(new)
+    assert w._dest_combo.currentText() == f"proj ({new})"
+    assert settings.load_dest_history()[0] == str(new / "proj.kicad_pro")
     assert dialog.destinations[-1] == str(new)
 
     dialog.generate_requested.emit()

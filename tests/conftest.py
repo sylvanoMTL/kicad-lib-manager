@@ -608,13 +608,21 @@ def _no_process_list(monkeypatch):
 
 @pytest.fixture
 def make_project():
-    """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder."""
-    def make(folder, name="proj") -> Path:
+    """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.
+
+    By default the project is also remembered (its .kicad_pro path goes to the front of the recent list), so a
+    window built afterwards starts on it; remember=False leaves the recent list alone.
+    """
+    def make(folder, name="proj", *, remember: bool = True) -> Path:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         project = folder / f"{name}.kicad_pro"
         if not project.exists():  # a second call leaves the file (and its modification time) alone
             project.write_text("{}\n", encoding="utf-8")
+        if remember:
+            from kicad_lib_manager import settings
+
+            settings.add_dest_to_history(str(project))
         return folder
 
     return make

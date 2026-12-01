@@ -63,6 +63,7 @@ from .widgets.help_dialog import HelpDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
+from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
 from .widgets.theme import (
     AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM,
@@ -171,6 +172,9 @@ _BUSY_CATALOG_DOWNLOAD = (
 )
 # The status tip of the main window's controls while the catalog works, and why the catalog window's actions wait
 _WAIT_FOR_CATALOG = "Wait for the library catalog to finish."
+# The KiCad project box: its placeholder, and the tooltip of Generate Tables while no project is picked (D-06)
+_PICK_PROJECT_TEXT = "Pick a KiCad project"
+_GENERATE_TIP = "Generate sym-lib-table and fp-lib-table from selected libraries"
 _CATALOG_WAIT_SCAN = "Wait for the scan in the main window to end."
 _CATALOG_WAIT_IMPORT = "Close the import window first."
 _CATALOG_WAIT_MIGRATION = "Close the migration window first."
@@ -651,8 +655,8 @@ class MainWindow(QMainWindow):
 
         self._act_generate = QAction("&Generate Tables", self)
         self._act_generate.setShortcut(QKeySequence("Ctrl+G"))
-        self._act_generate.setToolTip("Generate sym-lib-table and fp-lib-table from selected libraries")
-        self._act_generate.setStatusTip("Generate sym-lib-table and fp-lib-table from selected libraries")
+        self._act_generate.setToolTip(_GENERATE_TIP)
+        self._act_generate.setStatusTip(_GENERATE_TIP)
         self._act_generate.triggered.connect(self._on_generate)
         file_menu.addAction(self._act_generate)
 
@@ -938,10 +942,18 @@ class MainWindow(QMainWindow):
 
         toolbar.addStretch()
 
-        toolbar.addWidget(QLabel("Destination:"))
+        toolbar.addWidget(QLabel("KiCad project:"))
         self._dest_combo = QComboBox()
         self._dest_combo.setEditable(True)
         self._dest_combo.setMinimumWidth(300)
+        # A long "Name (folder)" item never widens the toolbar
+        self._dest_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._dest_combo.setMinimumContentsLength(30)
+        self._dest_combo.setAccessibleName("KiCad project")
+        self._dest_combo.setToolTip(
+            "The KiCad project the library lists are written into. Press Browse... or paste the project's folder."
+        )
+        self._dest_combo.lineEdit().setPlaceholderText(_PICK_PROJECT_TEXT)
         self._populate_dest_combo()
         # Not currentTextChanged: that fires on every keystroke of a typed path
         self._dest_combo.textActivated.connect(self._on_dest_changed)
@@ -949,9 +961,11 @@ class MainWindow(QMainWindow):
         self._dest_combo.lineEdit().editingFinished.connect(self._on_dest_changed)
         toolbar.addWidget(self._dest_combo)
 
-        browse_btn = QPushButton("Browse...")
-        browse_btn.clicked.connect(self._on_browse_dest)
-        toolbar.addWidget(browse_btn)
+        self._browse_btn = QPushButton("Browse...")
+        self._browse_btn.setToolTip("Pick the KiCad project the library lists go into")
+        self._browse_btn.setAccessibleName("Browse for a KiCad project")
+        self._browse_btn.clicked.connect(self._on_browse_dest)
+        toolbar.addWidget(self._browse_btn)
 
         self._rescan_btn = QPushButton("Rescan")
         self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
@@ -1251,31 +1265,53 @@ class MainWindow(QMainWindow):
         self._set_dest_items(load_dest_history())
 
     def _set_dest_items(self, history: list[str], check_exists: bool = True):
-        """Refill the Destination box with the first entry current.
+        """Refill the KiCad project box with the first entry current.
 
-        Display only: blank entries and folders that no longer exist are skipped (a deleted
-        throwaway folder must not come back as the Destination) and the repository folder is
-        used when none is left. The saved history itself is never rewritten. check_exists=False
-        skips the disk check (no stat on the GUI thread); _prune_dest_items drops gone entries later.
+        Display only. An entry is a .kicad_pro path (a folder from an older version is read through the folder
+        rules); the box shows one item per remembered project, "Name (folder)", with the project file as its data
+        and the folder as its tooltip. Entries that are not projects (blank, gone, KiCad's global settings folder,
+        no project or several) are dropped silently. The saved history itself is never rewritten. check_exists=False
+        adds the entries as plain items without a disk check (no stat on the GUI thread); _prune_dest_items drops
+        gone entries later. The repository folder is used when no item is left.
         """
-        items = [entry for entry in history
-                 if entry.strip() and (not check_exists or Path(entry).is_dir())]
-        if not items:
-            items = [str(self._root)]
-        self._dest_combo.blockSignals(True)
-        self._dest_combo.clear()
-        self._dest_combo.addItems(items)
-        self._dest_combo.setCurrentIndex(0)
-        self._dest_combo.blockSignals(False)
+        combo = self._dest_combo
+        combo.blockSignals(True)
+        combo.clear()
+        if check_exists:
+            for state in kicad_project.remembered_projects(history, self._global_folders()):
+                combo.addItem(state.display, str(state.file))
+                combo.setItemData(combo.count() - 1, str(state.folder), Qt.ItemDataRole.ToolTipRole)
+        else:
+            for entry in history:
+                if entry.strip():
+                    combo.addItem(entry)
+        if combo.count() == 0:
+            combo.addItem(str(self._root))
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+
+    def _remember_project(self, state: kicad_project.ProjectState):
+        """Put a written or picked project at the top of the recent list and show it (its .kicad_pro path is stored)."""
+        self._set_dest_items(add_dest_to_history(str(state.file)))
 
     def _prune_dest_items(self):
-        """Check off the GUI thread which Destination entries still exist, then drop the gone ones."""
-        entries = [self._dest_combo.itemText(i) for i in range(self._dest_combo.count())]
+        """Check off the GUI thread which project items still exist, then drop the gone ones."""
+        combo = self._dest_combo
+        entries = [
+            str(combo.itemData(i, Qt.ItemDataRole.UserRole) or combo.itemText(i)) for i in range(combo.count())
+        ]
         if not entries:
             return
+        folders = self._global_folders()
 
         def work():
-            return {entry: Path(entry).is_dir() for entry in entries}
+            found = {}
+            for entry in entries:
+                if entry.lower().endswith(kicad_project.PROJECT_SUFFIX):
+                    found[entry] = kicad_project.resolve(entry, folders).kind == kicad_project.PROJECT
+                else:
+                    found[entry] = Path(entry).is_dir()
+            return found
 
         if self._dest_check is not None:
             self._dest_check.cancel()
@@ -1285,24 +1321,39 @@ class MainWindow(QMainWindow):
         )
 
     def _on_dest_existence(self, found: dict):
+        """Drop the items the background check found gone; a typed text that is none of the items stays."""
         if self._closing:
             return
-        current = self._dest_combo.currentText()
-        items = [self._dest_combo.itemText(i) for i in range(self._dest_combo.count())]
-        kept = [entry for entry in items if found.get(entry, True)]
-        if kept == items:
+        combo = self._dest_combo
+        current = combo.currentText()
+        items = [
+            (combo.itemText(i), combo.itemData(i, Qt.ItemDataRole.UserRole),
+             combo.itemData(i, Qt.ItemDataRole.ToolTipRole))
+            for i in range(combo.count())
+        ]
+        kept = [item for item in items if found.get(item[1] or item[0], True)]
+        if len(kept) == len(items):
             return
         if not kept:
-            kept = [str(self._root)]
-        self._dest_combo.blockSignals(True)
-        self._dest_combo.clear()
-        self._dest_combo.addItems(kept)
-        self._dest_combo.setCurrentIndex(kept.index(current) if current in kept else 0)
-        if current.strip() and current not in kept:
-            # A typed folder that is not one of the entries stays the Destination (finding 12 of 17-38): only the
-            # entries that are gone leave the box, never the text the owner typed
-            self._dest_combo.setEditText(current)
-        self._dest_combo.blockSignals(False)
+            kept = [(str(self._root), None, None)]
+        gone_texts = {item[0] for item in items if item not in kept}
+        combo.blockSignals(True)
+        combo.clear()
+        for text, data, tip in kept:
+            combo.addItem(text, data)
+            if tip is not None:
+                combo.setItemData(combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+        kept_texts = [item[0] for item in kept]
+        if current in kept_texts:
+            combo.setCurrentIndex(kept_texts.index(current))
+        elif current.strip() and current not in gone_texts:
+            # A typed text that is not one of the items stays (finding 12 of 17-38): only the items that are gone
+            # leave the box, never the text the owner typed
+            combo.setCurrentIndex(0)
+            combo.setEditText(current)
+        else:
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
 
     def _keep_typed_destination(self):
         """A typed folder that is none of the entries becomes the box's current entry when editing ends (finding 12).
@@ -1363,10 +1414,35 @@ class MainWindow(QMainWindow):
                     "warning",
                 )
 
+    def _dest_text(self) -> str:
+        """What the KiCad project box holds: a listed item's .kicad_pro path, else the typed text as it is.
+
+        The display text "Name (folder)" is not a path. The item's data is used only while the text is exactly
+        the current item's text; an edited text is typed text (Pitfall 11).
+        """
+        combo = self._dest_combo
+        text = combo.currentText()
+        index = combo.currentIndex()
+        if index >= 0 and text == combo.itemText(index):
+            data = combo.itemData(index, Qt.ItemDataRole.UserRole)
+            if data:
+                return str(data)
+        return text
+
     def _dest_path(self) -> Path | None:
-        """The Destination box as a folder; None when it is blank (Path("") is the working directory)."""
-        text = self._dest_combo.currentText().strip()
-        return Path(text) if text else None
+        """The folder of what the KiCad project box holds; None when it is blank or not an absolute path.
+
+        A .kicad_pro path means its folder. No disk access: the working directory means nothing here.
+        """
+        text = kicad_project.clean_text(self._dest_text())
+        if not text:
+            return None
+        path = Path(text)
+        if not path.is_absolute():
+            return None
+        if text.lower().endswith(kicad_project.PROJECT_SUFFIX):
+            return path.parent
+        return path
 
     def _log_existing_tables(self, dest: Path | None):
         """Log which table files exist at the destination; never touches selection."""
@@ -1905,7 +1981,7 @@ class MainWindow(QMainWindow):
         # The one shared check (Phase 18, D-02, D-04, D-05): a refusal writes nothing, makes no backup and asks
         # nothing; the part stays installed and the row says why no list was written
         check = kicad_project.check_write(
-            self._dest_combo.currentText(), global_folders=self._global_folders(),
+            self._dest_text(), global_folders=self._global_folders(),
         )
         if check.issue is not None:
             self._log_issues([check.issue])
@@ -2192,14 +2268,16 @@ class MainWindow(QMainWindow):
         self._migration_dialog = dialog
         self._refresh_library_actions()
         self._refresh_catalog_block()
-        dialog.set_destination(self._dest_combo.currentText().strip())
+        dest = self._dest_path()
+        dialog.set_destination(str(dest) if dest is not None else "")
         dialog.open()
 
     def _mirror_destination(self):
         """Show the Destination box's folder in the migration Result view (it never owns one)."""
         dialog = self._migration_dialog
         if dialog is not None:
-            dialog.set_destination(self._dest_combo.currentText().strip())
+            dest = self._dest_path()
+            dialog.set_destination(str(dest) if dest is not None else "")
 
     def _set_migration_status(self, text: str, severity: Severity):
         """Show an outcome under the Result view's buttons; nothing happens with no migration window."""
@@ -2732,7 +2810,7 @@ class MainWindow(QMainWindow):
 
         # The one shared check (Phase 18): a refusal writes nothing, makes no backup and asks nothing
         check = kicad_project.check_write(
-            self._dest_combo.currentText(), global_folders=self._global_folders(),
+            self._dest_text(), global_folders=self._global_folders(),
             ticked=bool(sym_selected or fp_selected),
         )
         if check.issue is not None:
@@ -2783,8 +2861,8 @@ class MainWindow(QMainWindow):
         # how the table writes went
         self._sync_path_vars()
 
-        # Save destination to history
-        self._set_dest_items(add_dest_to_history(str(project.folder)))
+        # The written project goes to the top of the recent list
+        self._remember_project(project)
         return issues
 
     def _global_folders(self) -> list[Path]:
@@ -2832,15 +2910,25 @@ class MainWindow(QMainWindow):
             self._start_scan()
 
     def _on_browse_dest(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Select destination folder", self._dest_combo.currentText().strip()
-        )
-        if folder:
-            self._use_destination(folder)
+        """Browse...: pick a .kicad_pro file, starting in the current project's folder, else the home folder (D-03)."""
+        folder = self._dest_path()
+        picked = pick_project_file(self, str(folder) if folder is not None else str(Path.home()))
+        if picked:
+            self._use_destination(picked)
 
     def _use_destination(self, folder: str):
-        """Make a chosen folder the Destination: history, the box, and a note of the tables found there."""
-        self._set_dest_items(add_dest_to_history(folder))
+        """Make a chosen project the one in the box: history, the box, and a note of the lists found there.
+
+        folder is the path of a .kicad_pro file or the folder of one project; a project is stored by its file.
+        Anything else is stored as it is, which the box drops, and shows as typed text so that Generate Tables says
+        why it is no project.
+        """
+        state = kicad_project.resolve(folder, self._global_folders())
+        if state.kind == kicad_project.PROJECT:
+            self._remember_project(state)
+        else:
+            self._set_dest_items(add_dest_to_history(folder))
+            self._dest_combo.setEditText(folder)
         self._log_existing_tables(self._dest_path())
 
     def _on_dest_changed(self, *_args):
