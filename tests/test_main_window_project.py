@@ -1363,3 +1363,87 @@ def test_restore_backup_opens_on_the_project_and_knows_the_global_folders(qtbot,
     assert calls[0][0] == str(make_window.project)  # the project's folder
     assert calls[1][0] == ""  # blank without a project
     assert make_window.global_folder in calls[0][1] and calls[1][1] == calls[0][1]
+
+
+# -- Long names and folders stay readable (UI-SPEC long-text backstop, TBL-04) -----------------------------
+
+
+def long_folder(base: Path, length: int) -> Path:
+    """A folder under base whose whole path is exactly length characters, in segments of at most 30."""
+    folder = base
+    while len(str(folder)) < length:
+        room = length - len(str(folder)) - 1  # one separator
+        folder = folder / ("d" * max(1, min(30, room)))
+    assert len(str(folder)) == length
+    return folder
+
+
+def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    from PySide6.QtCore import QPoint
+
+    from kicad_lib_manager.widgets.migration_dialog import MigrationDialog
+
+    class QuietMigrationDialog(MigrationDialog):
+        def _start_check(self):  # the check reads a real library folder; this test only looks at the Result view
+            pass
+
+    window = make_window(ticked_scan())
+    window.resize(900, 600)
+    window.show()
+    qtbot.waitExposed(window)
+    name = "P" + "n" * 59
+    folder = long_folder(tmp_path / "deep", 150)
+    project = make_project(folder, name, remember=False) / f"{name}.kicad_pro"
+    assert len(name) == 60 and len(str(folder)) == 150
+
+    window._use_destination(str(project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
+    qtbot.wait(50)
+
+    # line A: the folder is elided in the middle with the whole folder as its tooltip, the name stays whole
+    assert window._project_name.text() == name
+    shown = window._project_folder.text()
+    assert "…" in shown and shown != str(folder)
+    assert window._project_folder.full_text() == str(folder)
+    assert window._project_folder.toolTip() == str(folder)
+    assert window._project_folder.geometry().right() <= window.width()
+
+    # the toolbar: Generate Tables stays whole inside the window and the box keeps its width
+    button = window._generate_btn
+    left = button.mapTo(window, QPoint(0, 0)).x()
+    assert button.isVisible() and left + button.width() <= window.width()
+    assert button.width() >= button.sizeHint().width()
+    assert window._dest_combo.width() >= window._dest_combo.minimumWidth()
+    assert window._dest_combo.itemText(window._dest_combo.currentIndex()) == f"{name} ({folder})"
+
+    # the migration Result view of the same project: the field shows the middle-elided text at 900 x 600
+    dialog = QuietMigrationDialog(tmp_path / "library", None)
+    qtbot.addWidget(dialog)
+    dialog._show_page(dialog._result_page)
+    dialog.resize(900, 600)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    window._migration_dialog = dialog
+    window._mirror_destination()
+    full = f"{name} ({folder})"
+    edit = dialog._dest_edit
+    assert dialog.destination_text() == full
+    assert "…" in edit.text() and edit.text() != full
+    assert edit.toolTip() == full
+    assert edit.fontMetrics().horizontalAdvance(edit.text()) <= edit.width()
+    assert edit.geometry().right() <= dialog.width()
+    window._migration_dialog = None
+
+    # names with & and < show as typed on line A, in the box and in the migration field
+    typed = "A&B <x>"
+    state = kicad_project.ProjectState(
+        kicad_project.PROJECT, folder=tmp_path / "typed", name=typed, file=tmp_path / "typed" / f"{typed}.kicad_pro",
+    )
+    window._paint_project(state)
+    assert window._project_name.text() == typed
+    assert window._project_name.textFormat() == Qt.TextFormat.PlainText
+    window._dest_combo.addItem(state.display)
+    assert window._dest_combo.itemText(window._dest_combo.count() - 1) == f"{typed} ({tmp_path / 'typed'})"
+    dialog.set_destination(state.display, None, folder=str(state.folder))
+    assert dialog.destination_text() == f"{typed} ({tmp_path / 'typed'})"
+    dialog.close()

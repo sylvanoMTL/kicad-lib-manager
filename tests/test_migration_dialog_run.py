@@ -633,6 +633,34 @@ def test_result_view_shows_the_project_and_browse_picks_one(qtbot, make_dialog, 
     assert picks == [(dialog, str(Path.home()))]
 
 
+def test_destination_field_elides_in_the_middle_and_follows_the_width(qtbot, make_dialog, tmp_path):
+    dialog = _result_dialog(qtbot, make_dialog, tmp_path)
+    full = "Project (" + "C:/" + "/".join(["folder" * 2] * 6) + ")"
+    edit = dialog._dest_edit
+
+    # not shown yet: the field holds the whole text and is elided when it gets its width
+    dialog.set_destination(full, None, folder="x")
+    assert edit.text() == full
+
+    dialog.resize(700, 600)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    assert "…" in edit.text() and edit.text() != full
+    assert edit.text().startswith("Project (") and edit.text().endswith(")")
+    assert edit.toolTip() == full
+    assert dialog.destination_text() == full
+    narrow = len(edit.text())
+
+    dialog.resize(1700, 600)
+    qtbot.waitUntil(lambda: edit.text() == full, timeout=10000)
+    assert edit.toolTip() == full
+
+    dialog.resize(dialog.minimumSizeHint().width(), 600)
+    qtbot.waitUntil(lambda: edit.text() != full, timeout=10000)
+    assert "…" in edit.text() and len(edit.text()) <= narrow + 2
+    dialog.close()
+
+
 def test_result_status_follows_severity(qtbot, make_dialog, tmp_path):
     from kicad_lib_manager.widgets.theme import AMBER, ERROR, MUTED, SUCCESS
 
