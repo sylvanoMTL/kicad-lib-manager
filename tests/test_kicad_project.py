@@ -702,3 +702,24 @@ def test_state_line(tmp_path):
     )
     many = kicad_project.ProjectState(SEVERAL, folder=folder, names=tuple("abcdefg"))
     assert "a, b, c, d, e and 2 more. Press Browse..." in kicad_project.state_line(many)
+
+
+def test_state_note(tmp_path):
+    folder = tmp_path / "gone"
+    note = kicad_project.state_note
+    assert note(kicad_project.ProjectState(PROJECT, folder=folder, name="p")) is None
+    assert note(kicad_project.ProjectState(EMPTY)) == (
+        "No KiCad project is picked. Press Browse... to pick the project the library lists go into."
+    )
+    assert note(kicad_project.ProjectState(MISSING, folder=folder)) == (
+        "This folder does not exist. Press Browse... and pick a KiCad project."
+    )
+    assert note(kicad_project.ProjectState(GLOBAL, folder=folder)) == (
+        "KiCad's global library lists are not written. Press Browse... and pick a KiCad project."
+    )
+    assert note(kicad_project.ProjectState(NOT_A_PROJECT, folder=folder)) == (
+        "This folder is not a KiCad project (no .kicad_pro). Press Browse... and pick a project."
+    )
+    assert note(kicad_project.ProjectState(SEVERAL, folder=folder, names=("a", "b"))) == (
+        "This folder holds several KiCad projects. Press Browse... and pick one."
+    )

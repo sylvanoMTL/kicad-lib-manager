@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSize, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QSize, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
@@ -70,6 +70,7 @@ from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_dialog import ADD_MODEL_TEXT, OFFICIAL_FOOTPRINT_TEXT, TaskWorker, fit_window, official_candidates
 from .preview_tree import PreviewTree
+from .project_picker import pick_project_file
 from .theme import (
     AMBER, AMBER_TINT, ERROR, ERROR_TINT, FIELD_FRAME_QSS, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SUCCESS,
 )
@@ -112,15 +113,16 @@ COPY_TEXT = "Copy"
 OPEN_MAP_TEXT = "Open MIGRATION-ATOMIC.md"
 GENERATE_TEXT = "Generate Tables"
 CHOOSER_TEXT = f"{PIN_ACTION_TEXT}..."
-DESTINATION_LABEL = "Library tables go to:"
+DESTINATION_LABEL = "Library lists go to:"
 BROWSE_TEXT = "Browse..."
-NO_DESTINATION_NOTE = "No destination folder is set. Press Browse... to choose the folder for the library tables."
-MISSING_DESTINATION_NOTE = "This folder does not exist. Press Browse... to choose another one."
+NO_PROJECT_PLACEHOLDER = "No KiCad project picked"
 NEXT_STEPS_TEXT = (
-    "Next: check the folder the library tables go to, press Generate Tables so KiCad finds the new "
-    f"libraries, then commit below, then press {PIN_ACTION_TEXT} to pin them and show the MPN and "
+    "Next: check the KiCad project the library lists go into, press Generate Tables so KiCad finds the new "
+    f"libraries, then commit below, then press {CHOOSER_TEXT} to pin them and show the MPN and "
     "Manufacturer columns."
 )
+# Room the field keeps for its frame and inner margin when its text is elided to the width
+_DEST_TEXT_MARGIN = 16
 _RUN_FAILED_TITLE = "Migration failed"
 _RUN_FAILED_NOT_RESTORED_TITLE = "Migration failed; not everything could be restored"
 _RUN_FAILED_RETRY = "Every file was restored."
@@ -170,14 +172,6 @@ def _pick_model_file(parent) -> str:
         parent, "Add 3D model", str(Path.home()), "3D models (*.step *.stp *.wrl)"
     )
     return path
-
-
-def _pick_destination_folder(parent, start) -> str:
-    """The default pick_destination: a plain folder dialog (13-28, G-13-1-g).
-
-    Tests replace this field with a fake so no test ever opens a real system dialog.
-    """
-    return QFileDialog.getExistingDirectory(parent, "Select destination folder", start)
 
 
 def _ask_kicad_open(parent, names) -> ConfirmAnswer:
@@ -299,7 +293,7 @@ class MigrationCore:
     official_candidates: object = official_candidates
     op_content: object = op_content
     pick_model_file: object = _pick_model_file
-    pick_destination: object = _pick_destination_folder
+    pick_project: object = pick_project_file
     apply: object = apply_migration
     ensure_tag: object = ensure_tag
     checkout_mismatch: object = checkout_mismatch
@@ -1753,12 +1747,16 @@ class MigrationDialog(QDialog):
         self._next_steps_label.setWordWrap(True)
         lay.addWidget(self._next_steps_label)
 
-        # The folder the library tables go to: the main window owns it, this row only shows it and asks
-        # for a change (G-13-1-g)
+        # The KiCad project the library lists go into: the main window owns it, this row only shows it and
+        # asks for a change (G-13-1-g, TBL-04)
         dest_row = QHBoxLayout()
         dest_row.addWidget(QLabel(DESTINATION_LABEL))
+        self._dest_full = ""
+        self._dest_folder = ""
         self._dest_edit = QLineEdit()
         self._dest_edit.setReadOnly(True)
+        self._dest_edit.setPlaceholderText(NO_PROJECT_PLACEHOLDER)
+        self._dest_edit.installEventFilter(self)
         dest_row.addWidget(self._dest_edit, 1)
         self._browse_dest_btn = QPushButton(BROWSE_TEXT)
         self._browse_dest_btn.clicked.connect(self._on_browse_destination)
@@ -1805,21 +1803,45 @@ class MigrationDialog(QDialog):
         outer.addLayout(close_row)
         return page
 
-    def set_destination(self, text: str):
-        """Show the folder the main window will write the library tables to; never stores it (G-13-1-g)."""
-        changed = text != self._dest_edit.text()
-        self._dest_edit.setText(text)
-        if not text.strip():
-            self._dest_note.setText(NO_DESTINATION_NOTE)
-            self._dest_note.show()
-        elif not Path(text).is_dir():
-            self._dest_note.setText(MISSING_DESTINATION_NOTE)
+    def set_destination(self, text: str, note: str | None = None, *, folder: str = ""):
+        """Show what the main window writes the library lists into; never stores it and never reads the disk.
+
+        text is "{Name} ({folder})" of the main window's project, or what the box holds when it is no project, or
+        empty (the placeholder shows). note is the amber sentence of that state, None for a project. folder is where
+        Browse... starts. The field shows the text elided in the middle to its width, the whole text as tooltip.
+        """
+        changed = text != self._dest_full
+        self._dest_full = text
+        self._dest_folder = folder
+        self._dest_edit.setToolTip(text)
+        self._refresh_dest_text()
+        if note:
+            self._dest_note.setText(note)
             self._dest_note.show()
         else:
             self._dest_note.hide()
         if changed:
             self._result_status.clear()
             self._result_status.hide()
+
+    def destination_text(self) -> str:
+        """The whole text of the field, before it is elided to the field's width."""
+        return self._dest_full
+
+    def _refresh_dest_text(self):
+        """Show the whole text when it fits, else its middle elided; an unshown field keeps the whole text."""
+        edit = self._dest_edit
+        text = self._dest_full
+        if text and edit.isVisible():
+            width = max(edit.width() - _DEST_TEXT_MARGIN, 0)
+            text = edit.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, width)
+        if text != edit.text():
+            edit.setText(text)
+
+    def eventFilter(self, watched, event):
+        if watched is self._dest_edit and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._refresh_dest_text()
+        return super().eventFilter(watched, event)
 
     def set_result_status(self, text: str, severity: Severity):
         """Show what Generate Tables (or the pin action) did, under the buttons, in the severity's colour."""
@@ -1831,9 +1853,9 @@ class MigrationDialog(QDialog):
         self._result_status.show()
 
     def _on_browse_destination(self):
-        folder = self._core.pick_destination(self, self._dest_edit.text())
-        if folder:
-            self.destination_changed.emit(folder)
+        picked = self._core.pick_project(self, self._dest_folder or str(Path.home()))
+        if picked:
+            self.destination_changed.emit(picked)
 
     def _show_result(self, result: MigrationResult, plan: MigrationPlan):
         self._result_plan = plan

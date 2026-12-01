@@ -69,11 +69,15 @@ class FakeMigrationDialog(QDialog):
         self._committing = False
         self.opened = False
         self.destinations: list[str] = []
+        self.notes: list[str | None] = []
+        self.folders: list[str] = []
         self.statuses: list[tuple[str, Severity]] = []
         FakeMigrationDialog.instances.append(self)
 
-    def set_destination(self, text: str):
+    def set_destination(self, text: str, note: str | None = None, *, folder: str = ""):
         self.destinations.append(text)
+        self.notes.append(note)
+        self.folders.append(folder)
 
     def set_result_status(self, text: str, severity: Severity):
         self.statuses.append((text, severity))
@@ -483,7 +487,7 @@ def _real_dialog_core(tmp_path, pick):
         ask_kicad_open=lambda parent, names: ConfirmAnswer.DECLINE,
         ensure_tag=lambda custom_dir, repo_root: [],
         apply=lambda plan, **kw: MigrationResult(True, (), (), (), None, plan, {}),
-        pick_destination=pick,
+        pick_project=pick,
     )
 
 
@@ -503,6 +507,7 @@ def test_real_result_view_changes_the_destination_end_to_end(
     monkeypatch.setattr(main_window, "MigrationDialog", RealMigrationDialog)
     monkeypatch.setattr(main_window, "MIGRATION_CORE", _real_dialog_core(tmp_path, fake_pick))
     w._dest_combo.setCurrentText(str(missing))
+    w._on_dest_changed()
 
     w._open_migration()
     dialog = w._migration_dialog
@@ -516,9 +521,10 @@ def test_real_result_view_changes_the_destination_end_to_end(
     settle(qtbot, w)
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
 
-    # The Result view shows the missing folder with the amber note
-    assert dialog._dest_edit.text() == str(missing)
+    # The Result view shows the typed folder with the amber note of its state
+    assert dialog.destination_text() == str(missing)
     assert not dialog._dest_note.isHidden()
+    assert dialog._dest_note.text() == "This folder does not exist. Press Browse... and pick a KiCad project."
 
     # Generate writes nothing and the Result view says why
     dialog._generate_btn.click()
@@ -532,7 +538,8 @@ def test_real_result_view_changes_the_destination_end_to_end(
     dialog._browse_dest_btn.click()
     assert picks and picks[0][0] is dialog
     assert w._dest_combo.currentText() == f"proj ({picked})"
-    assert dialog._dest_edit.text() == str(picked)
+    assert picks[0][1] == str(tmp_path / "gone")  # it starts in the folder the box held
+    qtbot.waitUntil(lambda: dialog.destination_text() == f"proj ({picked})", timeout=30000)
     assert dialog._dest_note.isHidden()
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
 
@@ -550,7 +557,9 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     w = make_window([_v1_result(), _atomic_result()], repo=repo)
     w._open_migration()
     dialog = FakeMigrationDialog.instances[0]
-    assert dialog.destinations == [str(repo)]
+    assert dialog.destinations == [f"proj ({repo})"]
+    assert dialog.notes == [None]
+    assert dialog.folders == [str(repo)]
 
     dialog.migrated.emit(object())
     settle(qtbot, w)
@@ -558,12 +567,36 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     dialog.destination_changed.emit(str(new))
     assert w._dest_combo.currentText() == f"proj ({new})"
     assert settings.load_dest_history()[0] == str(new / "proj.kicad_pro")
-    assert dialog.destinations[-1] == str(new)
+    # echoed back once the main window has resolved the picked project
+    qtbot.waitUntil(lambda: dialog.destinations[-1] == f"proj ({new})", timeout=30000)
+    assert dialog.notes[-1] is None
+    assert dialog.folders[-1] == str(new)
 
     dialog.generate_requested.emit()
     settle(qtbot, w)
     assert '(lib (name "Atomic_Connector")' in (new / "sym-lib-table").read_text(encoding="utf-8")
     assert dialog.statuses[-1] == (WROTE_ATOMIC, Severity.SUCCESS)
+
+
+def test_folder_without_a_project_is_noted_and_refused_in_the_result_view(qtbot, make_window, tmp_path):
+    repo = tmp_path / "repo"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    w = make_window([_v1_result(), _atomic_result()], repo=repo)
+    w._open_migration()
+    dialog = FakeMigrationDialog.instances[0]
+    dialog.migrated.emit(object())
+    settle(qtbot, w)
+
+    w._dest_combo.setCurrentText(str(plain))
+    w._on_dest_changed()
+    qtbot.waitUntil(lambda: dialog.notes[-1] == kicad_project.NOT_A_PROJECT_NOTE_TEXT, timeout=30000)
+    assert dialog.destinations[-1] == str(plain)
+    assert dialog.folders[-1] == str(plain)
+
+    dialog.generate_requested.emit()
+    assert dialog.statuses[-1] == (kicad_project.NOT_A_PROJECT_TEXT, Severity.ERROR)
+    assert not (plain / "sym-lib-table").exists()
 
 
 def test_blank_destination_is_reported_in_the_result_view(qtbot, make_window, tmp_path):
@@ -572,6 +605,9 @@ def test_blank_destination_is_reported_in_the_result_view(qtbot, make_window, tm
     w._open_migration()
     dialog = FakeMigrationDialog.instances[0]
     w._dest_combo.setCurrentText("")
+    w._on_dest_changed()
+    assert dialog.destinations[-1] == ""
+    assert dialog.notes[-1] == kicad_project.EMPTY_NOTE_TEXT
 
     dialog.generate_requested.emit()
     assert dialog.statuses[-1] == (kicad_project.NO_PROJECT_TEXT, Severity.WARNING)

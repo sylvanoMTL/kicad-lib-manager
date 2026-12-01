@@ -46,6 +46,11 @@ SEVERAL_TEXT = "This folder holds several KiCad projects: {names}. Press Browse.
 # The sentences of line A under the toolbar (TBL-04): the state of a folder before anything is pressed
 MISSING_LINE_TEXT = "This folder does not exist. Press Browse... and pick a KiCad project."
 SEVERAL_LINE_TEXT = "This folder holds several KiCad projects: {names}. Press Browse... and pick one."
+# The notes of the migration Result view (TBL-04): the same states as line A, in the words of its Browse... button
+EMPTY_NOTE_TEXT = "No KiCad project is picked. Press Browse... to pick the project the library lists go into."
+GLOBAL_NOTE_TEXT = "KiCad's global library lists are not written. Press Browse... and pick a KiCad project."
+NOT_A_PROJECT_NOTE_TEXT = "This folder is not a KiCad project (no .kicad_pro). Press Browse... and pick a project."
+SEVERAL_NOTE_TEXT = "This folder holds several KiCad projects. Press Browse... and pick one."
 NOTHING_SELECTED_TEXT = "No libraries selected."
 PROJECT_OPEN_TEXT = "Close this project in KiCad first: KiCad reads its library lists when it opens the project."
 KICAD_OPEN_UNKNOWN_TEXT = (
@@ -179,6 +184,21 @@ def state_line(state: ProjectState) -> str | None:
         return NOT_A_PROJECT_TEXT
     if state.kind == SEVERAL:
         return SEVERAL_LINE_TEXT.format(names=capped_names(list(state.names), _NAMES_SHOWN))
+    return None
+
+
+def state_note(state: ProjectState) -> str | None:
+    """The amber note of the migration Result view for a box that holds no project; None for a project (TBL-04)."""
+    if state.kind == EMPTY:
+        return EMPTY_NOTE_TEXT
+    if state.kind == MISSING:
+        return MISSING_LINE_TEXT
+    if state.kind == GLOBAL:
+        return GLOBAL_NOTE_TEXT
+    if state.kind == NOT_A_PROJECT:
+        return NOT_A_PROJECT_NOTE_TEXT
+    if state.kind == SEVERAL:
+        return SEVERAL_NOTE_TEXT
     return None
 
 

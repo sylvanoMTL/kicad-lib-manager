@@ -404,7 +404,11 @@ def test_successful_run_shows_result_and_clears_draft(qtbot, make_dialog, tmp_pa
     assert dialog._result_title.text() == "Migration done"
     assert dialog._result_map_text.isReadOnly()
     assert dialog._result_map_text.toPlainText() == plan_holder["plan"].map_text
-    assert "Next: check the folder the library tables go to" in dialog._next_steps_label.text()
+    assert dialog._next_steps_label.text() == (
+        "Next: check the KiCad project the library lists go into, press Generate Tables so KiCad finds the new "
+        "libraries, then commit below, then press Pin Atomic Libraries in KiCad... to pin them and show the MPN "
+        "and Manufacturer columns."
+    )
 
 
 def test_copy_and_open_map(qtbot, make_dialog, tmp_path):
@@ -566,18 +570,16 @@ def _result_dialog(qtbot, make_dialog, tmp_path, **changes):
     return dialog
 
 
-def test_result_view_shows_destination_and_browse_emits(qtbot, make_dialog, tmp_path):
+def test_result_view_shows_the_project_and_browse_picks_one(qtbot, make_dialog, tmp_path):
     from kicad_lib_manager.widgets.migration_dialog import (
         DESTINATION_LABEL,
-        MISSING_DESTINATION_NOTE,
-        NO_DESTINATION_NOTE,
+        NO_PROJECT_PLACEHOLDER,
     )
     from kicad_lib_manager.widgets.theme import AMBER
 
-    existing = tmp_path / "existing"
-    existing.mkdir()
-    missing = tmp_path / "missing"
-    other = tmp_path / "other"
+    folder = tmp_path / "board"
+    gone = tmp_path / "gone"
+    other = tmp_path / "other" / "other.kicad_pro"
     picks = []
     answers = {"value": str(other)}
 
@@ -585,35 +587,50 @@ def test_result_view_shows_destination_and_browse_emits(qtbot, make_dialog, tmp_
         picks.append((parent, start))
         return answers["value"]
 
-    dialog = _result_dialog(qtbot, make_dialog, tmp_path, pick_destination=fake_pick)
-    assert DESTINATION_LABEL == "Library tables go to:"
+    dialog = _result_dialog(qtbot, make_dialog, tmp_path, pick_project=fake_pick)
+    assert DESTINATION_LABEL == "Library lists go to:"
     assert dialog._dest_edit.isReadOnly()
+    assert dialog._dest_edit.placeholderText() == NO_PROJECT_PLACEHOLDER == "No KiCad project picked"
 
-    dialog.set_destination(str(existing))
-    assert dialog._dest_edit.text() == str(existing)
+    dialog.set_destination(f"board ({folder})", None, folder=str(folder))
+    assert dialog._dest_edit.text() == f"board ({folder})"
+    assert dialog.destination_text() == f"board ({folder})"
     assert dialog._dest_note.isHidden()
 
-    dialog.set_destination(str(missing))
-    assert dialog._dest_edit.text() == str(missing)
+    note = "No KiCad project is picked. Press Browse... to pick the project the library lists go into."
+    dialog.set_destination("", note)
+    assert dialog._dest_edit.text() == ""
+    assert dialog.destination_text() == ""
     assert not dialog._dest_note.isHidden()
-    assert dialog._dest_note.text() == MISSING_DESTINATION_NOTE
+    assert dialog._dest_note.text() == note
     assert AMBER in dialog._dest_note.styleSheet()
 
-    dialog.set_destination("")
-    assert dialog._dest_edit.text() == ""
+    # a typed text is shown as typed, with the note of its state
+    dialog.set_destination("A&B <x>", "This folder does not exist.", folder=str(gone))
+    assert dialog._dest_edit.text() == "A&B <x>"
+    assert dialog._dest_note.text() == "This folder does not exist."
     assert not dialog._dest_note.isHidden()
-    assert dialog._dest_note.text() == NO_DESTINATION_NOTE
 
-    dialog.set_destination(str(existing))
+    # the dialog never looks at the disk: a folder that does not exist given with no note shows no note
+    dialog.set_destination(f"ghost ({gone})", None, folder=str(gone))
+    assert dialog._dest_note.isHidden()
+
+    dialog.set_destination(f"board ({folder})", None, folder=str(folder))
     emitted = []
     dialog.destination_changed.connect(emitted.append)
     dialog._browse_dest_btn.click()
     assert emitted == [str(other)]
-    assert picks == [(dialog, str(existing))]
+    assert picks == [(dialog, str(folder))]
 
     answers["value"] = ""
     dialog._browse_dest_btn.click()
     assert emitted == [str(other)]
+
+    # no folder known: the pick starts in the home folder
+    dialog.set_destination("", note)
+    picks.clear()
+    dialog._browse_dest_btn.click()
+    assert picks == [(dialog, str(Path.home()))]
 
 
 def test_result_status_follows_severity(qtbot, make_dialog, tmp_path):

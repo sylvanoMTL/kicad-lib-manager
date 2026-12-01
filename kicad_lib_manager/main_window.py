@@ -1347,6 +1347,11 @@ class MainWindow(QMainWindow):
         self._project_state.show()
 
     def _show_project(self, state: kicad_project.ProjectState):
+        """Show a state on line A and in the migration Result view, so both follow the newest answer."""
+        self._paint_project(state)
+        self._mirror_destination()
+
+    def _paint_project(self, state: kicad_project.ProjectState):
         """Fill line A from a state: the project's name and folder, an amber sentence, or nothing (the height stays)."""
         if state.kind == kicad_project.PROJECT and state.name is not None and state.folder is not None:
             self._project_name.setText(state.name)
@@ -2497,16 +2502,29 @@ class MainWindow(QMainWindow):
         self._migration_dialog = dialog
         self._refresh_library_actions()
         self._refresh_catalog_block()
-        dest = self._dest_path()
-        dialog.set_destination(str(dest) if dest is not None else "")
+        self._mirror_destination()
         dialog.open()
 
     def _mirror_destination(self):
-        """Show the Destination box's folder in the migration Result view (it never owns one)."""
+        """Show the KiCad project of the box in the migration Result view (it never owns one, TBL-04).
+
+        A project gives "Name (folder)" and no note; any other state gives what the box holds and the note of that
+        state, from the same resolved state as line A. While the box is being checked the view shows what the box
+        holds and no note, never the answer for an older text.
+        """
         dialog = self._migration_dialog
-        if dialog is not None:
-            dest = self._dest_path()
-            dialog.set_destination(str(dest) if dest is not None else "")
+        if dialog is None:
+            return
+        state = self._project
+        folder = str(state.folder) if state.folder is not None else ""
+        if self._project_check is not None:
+            dialog.set_destination(self._dest_combo.currentText(), None, folder=str(self._dest_path() or ""))
+        elif state.kind == kicad_project.PROJECT:
+            dialog.set_destination(state.display, None, folder=folder)
+        elif state.kind == kicad_project.EMPTY:
+            dialog.set_destination("", kicad_project.state_note(state))
+        else:
+            dialog.set_destination(self._dest_combo.currentText(), kicad_project.state_note(state), folder=folder)
 
     def _set_migration_status(self, text: str, severity: Severity):
         """Show an outcome under the Result view's buttons; nothing happens with no migration window."""
@@ -2515,9 +2533,9 @@ class MainWindow(QMainWindow):
             dialog.set_result_status(text, severity)
 
     def _on_migration_destination_changed(self, folder: str):
-        """Browse... in the Result view: the main window takes the folder, then echoes it back."""
+        """Browse... in the Result view: the main window takes the project; the view shows it as soon as it is
+        resolved (a project picked by file is known at once)."""
         self._use_destination(folder)
-        self._mirror_destination()
 
     def _on_migration_dialog_finished(self, _result: int):
         dialog, self._migration_dialog = self._migration_dialog, None

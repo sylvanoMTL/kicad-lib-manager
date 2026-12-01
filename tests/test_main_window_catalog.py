@@ -619,7 +619,7 @@ class StubDialog(QDialog):
     def __init__(self, *args, parent=None, **kwargs):
         super().__init__(parent)
 
-    def set_destination(self, text):
+    def set_destination(self, text, note=None, *, folder=""):
         pass
 
     def is_installing(self):
