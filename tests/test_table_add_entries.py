@@ -442,3 +442,62 @@ def test_shared_footprint_entry_repointed(tmp_path):
         b"Gone/Footprints/Atomic_Footprints.pretty", SHARED_REL.encode()
     )
     assert _backups(tmp_path) == ["fp-lib-table_backup_1"]
+
+
+# -- add_project_entries reports the names it wrote or repointed (plan 18-06, TBL-07) ---------------------
+
+def test_add_project_entries_reports_the_added_names(tmp_path):
+    _seed(tmp_path)
+
+    result = tg.add_project_entries(tmp_path, symbol=(NICK, SYM_REL), footprint=(NICK, FP_REL), repo_root=tmp_path)
+
+    assert result.sym_written == (NICK,)
+    assert result.fp_written == (NICK,)
+    # the same issues the older entry point reports for the same call
+    again = tmp_path / "again"
+    again.mkdir()
+    _seed(again)
+    assert [(i.code, i.text) for i in result.issues] == [
+        (i.code, i.text) for i in _add_both(again)
+    ]
+
+
+def test_add_project_entries_reports_a_repointed_name(tmp_path):
+    original = (
+        b"(fp_lib_table\n  (version 7)\n"
+        b'  (lib (name "IC_New_TI")(type "KiCad")(uri "${KICAD_LIB_GITHUB}/Gone/IC_New_TI.pretty")'
+        b'(options "")(descr ""))\n)\n'
+    )
+    (tmp_path / "fp-lib-table").write_bytes(original)
+
+    result = tg.add_project_entries(tmp_path, footprint=(NICK, FP_REL), repo_root=tmp_path)
+
+    assert result.sym_written == ()
+    assert result.fp_written == (NICK,)
+    assert [i.code for i in result.issues if i.code == "table.entry_updated"] == ["table.entry_updated"]
+
+
+def test_add_project_entries_reports_nothing_for_listed_missing_and_skipped(tmp_path):
+    _seed(tmp_path)
+    _add_both(tmp_path)
+
+    listed = tg.add_project_entries(tmp_path, symbol=(NICK, SYM_REL), footprint=(NICK, FP_REL), repo_root=tmp_path)
+    assert (listed.sym_written, listed.fp_written) == ((), ())
+
+    other = tmp_path / "other"
+    other.mkdir()
+    _seed(other)
+    missing = tg.add_project_entries(
+        other, symbol=("Other", "Custom/Symbols/Other.kicad_sym"), repo_root=other, add_missing=False,
+    )
+    assert (missing.sym_written, missing.fp_written) == ((), ())
+
+    clash = tmp_path / "clash"
+    clash.mkdir()
+    (clash / "sym-lib-table").write_bytes(
+        b'(sym_lib_table\n  (version 7)\n  (lib (name "IC_New_TI")(type "KiCad")'
+        b'(uri "D:/elsewhere/IC_New_TI.kicad_sym")(options "")(descr ""))\n)\n'
+    )
+    skipped = tg.add_project_entries(clash, symbol=(NICK, SYM_REL), repo_root=clash)
+    assert (skipped.sym_written, skipped.fp_written) == ((), ())
+    assert [i.code for i in skipped.issues if i.severity is Severity.WARNING] == ["table.external_clash"]

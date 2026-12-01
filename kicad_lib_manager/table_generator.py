@@ -652,10 +652,29 @@ def _add_entry(tag: str, path: Path, nickname: str, rel_path: str,
     return outcome
 
 
+@dataclass
+class AddResult:
+    """What adding one library's entries did: the Issues, and the nicknames whose row was added or repointed."""
+    issues: list[Issue] = field(default_factory=list)
+    sym_written: tuple[str, ...] = ()
+    fp_written: tuple[str, ...] = ()
+
+
 def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = None,
                         footprint: tuple[str, str] | None = None, repo_root: Path,
                         add_missing: bool = True, fold: bool | None = None,
                         stock: Mapping[str, str] | None = None) -> list[Issue]:
+    """The Issues of add_project_entries, for a caller that needs no more."""
+    return add_project_entries(
+        dest_folder, symbol=symbol, footprint=footprint, repo_root=repo_root,
+        add_missing=add_missing, fold=fold, stock=stock,
+    ).issues
+
+
+def add_project_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = None,
+                        footprint: tuple[str, str] | None = None, repo_root: Path,
+                        add_missing: bool = True, fold: bool | None = None,
+                        stock: Mapping[str, str] | None = None) -> AddResult:
     """Add managed entries to sym-lib-table and fp-lib-table, each under its own nickname.
 
     symbol and footprint are (nickname, repo-relative posix path) pairs; only the ones given are
@@ -666,20 +685,24 @@ def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = N
     by hand, is never edited and gives a warning. A missing table is created from the same
     template Generate uses. With add_missing false no entry is ever added or created: a table
     that does not list the nickname gives "table.not_listed" (an install into an existing library).
+
+    The result names the nicknames whose row was added or repointed, per table; a listed, missing or
+    skipped entry is not among them.
     """
     if not dest_folder.is_dir():
-        return [Issue(Severity.ERROR, "table.dest_missing", MISSING_FOLDER_TEXT.format(folder=dest_folder))]
+        return AddResult([Issue(Severity.ERROR, "table.dest_missing", MISSING_FOLDER_TEXT.format(folder=dest_folder))])
     refusal = _settings_folder_refusal(dest_folder)
     if refusal is not None:
-        return [refusal]
+        return AddResult([refusal])
 
     issues: list[Issue] = []
+    result = AddResult(issues)
     requested = [
         (tag, pair) for tag, pair in (("sym_lib_table", symbol), ("fp_lib_table", footprint))
         if pair is not None
     ]
     if not requested:
-        return issues
+        return result
     backup_number = _next_backup_number(dest_folder)
     outcomes: list[tuple[str, str, str, str]] = []  # (filename, nickname, outcome, rel_path)
     for tag, (nickname, rel_path) in requested:
@@ -687,11 +710,16 @@ def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = N
         outcome = _add_entry(tag, dest_folder / filename, nickname, rel_path, backup_number, issues,
                              repo_root=repo_root, add_missing=add_missing, fold=fold, stock=stock)
         outcomes.append((filename, nickname, outcome, rel_path))
+        if outcome in ("added", "updated"):
+            if tag == "sym_lib_table":
+                result.sym_written = (nickname,)
+            else:
+                result.fp_written = (nickname,)
 
     if len(outcomes) == 2 and all(outcome == "added" for _, _, outcome, _ in outcomes):
         issues.append(Issue(Severity.SUCCESS, "table.entries_added",
                             f"Added {outcomes[0][1]} to sym-lib-table and {outcomes[1][1]} to fp-lib-table"))
-        return issues
+        return result
     for filename, nickname, outcome, rel_path in outcomes:
         if outcome == "added":
             issues.append(Issue(Severity.SUCCESS, "table.entry_added",
@@ -705,7 +733,7 @@ def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = N
         elif outcome == "missing":
             issues.append(Issue(Severity.INFO, "table.not_listed",
                                 f"{filename} does not list {nickname}"))
-    return issues
+    return result
 
 
 def list_backup_pairs(folder: Path) -> list[tuple[int, Path | None, Path | None]]:

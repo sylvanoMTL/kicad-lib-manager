@@ -805,6 +805,50 @@ def test_install_writes_the_picked_project_lists(qtbot, make_window, make_projec
     assert NEW_FP_LIB in (board / "fp-lib-table").read_text(encoding="utf-8")
 
 
+def global_row(name: str) -> str:
+    return f'  (lib (name "{name}")(type "KiCad")(uri "${{KICAD_SYMBOL_DIR}}/{name}.kicad_sym")(options "")(descr "g"))\n'
+
+
+def test_install_repointing_a_row_names_a_shadowed_global_library(qtbot, make_window, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo, _managed(LIB, "Custom/Symbols/Gone.kicad_sym"))
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    global_sym = make_window.config_file.parent / "sym-lib-table"
+    global_sym.write_text("(sym_lib_table\n  (version 7)\n" + global_row(LIB) + ")\n", encoding="utf-8")
+    global_before = global_sym.read_bytes()
+    settings.add_dest_to_history(str(tmp_path / "elsewhere" / "other.kicad_pro"))
+
+    dialog, _ = run_install(qtbot, w, repo, LIB, False)
+
+    updated = f"Updated: {LIB} in sym-lib-table now points at {SYM_REL}"
+    shadow = f"KiCad's global lists also hold 1 of these libraries; this project uses its own row: {LIB}."
+    text, severity = dialog.rows["tables"]
+    assert text.startswith(updated)
+    assert text.endswith(f" {shadow}")
+    assert severity is Severity.WARNING
+    assert shadow in log_text(w)
+    assert settings.load_dest_history()[0] == str(next(repo.glob("*.kicad_pro")))
+    assert global_sym.read_bytes() == global_before
+    assert not list(global_sym.parent.glob("*_backup_*"))
+
+
+def test_install_that_changes_nothing_leaves_the_recent_list(qtbot, make_window, tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    usb_tables(repo, _managed(LIB, SYM_REL))
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    global_sym = make_window.config_file.parent / "sym-lib-table"
+    global_sym.write_text("(sym_lib_table\n  (version 7)\n" + global_row(LIB) + ")\n", encoding="utf-8")
+    elsewhere = str(tmp_path / "elsewhere" / "other.kicad_pro")
+    settings.add_dest_to_history(elsewhere)
+
+    run_install(qtbot, w, repo, LIB, False)
+
+    assert "KiCad's global lists also hold" not in log_text(w)
+    assert settings.load_dest_history()[0] == elsewhere
+
+
 # -- drag and drop, toolbar button and busy state (plan 05-08, UX-01, D-03, D-19) -------------
 
 BUSY_TEXT = "Import is unavailable while a scan is running."

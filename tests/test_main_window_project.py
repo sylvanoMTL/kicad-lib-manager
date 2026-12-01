@@ -7,6 +7,7 @@ the window exists, and no dialog is ever opened.
 
 import os
 import shutil
+import types
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox
 
 from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
+from kicad_lib_manager.importer.layout import RepoLayout
+from kicad_lib_manager.importer.plan import InstallResult
 from kicad_lib_manager.models import (
     AddonPackage, AddonScan, FootprintLibrary, FootprintRef, ScanResult, Severity, SymbolLibrary,
 )
@@ -1136,3 +1139,198 @@ def test_the_remembered_project_is_read_at_the_start(qtbot, make_window, tmp_pat
     window = make_window(scan)
     assert ticked(window) == (["S2"], [])
     assert "Read the ticks from the library lists of board: 1 symbol library is ticked." in log_text(window)
+
+
+# -- Install Part on the shared check: the shadowing line, the recent list, the write-path invariant (plan 18-06) --
+
+class RecordingDialog:
+    """Stands in for the import dialog: records the post-install status rows the main window sets."""
+
+    def __init__(self):
+        self.calls = []
+
+    def is_installing(self):
+        return False
+
+    def is_committing(self):
+        return False
+
+    def is_probing(self):
+        return False
+
+    def is_finishing(self):
+        return False
+
+    def reject(self):
+        pass
+
+    def set_post_install_status(self, row, text, severity):
+        self.calls.append((row, text, severity))
+
+    @property
+    def rows(self):
+        return {row: (text, severity) for row, text, severity in self.calls}
+
+
+def run_install(qtbot, window, *, library="New", footprint="NewFP", new_library=True):
+    """Report an install of library/footprint to the window with a recording dialog; return the dialog."""
+    layout = RepoLayout.for_repo(window._root)
+    plan = types.SimpleNamespace(
+        symbol_name="PART", library=library, new_symbol_lib=new_library, new_footprint_lib=new_library,
+        footprint_library=footprint,
+        symbol_lib_path=layout.symbols_dir / f"{library}.kicad_sym",
+        pretty_path=layout.footprints_dir / f"{footprint}.pretty",
+        layout=layout,
+    )
+    dialog = RecordingDialog()
+    window._import_dialog = dialog
+    try:
+        window._on_import_installed(
+            InstallResult(ok=True, library=library, new_library=new_library, touched=(), issues=()), plan,
+        )
+        qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        settle(qtbot, window)
+    finally:
+        window._import_dialog = None
+    return dialog
+
+
+ADDED = "Added New to sym-lib-table and NewFP to fp-lib-table"
+SHADOW_SENTENCE = "KiCad's global lists also hold 1 of these libraries; this project uses its own row: New."
+
+
+def test_install_writes_the_picked_project(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    window._dest_combo.setEditText(str(project))
+
+    dialog = run_install(qtbot, window)
+
+    assert '(uri "${KICAD_LIB_GITHUB}/Custom/Symbols/New.kicad_sym")' in (project / "sym-lib-table").read_text(
+        encoding="utf-8"
+    )
+    assert '(uri "${KICAD_LIB_GITHUB}/Custom/Footprints/NewFP.pretty")' in (project / "fp-lib-table").read_text(
+        encoding="utf-8"
+    )
+    assert dialog.rows["tables"] == (ADDED, Severity.SUCCESS)
+    assert settings.load_dest_history()[0] == str(project / "board.kicad_pro")
+    assert "KiCad's global lists also hold" not in log_text(window)
+    # KiCad's global lists were only read
+    assert (make_window.global_folder / "sym-lib-table").read_bytes() == b"(sym_lib_table\r\n  (version 7)\r\n)\r\n"
+    assert not list(make_window.global_folder.glob("*_backup_*"))
+
+
+def test_install_names_a_shadowed_global_library(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    global_before = folder_state(make_window.global_folder)
+    window._dest_combo.setEditText(str(project))
+
+    dialog = run_install(qtbot, window)
+
+    assert dialog.rows["tables"] == (f"{ADDED} {SHADOW_SENTENCE}", Severity.WARNING)
+    assert SHADOW_SENTENCE in log_text(window)
+    assert COLORS["warning"].lower() in line_of(window, SHADOW_SENTENCE).lower()
+    assert settings.load_dest_history()[0] == str(project / "board.kicad_pro")
+    assert folder_state(make_window.global_folder) == global_before
+
+
+def test_install_that_changes_nothing_adds_no_shadowing_line(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    other = make_project(tmp_path / "other", "other")  # remembered after board, so it heads the recent list
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    window._dest_combo.setEditText(str(project))
+    run_install(qtbot, window)
+    settings.add_dest_to_history(str(other / "other.kicad_pro"))
+    log_before = log_text(window).count(SHADOW_SENTENCE)
+
+    # the same install again: both rows are listed already, nothing is written
+    dialog = run_install(qtbot, window)
+
+    text, severity = dialog.rows["tables"]
+    assert SHADOW_SENTENCE not in text
+    assert severity is Severity.INFO
+    assert log_text(window).count(SHADOW_SENTENCE) == log_before
+    assert settings.load_dest_history()[0] == str(other / "other.kicad_pro")  # the recent list was not touched
+
+
+def test_install_repointing_a_row_remembers_the_project(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    other = make_project(tmp_path / "other", "other")
+    (project / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + _managed_row("New", "Custom/Symbols/Gone.kicad_sym") + ")\n",
+        encoding="utf-8",
+    )
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    settings.add_dest_to_history(str(other / "other.kicad_pro"))
+    window._dest_combo.setEditText(str(project))
+
+    dialog = run_install(qtbot, window, new_library=False)
+
+    text, severity = dialog.rows["tables"]
+    assert text.startswith("Updated: New in sym-lib-table now points at Custom/Symbols/New.kicad_sym")
+    assert text.endswith(f" {SHADOW_SENTENCE}")
+    assert severity is Severity.WARNING
+    assert settings.load_dest_history()[0] == str(project / "board.kicad_pro")
+
+
+def atomic_scan() -> ScanResult:
+    return ScanResult(
+        symbol_libs=[SymbolLibrary("Atomic_New", "Custom/Symbols/Atomic_New.kicad_sym", "Custom", selected=True)],
+        footprint_libs=[
+            FootprintLibrary("Atomic_Footprints", "Custom/Footprints/Atomic_Footprints.pretty", "Custom", selected=True),
+        ],
+    )
+
+
+def watched_folders(make_window, *extra: Path) -> list[Path]:
+    return [make_window.global_folder, make_window.global_folder.parent, *extra]
+
+
+def test_every_write_goes_through_the_project_check(qtbot, make_window, tmp_path):
+    """The assumption-delta invariant: Generate, the migration's Generate and Install Part write one folder only."""
+    window = make_window(atomic_scan())
+    project = make_window.project
+    library = window._root
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    def entry_points():
+        return [
+            ("generate", window._on_generate),
+            ("migration", window._run_migration_generate),
+            ("install", lambda: run_install(qtbot, window, library="Atomic_New", footprint="Atomic_Footprints")),
+        ]
+
+    # 1. the box on a folder that is not a project: nothing is written, the refusal is logged
+    window._dest_combo.setEditText(str(plain))
+    watched = [plain, library, make_window.global_folder]
+    before = [folder_state(folder) for folder in watched]
+    for name, run in entry_points():
+        run()
+        settle(qtbot, window)
+        assert [folder_state(folder) for folder in watched] == before, name
+    assert log_text(window).count(kicad_project.NOT_A_PROJECT_TEXT) == 3
+
+    # 2. the box on a project: the list files appear in the project's folder and nowhere else
+    window._dest_combo.setEditText(str(project))
+    for name, run in entry_points():
+        (project / "sym-lib-table").unlink(missing_ok=True)
+        (project / "fp-lib-table").unlink(missing_ok=True)
+        run()
+        settle(qtbot, window)
+        assert (project / "sym-lib-table").is_file(), name
+        assert (project / "fp-lib-table").is_file(), name
+        assert [folder_state(folder) for folder in [plain, library, make_window.global_folder]] == before, name
+    assert sorted(path.name for path in make_window.global_folder.iterdir()) == [
+        "fp-lib-table", "kicad_common.json", "sym-lib-table",
+    ]

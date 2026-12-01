@@ -40,7 +40,7 @@ from .library_scanner import (
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
-    add_library_entries, capped_names, library_counts, write_project_tables, restore_backup_pair,
+    AddResult, add_project_entries, capped_names, library_counts, write_project_tables, restore_backup_pair,
     stock_descriptions, table_info, TableInfo,
 )
 from .models import Issue, ScanResult, Severity
@@ -2197,7 +2197,7 @@ class MainWindow(QMainWindow):
             # The footprint library's entry is offered whenever it is a folder of this repo, new or not,
             # so a shared Atomic_Footprints missing from fp-lib-table is added (WR-05); add_library_entries
             # leaves a table that already lists it unchanged
-            issues = add_library_entries(
+            added = add_project_entries(
                 dest,
                 symbol=(library, pending.sym_rel_path) if pending.new_symbol_lib else None,
                 footprint=(
@@ -2208,8 +2208,10 @@ class MainWindow(QMainWindow):
                 repo_root=self._root,
                 stock=self._stock_descriptions(),
             )
+            issues = added.issues
             self._log_issues(issues)
             text, severity = self._tables_outcome(issues)
+            text, severity = self._after_install_write(check.state, added, text, severity)
             self._set_import_status("tables", text, severity)
             # Same rule as Generate: the path variables are offered for change after every
             # table write, never written silently
@@ -2221,7 +2223,7 @@ class MainWindow(QMainWindow):
         # An existing library is never added here (D-04): a stale entry is repointed, a clash is
         # warned about, and a library the tables lack keeps the Generate hint. An unreadable
         # table now shows its read error in the tables row instead of the Generate hint.
-        issues = add_library_entries(
+        repointed = add_project_entries(
             dest,
             symbol=(library, pending.sym_rel_path),
             footprint=(
@@ -2233,6 +2235,7 @@ class MainWindow(QMainWindow):
             add_missing=False,
             stock=self._stock_descriptions(),
         )
+        issues = repointed.issues
         not_listed = {issue.text for issue in issues if issue.code == "table.not_listed"}
         missing = [
             name for name, table in (
@@ -2247,6 +2250,7 @@ class MainWindow(QMainWindow):
             for issue in issues
         ):
             text, severity = self._tables_outcome(issues)
+            text, severity = self._after_install_write(check.state, repointed, text, severity)
             self._set_import_status("tables", text, severity)
         if any(issue.code == "table.entry_updated" for issue in issues):
             self._sync_path_vars()
@@ -2260,6 +2264,24 @@ class MainWindow(QMainWindow):
             self._log_issues([Issue(Severity.WARNING, "import.not_in_tables", hint)])
             self._set_import_status("generate_hint", f"⚠ {hint}", Severity.WARNING)
 
+    def _after_install_write(self, project: kicad_project.ProjectState, added: AddResult,
+                             text: str, severity: Severity) -> tuple[str, Severity]:
+        """After Install Part wrote or repointed a row: remember the project and name a shadowed global library.
+
+        Nothing happens when no row changed. The shadowing line (D-12, TBL-07) is logged as a warning and appended
+        to the Library tables row after a space, which raises the row to a warning. Returns the row's text and severity.
+        """
+        if not (added.sym_written or added.fp_written):
+            return text, severity
+        self._remember_project(project)
+        shadow = kicad_project.shadow_issue(kicad_project.shadowed_names(
+            added.sym_written, added.fp_written, self._global_folders(),
+        ))
+        if shadow is None:
+            return text, severity
+        self._log_issues([shadow])
+        return f"{text} {shadow.text}", Severity.WARNING
+
     def _set_import_status(self, row: str, text: str, severity: Severity):
         """Update a status row of the Result view; nothing happens once the dialog is closed."""
         dialog = self._import_dialog
@@ -2268,7 +2290,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _tables_outcome(issues: list[Issue]) -> tuple[str, Severity]:
-        """The Library tables row of the Result view, from the Issues of add_library_entries (D-17).
+        """The Library tables row of the Result view, from the Issues of add_project_entries (D-17).
 
         Used for a new library and, when a table was repointed or a name clashed, for an
         existing one. A clash makes the row a warning; a repoint makes it a success.
