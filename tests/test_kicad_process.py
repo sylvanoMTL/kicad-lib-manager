@@ -56,6 +56,52 @@ def test_failure_to_list_processes_is_silent(monkeypatch, error):
     assert kicad_running(platform="linux") == []
 
 
+def _fake_run_rc(stdout, returncode):
+    def run(args, **kwargs):
+        return SimpleNamespace(stdout=stdout, returncode=returncode)
+
+    return run
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+@pytest.mark.parametrize(
+    "stdout, returncode",
+    [
+        ("", 1),  # the command started but failed with nothing on its output
+        ("ERROR: Access denied\r\n", 1),  # the command failed with one error line
+        ("", 0),  # a list with no process at all is not a real process list
+        ("   \r\n", 0),
+    ],
+)
+def test_strict_check_reads_a_failed_listing_as_unknown_never_as_closed(monkeypatch, platform, stdout, returncode):
+    """WR-01: a listing that failed or came back empty is None (unknown), never [] (KiCad closed)."""
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc(stdout, returncode))
+    assert kicad_process.kicad_running_strict(platform=platform) is None
+    # The lenient check keeps its documented meaning for its callers: unknown reads as none running
+    assert kicad_running(platform=platform) == []
+
+
+def test_strict_check_reads_a_non_zero_exit_as_unknown_even_with_kicad_listed(monkeypatch):
+    """WR-01: a failed command is never trusted, whatever it printed."""
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc(_CSV, 1))
+    assert kicad_process.kicad_running_strict(platform="win32") is None
+
+
+def test_strict_check_reads_a_windows_message_line_as_unknown(monkeypatch):
+    """WR-01: an "ERROR:" or "INFO:" line with a zero exit code is not a process list."""
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc("ERROR: Access denied\r\n", 0))
+    assert kicad_process.kicad_running_strict(platform="win32") is None
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc("INFO: No tasks are running.\r\n", 0))
+    assert kicad_process.kicad_running_strict(platform="win32") is None
+
+
+def test_strict_check_reads_a_good_listing_without_kicad_as_closed(monkeypatch):
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc('"notepad.exe","3456","Console","1","10,000 K"\r\n', 0))
+    assert kicad_process.kicad_running_strict(platform="win32") == []
+    monkeypatch.setattr(kicad_process.subprocess, "run", _fake_run_rc("bash\n", 0))
+    assert kicad_process.kicad_running_strict(platform="linux") == []
+
+
 def test_windows_call_is_absolute_list_without_shell(monkeypatch):
     calls = []
     monkeypatch.setenv("SystemRoot", r"C:\Windows")

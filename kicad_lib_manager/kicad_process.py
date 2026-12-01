@@ -22,14 +22,16 @@ def kicad_running_strict(*, platform: str | None = None) -> list[str] | None:
     """Names of running KiCad processes; None when the process list could not be read.
 
     None means the caller cannot know whether KiCad runs, so a write into KiCad's folders must not count it as
-    closed (D-43).
+    closed (D-43). A command that cannot start, times out, ends with a non-zero exit code or lists no process
+    at all gives None: a real process list always holds at least one process (WR-01).
     """
     platform = sys.platform if platform is None else platform
     try:
         if platform == "win32":
             exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tasklist.exe"
             result = run_process([str(exe), "/NH", "/FO", "CSV"], text=True, errors="replace", timeout=5)
-            names = [row[0] for row in csv.reader(io.StringIO(result.stdout)) if row]
+            # A process row has five fields; an "INFO:" or "ERROR:" line is not a process
+            names = [row[0] for row in csv.reader(io.StringIO(result.stdout)) if len(row) >= 2]
         else:
             result = run_process(["ps", "-A", "-o", "comm="], text=True, errors="replace", timeout=5)
             names = [
@@ -38,6 +40,9 @@ def kicad_running_strict(*, platform: str | None = None) -> list[str] | None:
                 if line.strip()
             ]
     except (OSError, subprocess.SubprocessError):
+        return None
+    # A failed or empty listing is unknown, never "KiCad closed" (WR-01)
+    if result.returncode != 0 or not any(name.strip() for name in names):
         return None
     found = {
         n for n in (name.lower().removesuffix(".exe") for name in names)
