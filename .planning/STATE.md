@@ -6,10 +6,10 @@ current_phase: 17
 current_phase_name: Library Catalog
 status: verifying
 stopped_at: Completed 17-39-PLAN.md
-last_updated: "2026-11-30T21:56:58.445Z"
+last_updated: "2026-12-01T10:44:40.364Z"
 last_activity: 2026-11-30
 last_activity_desc: Phase 17 execution started
-state_head: 48d3588a68e973b21d7528db5efa39093eb69e38
+state_head: a23694cf06c24c7b29cd1cb9a8347115e2cfd014
 progress:
   total_phases: 8
   completed_phases: 3
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 Phase: 17 (Library Catalog) — EXECUTING
 Plan: 38 of 38
 Status: Phase complete — ready for verification
-Last activity: 2026-11-30 - Completed quick task 261130-to4: Fast read of KiCad's add-on folder
+Last activity: 2026-12-01 - Completed quick task 261201-eao: Keep KiCad add-on read results across starts
 
 Progress: [████░░░░░░] 38%
 
@@ -249,6 +249,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261129-kvy | Generate Tables keeps (disabled), (hidden), options and descriptions of rewritten entries, also after a move; moves are logged as moves | 2026-11-29 | d44af1b | [261129-kvy-generate-tables-keeps-the-settings-of-re](./quick/261129-kvy-generate-tables-keeps-the-settings-of-re/) |
 | 8 | Wurth conversion check 1 lists stale disabled entries that Generate Tables removed (17-20 live dry run) | 2026-11-29 | 2a97f2e | — |
 | 261130-to4 | Fast read of KiCad's add-on folder: light 3D-path pass and reuse of unchanged packages (70.7 s -> 5 s first read, 0.1 s re-read) | 2026-11-30 | 48d3588 | [261130-to4-fast-read-of-kicad-s-add-on-folder](./quick/261130-to4-fast-read-of-kicad-s-add-on-folder/) |
+| 261201-eao | Keep the KiCad add-on read results across starts (unchanged start: 0.2 s load + 0.1 s read, no file read) | 2026-12-01 | a23694c | [261201-eao-keep-kicad-add-on-read-results-across-st](./quick/261201-eao-keep-kicad-add-on-read-results-across-st/) |
 
 ## Deferred Items
 
