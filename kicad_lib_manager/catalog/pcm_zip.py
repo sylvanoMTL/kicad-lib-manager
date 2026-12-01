@@ -5,7 +5,8 @@ duplicates, encryption, entry count, sizes, the length of the longest target pat
 folders symbols, footprints, 3dmodels and resources are unpacked; a zip that also holds plugins, colors,
 templates or scripts (D-48's code-carrying folders) is refused whole; every other top-level entry (metadata.json,
 a readme, docs) is left out, never written, and named in one warning, as KiCad itself ignores it (D-43 as amended
-2026-11-30). The header checks run on every entry, left out or not. dest is removed on every refusal. Qt-free.
+2026-11-30). A zip with no symbols, footprints or 3D models is refused (WR-02). The header checks run on every
+entry, left out or not. dest is removed on every refusal. Qt-free.
 """
 
 import zipfile
@@ -35,6 +36,9 @@ NOT_LIBRARY_TEXT = (
     "The catalog installs library packages only, because plugins run code. "
     "Install it with KiCad's Plugin and Content Manager instead."
 )
+# The folders that make a package a library; resources alone (an icon) installs nothing usable (WR-02)
+LIBRARY_CONTENT_KINDS = ("symbols", "footprints", "3dmodels")
+NO_LIBRARY_TEXT = "This package holds no symbols, footprints or 3D models, so nothing was added."
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,11 @@ def _named(name: str, reason: str) -> Issue:
         "catalog.zip_refused",
         f"This package holds a file named {shown}, which is {reason}, so nothing of it was unpacked.",
     )
+
+
+def no_library() -> Issue:
+    """The refusal of a package with no symbols, footprints or 3D models (WR-02)."""
+    return Issue(Severity.ERROR, "catalog.zip_no_library", NO_LIBRARY_TEXT)
 
 
 def _plain(text: str) -> Issue:
@@ -183,6 +192,8 @@ def inspect_zip(
         else:
             ignored.add(top)  # a root file, another folder, or a file named like a library folder
     kinds = tuple(kind for kind in kicad_pcm.LIBRARY_KINDS if kind in found)
+    if not any(kind in LIBRARY_CONTENT_KINDS for kind in kinds):
+        return no_library()  # nothing to install: refused before a byte is unpacked (WR-02)
     return ZipReport(tuple(members), kinds, declared, longest, tuple(sorted(ignored)))
 
 

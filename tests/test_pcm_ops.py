@@ -1036,3 +1036,62 @@ def test_kicad_open_refusal_names_no_process():
     issue, names = pcm_ops._kicad_state(lambda: ["kicad", "pcbnew"])
     assert issue.code == "catalog.kicad_running" and issue.text == pcm_ops.KICAD_RUNNING_TEXT and "(" not in issue.text
     assert names == ("kicad", "pcbnew")  # the names stay for the callers that log them
+
+
+# -- WR-02: a package with no library content is refused before any write ----------
+
+EMPTY_PACKAGE = {"metadata.json": json.dumps({"identifier": IDENTIFIER}).encode("utf-8")}
+
+
+def test_install_of_a_package_with_no_library_content_is_refused(tmp_path):
+    config, package = _versions_world(tmp_path, files=EMPTY_PACKAGE)
+    setup, installed = _locate(tmp_path)
+    record_before = (config / "installed_packages.json").read_bytes()
+    plan = pcm_ops.plan_install(setup, package, installed, running=lambda: [], free_space=PLENTY)
+    assert plan.refusals == ()
+    staged = pcm_ops.stage_install(plan, fetch=pcmfixtures.fake_fetch(tmp_path / "pkg.zip"))
+    assert isinstance(staged, Issue) and staged.code == "catalog.zip_no_library"
+    third = tmp_path / "3rdparty"
+    assert not any((third / kind).exists() for kind in kicad_pcm.KINDS)
+    assert not (third / kicad_pcm.STAGING_FOLDER).exists()
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+@pytest.mark.parametrize("kinds", [(), ("resources",)])
+def test_apply_install_refuses_a_staged_download_with_no_library_folder(tmp_path, kinds):
+    """The second layer: a Staged with no library kind never writes KiCad's record."""
+    config, package = _versions_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    staged = replace(_staged(tmp_path, setup, package, installed), kinds=kinds)
+    record_before = (config / "installed_packages.json").read_bytes()
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.zip_no_library")]
+    third = tmp_path / "3rdparty"
+    assert not any((third / kind / FOLDER).exists() for kind in kicad_pcm.KINDS)
+    assert (config / "installed_packages.json").read_bytes() == record_before
+    assert staged.tree.is_dir()  # a refused apply keeps the staged download for discard
+
+
+def test_update_to_a_package_with_no_library_content_is_refused(tmp_path):
+    config, package, _ = _update_world(tmp_path)
+    pcmfixtures.make_pcm_zip(tmp_path / "new.zip", IDENTIFIER, EMPTY_PACKAGE)
+    third = tmp_path / "3rdparty"
+    folders_before, record_before = _addon_snapshot(third), (config / "installed_packages.json").read_bytes()
+    plan = _planned_update(tmp_path, package)
+    staged = pcm_ops.stage_update(plan, fetch=pcmfixtures.fake_fetch(tmp_path / "new.zip"))
+    assert isinstance(staged, Issue) and staged.code == "catalog.zip_no_library"
+    assert _addon_snapshot(third) == folders_before
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+@pytest.mark.parametrize("kinds", [(), ("resources",)])
+def test_apply_update_never_removes_the_installed_libraries_for_an_empty_package(tmp_path, kinds):
+    config, package, _ = _update_world(tmp_path)
+    plan, staged = _staged_update(tmp_path, package)
+    staged = replace(staged, kinds=kinds)
+    third = tmp_path / "3rdparty"
+    folders_before, record_before = _addon_snapshot(third), (config / "installed_packages.json").read_bytes()
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.zip_no_library")]
+    assert _addon_snapshot(third) == folders_before  # 1.0 stays in place
+    assert (config / "installed_packages.json").read_bytes() == record_before

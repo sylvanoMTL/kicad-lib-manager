@@ -275,3 +275,31 @@ def test_the_shared_rules_are_the_importers(tmp_path):
     info = zipfile.ZipInfo("a/b")
     info.external_attr = (stat.S_IFLNK | 0o777) << 16
     assert package.hostile_reason("a/b", info) == "a symbolic link"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [("metadata.json", b"{}")],  # only the package's own description
+        [("metadata.json", b"{}"), ("Symbols/Demo.kicad_sym", b"x"), ("FOOTPRINTS/x.pretty/a.kicad_mod", b"x")],
+        [("resources/icon.png", b"\x89PNG"), ("metadata.json", b"{}")],  # an icon is no library
+        [("symbols/", b""), ("footprints/", b""), ("readme.txt", b"hi")],  # empty library folders
+    ],
+)
+def test_a_package_with_no_library_content_is_refused(tmp_path, members):
+    """WR-02: nothing to install is a refusal before anything is unpacked, never an empty install."""
+    archive = _pack(tmp_path, members)
+    report = pcm_zip.inspect_zip(archive)
+    assert isinstance(report, Issue) and report.code == "catalog.zip_no_library"
+    dest = tmp_path / "out" / "tree"
+    result = pcm_zip.extract_checked(archive, dest)
+    assert isinstance(result, Issue)
+    assert (result.severity, result.code, result.text) == (Severity.ERROR, "catalog.zip_no_library", pcm_zip.NO_LIBRARY_TEXT)
+    assert "symbols, footprints or 3D models" in result.text and "nothing was added" in result.text
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("member", [GOOD, ("footprints/Demo.pretty/R_0603.kicad_mod", b"(footprint)\n"), ("3dmodels/R.step", b"x")])
+def test_one_library_kind_is_enough(tmp_path, member):
+    result = pcm_zip.extract_checked(_pack(tmp_path, [member, ("resources/icon.png", b"\x89PNG")]), tmp_path / "tree")
+    assert not isinstance(result, Issue), result

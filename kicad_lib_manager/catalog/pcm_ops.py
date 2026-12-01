@@ -480,6 +480,11 @@ def _inside_kind(third: Path, kind: str, target: Path) -> bool:
         return False
 
 
+def _has_library(staged: Staged) -> bool:
+    """True when the staged download holds a symbol, footprint or 3D model folder (pcm_zip refuses it otherwise)."""
+    return any(kind in pcm_zip.LIBRARY_CONTENT_KINDS for kind in staged.kinds)
+
+
 def _success_tail(setup: kicad_pcm.KicadSetup) -> str:
     return AUTO_ADD_TEXT if setup.lib_auto_add else NO_AUTO_ADD_TEXT
 
@@ -516,6 +521,8 @@ def apply_install(
             return [_refuse("catalog.kicad_record_changed", RECORD_CHANGED_TEXT.format(name=plan.name))]
     elif record is not None:
         return [_refuse("catalog.kicad_installed", INSTALLED_TEXT.format(name=plan.name))]
+    if not _has_library(staged):
+        return [pcm_zip.no_library()]
     existing = _package_folder(third, plan.folder_id)
     if existing is not None:
         if plan.reinstall:
@@ -755,6 +762,8 @@ def apply_update(
         or not record.official
     ):
         return [_refuse("catalog.kicad_record_changed", RECORD_CHANGED_TEXT.format(name=plan.name))]
+    if not _has_library(staged):
+        return [pcm_zip.no_library()]  # never set the installed version aside for nothing (WR-02)
     olds: list[tuple[Path, Path]] = []
     for kind in kicad_pcm.KINDS:
         current = third / kind / plan.folder_id
