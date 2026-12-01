@@ -835,6 +835,14 @@ NOT_PUT_BACK_TEXT = (
 REMOVE_LEFTOVER_TEXT = (
     "Part of {name} could not be deleted yet ({reason}). It is deleted the next time the catalog starts a job."
 )
+BAD_RECORD_TEXT = (
+    "KiCad's record of {name} gives it a name that is not a plain folder name, so nothing was removed. "
+    "Remove it with KiCad's Plugin and Content Manager."
+)
+OUTSIDE_TEXT = (
+    "A folder of {name} leads outside KiCad's add-on folder ({folder}), so nothing was removed. "
+    "Remove it with KiCad's Plugin and Content Manager."
+)
 
 
 @dataclass(frozen=True)
@@ -873,13 +881,31 @@ def _size_of(folders) -> int:
     return total
 
 
+def _bad_record(identifier: str, name: str) -> Issue | None:
+    """The refusal of a record identifier that is no plain folder name (an absolute path, a separator, '..')."""
+    if kicad_pcm.valid_identifier(identifier):
+        return None
+    return _refuse("catalog.bad_identifier", BAD_RECORD_TEXT.format(name=name))
+
+
 def _package_folders(third: Path, folder_id: str, name: str) -> tuple[list[Path], Issue | None]:
-    """The package's own folders of KiCad's eight kinds that exist; the refusal of a link in place of one."""
+    """The package's own folders of KiCad's eight kinds that exist; the refusal of a link in place of one.
+
+    Every folder must resolve straight inside <third>/<kind> (kicad_pcm.package_folder): a bad folder name or a
+    kind folder that is a link or junction to another place refuses the whole Remove (WR-03).
+    """
     found: list[Path] = []
+    if not kicad_pcm.valid_folder_id(folder_id):
+        return found, _refuse("catalog.bad_identifier", BAD_RECORD_TEXT.format(name=name))
     for kind in kicad_pcm.KINDS:
-        folder = third / kind / folder_id
+        folder = third / kind / folder_id  # one plain folder name below the kind folder
         if _is_link(folder):
             return found, _refuse("catalog.kicad_link", LINK_TEXT.format(name=name, folder=folder.as_posix()))
+        if not os.path.lexists(folder):
+            continue
+        if kicad_pcm.package_folder(third, kind, folder_id) is None:
+            shown = (third / kind).as_posix()
+            return found, _refuse("catalog.kicad_outside", OUTSIDE_TEXT.format(name=name, folder=shown))
         if folder.is_dir():
             found.append(folder)
     return found, None
@@ -905,7 +931,8 @@ def plan_remove(
     """Check a Remove without writing anything (D-43): only a library record of KiCad's official repository.
 
     Refusals: KiCad running or its state unknown, KiCad's settings or record unreadable, not recorded, not a
-    library, of another repository, a link in place of one of the package's folders.
+    library, of another repository, a record identifier that is no plain folder name, a link in place of one of
+    the package's folders, a kind folder that leads outside KiCad's add-on folder (WR-03).
     """
     refusals: list[Issue] = []
     issue, open_names = _kicad_state(running)
@@ -925,7 +952,7 @@ def plan_remove(
     symbols: tuple[str, ...] = ()
     footprints: tuple[str, ...] = ()
     if not isinstance(installed, Issue):
-        refusal = _removable(record, identifier, name)
+        refusal = _removable(record, identifier, name) or _bad_record(identifier, name)
         if refusal is not None:
             refusals.append(refusal)
         else:
@@ -976,6 +1003,9 @@ def apply_remove(
     installed = kicad_pcm.read_installed(setup)
     if isinstance(installed, Issue):
         return [installed]
+    bad = _bad_record(plan.identifier, plan.name)
+    if bad is not None or not kicad_pcm.valid_folder_id(plan.folder_id):
+        return [bad or _refuse("catalog.bad_identifier", BAD_RECORD_TEXT.format(name=plan.name))]
     if _removable(_record(installed, plan.identifier), plan.identifier, plan.name) is not None:
         return [_refuse("catalog.kicad_record_changed", RECORD_CHANGED_TEXT.format(name=plan.name))]
     folders, link = _package_folders(third, plan.folder_id, plan.name)

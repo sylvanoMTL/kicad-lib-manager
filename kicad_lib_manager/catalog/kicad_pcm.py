@@ -49,6 +49,8 @@ BACKUP_FOLDER = "installed_packages"
 BACKUPS_KEPT = 10
 # The identifier rule of the add-on list (the same as catalog.addons)
 IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# folder_id of an identifier that passes IDENTIFIER_RE: one plain folder name, no separator, drive or dot (WR-03)
+_FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 _REQUIRED_PACKAGE = (
     "name", "description", "description_full", "identifier", "type", "author", "license", "resources", "versions",
@@ -315,22 +317,52 @@ def folder_id(identifier: str) -> str:
     return identifier.replace(".", "_")
 
 
+def valid_identifier(identifier) -> bool:
+    """True when identifier follows the add-on list's rule, so its folder_id is one plain folder name (WR-03)."""
+    return isinstance(identifier, str) and IDENTIFIER_RE.fullmatch(identifier) is not None
+
+
+def valid_folder_id(folder) -> bool:
+    """True when folder is a folder_id of a valid identifier: one plain folder name (WR-03)."""
+    return isinstance(folder, str) and _FOLDER_RE.fullmatch(folder) is not None
+
+
+def package_folder(third_party: Path, kind: str, folder: str) -> Path | None:
+    """<third_party>/<kind>/<folder> when it may be acted on; None otherwise (WR-03).
+
+    folder must be a folder_id of a valid identifier (no separator, drive letter, '..' or empty name), kind one
+    of KINDS, and the path must resolve straight inside <third_party>/<kind>: a link or junction on the way (the
+    kind folder or the package folder) leads elsewhere and gives None. The folder need not exist.
+    """
+    if not valid_folder_id(folder) or kind not in KINDS:
+        return None
+    base = Path(third_party)
+    path = base / kind / folder
+    try:
+        if path.resolve().parent != base.resolve() / kind:
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return path
+
+
 def library_names(third_party: Path, folder: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(symbol library stems, footprint library stems) of a package in the add-on folder, each sorted without letter case.
 
     The symbol libraries are the .kicad_sym files below symbols/<folder>, the footprint libraries the .pretty
-    folders below footprints/<folder>, the two KiCad adds rows for (D-39). A folder that is not there gives ().
+    folders below footprints/<folder>, the two KiCad adds rows for (D-39). A folder that is not there, or that
+    package_folder refuses (a bad folder name, a path leading outside the add-on folder), gives ().
     """
-    def stems(base: Path, pattern: str, want_dir: bool) -> tuple[str, ...]:
-        if not base.is_dir():
+    def stems(base: Path | None, pattern: str, want_dir: bool) -> tuple[str, ...]:
+        if base is None or not base.is_dir():
             return ()
         found = {p.stem for p in base.rglob(pattern) if p.is_dir() == want_dir}
         return tuple(sorted(found, key=lambda name: (name.casefold(), name)))
 
     third_party = Path(third_party)
     return (
-        stems(third_party / "symbols" / folder, "*.kicad_sym", False),
-        stems(third_party / "footprints" / folder, "*.pretty", True),
+        stems(package_folder(third_party, "symbols", folder), "*.kicad_sym", False),
+        stems(package_folder(third_party, "footprints", folder), "*.pretty", True),
     )
 
 
@@ -649,8 +681,12 @@ class InstalledFile:
 
 
 def _present(setup: KicadSetup, identifier: str) -> bool:
+    if not valid_identifier(identifier):
+        return False  # never look at a path built from a name that is no folder name (WR-03)
     name = folder_id(identifier)
-    return any((setup.third_party / kind / name).exists() for kind in KINDS)
+    return any(
+        (folder := package_folder(setup.third_party, kind, name)) is not None and folder.exists() for kind in KINDS
+    )
 
 
 def _unknown_layout() -> Issue:

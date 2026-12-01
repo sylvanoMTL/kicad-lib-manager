@@ -1095,3 +1095,80 @@ def test_apply_update_never_removes_the_installed_libraries_for_an_empty_package
     assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.zip_no_library")]
     assert _addon_snapshot(third) == folders_before  # 1.0 stays in place
     assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+# -- WR-03: Remove acts only on a valid identifier's folders inside KiCad's add-on folder -------
+
+
+def _victim(tmp_path):
+    """A folder outside KiCad's add-on folder that holds a library file and must survive."""
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "Keep.kicad_sym").write_text("(kicad_symbol_lib)\n", encoding="utf-8")
+    return victim
+
+
+def _bad_record_world(tmp_path, identifier):
+    third = tmp_path / "3rdparty"
+    package = pcmfixtures.make_package(identifier, versions=[pcmfixtures.version_entry("1.0", sha256="ab" * 32)])
+    entry = pcmfixtures.installed_entry(package, "1.0")
+    config = pcmfixtures.make_kicad_config(tmp_path / "kicad", "10.0", third_party=third, installed=[entry], pcm={})
+    for kind in kicad_pcm.LIBRARY_KINDS:
+        (third / kind).mkdir(parents=True, exist_ok=True)
+    return config
+
+
+@pytest.mark.parametrize("bad", ["absolute", "..", "../victim", "a/b", "a\\b", "C:victim", "-x"])
+def test_remove_refuses_a_record_identifier_that_is_no_folder_name(tmp_path, bad):
+    victim = _victim(tmp_path)
+    identifier = str(victim) if bad == "absolute" else bad
+    config = _bad_record_world(tmp_path, identifier)
+    record_before = _sha(config / "installed_packages.json")
+    setup, installed = _locate(tmp_path)
+    assert identifier in [item.identifier for item in installed.packages]
+    plan = pcm_ops.plan_remove(setup, identifier, installed, running=lambda: [])
+    assert [i.code for i in plan.refusals] == ["catalog.bad_identifier"]
+    assert "Plugin and Content Manager" in plan.refusals[0].text and "nothing was removed" in plan.refusals[0].text
+    assert plan.folders == () and plan.size_bytes == 0 and plan.symbol_names == ()
+    assert pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups") == [plan.refusals[0]]
+    # a plan built by hand without the refusal is refused again at the apply
+    forged = replace(plan, refusals=(), folders=(victim,))
+    issues = pcm_ops.apply_remove(forged, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [i.code for i in issues] == ["catalog.bad_identifier"]
+    assert (victim / "Keep.kicad_sym").is_file()
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+def test_remove_refuses_a_kind_folder_that_leads_outside_the_add_on_folder(tmp_path):
+    """A junction or link in place of <3rdparty>/symbols must not let Remove reach another folder."""
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    outside = tmp_path / "outside"
+    (outside / FOLDER).mkdir(parents=True)
+    (outside / FOLDER / "Keep.kicad_sym").write_text("(kicad_symbol_lib)\n", encoding="utf-8")
+    shutil.rmtree(third / "symbols")
+    _make_link(outside, third / "symbols")
+    record_before = _sha(config / "installed_packages.json")
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    assert [i.code for i in plan.refusals] == ["catalog.kicad_outside"]
+    assert all(folder.parent.name != "symbols" for folder in plan.folders)
+    assert pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups") == [plan.refusals[0]]
+    forged = replace(plan, refusals=())
+    issues = pcm_ops.apply_remove(forged, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [i.code for i in issues] == ["catalog.kicad_outside"]
+    assert (outside / FOLDER / "Keep.kicad_sym").is_file()
+    assert (third / "footprints" / FOLDER).is_dir()  # nothing of the package was moved either
+    assert _sha(config / "installed_packages.json") == record_before
+
+
+def test_library_names_and_presence_never_read_outside_the_add_on_folder(tmp_path):
+    victim = _victim(tmp_path)
+    third = tmp_path / "3rdparty"
+    (third / "symbols").mkdir(parents=True)
+    assert kicad_pcm.library_names(third, str(victim)) == ((), ())
+    assert kicad_pcm.library_names(third, "../victim") == ((), ())
+    config = _bad_record_world(tmp_path, str(victim))
+    setup, installed = _locate(tmp_path)
+    (record,) = installed.packages
+    assert record.present is False
