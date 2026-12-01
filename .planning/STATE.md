@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Phase 18 UI-SPEC approved
-last_updated: "2026-12-01T16:18:52.207Z"
+stopped_at: Completed 18-01-PLAN.md
+last_updated: "2026-12-01T16:35:01.262Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 18 execution started
-state_head: c05004e91b422f42d395fc84c1bc9eb6062ac60e
+state_head: df528d02d0f4047e2a249c9b4d815600a683a4a7
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 87
-  completed_plans: 79
+  completed_plans: 80
   percent: 50
 ---
 
@@ -30,8 +30,8 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 1 of 8
-Status: Executing Phase 18
+Plan: 2 of 8
+Status: Ready to execute
 Last activity: 2026-12-01 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
@@ -118,6 +118,7 @@ Progress: [█████░░░░░] 50%
 | Phase 17 P36 | 20 min | 3 tasks | 7 files |
 | Phase 17 P37 | 11min | 3 tasks | 6 files |
 | Phase 17 P39 | 60 min | 3 tasks | 24 files |
+| Phase 18 P01 | 11 min | 2 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -209,6 +210,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 17]: 17-39: after a KiCad-way job the catalog window is not held; a busy line with a waiting bar shows while the main window reads its add-ons group
 - [Phase 17]: 17-39: a KiCad-way record without folders reads Folders gone with Remove only (no KiCad-way Reinstall); the app's empty staging folder in KiCad's add-on folder is dropped with os.rmdir only, never through a link
 - [Phase 17]: 17-39: a job's result leaves when its row moves on from the state the job left it in, another row is selected or the window closes
+- [Phase 18]: 18-01: a readable lock of another user or host refuses even when a sibling lock is unreadable; a blank user name never matches a lock (false refusal, never a false go-ahead)
+- [Phase 18]: 18-01: Generate refusal codes added: generate.global_folder, not_a_project, several_projects, project_open, project_open_unknown; the shared check kicad_project.check_write returns WriteCheck(state, Issue|None)
 
 ### Pending Todos
 
@@ -263,9 +266,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T15:00:13.386Z
-Stopped at: Phase 18 UI-SPEC approved
-Resume file: .planning/phases/18-project-local-table-model/18-UI-SPEC.md
+Last session: 2026-12-01T16:34:59.581Z
+Stopped at: Completed 18-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 
