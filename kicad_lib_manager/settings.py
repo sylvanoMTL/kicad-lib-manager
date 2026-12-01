@@ -55,10 +55,21 @@ def save_kicad_fp_dir(path: Path) -> None:
 
 # ── Scan cache ───────────────────────────────────────────────────────
 
+def scan_cache_folder() -> Path:
+    """The folder of the saved scans: scan_cache beside settings.ini (it follows the scratch switch)."""
+    return Path(get_settings().fileName()).parent / "scan_cache"
+
+
 def scan_cache_file(repo_root: Path) -> Path:
     """The saved scan of one repository folder: scan_cache/<hash>.json beside settings.ini, never in the repo."""
     key = hashlib.sha256(os.path.normcase(str(Path(repo_root).resolve())).encode("utf-8")).hexdigest()[:16]
-    return Path(get_settings().fileName()).parent / "scan_cache" / f"{key}.json"
+    return scan_cache_folder() / f"{key}.json"
+
+
+def addon_read_store_file(folder: Path, third_party: Path) -> Path:
+    """The kept read of one add-on folder: addons-<hash>.json in folder (the scan_cache folder), never in KiCad's folders."""
+    key = hashlib.sha256(os.path.normcase(str(Path(third_party).resolve())).encode("utf-8")).hexdigest()[:16]
+    return Path(folder) / f"addons-{key}.json"
 
 
 # ── Add-on list ──────────────────────────────────────────────────────

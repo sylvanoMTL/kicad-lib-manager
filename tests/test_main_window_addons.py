@@ -566,3 +566,87 @@ def test_a_collection_change_flips_a_link_without_reading_a_file(make_window, tm
     assert make_window.scans == 2
     assert row_of(group_of(window._tree._sym_tree), "PCM_Demo").text(3) == "OK"
     assert reads.counts() == (0, 0, 0)
+
+
+# ── The kept read of the add-on folder across app starts (quick task 261201-eao) ──────────────────────────────
+
+
+def group_rows(window) -> list:
+    """(name, status) of every row under the add-ons group of both trees."""
+    rows = []
+    for tree in (window._tree._sym_tree, window._tree._fp_tree):
+        rows.append([(item.text(0), item.text(3)) for item in walk(group_of(tree))])
+    return rows
+
+
+def kept_file(third: Path) -> Path:
+    return settings.addon_read_store_file(settings.scan_cache_folder(), third)
+
+
+def test_a_second_start_reads_no_add_on_file(make_window, tmp_path, monkeypatch):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    before = snapshot(third)
+    first = make_window()
+    make_window.wait_read(first)
+
+    kept = kept_file(third)
+    assert kept.is_file()
+    assert kept.parent == settings.scan_cache_file(make_window.repo).parent
+    assert Path(settings.get_settings().fileName()).resolve().parent in kept.resolve().parents
+    for outside in (third, make_window.repo, Path(os.environ["APPDATA"]) / "kicad"):
+        assert outside.resolve() not in kept.resolve().parents
+    rows = group_rows(first)
+    first.close()
+
+    reads = LibraryReads(monkeypatch, third)
+    second = make_window()
+    make_window.wait_read(second)
+
+    assert reads.counts() == (0, 0, 0)
+    assert second._addon_cache is not first._addon_cache
+    assert group_rows(second) == rows
+    assert snapshot(third) == before
+
+
+def test_a_corrupt_kept_read_is_ignored_and_written_again(make_window, tmp_path, monkeypatch, qtbot):
+    from kicad_lib_manager import scan_cache
+
+    third = make_kicad(tmp_path)
+    put_package(third)
+    first = make_window()
+    make_window.wait_read(first)
+    first.close()
+    kept = kept_file(third)
+    kept.write_text("{ this is not json", encoding="utf-8")
+
+    reads = LibraryReads(monkeypatch, third)
+    with qtbot.captureExceptions() as exceptions:
+        second = make_window()
+        make_window.wait_read(second)
+
+    assert exceptions == []
+    group = group_of(second._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["Demo Library"]
+    assert row_of(group, "PCM_Demo") is not None
+    assert reads.counts() == (1, 1, 0)
+    assert "Reading KiCad's add-on folder failed" not in log_text(second)
+    assert scan_cache.load_addon_store(kept, third, library_scanner.AddonReadCache()) is True
+
+
+def test_a_package_changed_between_starts_is_the_only_one_read(make_window, tmp_path, monkeypatch):
+    third = make_kicad(tmp_path)
+    put_package(third)
+    put_package(third, "com_github_acme_second")
+    first = make_window()
+    make_window.wait_read(first)
+    first.close()
+
+    put_package(third, "com_github_acme_second", footprint=FOOTPRINT_TEXT + "\n\n")
+    reads = LibraryReads(monkeypatch, third)
+    second = make_window()
+    make_window.wait_read(second)
+
+    assert reads.counts() == (1, 1, 0)
+    group = group_of(second._tree._sym_tree)
+    assert [group.child(i).text(0) for i in range(group.childCount())] == ["com_github_acme_second", "Demo Library"]

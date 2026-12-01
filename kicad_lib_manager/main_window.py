@@ -47,7 +47,7 @@ from .settings import (
     load_dest_history, add_dest_to_history,
     load_window_geometry, save_window_geometry, scan_cache_file,
     add_library_recent, clear_library_root, load_library_recent, save_library_root,
-    addon_index_file,
+    addon_index_file, addon_read_store_file, scan_cache_folder,
 )
 from .widgets.library_table import LibraryTableWidget
 from .widgets.log_panel import LogPanel
@@ -586,7 +586,8 @@ class MainWindow(QMainWindow):
         # newest read may answer (_addon_seq)
         self._addon_read: BackgroundTask | None = None
         self._addon_seq = 0
-        # The add-on folder's packages, reused between reads while their folders are unchanged; memory only, never saved
+        # The add-on folder's packages, reused between reads and between starts while their folders are unchanged;
+        # the kept read lies beside the saved scans
         self._addon_cache = AddonReadCache()
         self._addon_then: list = []  # what waits for the newest read (the end of a KiCad-way catalog job's follow-up)
         # The update check of KiCad's add-on list (D-49): the libraries KiCad installed that have a newer version on
@@ -2321,6 +2322,8 @@ class MainWindow(QMainWindow):
         collection_fp = {lib.nickname for lib in self._scan_result.footprint_libs} if self._scan_result else set()
         kicad_fp_dir = self._kicad_fp_dir
         cache = self._addon_cache
+        # Asked on the GUI thread: a read that outlives its window must not ask QSettings for a path later
+        store_folder = scan_cache_folder()
 
         def work():
             # Looked up at call time so tests can replace them; every folder read happens here, off the GUI thread
@@ -2333,7 +2336,12 @@ class MainWindow(QMainWindow):
                 for item in installed.packages if item.package_type == "library"
             }
             known_fp = collection_fp | get_kicad_default_fp_nicknames(kicad_fp_dir)
-            return scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names, known_fp=known_fp, cache=cache)
+            # The kept read of the last start is loaded once per add-on folder; neither it nor its saving is ever logged
+            store = addon_read_store_file(store_folder, setup.third_party)
+            cache.load_once(setup.third_party, lambda: scan_cache.load_addon_store(store, setup.third_party, cache))
+            scan = scan_addons(setup.third_party, prefix=setup.lib_prefix, names=names, known_fp=known_fp, cache=cache)
+            scan_cache.save_addon_store(store, setup.third_party, cache)
+            return scan
 
         self._addon_read = run_in_background(
             work,

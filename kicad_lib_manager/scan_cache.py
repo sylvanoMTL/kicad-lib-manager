@@ -5,6 +5,8 @@ settings, written atomically, and untrusted when read back: any wrong type, miss
 gives a plain note and a full scan. Freshness is a cheap stat walk (mtime and size, no file is
 parsed) plus the Custom git HEAD, the KiCad footprint folder and a hash of the code the scan depends
 on (the modules reachable from the scanner, so a widget or settings edit leaves the saved scan fresh).
+The read of KiCad's add-on folder is kept the same way (one file per add-on folder, with the same code
+hash and size cap), so a start reads only the add-on packages whose files changed.
 """
 
 import ast
@@ -18,7 +20,7 @@ from pathlib import Path
 
 from . import fsutil
 from .collection import CATALOG_FILE, MODELS_DIR, OWN_DIR, STAGING_DIR, THIRD_PARTY_DIR
-from .library_scanner import SKIP_DIRS, find_kicad_footprint_dir, models_rechecked
+from .library_scanner import SKIP_DIRS, AddonReadCache, find_kicad_footprint_dir, models_rechecked
 from .models import (
     STATUS_CHANGED,
     STATUS_NEW,
@@ -657,3 +659,57 @@ def update_library(
     folders.update(entries["folders"])
     fp["folders"] = sorted(folders)
     return save(cache_file, repo_root, kicad_fp_dir, fp, result)
+
+
+# ── KiCad's add-on folder read ───────────────────────────────────────
+
+ADDON_FORMAT = 1
+
+
+def _refuse_constant(name: str):
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def save_addon_store(store_file: Path, third_party: Path, cache: AddonReadCache) -> bool:
+    """Write the add-on read kept in cache when a read changed it; True when the file holds the store afterwards."""
+    try:
+        unsaved = cache.unsaved(third_party)
+        if unsaved is None:
+            return True
+        count, packages = unsaved
+        code = _code_signature()
+        if not code:
+            return False
+        payload = {
+            "format": ADDON_FORMAT,
+            "code": code,
+            "addon_folder": _repo_key(third_party),
+            "packages": packages,
+        }
+        text = json.dumps(payload, separators=(",", ":"))
+        if len(text) > MAX_CACHE_BYTES:
+            return False
+        Path(store_file).parent.mkdir(parents=True, exist_ok=True)
+        if fsutil.atomic_write_text(Path(store_file), text) is not None:
+            return False
+        cache.mark_saved(third_party, count)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def load_addon_store(store_file: Path, third_party: Path, cache: AddonReadCache) -> bool:
+    """Load the kept add-on read into cache; False (and nothing taken) for a file that is missing or cannot be trusted."""
+    try:
+        if Path(store_file).stat().st_size > MAX_CACHE_BYTES:
+            return False
+        payload = json.loads(Path(store_file).read_text(encoding="utf-8"), parse_constant=_refuse_constant)
+        code = _code_signature()
+        if (
+            type(payload) is not dict or type(payload["format"]) is not int or payload["format"] != ADDON_FORMAT
+            or not code or payload["code"] != code or payload["addon_folder"] != _repo_key(third_party)
+        ):
+            return False
+        return cache.restore(third_party, payload["packages"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+        return False

@@ -1,6 +1,7 @@
 import copy
 import fnmatch
 import json
+import math
 import os
 import re
 import stat
@@ -1559,30 +1560,199 @@ class _AddonPackageFacts:
 
 
 class AddonReadCache:
-    """The facts read from KiCad's add-on packages, kept between reads while a package's folders are unchanged (memory only)."""
+    """The facts read from KiCad's add-on packages, kept between reads while a package's folders are unchanged.
+
+    The store is also kept on disk between app starts (scan_cache.save_addon_store and load_addon_store); a
+    change count and a saved count per add-on folder say whether the file still holds what the store holds.
+    """
 
     def __init__(self) -> None:
         # A cancelled read keeps running beside the next one, so two reads can use the store at once
         self._lock = threading.Lock()
         self._packages: dict[tuple[str, str], _AddonPackageFacts] = {}
+        self._changes: dict[str, int] = {}
+        self._saved: dict[str, int] = {}
+        # load_once: a read arriving while the kept file is loaded waits for the load, then reuses it
+        self._load_lock = threading.Lock()
+        self._loaded: set[str] = set()
 
     def get(self, third_party: Path, folder_id: str) -> _AddonPackageFacts | None:
         with self._lock:
             return self._packages.get((str(third_party), folder_id))
 
     def put(self, third_party: Path, folder_id: str, facts: _AddonPackageFacts) -> None:
+        key = str(third_party)
         with self._lock:
-            self._packages[(str(third_party), folder_id)] = facts
+            self._packages[(key, folder_id)] = facts
+            self._changes[key] = self._changes.get(key, 0) + 1
 
     def retain(self, third_party: Path, folder_ids: Collection[str]) -> None:
         """Drop the packages of third_party that are not in folder_ids (their folders are gone)."""
         key = str(third_party)
         with self._lock:
-            for stale in [k for k in self._packages if k[0] == key and k[1] not in folder_ids]:
-                del self._packages[stale]
+            stale = [k for k in self._packages if k[0] == key and k[1] not in folder_ids]
+            for k in stale:
+                del self._packages[k]
+            if stale:
+                self._changes[key] = self._changes.get(key, 0) + 1
+
+    def unsaved(self, third_party: Path) -> tuple[int, list] | None:
+        """(change count, the folder's packages as JSON types by folder id) when the kept file is behind, else None."""
+        key = str(third_party)
+        with self._lock:
+            count = self._changes.get(key, 0)
+            if self._saved.get(key, 0) == count:
+                return None
+            held = sorted(((k[1], v) for k, v in self._packages.items() if k[0] == key), key=lambda pair: pair[0])
+        # The facts are immutable, so they are encoded outside the lock
+        return count, [_addon_facts_json(folder_id, facts) for folder_id, facts in held]
+
+    def mark_saved(self, third_party: Path, count: int) -> None:
+        """Record that the kept file holds the store as it was at change count count."""
+        with self._lock:
+            self._saved[str(third_party)] = count
+
+    def restore(self, third_party: Path, packages) -> bool:
+        """Take the packages of a kept read (JSON types) for third_party; all or nothing, False for anything odd."""
+        try:
+            if type(packages) is not list:
+                return False
+            decoded: dict[str, _AddonPackageFacts] = {}
+            for item in packages:
+                folder_id, facts = _addon_facts_from_json(item)
+                if folder_id in decoded:
+                    return False
+                decoded[folder_id] = facts
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+            return False
+        key = str(third_party)
+        with self._lock:
+            held = any(k[0] == key for k in self._packages)
+            for folder_id, facts in decoded.items():
+                self._packages.setdefault((key, folder_id), facts)
+            if not held:
+                # The store was empty for this folder: it now holds exactly what the file holds
+                self._saved[key] = self._changes.get(key, 0)
+        return True
+
+    def load_once(self, third_party: Path, load: Callable[[], object]) -> None:
+        """Run load() the first time it is asked for this add-on folder in the store's life; a later call waits for it."""
+        key = str(third_party)
+        with self._load_lock:
+            if key in self._loaded:
+                return
+            try:
+                load()
+            finally:
+                self._loaded.add(key)
 
 
 _ADDON_ABSENT = ("absent",)
+
+
+# One package as JSON types: [folder_id, [symbols_part, footprints_part], symbols, pretties, models]. A fingerprint
+# part is ["absent"] or a list of ["d", name] and ["f", name, size, mtime_ns, born]. The kept file is untrusted when
+# read back, so the decoder checks every length and type and raises ValueError for anything else.
+
+def _addon_facts_json(folder_id: str, facts: _AddonPackageFacts) -> list:
+    """One package's facts as JSON types (ValueError for a package with no fingerprint: it is never kept)."""
+    if facts.fingerprint is None:
+        raise ValueError("a package without a fingerprint is not kept")
+    parts = [["absent"] if part == _ADDON_ABSENT else [list(entry) for entry in part] for part in facts.fingerprint]
+    return [
+        folder_id,
+        parts,
+        [[s.rel_path, s.stem, [list(ref) for ref in s.refs], s.holds_symbol] for s in facts.symbols],
+        [[p.rel_path, p.stem, p.holds_footprint] for p in facts.pretties],
+        [[m.rel, m.unreadable, list(m.paths)] for m in facts.models],
+    ]
+
+
+def _json_list(value, length: int | None = None) -> list:
+    if type(value) is not list or (length is not None and len(value) != length):
+        raise ValueError("a list of the right length was expected")
+    return value
+
+
+def _json_text(value) -> str:
+    if type(value) is not str:
+        raise ValueError("text was expected")
+    return value
+
+
+def _json_flag(value) -> bool:
+    if type(value) is not bool:
+        raise ValueError("true or false was expected")
+    return value
+
+
+def _json_int(value) -> int:
+    # bool is an int in Python and is not one here
+    if type(value) is not int:
+        raise ValueError("a whole number was expected")
+    return value
+
+
+def _addon_part_from_json(part) -> tuple:
+    part = _json_list(part)
+    if part == ["absent"]:
+        return _ADDON_ABSENT
+    entries = []
+    for entry in part:
+        entry = _json_list(entry)
+        kind = _json_text(entry[0])
+        if kind == "d" and len(entry) == 2:
+            entries.append(("d", _json_text(entry[1])))
+        elif kind == "f" and len(entry) == 5:
+            size = _json_int(entry[2])
+            born = entry[4]
+            if size < 0 or not (born is None or type(born) is int or (type(born) is float and math.isfinite(born))):
+                raise ValueError("a file's size or birth time is not valid")
+            entries.append(("f", _json_text(entry[1]), size, _json_int(entry[3]), born))
+        else:
+            raise ValueError("a fingerprint entry is not valid")
+    return tuple(entries)
+
+
+def _addon_facts_from_json(item) -> tuple[str, _AddonPackageFacts]:
+    """(folder id, facts) rebuilt from one package's JSON types; the facts equal those the read builds."""
+    item = _json_list(item, 5)
+    folder_id = _json_text(item[0])
+    if not folder_id or "/" in folder_id or "\\" in folder_id or folder_id.startswith("."):
+        raise ValueError("not a package folder name")
+    fingerprint = tuple(_addon_part_from_json(part) for part in _json_list(item[1], 2))
+    symbols_prefix = f"{_ADDON_SYMBOLS}/{folder_id}/"
+    footprints_prefix = f"{_ADDON_FOOTPRINTS}/{folder_id}/"
+    symbols = []
+    for entry in _json_list(item[2]):
+        entry = _json_list(entry, 4)
+        rel_path = _json_text(entry[0])
+        if not rel_path.startswith(symbols_prefix):
+            raise ValueError("a symbol file outside its package")
+        refs = []
+        for ref in _json_list(entry[2]):
+            ref = _json_list(ref, 2)
+            refs.append((_json_text(ref[0]), _json_text(ref[1])))
+        symbols.append(_AddonSymbolFacts(rel_path, _json_text(entry[1]), tuple(refs), _json_flag(entry[3])))
+    pretties = []
+    for entry in _json_list(item[3]):
+        entry = _json_list(entry, 3)
+        rel_path = _json_text(entry[0])
+        if not rel_path.startswith(footprints_prefix):
+            raise ValueError("a footprint folder outside its package")
+        pretties.append(_AddonPrettyFacts(rel_path, _json_text(entry[1]), _json_flag(entry[2])))
+    models = []
+    for entry in _json_list(item[4]):
+        entry = _json_list(entry, 3)
+        rel = _json_text(entry[0])
+        if not rel.startswith(footprints_prefix):
+            raise ValueError("a footprint file outside its package")
+        paths = tuple(_json_text(path) for path in _json_list(entry[2]))
+        unreadable = None if entry[1] is None else _json_text(entry[1])
+        if unreadable is not None and (paths or not unreadable.startswith(f"[{rel}] ")):
+            raise ValueError("an unreadable footprint file with model paths, or with a line that is not its own")
+        models.append(_AddonModelFacts(rel, unreadable, paths))
+    return folder_id, _AddonPackageFacts(fingerprint, tuple(symbols), tuple(pretties), tuple(models))
 
 
 def _is_link_stat(st: os.stat_result) -> bool:
