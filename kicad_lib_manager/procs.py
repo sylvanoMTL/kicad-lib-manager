@@ -132,13 +132,25 @@ class StreamedProcess:
         except (OSError, ValueError):
             pass
 
+    def _exited(self) -> bool:
+        try:
+            return self._proc.poll() is not None
+        except (OSError, AttributeError):
+            return False  # cannot tell: end the tree as before
+
     def kill(self) -> None:
-        """End the child and its children, once; later calls do nothing."""
+        """End the child and its children, once; later calls do nothing.
+
+        The tree is ended by process id only while the child has not exited (WR-05): once poll() has seen it
+        end, its id may already belong to an unrelated process. While it has not been seen to end, the id is not
+        free for reuse (Popen holds the process handle on Windows; elsewhere the child is not reaped yet).
+        """
         with self._kill_lock:
             if self._killed:
                 return
             self._killed = True
-        kill_tree(self.pid)
+        if not self._exited():
+            kill_tree(self.pid)
         try:
             self._proc.kill()
         except (OSError, AttributeError):

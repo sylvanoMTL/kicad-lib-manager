@@ -134,3 +134,35 @@ def test_kill_tree_uses_taskkill_on_windows():
     ((argv,),) = [(c,) for c in calls]
     assert argv[0].lower().endswith("taskkill.exe")
     assert argv[-4:] == ["/T", "/F", "/PID", "123"]
+
+
+class _ExitedPopen(_FakePopen):
+    """A child that has already ended, so its process id may belong to another program by now (WR-05)."""
+
+    def __init__(self, argv, returncode, **kwargs):
+        super().__init__(argv, **kwargs)
+        self.returncode = returncode
+        self.killed = 0
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.killed += 1
+
+
+def test_kill_never_ends_a_tree_by_the_id_of_a_child_that_has_exited(monkeypatch):
+    from kicad_lib_manager import procs
+
+    trees = []
+    monkeypatch.setattr(procs, "kill_tree", lambda pid, **kwargs: trees.append(pid))
+    gone = _ExitedPopen(["tool"], 0)
+    process = start_process(["tool"], popen=lambda argv, **kwargs: gone)
+    process.kill()
+    assert trees == []  # the id may have been given to an unrelated process
+    running = _ExitedPopen(["tool"], None)
+    process = start_process(["tool"], popen=lambda argv, **kwargs: running)
+    process.kill()
+    process.kill()  # once only
+    assert trees == [4242]
+    assert running.killed == 1
