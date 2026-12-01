@@ -1172,3 +1172,90 @@ def test_library_names_and_presence_never_read_outside_the_add_on_folder(tmp_pat
     setup, installed = _locate(tmp_path)
     (record,) = installed.packages
     assert record.present is False
+
+
+# -- WR-04: a move that cannot be undone is reported, and the old version is never deleted for it -------
+
+
+def _fail_undo(monkeypatch, stuck):
+    """Fail every move whose source is stuck (the move back of an undo), as if a file there were locked."""
+    real = pcm_ops._try_move
+
+    def flaky(source, target):
+        if source == stuck:
+            return PermissionError(13, "The file is in use")
+        return real(source, target)
+
+    monkeypatch.setattr(pcm_ops, "_try_move", flaky)
+
+
+def test_add_reports_a_folder_it_could_not_take_back(tmp_path, monkeypatch):
+    config, package = _versions_world(tmp_path)
+    setup, installed = _locate(tmp_path)
+    staged = _staged(tmp_path, setup, package, installed)
+    record_before = (config / "installed_packages.json").read_bytes()
+    third = tmp_path / "3rdparty"
+    stuck = third / "symbols" / FOLDER
+    written = _fail_write(monkeypatch)
+    _fail_undo(monkeypatch, stuck)
+    issues = pcm_ops.apply_install(staged, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.undo_failed"), (written.severity, written.code)]
+    text = issues[0].text
+    assert text.startswith(written.text)  # the cause comes first
+    assert stuck.as_posix() in text and "no record" in text
+    assert stuck.is_dir()  # really left behind: the report is the only trace of it
+    assert not (third / "footprints" / FOLDER).exists()  # every other move was undone
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+def test_update_reports_an_old_folder_it_could_not_put_back_and_keeps_it(tmp_path, monkeypatch):
+    config, package, _ = _update_world(tmp_path)
+    plan, staged = _staged_update(tmp_path, package)
+    third = tmp_path / "3rdparty"
+    record_before = (config / "installed_packages.json").read_bytes()
+    kept = staged.folder / "old-symbols"
+    real_move, real_write = pcm_ops._try_move, kicad_pcm.write_installed
+    written = _fail_write(monkeypatch)
+    _fail_undo(monkeypatch, kept)
+    issues = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [(i.severity, i.code) for i in issues] == [(Severity.ERROR, "catalog.undo_failed"), (written.severity, written.code)]
+    text = issues[0].text
+    assert text.startswith(written.text)
+    assert (third / "symbols" / FOLDER).as_posix() in text and staged.folder.as_posix() in text
+    assert (kept / "Demo.kicad_sym").is_file()
+    assert (config / "installed_packages.json").read_bytes() == record_before
+    # only the two stand-ins go (monkeypatch.undo would also undo the isolation fixtures)
+    monkeypatch.setattr(pcm_ops, "_try_move", real_move)
+    monkeypatch.setattr(kicad_pcm, "write_installed", real_write)
+    # the kept copy outlives the cleanup of old leftovers and a Discard, and the download is not used again
+    pcm_ops.clean_staging(third, older_than_s=0)
+    assert (kept / "Demo.kicad_sym").is_file()
+    issue = pcm_ops.discard(staged)
+    assert isinstance(issue, Issue) and issue.code == "catalog.kicad_kept" and staged.folder.as_posix() in issue.text
+    assert (kept / "Demo.kicad_sym").is_file()
+    again = pcm_ops.apply_update(staged, plan, running=lambda: [], backup_root=tmp_path / "backups", now=lambda: STAMP)
+    assert [i.code for i in again] == ["catalog.kicad_kept"]
+    assert (kept / "Demo.kicad_sym").is_file()
+    assert (config / "installed_packages.json").read_bytes() == record_before
+
+
+def test_remove_reports_a_folder_it_could_not_put_back_after_a_failed_set_aside(tmp_path, monkeypatch):
+    config = _remove_world(tmp_path)
+    third = tmp_path / "3rdparty"
+    setup, installed = _locate(tmp_path)
+    plan = pcm_ops.plan_remove(setup, IDENTIFIER, installed, running=lambda: [])
+    real = pcm_ops._try_move
+    calls = []
+
+    def flaky(source, target):
+        calls.append(source)
+        if len(calls) == 3:
+            return PermissionError(13, "The file is in use")  # the third set-aside fails
+        if source.parent.name.startswith(FOLDER + ".removing"):
+            return PermissionError(13, "The file is in use")  # and every move back
+        return real(source, target)
+
+    monkeypatch.setattr(pcm_ops, "_try_move", flaky)
+    issues = pcm_ops.apply_remove(plan, running=lambda: [], backup_root=tmp_path / "backups")
+    assert [i.code for i in issues] == ["catalog.kicad_remove_failed", "catalog.kicad_leftover"]
+    assert "could not be put back" in issues[1].text

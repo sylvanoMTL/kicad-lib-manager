@@ -44,6 +44,21 @@ RECORD_CHANGED_TEXT = (
 )
 ADDED_TEXT = "Added {name} {version} to KiCad's add-on folder. {tail}"
 REINSTALLED_TEXT = "Reinstalled {name} {version} in KiCad's add-on folder. {tail}"
+UNDO_ADD_TEXT = (
+    "Then these folders of {name} could not be taken back out of KiCad's add-on folder: {folders}. "
+    "KiCad has no record of them. Close anything that uses them, delete them, then add {name} again."
+)
+UNDO_UPDATE_TEXT = (
+    "Then the installed version of {name} could not all be put back: {folders} could not be moved back. "
+    "The old version's folders that are not back in place are kept in {kept} (each old-<kind> folder belongs in "
+    "{third}/<kind>/{folder_id}), and the app does not delete that folder. Close anything that uses these files, "
+    "then move them back by hand, or reinstall {name}."
+)
+KEPT_TEXT = (
+    "{folder} keeps part of an installed version that could not be put back, so the app leaves it alone. "
+    "Move its old-<kind> folders back by hand, then delete it."
+)
+KEPT_MARKER = "KEPT-BY-THE-APP.txt"  # in a staged folder: clean_staging and discard leave it alone (WR-04)
 AUTO_ADD_TEXT = "KiCad adds its libraries to its library lists the next time it starts."
 NO_AUTO_ADD_TEXT = "Your KiCad setting leaves add-on libraries out of its library lists, so add them there yourself."
 
@@ -453,10 +468,74 @@ def _move_failed(error: OSError) -> Issue:
     return Issue(Severity.ERROR, "catalog.move_failed", f"Could not move the download into place: {error.strerror or error}")
 
 
-def _undo(moves: list[tuple[Path, Path]]) -> None:
-    """Move every (source, target) done so far back, newest first, so a failed step leaves KiCad's folder as it was."""
+def _undo(moves: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
+    """Move every (source, target) done so far back, newest first, so a failed step leaves KiCad's folder as it was.
+
+    Returns the moves that could not be reversed, newest first: their content is still at target (WR-04).
+    """
+    failed: list[tuple[Path, Path]] = []
     for source, target in reversed(moves):
-        _try_move(target, source)
+        if _try_move(target, source) is not None:
+            failed.append((source, target))
+    return failed
+
+
+def _shown(paths) -> str:
+    return ", ".join(Path(path).as_posix() for path in paths)
+
+
+def _undo_failed(cause: Issue, text: str) -> list[Issue]:
+    """The cause first, then what could not be undone, in one Issue the page shows; the cause stays second."""
+    return [Issue(Severity.ERROR, "catalog.undo_failed", f"{cause.text} {text}"), cause]
+
+
+def _undo_install(staged: "Staged", moved: list[tuple[Path, Path]], cause: Issue) -> list[Issue]:
+    """Undo an Add's moves; the cause alone, or with the folders left in KiCad's add-on folder named."""
+    failed = _undo(moved)
+    if not failed:
+        return [cause]
+    return _undo_failed(cause, UNDO_ADD_TEXT.format(name=staged.plan.name, folders=_shown(t for _, t in failed)))
+
+
+def _keep(folder: Path) -> None:
+    """Mark a staged folder that holds part of an installed version, so nothing of the app deletes it."""
+    try:
+        (Path(folder) / KEPT_MARKER).write_text(
+            "This folder keeps part of a KiCad add-on that could not be put back. Move its old-<kind> folders "
+            "back into KiCad's add-on folder by hand, then delete this folder.\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _kept(folder: Path) -> bool:
+    return (Path(folder) / KEPT_MARKER).exists()
+
+
+def _kept_refusal(folder: Path) -> Issue:
+    return Issue(Severity.ERROR, "catalog.kicad_kept", KEPT_TEXT.format(folder=Path(folder).as_posix()))
+
+
+def _undo_update(staged: "Staged", plan, done: list[tuple[Path, Path]], cause: Issue) -> list[Issue]:
+    """Undo an Update's moves; on a failed move back the staged folder is kept and the folders are named."""
+    failed = _undo(done)
+    if not failed:
+        return [cause]
+    third = plan.install.setup.third_party
+    stuck = []
+    for source, target in failed:
+        # a set-aside old folder belongs at source; a new folder moved in is stuck at target in KiCad's folder
+        stuck.append(source if Path(target).parent == Path(staged.folder) else target)
+    _keep(staged.folder)
+    text = UNDO_UPDATE_TEXT.format(
+        name=plan.name,
+        folders=_shown(dict.fromkeys(stuck)),
+        kept=Path(staged.folder).as_posix(),
+        third=Path(third).as_posix(),
+        folder_id=plan.folder_id,
+    )
+    return _undo_failed(cause, text)
 
 
 def _move_all(pairs: list[tuple[Path, Path]], done: list[tuple[Path, Path]]) -> OSError | None:
@@ -523,6 +602,8 @@ def apply_install(
         return [_refuse("catalog.kicad_installed", INSTALLED_TEXT.format(name=plan.name))]
     if not _has_library(staged):
         return [pcm_zip.no_library()]
+    if _kept(staged.folder):
+        return [_kept_refusal(staged.folder)]
     existing = _package_folder(third, plan.folder_id)
     if existing is not None:
         if plan.reinstall:
@@ -545,12 +626,10 @@ def apply_install(
     moved: list[tuple[Path, Path]] = []
     failed = _move_all(pairs, moved)
     if failed is not None:
-        _undo(moved)
-        return [_move_failed(failed)]
+        return _undo_install(staged, moved, _move_failed(failed))
     written = kicad_pcm.write_installed(installed, entries)
     if written is not None:
-        _undo(moved)
-        return [written]
+        return _undo_install(staged, moved, written)
     _remove(staged.folder, third / kicad_pcm.STAGING_FOLDER)  # a leftover is deleted at the start of a later job
     text = REINSTALLED_TEXT if plan.reinstall else ADDED_TEXT
     code = "catalog.kicad_reinstalled" if plan.reinstall else "catalog.kicad_added"
@@ -764,6 +843,8 @@ def apply_update(
         return [_refuse("catalog.kicad_record_changed", RECORD_CHANGED_TEXT.format(name=plan.name))]
     if not _has_library(staged):
         return [pcm_zip.no_library()]  # never set the installed version aside for nothing (WR-02)
+    if _kept(staged.folder):
+        return [_kept_refusal(staged.folder)]  # it holds part of the installed version (WR-04)
     olds: list[tuple[Path, Path]] = []
     for kind in kicad_pcm.KINDS:
         current = third / kind / plan.folder_id
@@ -787,16 +868,14 @@ def apply_update(
     done: list[tuple[Path, Path]] = []
     failed = _move_all(olds, done)
     if failed is not None:
-        _undo(done)
-        return [_refuse("catalog.move_failed", SET_ASIDE_TEXT.format(name=plan.name, reason=failed.strerror or failed))]
+        cause = _refuse("catalog.move_failed", SET_ASIDE_TEXT.format(name=plan.name, reason=failed.strerror or failed))
+        return _undo_update(staged, plan, done, cause)
     failed = _move_all(news, done)
     if failed is not None:
-        _undo(done)
-        return [_move_failed(failed)]
+        return _undo_update(staged, plan, done, _move_failed(failed))
     written = kicad_pcm.write_installed(installed, entries)
     if written is not None:
-        _undo(done)
-        return [written]
+        return _undo_update(staged, plan, done, written)
     changes = update_changes(plan, staged)
     issues = [
         Issue(
@@ -1021,9 +1100,12 @@ def apply_remove(
     done: list[tuple[Path, Path]] = []
     failed = _move_all(pairs, done)
     if failed is not None:
-        _undo(done)
+        not_back = _undo(done)
         reason = failed.strerror or str(failed)
-        return [_refuse("catalog.kicad_remove_failed", REMOVE_FAILED_TEXT.format(name=plan.name, reason=reason, folder=third.as_posix()))]
+        issues = [_refuse("catalog.kicad_remove_failed", REMOVE_FAILED_TEXT.format(name=plan.name, reason=reason, folder=third.as_posix()))]
+        if not_back:  # WR-04: never a silent failed move back
+            issues.append(Issue(Severity.WARNING, "catalog.kicad_leftover", NOT_PUT_BACK_TEXT.format(name=plan.name)))
+        return issues
     written = kicad_pcm.write_installed(installed, entries)
     if written is not None:
         _undo(done)
@@ -1049,6 +1131,8 @@ def discard(staged: Staged) -> Issue | None:
     staging = setup.third_party / kicad_pcm.STAGING_FOLDER if setup is not None else None
     if staging is None or folder.parent != staging:
         return Issue(Severity.ERROR, "fs.remove_outside", f"{folder.name} is not a download folder of the catalog, so it was left alone.")
+    if _kept(folder):
+        return Issue(Severity.WARNING, "catalog.kicad_kept", KEPT_TEXT.format(folder=folder.as_posix()))
     return _remove(folder, staging)
 
 
@@ -1067,8 +1151,8 @@ def clean_staging(third_party: Path, *, older_than_s: float = 3600.0, now: Calla
     issues: list[Issue] = []
     for child in children:
         try:
-            if not child.is_dir() or child.stat().st_mtime > limit:
-                continue
+            if not child.is_dir() or child.stat().st_mtime > limit or _kept(child):
+                continue  # a kept folder holds part of an installed version (WR-04)
         except OSError:
             continue
         failure = _remove(child, staging)
