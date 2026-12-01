@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-02-PLAN.md
-last_updated: "2026-12-01T16:46:16.259Z"
+stopped_at: Completed 18-03-PLAN.md
+last_updated: "2026-12-01T17:02:23.058Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 18 execution started
-state_head: 43a86bf83a52d355bd39a69419f655c3d52ee146
+state_head: c72529206183e222a4370bd2c3e047fe07814102
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 87
-  completed_plans: 81
+  completed_plans: 82
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-12-01 — Phase 18 execution started
 
@@ -120,6 +120,7 @@ Progress: [█████░░░░░] 50%
 | Phase 17 P39 | 60 min | 3 tasks | 24 files |
 | Phase 18 P01 | 11 min | 2 tasks | 14 files |
 | Phase 18 P02 | 14 min | 3 tasks | 9 files |
+| Phase 18 P03 | 13 min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -214,6 +215,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-01: a readable lock of another user or host refuses even when a sibling lock is unreadable; a blank user name never matches a lock (false refusal, never a false go-ahead)
 - [Phase 18]: 18-01: Generate refusal codes added: generate.global_folder, not_a_project, several_projects, project_open, project_open_unknown; the shared check kicad_project.check_write returns WriteCheck(state, Issue|None)
 - [Phase 18]: 18-02: the kicad_project layering entry is the plan's literal set including kicad_files (subset check); Install Part's refusal fills the Library tables row for new and existing libraries
+- [Phase 18]: 18-03: a managed row blocked by an external row of the same nickname is not reported as removed (table.external_clash tells it); the migration relink note keys on table.removed_gone; the split rule A5 uses the ticked rel_paths per source
 
 ### Pending Todos
 
@@ -268,8 +270,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T16:46:04.892Z
-Stopped at: Completed 18-02-PLAN.md
+Last session: 2026-12-01T17:02:21.375Z
+Stopped at: Completed 18-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

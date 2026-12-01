@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 2/8 plans executed in 8 waves (7 code plans, then the gate and the owner check on a scratch KiCad project); executors run sequentially on main
+**Plans**: 3/8 plans executed in 8 waves (7 code plans, then the gate and the owner check on a scratch KiCad project); executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -332,7 +332,7 @@ Plans:
 - [x] 18-02-PLAN.md — Install Part on the shared check, the writer guard against KiCad's settings folder, the layering entry, docs for the refusals
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 18-03-PLAN.md — The Generate report: removed rows by reason (TBL-05), split warning, shadowing line over every KiCad version's global lists (TBL-07), migration outcome, User Guide section
+- [x] 18-03-PLAN.md — The Generate report: removed rows by reason (TBL-05), split warning, shadowing line over every KiCad version's global lists (TBL-07), migration outcome, User Guide section
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 18-04-PLAN.md — The KiCad project box: Name (folder), Browse on .kicad_pro, recent projects, the start, Generate waits for a project, no follow on a switch
@@ -412,7 +412,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
-| 18. Project-Local Table Model | v3.0 | 2/8 | In Progress | - |
+| 18. Project-Local Table Model | v3.0 | 3/8 | In Progress | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
