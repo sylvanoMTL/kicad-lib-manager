@@ -322,7 +322,32 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: TBD
+**Plans**: 8 plans in 8 waves (7 code plans, then the gate and the owner check on a scratch KiCad project); executors run sequentially on main
+
+Plans:
+**Wave 1**
+- [ ] 18-01-PLAN.md — Tracer: Generate writes the picked project's lists through the one shared check (kicad_project.py), refuses KiCad's global folder, judges KiCad's lock (D-05)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 18-02-PLAN.md — Install Part on the shared check, the writer guard against KiCad's settings folder, the layering entry, docs for the refusals
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 18-03-PLAN.md — The Generate report: removed rows by reason (TBL-05), split warning, shadowing line over every KiCad version's global lists (TBL-07), migration outcome, User Guide section
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 18-04-PLAN.md — The KiCad project box: Name (folder), Browse on .kicad_pro, recent projects, the start, Generate waits for a project, no follow on a switch
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 18-05-PLAN.md — Project line and model line under the toolbar; ticks read back per project with the Atomic_ default and the split warning
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 18-06-PLAN.md — Install Part's shadowing line and recent-list entry, the write-path invariant test; Pin wording; Restore Backup note in KiCad's global folder
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 18-07-PLAN.md — Migration Result view on the project; long-text backstop
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 18-08-PLAN.md — Gate (full run, skip budget, pre-publish scan of tree and history) and the owner check on a scratch KiCad project
 **UI hint**: yes
 
 ### Phase 19: Menu Regroup

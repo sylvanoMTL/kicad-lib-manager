@@ -579,35 +579,42 @@ def _pick_project_file(parent, start) -> str:
 | A3 | The installed 10.0.7 behaves like 10.0.0 / 10.0.8 for the lock (only the corrupt-lock tolerance differs between those two) | KiCad behaviour 3 | Row 3 (corrupt lock) judged slightly differently by KiCad than by the app; harmless, the app is the more conservative |
 | A4 | KiCad has no file watcher on project tables, so an external write is not seen until the project reloads (negative grep of one file) | KiCad behaviour 2 | The risk reasoning for D-05 changes only if KiCad did reload; D-05 refuses either way |
 | A5 | "Split pair" means: a footprint library in the project's list for which at least one symbol library of the collection links to it, but none of those symbol libraries is in the project's symbol list. A footprint library no symbol links to at all is not a split | Architecture / D-08 | A standalone footprint library is warned about wrongly (too noisy) or a real split is missed |
-| A6 | The shadowing check reads only the newest `<KiCad config>/<version>` global lists (consistent with D-41/D-42 "newest KiCad only"); the owner also has 7.0, 8.0 and 9.0 config folders | Shadow check | A project opened in KiCad 9 still shows global rows the warning never named; D-02's refusal must cover all version folders regardless |
+| A6 | (Superseded in revision 1: Open Question 6 resolved to every version folder.) The shadowing check reads only the newest `<KiCad config>/<version>` global lists (consistent with D-41/D-42 "newest KiCad only"); the owner also has 7.0, 8.0 and 9.0 config folders | Shadow check | A project opened in KiCad 9 still shows global rows the warning never named; D-02's refusal must cover all version folders regardless |
 | A7 | `QFileDialog.getOpenFileName(parent, title, start, "KiCad projects (*.kicad_pro)")` returns a `(path, filter)` pair on PySide6 6.12 as the existing `_pick_model_file` does | Code examples | None; same API as the repo's existing call |
 | A8 | `os.path.samefile` and `os.scandir` handle long (>260) Windows paths on CPython 3.14 | Pitfalls 3, 4 | A very deep project path reads as "does not exist" |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **What does `dest_history` store: the project folder or the `.kicad_pro` file?**
    - What we know: UI-SPEC says "project folders only (the key name stays)". A folder alone needs a listing to show `Name`, cannot say which of several projects was picked, and survives a project rename; a file path needs no listing, is unambiguous, and breaks on a rename.
    - What's unclear: whether the owner's "several projects in one folder" case exists at all.
    - Recommendation: store the **file path** of the `.kicad_pro` (falls back to the folder when the file is gone and exactly one other `.kicad_pro` is there), keep the lock and shadow checks folder-wide. If the planner keeps folders, accept that several-in-folder is always refused after a restart and refuse it also after Browse (Pitfall 5).
+   - RESOLVED: `dest_history` stores the `.kicad_pro` file path (orchestrator decision 1); an old folder entry and a `.kicad_pro` path whose file is gone resolve through the folder rules; entries that are not projects and KiCad's global settings folder are dropped silently from the recent list (UI-SPEC recents rules). Plans 18-01 (resolver) and 18-04 (box and history).
 
 2. **Install Part into a project with no lists.**
    - What we know: it creates a one-library list (Pitfall 6).
    - Recommendation: keep the behaviour (no scope creep), document it in the User Guide section, and make the "Library tables" row text say what was created. Alternative: seed the default Atomic_ set (more code).
+   - RESOLVED: allowed (orchestrator decision 2): after the shared project check passes, Install Part's write creates the one-library lists as today, and the D-07 read-back then sees them. Plans 18-02 (Install Part on the shared check) and 18-06.
 
 3. **A stale lock of this user that the app judges as open elsewhere (A1).**
    - Recommendation: keep UI-SPEC's single sentence; add to the User Guide section one plain sentence ("If KiCad crashed, a leftover lock file named like `~Project.kicad_pro.lck` can remain; start the project in KiCad once and close it normally"). Row 6 already lets a same-owner stale lock through.
+   - RESOLVED: the seven-row decision table of section 4 is followed (orchestrator decision 3; KiCad's own stale rule: same user and host and no KiCad running is stale and allowed); a foreign owner, a lock that cannot be judged while KiCad runs, or a process list that cannot be read refuses with the UI-SPEC sentences; no process is spawned without a lock entry; a lock entry that is not a regular file (folder, symlink, junction) is never followed and counts as unreadable (revision 1). The User Guide says a lock KiCad left after a crash does not block once KiCad is closed, without naming the lock file. Plans 18-01 and 18-02.
 
 4. **Honour `KICAD_CONFIG_HOME` in the global-folder test?**
    - What we know: KiCad does (`paths.cpp:652`); the app's `find_kicad_config_dir` does not; the scratch switch and the test fixture both set it.
    - Recommendation: yes for the **refusal test only** (refusing more is safe), via one new `library_scanner.kicad_global_folders(base=None)` that returns every version folder under the scratch base, `KICAD_CONFIG_HOME`, and the platform default. Do not change `find_kicad_config_dir` for the other callers.
+   - RESOLVED: yes (orchestrator decision 4): `library_scanner.kicad_global_folders(base=None)` returns every `<KiCad config>/<version>` folder of the scratch-aware base and of `KICAD_CONFIG_HOME`; the test is `os.path.samefile` plus the content rule "a folder holding kicad_common.json", plus a writer-level guard in `write_project_tables` / `add_library_entries`; `find_kicad_config_dir` keeps its behaviour. Plans 18-01 and 18-02.
 
 5. **Pin Atomic Libraries in KiCad (`_on_setup_chooser`) still says "destination folder".**
    - `_NO_DEST_CHOOSER_TEXT = "No destination folder set; the Atomic_ libraries were not pinned in KiCad"` is user-visible, not in UI-SPEC, and `tests/test_main_window_chooser.py:373` references it by constant (so renaming the text is safe). It reads the Atomic_ names from the folder's lists, read-only.
    - Recommendation: reword to the project wording; keep it working with a global folder (it only reads); the User Guide Pin paragraph says "library lists of the project".
+   - RESOLVED: Pin depends on the box (`kicad_setup.chooser_tables` reads the Atomic_ names from the box's lists), so its no-project text is reworded to the project wording (orchestrator decision 5). Plan 18-06.
 
 6. **Which global lists does the shadow check read** when the box holds a project and KiCad 9 and 10 config folders both exist (A6): newest only, as recommended, or all?
+   - RESOLVED (revision 1, replacing orchestrator decision 6 newest-only): the shadow check reads the global symbol and footprint lists of EVERY `<KiCad config>/<version>` folder that `kicad_global_folders` finds (7.0, 8.0, 9.0, 10.0 on the owner's machine; `KICAD_CONFIG_HOME` and `--scratch-root` honoured), enabled or disabled rows, nicknames de-duplicated across versions, one line per Generate with the count of distinct names. Plans 18-03 (Generate) and 18-06 (Install Part).
 
 7. **Startup resolution of the remembered project:** synchronous `scandir` of at most 10 history folders at window construction (same exposure as today's `is_dir`) or asynchronous fill. Tests construct the window and read the box immediately (`test_main_window.py:318-338`), so the synchronous form keeps them deterministic; recommended for the start only.
+   - RESOLVED: the remembered project is resolved synchronously at start (at most 10 entries, the same exposure as today's start); every later change of the box resolves off the GUI thread and the newest answer wins (orchestrator decision 7). Plans 18-04 and 18-05.
 
 ## Environment Availability
 
