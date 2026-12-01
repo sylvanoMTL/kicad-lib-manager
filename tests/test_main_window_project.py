@@ -66,9 +66,19 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
             return QMessageBox.StandardButton.No
 
         monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
+        declared_sym = {lib.rel_path for lib in scan.symbol_libs if lib.selected}
+        declared_fp = {lib.rel_path for lib in scan.footprint_libs if lib.selected}
         window = main_window.MainWindow(library)
         qtbot.addWidget(window)
         qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        # The start replaces the ticks by what the project's lists hold (D-07): the libraries the scan declares
+        # ticked are ticked by hand afterwards, as the owner would
+        if declared_sym or declared_fp:
+            for lib in scan.symbol_libs:
+                lib.selected = lib.rel_path in declared_sym
+            for lib in scan.footprint_libs:
+                lib.selected = lib.rel_path in declared_fp
+            window._populate_tree(scan)
         return window
 
     make.global_folder = None
@@ -890,3 +900,239 @@ def test_project_name_shown_as_typed(qtbot, make_window, tmp_path, make_project)
     assert window._project_name.textFormat() == Qt.TextFormat.PlainText
     assert window._project_name.text() == "A&B 1"
     assert window._model_line.textFormat() == Qt.TextFormat.PlainText
+
+
+# -- The ticks follow the picked project (D-07, D-08) ----------------------------------------------------
+
+def _fp_row(name: str, rel: str) -> str:
+    return f'  (lib (name "{name}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{rel}")(options "")(descr ""))\n'
+
+
+def write_lists(project: Path, syms: dict[str, str], fps: dict[str, str]) -> None:
+    """Give a project library lists that hold managed rows (name -> path under the library folder)."""
+    (project / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + "".join(_managed_row(n, rel) for n, rel in syms.items()) + ")\n",
+        encoding="utf-8",
+    )
+    (project / "fp-lib-table").write_text(
+        "(fp_lib_table\n  (version 7)\n" + "".join(_fp_row(n, rel) for n, rel in fps.items()) + ")\n",
+        encoding="utf-8",
+    )
+
+
+def sym(name: str, source: str = "Custom", *, selected: bool = False, links=()) -> SymbolLibrary:
+    return SymbolLibrary(
+        name, f"{source}/Symbols/{name}.kicad_sym", source, selected=selected,
+        footprint_refs=[FootprintRef(link, "x") for link in links],
+    )
+
+
+def fp(name: str, source: str = "Custom", *, selected: bool = False) -> FootprintLibrary:
+    return FootprintLibrary(name, f"{source}/Footprints/{name}.pretty", source, selected=selected)
+
+
+def ticked(window) -> tuple[list[str], list[str]]:
+    """The nicknames ticked in the scan result, checked against what the trees show."""
+    result = window._scan_result
+    syms = sorted(lib.nickname for lib in result.symbol_libs if lib.selected)
+    fps = sorted(lib.nickname for lib in result.footprint_libs if lib.selected)
+    shown_syms = sorted(
+        lib.nickname for lib in result.symbol_libs
+        if window._tree._sym_items[lib.rel_path].checkState(0) == Qt.CheckState.Checked
+    )
+    shown_fps = sorted(
+        lib.nickname for lib in result.footprint_libs
+        if window._tree._fp_items[lib.rel_path].checkState(0) == Qt.CheckState.Checked
+    )
+    assert (shown_syms, shown_fps) == (syms, fps)
+    return syms, fps
+
+
+def tick(window, *nicknames: str) -> None:
+    """The owner ticks libraries by hand."""
+    for lib in window._scan_result.symbol_libs + window._scan_result.footprint_libs:
+        if lib.nickname in nicknames:
+            lib.selected = True
+    window._populate_tree(window._scan_result)
+
+
+def pick(qtbot, window, project: Path, name: str) -> None:
+    """Pick a project as Browse does and wait until its answer is in."""
+    window._use_destination(str(project / f"{name}.kicad_pro"))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project.name == name, timeout=10000)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+
+def test_ticks_read_back_from_the_project(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(
+        symbol_libs=[sym("S1"), sym("S2", links=["F2"]), sym("X")],
+        footprint_libs=[fp("F1"), fp("F2"), fp("FX")],
+    )
+    window = make_window(scan)
+    a = make_project(tmp_path / "a", "a", remember=False)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(a, {"S1": "Custom/Symbols/S1.kicad_sym"}, {"F1": "Custom/Footprints/F1.pretty"})
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    tick(window, "S1", "S2", "X", "FX")
+    window._log._text.clear()
+
+    pick(qtbot, window, b, "b")
+
+    assert ticked(window) == (["S2"], ["F2"])
+    text = log_text(window)
+    assert "Read the ticks from the library lists of b: 1 symbol and 1 footprint library are ticked." in text
+    assert COLORS["info"].lower() in line_of(window, "Read the ticks from the library lists of b").lower()
+    assert make_window.questions == []
+
+    pick(qtbot, window, a, "a")
+    assert ticked(window) == (["S1"], ["F1"])
+    assert "Read the ticks from the library lists of a: 1 symbol and 1 footprint library are ticked." in log_text(window)
+
+    pick(qtbot, window, b, "b")
+    assert ticked(window) == (["S2"], ["F2"])
+    assert log_text(window).count("Read the ticks from the library lists of b") == 2
+
+
+def test_one_ticked_library_reads_is(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ScanResult(symbol_libs=[sym("S1")], footprint_libs=[fp("F1")]))
+    a = make_project(tmp_path / "a", "a", remember=False)
+    write_lists(a, {"S1": "Custom/Symbols/S1.kicad_sym"}, {})
+
+    pick(qtbot, window, a, "a")
+
+    assert "Read the ticks from the library lists of a: 1 symbol library is ticked." in log_text(window)
+
+
+def test_project_without_lists_ticks_the_atomic_libraries(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(
+        symbol_libs=[
+            sym("Atomic_Res", links=["Linked", "Atomic_Footprints"]), sym("Plain"),
+            sym("Third", "ThirdParty"), sym("Atomic_Third", "ThirdParty"),
+        ],
+        footprint_libs=[
+            fp("Atomic_Footprints"), fp("Linked"), fp("Plain"), fp("Third", "ThirdParty"),
+        ],
+    )
+    window = make_window(scan)
+    fresh = make_project(tmp_path / "fresh", "fresh", remember=False)
+    tick(window, "Plain", "Third")
+    window._log._text.clear()
+
+    pick(qtbot, window, fresh, "fresh")
+
+    assert ticked(window) == (["Atomic_Res"], ["Atomic_Footprints", "Linked"])
+    text = log_text(window)
+    assert (
+        "fresh has no library lists yet. Your Atomic_ libraries are ticked. Press Generate Tables to write them."
+        in text
+    )
+    assert "Read the ticks from" not in text
+    assert "linked to the pre-selected" not in text
+    assert not (fresh / "sym-lib-table").exists() and not (fresh / "fp-lib-table").exists()
+
+
+def test_split_warning_after_read_back(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(
+        symbol_libs=[sym("WE_S", "WurthElektronik", links=["WE_FP"]), sym("S1")],
+        footprint_libs=[fp("WE_FP", "WurthElektronik"), fp("F1")],
+    )
+    window = make_window(scan)
+    p = make_project(tmp_path / "p", "p", remember=False)
+    write_lists(p, {"S1": "Custom/Symbols/S1.kicad_sym"}, {"WE_FP": "WurthElektronik/Footprints/WE_FP.pretty"})
+    window._log._text.clear()
+
+    pick(qtbot, window, p, "p")
+
+    lines = _lines(window)
+    read = lines.index("Read the ticks from the library lists of p: 1 symbol and 1 footprint library are ticked.")
+    split = (
+        "1 footprint library is listed in p without a symbol library that uses it: WE_FP. "
+        "Symbol and footprint libraries belong on or off together."
+    )
+    assert lines.index(split) > read
+    assert COLORS["warning"].lower() in line_of(window, split).lower()
+
+
+def test_read_back_waits_for_the_scan(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    tick(window, "S1")
+    window._log._text.clear()
+    release = threading.Event()
+
+    def blocked_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None,
+                     prefixes=None):
+        release.wait(20)
+        return scan
+
+    monkeypatch.setattr(main_window, "scan_all", blocked_scan)
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._scan_running, timeout=5000)
+
+    pick(qtbot, window, b, "b")
+
+    assert "Read the ticks from" not in log_text(window)
+    release.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert ticked(window) == (["S2"], [])
+    assert "Read the ticks from the library lists of b: 1 symbol library is ticked." in log_text(window)
+    assert "Kept " not in log_text(window)
+
+
+def test_read_back_never_writes(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("Atomic_A")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    a = make_project(tmp_path / "a", "a", remember=False)
+    fresh = make_project(tmp_path / "fresh", "fresh", remember=False)
+    write_lists(a, {"S1": "Custom/Symbols/S1.kicad_sym"}, {})
+    before_a, before_fresh = folder_state(a), folder_state(fresh)
+    global_before = folder_state(make_window.global_folder)
+
+    pick(qtbot, window, a, "a")
+    pick(qtbot, window, fresh, "fresh")
+    pick(qtbot, window, a, "a")
+
+    assert folder_state(a) == before_a  # bytes and modification times
+    assert folder_state(fresh) == before_fresh
+    assert not list(a.glob("*_backup_*")) and not list(fresh.glob("*_backup_*"))
+    assert folder_state(make_window.global_folder) == global_before
+    assert make_window.questions == []
+
+
+def test_rescan_keeps_unsaved_ticks(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    pick(qtbot, window, b, "b")
+    tick(window, "S1")
+    assert ticked(window) == (["S1", "S2"], [])
+
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+
+    assert ticked(window) == (["S1", "S2"], [])
+    assert "Kept 2 selections after rescan" in log_text(window)
+
+    # the same project confirmed again is not read again
+    count = log_text(window).count("Read the ticks from")
+    confirm(window, str(b / "b.kicad_pro"))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    assert ticked(window) == (["S1", "S2"], [])
+    assert log_text(window).count("Read the ticks from") == count
+
+
+def test_the_remembered_project_is_read_at_the_start(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    # make_window remembers the same project again; give it lists before the window exists
+    make_project(tmp_path / "board", "board", remember=True)
+    write_lists(tmp_path / "board", {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    window = make_window(scan)
+    assert ticked(window) == (["S2"], [])
+    assert "Read the ticks from the library lists of board: 1 symbol library is ticked." in log_text(window)

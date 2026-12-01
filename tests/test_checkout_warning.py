@@ -87,10 +87,23 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         monkeypatch.setattr(main_window, "scan_all", fake_scan)
         monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
         make.repo = repo
+        declared = (
+            ({lib.rel_path for lib in scan.symbol_libs if lib.selected},
+             {lib.rel_path for lib in scan.footprint_libs if lib.selected})
+            if scan is not None else None
+        )
         w = main_window.MainWindow(repo)
         qtbot.addWidget(w)
         if wait:
             qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+            if declared is not None and (declared[0] or declared[1]):
+                # The start replaces the ticks by what the project's lists hold (D-07): the libraries the scan
+                # declares ticked are ticked by hand afterwards, as the owner would
+                for lib in scan.symbol_libs:
+                    lib.selected = lib.rel_path in declared[0]
+                for lib in scan.footprint_libs:
+                    lib.selected = lib.rel_path in declared[1]
+                w._populate_tree(scan)
         return w
 
     make.repo = None

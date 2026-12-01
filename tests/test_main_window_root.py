@@ -247,7 +247,7 @@ def test_switch_blanks_the_trees_until_the_scan_ends(qtbot, make_root_window):
     assert window._tree._sym_tree.topLevelItemCount() > 0
 
 
-def test_switch_starts_fresh_selection(qtbot, make_root_window):
+def test_switch_starts_fresh_selection(qtbot, make_root_window, make_project):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
     dest = make_root_window.tmp_path / "dest"
@@ -260,9 +260,11 @@ def test_switch_starts_fresh_selection(qtbot, make_root_window):
         ])
 
     make_root_window.result_for = result
+    make_project(dest, "dest", remember=False)
     write_tables(dest, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
     window = make_root_window(a)
-    window._use_destination(str(dest))
+    window._use_destination(str(dest / "dest.kicad_pro"))
+    qtbot.waitUntil(lambda: window._project.name == "dest" and window._project_check is None, timeout=30000)
     for lib in window._scan_result.symbol_libs:
         lib.selected = True
     before = len(log_lines(window))
@@ -273,7 +275,10 @@ def test_switch_starts_fresh_selection(qtbot, make_root_window):
     chosen = {lib.nickname: lib.selected for lib in window._scan_result.symbol_libs}
     assert chosen == {"Listed": True, "Other": False}
     assert not [line for line in log_lines(window)[before:] if line.startswith("Kept ")]
-    assert any(line.startswith("Pre-selected 1 symbol") for line in log_lines(window)[before:])
+    assert any(
+        line.startswith("Read the ticks from the library lists of dest: 1 symbol library is ticked.")
+        for line in log_lines(window)[before:]
+    )
 
 
 def switch_to(qtbot, window, folder, source=Source.CHOSEN):
@@ -1109,8 +1114,9 @@ def test_generate_still_offers_after_a_declined_offer(qtbot, make_root_window, m
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
     make_project(b)  # the Destination follows the switch, so the new folder is the project Generate writes into
+    # The project has no library lists, so the start ticks the Atomic_ libraries of the scan (D-07)
     make_root_window.result_for = lambda root: ScanResult(
-        symbol_libs=[SymbolLibrary("X", "Custom/Symbols/X.kicad_sym", "Custom", selected=True)]
+        symbol_libs=[SymbolLibrary("Atomic_X", "Custom/Symbols/Atomic_X.kicad_sym", "Custom")]
     )
     write_kicad_common(make_root_window.config_base, github=None)
     window = make_root_window(a)

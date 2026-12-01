@@ -104,10 +104,24 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         make.calls = calls
         make.repo = repo
         make.config_file = config_file
+        first = queue[0] if queue and isinstance(queue[0], ScanResult) else None
+        declared = (
+            ({lib.rel_path for lib in first.symbol_libs if lib.selected},
+             {lib.rel_path for lib in first.footprint_libs if lib.selected})
+            if first is not None else None
+        )
         w = main_window.MainWindow(repo)
         qtbot.addWidget(w)
         if wait:
             qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+            if declared is not None and w._scan_result is first:
+                # The start replaces the ticks by what the project's lists hold (D-07): exactly the libraries the
+                # scan declares ticked are ticked by hand afterwards, as the owner would
+                for lib in first.symbol_libs:
+                    lib.selected = lib.rel_path in declared[0]
+                for lib in first.footprint_libs:
+                    lib.selected = lib.rel_path in declared[1]
+                w._populate_tree(first)
         return w
 
     make.calls = []

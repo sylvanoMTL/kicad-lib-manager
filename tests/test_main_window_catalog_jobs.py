@@ -97,6 +97,7 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
     h.first_scan = ScanResult  # a factory: every full scan builds a fresh result
     h.scan_calls = []
     h.scan_prefixes = []  # the name rule every full scan was asked for
+    h.declared = None  # the rel_paths the first scan declares ticked: ticked by hand once the start has read the lists
     h.source_calls = []  # (function name, thread id) of every scan_source / remove_source call
     h.source_gate = None  # scan_source and remove_source wait on this event while it is set
     h.synced = []  # extra_vars of every sync_kicad_path_vars call
@@ -112,7 +113,10 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
     def fake_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None, prefixes=None):
         h.scan_calls.append(Path(root))
         h.scan_prefixes.append(prefixes)
-        return h.first_scan()
+        result = h.first_scan()
+        if h.declared is None:
+            h.declared = {lib.rel_path for lib in (*result.symbol_libs, *result.footprint_libs) if lib.selected}
+        return result
 
     real_scan_source, real_remove_source = library_scanner.scan_source, library_scanner.remove_source
 
@@ -162,6 +166,11 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
         window = main_window.MainWindow(root, Source.CHOSEN)
         qtbot.addWidget(window)
         qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        if h.declared:
+            # The start replaces the ticks by what the project's lists hold (D-07); the owner ticks by hand
+            for lib in (*window._scan_result.symbol_libs, *window._scan_result.footprint_libs):
+                lib.selected = lib.rel_path in h.declared
+            window._populate_tree(window._scan_result)
         window._open_catalog()
         monkeypatch.setattr(
             window, "_question",

@@ -85,10 +85,24 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         make.calls = calls
         make.repo = repo
         make.config_file = config_file
+        first = queue[0] if queue and isinstance(queue[0], ScanResult) else None
+        declared = (
+            ({lib.rel_path for lib in first.symbol_libs if lib.selected},
+             {lib.rel_path for lib in first.footprint_libs if lib.selected})
+            if first is not None else None
+        )
         w = main_window.MainWindow(repo)
         qtbot.addWidget(w)
         if wait:
             qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+            if declared is not None and (declared[0] or declared[1]) and w._scan_result is first:
+                # The start replaces the ticks by what the project's lists hold (D-07): the libraries the scan
+                # declares ticked are ticked by hand afterwards, as the owner would
+                for lib in first.symbol_libs:
+                    lib.selected = lib.rel_path in declared[0]
+                for lib in first.footprint_libs:
+                    lib.selected = lib.rel_path in declared[1]
+                w._populate_tree(first)
         return w
 
     make.calls = []
@@ -381,13 +395,15 @@ def test_blank_destination_never_reads_the_working_directory(
 
     w._log_existing_tables(w._dest_path())
     w._on_dest_changed()
-    w._apply_existing_selection(scan)
+    assert w._project.kind == kicad_project.EMPTY
+    w._apply_project_ticks(scan, w._project)
     w._on_rescan()
     qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
 
     assert w._dest_path() is None
     assert "Existing sym-lib-table found" not in w._log._text.toPlainText()[len(before):]
-    assert "Pre-selected" not in w._log._text.toPlainText()[len(before):]
+    assert "Read the ticks from" not in w._log._text.toPlainText()[len(before):]
+    assert "no library lists yet" not in w._log._text.toPlainText()[len(before):]
     assert [lib.selected for lib in scan.symbol_libs] == [False]
     assert [lib.selected for lib in scan.footprint_libs] == [False]
     assert sorted(os.listdir(cwd)) == ["sym-lib-table"]
@@ -1064,7 +1080,8 @@ def test_startup_selects_footprints_linked_to_preselected_symbols_then_rescan_ke
     assert _selected(w._scan_result.footprint_libs) == {fp_c, solo}
     assert w._tree._fp_items[fp_c].checkState(0) == Qt.CheckState.Checked
     assert w._tree._fp_items[fp_w].checkState(0) == Qt.CheckState.Unchecked
-    assert "linked to the pre-selected symbols" in _log_text(w)
+    assert "Read the ticks from the library lists of proj: 1 symbol and 2 footprint libraries are ticked." in _log_text(w)
+    assert "linked to the pre-selected symbols" not in _log_text(w)  # the read says it all in its one line
     _assert_one_selected_per_nickname(w)
 
     # HARD-07: after a rescan the user's footprint flags are kept as they are
@@ -1091,7 +1108,7 @@ def test_startup_scan_error_then_rescan_starts_unchecked(make_window, qtbot, tmp
 
     text = _log_text(w)
     assert "Scan error: boom" in text
-    marker = "nothing was pre-selected from the destination tables"
+    marker = "the ticks were not read from the project's library lists"
     assert len([ln for ln in text.splitlines() if marker in ln]) == 1
     assert w._startup_pending is False
     assert w._scan_result is None
@@ -1126,8 +1143,8 @@ def test_startup_finish_raising_consumes_startup_flag(make_window, qtbot, monkey
 
     calls = []
     with monkeypatch.context() as patch:
-        patch.setattr(w, "_apply_existing_selection", lambda r: calls.append("apply"))
-        patch.setattr(w, "_select_linked_footprints", lambda r: calls.append("linked"))
+        patch.setattr(w, "_apply_project_ticks", lambda r, state: calls.append("apply"))
+        patch.setattr(w, "_select_linked_footprints", lambda r, log=True: calls.append("linked"))
         _rescan_and_wait(w, qtbot)
     assert calls == []
 

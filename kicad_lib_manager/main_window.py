@@ -1,3 +1,4 @@
+import os
 import sys
 import threading
 from collections.abc import Sequence
@@ -1408,6 +1409,7 @@ class MainWindow(QMainWindow):
         if state.kind != kicad_project.PROJECT:
             return
         self._adopt_project_item(text, state)
+        self._read_ticks_for(state)
 
     def _adopt_project_item(self, text: str, state: kicad_project.ProjectState):
         """A typed project folder confirmed in the box becomes the current item "Name (folder)" (never saved).
@@ -1881,8 +1883,11 @@ class MainWindow(QMainWindow):
             )
 
             if startup:
-                # Only the first scan reads the tables (D-05)
-                self._apply_existing_selection(result)
+                # The first scan of a folder reads the ticks from the project's own lists (D-07)
+                self._apply_project_ticks(result, self._project)
+            elif self._ticks_pending and self._project.kind == kicad_project.PROJECT:
+                # A project was picked while this scan ran: its ticks replace the old ones now
+                self._apply_project_ticks(result, self._project)
             else:
                 self._reapply_selection(previous, result)
             followup = self._catalog_followup
@@ -1891,9 +1896,6 @@ class MainWindow(QMainWindow):
                 self._select_catalog_source(result, previous, followup, copy_ticks=False)
                 followup.applied = True
             self._log_issues(self._trim_collided_selection(result))
-            if startup:
-                # Peers are settled, so linked footprints can be added safely
-                self._select_linked_footprints(result)
             pending = self._pending_post_install
             if pending is not None and pending.scan_started:
                 self._apply_post_install_selection(result, pending)
@@ -1998,10 +2000,11 @@ class MainWindow(QMainWindow):
                     ))
         return issues
 
-    def _select_linked_footprints(self, result: ScanResult) -> int:
+    def _select_linked_footprints(self, result: ScanResult, log: bool = True) -> int:
         """Select the footprint libraries referenced by selected symbols, per source.
 
-        Startup only, and additive: a footprint the tables selected stays selected.
+        Additive: a footprint the project's lists hold stays selected. log=False leaves the line about the added
+        ones out (the read of a project's ticks says what it did in its own line).
         """
         fp_by_path = {lib.rel_path: lib for lib in result.footprint_libs}
         added = 0
@@ -2022,50 +2025,90 @@ class MainWindow(QMainWindow):
                     continue
                 fp.selected = True
                 added += 1
-        if added:
+        if added and log:
             self._log.log(
                 f"Selected {added} footprint libraries linked to the pre-selected symbols",
                 "info",
             )
         return added
 
-    def _apply_existing_selection(self, result: ScanResult):
-        """Pre-select libraries already in the destination tables; first scan only (D-05)."""
-        dest = self._dest_path()
-        if dest is None or not dest.is_dir():
-            return
+    def _apply_project_ticks(self, result: ScanResult, state: kicad_project.ProjectState):
+        """Replace the ticks by what the project's own library lists hold (D-07, D-08); nothing for a non-project.
 
-        # Collect the repo-relative paths of managed entries (identity is rel_path)
+        The order: clear every tick; read the project's two lists (a list that cannot be read is logged as it
+        always was); with no list at all tick the collection's Atomic_ libraries, else the libraries whose
+        rel_path a managed row names; log the collisions it trimmed; tick the footprint libraries the ticked symbol
+        libraries link to; log one line; then the amber split warning when it applies. Only reads: no list is
+        written or backed up here.
+        """
+        if state.kind != kicad_project.PROJECT or state.folder is None or state.file is None:
+            return
+        self._ticks_pending = False
+        self._ticks_for = os.path.normcase(str(state.file))
+        name = state.name or ""
+        for lib in result.symbol_libs:
+            lib.selected = False
+        for lib in result.footprint_libs:
+            lib.selected = False
+
+        # Identity is rel_path: the managed rows name the libraries by their path under the library folder
         managed: dict[str, frozenset[str]] = {}
-        for name in ("sym-lib-table", "fp-lib-table"):
-            info = table_info(dest / name)
+        found_any = False
+        for list_name in ("sym-lib-table", "fp-lib-table"):
+            info = table_info(state.folder / list_name)
+            if info is None:
+                continue
+            found_any = True
             if isinstance(info, Issue):
                 self._log.log_issue(info)
             elif isinstance(info, TableInfo):
-                managed[name] = info.managed
-        sym_paths = managed.get("sym-lib-table", frozenset())
-        fp_paths = managed.get("fp-lib-table", frozenset())
+                managed[list_name] = info.managed
+        if found_any:
+            sym_paths = managed.get("sym-lib-table", frozenset())
+            fp_paths = managed.get("fp-lib-table", frozenset())
+            for lib in result.symbol_libs:
+                lib.selected = lib.rel_path in sym_paths
+            for lib in result.footprint_libs:
+                lib.selected = lib.rel_path in fp_paths
+        else:
+            self._select_atomic_libraries(result)
+        self._log_issues(self._trim_collided_selection(result))
+        self._select_linked_footprints(result, log=False)
 
-        if not sym_paths and not fp_paths:
+        sym_ticked = [lib.rel_path for lib in result.symbol_libs if lib.selected]
+        fp_ticked = [lib.rel_path for lib in result.footprint_libs if lib.selected]
+        if found_any:
+            total = len(sym_ticked) + len(fp_ticked)
+            self._log.log(
+                f"Read the ticks from the library lists of {name}: "
+                f"{library_counts(len(sym_ticked), len(fp_ticked))} {'is' if total == 1 else 'are'} ticked.",
+                "info",
+            )
+        else:
+            self._log.log(
+                f"{name} has no library lists yet. Your Atomic_ libraries are ticked. "
+                "Press Generate Tables to write them.",
+                "info",
+            )
+        split = kicad_project.split_issue(name, kicad_project.split_footprints(result, sym_ticked, fp_ticked))
+        if split is not None:
+            self._log_issues([split])
+
+    def _read_ticks_for(self, state: kicad_project.ProjectState):
+        """A project was picked or typed: read its ticks now, or when the running scan ends (D-07).
+
+        The project the ticks already come from (read, or just written by Generate Tables) is not read again.
+        """
+        if state.file is None:
             return
-
-        selected_sym = 0
-        for lib in result.symbol_libs:
-            if lib.rel_path in sym_paths:
-                lib.selected = True
-                selected_sym += 1
-
-        selected_fp = 0
-        for lib in result.footprint_libs:
-            if lib.rel_path in fp_paths:
-                lib.selected = True
-                selected_fp += 1
-
-        self._log.log(
-            f"Pre-selected {selected_sym} symbol and {selected_fp} footprint "
-            f"libraries from existing tables at {dest}",
-            "info",
-        )
+        if os.path.normcase(str(state.file)) == self._ticks_for:
+            self._ticks_pending = False
+            return
+        if self._worker is not None or self._scan_result is None:
+            self._ticks_pending = True
+            return
+        self._apply_project_ticks(self._scan_result, state)
+        self._populate_tree(self._scan_result)
 
     def _on_scan_error(self, error_msg: str):
         try:
@@ -2074,9 +2117,9 @@ class MainWindow(QMainWindow):
             self._log.log(f"Scan error: {error_msg}", "error")
             if self._startup_pending:
                 self._log.log(
-                    "Startup scan failed, so nothing was pre-selected from the "
-                    "destination tables; a Rescan starts with every library unchecked "
-                    "(restart the app to pre-select from the tables).",
+                    "Startup scan failed, so the ticks were not read from the project's library lists; "
+                    "a Rescan starts with every library unticked "
+                    "(restart the app to read them).",
                     "info",
                 )
             pending = self._pending_post_install
@@ -3022,8 +3065,11 @@ class MainWindow(QMainWindow):
         # how the table writes went
         self._sync_path_vars()
 
-        # The written project goes to the top of the recent list
+        # The written project goes to the top of the recent list; the ticks now match its lists, so a later pick of
+        # the same project does not read them again
         self._remember_project(project)
+        if not written.failed and project.file is not None:
+            self._ticks_for = os.path.normcase(str(project.file))
         return issues
 
     def _global_folders(self) -> list[Path]:
