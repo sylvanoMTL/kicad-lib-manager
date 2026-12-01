@@ -471,9 +471,11 @@ def test_help_migrating_page():
         "Ctrl+Shift+M", "uncommitted files", "pre-atomic", "failure strip", "Run Migration",
         "Files", "leftover files", "Generate Tables", "Pin Atomic Libraries in KiCad",
         "MIGRATION-ATOMIC.md", "Edit Symbol Library Links", "Update Symbols from Library",
-        "Update PCB from Schematic", DESTINATION_LABEL, BROWSE_TEXT,
+        "Update PCB from Schematic", DESTINATION_LABEL, BROWSE_TEXT, "KiCad project",
     ):
         assert text in page, text
+    assert DESTINATION_LABEL == "Library lists go to:"
+    assert "the Destination box of the main window" not in page
     assert "ki_" not in page
     assert "ki_" not in raw
     # A guessed library is marked and blocks Run until confirmed; a confident one is only marked
