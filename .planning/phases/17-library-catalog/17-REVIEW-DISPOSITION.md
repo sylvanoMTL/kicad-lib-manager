@@ -5,31 +5,31 @@ titles: json
 findings:
   - id: WR-01
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`kicad_running_strict` answers \"KiCad is closed\" when the process list command fails"
   - id: WR-02
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "A package zip with no library folder is accepted; Add records a package with nothing in it and Update deletes the installed libraries"
   - id: WR-03
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "KiCad-way Remove uses an unvalidated identifier as a path and has no containment check"
   - id: WR-04
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Undo failures are ignored by Add and Update, which can leave KiCad's folder and record disagreeing, or lose the installed copy"
   - id: WR-05
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Killing a process tree by PID without checking the child is still the process that was started"
   - id: WR-06
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Path-variable name rule is a deny-list that misses loader and library variables KiCad would export"
   - id: WR-07
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "An exception while following up a catalog job leaves the main window permanently \"finishing\""
   - id: IN-01
     severity: info
@@ -71,7 +71,7 @@ findings:
     severity: info
     disposition: open
     title: "Redundant `AttributeError` guard in `_drops_empty_staging`"
-open: 17
+open: 10
 total: 17
 recorded: 2026-12-01T11:38:05.891Z
 ---
@@ -80,13 +80,13 @@ recorded: 2026-12-01T11:38:05.891Z
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
-| WR-03 | warning | open | - |
-| WR-04 | warning | open | - |
-| WR-05 | warning | open | - |
-| WR-06 | warning | open | - |
-| WR-07 | warning | open | - |
+| WR-01 | warning | fixed | 878b6fc |
+| WR-02 | warning | fixed | a8454ff |
+| WR-03 | warning | fixed | 7a6efcb |
+| WR-04 | warning | fixed | 2d835d3 |
+| WR-05 | warning | fixed | 3592f08 |
+| WR-06 | warning | fixed | 545b697 |
+| WR-07 | warning | fixed | e0393ad |
 | IN-01 | info | open | - |
 | IN-02 | info | open | - |
 | IN-03 | info | open | - |
