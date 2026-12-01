@@ -292,9 +292,15 @@ def test_generating_page_explains_project_lists():
     for claim in (
         "library lists", "shadows", "restore backup", "pcm_", "kicad_lib_github", "sym-lib-table", "fp-lib-table",
         "before it reads its global lists", "backs up", "no longer in the collection", "names each one and says why",
-        "writes no row for them",
+        "writes no row for them", "moving an old project over", ".kicad_pro", "name (folder)", "picking a project",
     ):
         assert claim in section, claim
+    # the project step and the library folder page speak of the KiCad project, not the Destination box
+    page = _page_text("generating").casefold()
+    assert "name (folder)" in page[: page.index("project library lists")]
+    assert "defaults to the repository root" not in page
+    assert "stays as it is when you switch the library folder" in _page_text("library_folder")
+    assert "follows the new folder" not in _page_text("library_folder")
     # the numbered steps come before the section, and the section is the page's first h3
     assert HELP_PAGES["generating"].index("<h3>Project library lists</h3>") < HELP_PAGES["generating"].index(
         "<h3>What happens</h3>"
