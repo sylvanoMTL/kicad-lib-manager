@@ -82,7 +82,7 @@ def catalog_lines(window) -> list[str]:
 
 
 @pytest.fixture
-def harness(qtbot, monkeypatch, tmp_path):
+def harness(qtbot, monkeypatch, tmp_path, make_project):
     h = SimpleNamespace()
     h.scan_calls = []  # keyword arguments of every scan_all call
     h.scan_gate = None  # a scan waits on this event while it is set
@@ -134,6 +134,7 @@ def harness(qtbot, monkeypatch, tmp_path):
     def make(root=None, *, wait=True):
         if root is None:
             root = write_collection(tmp_path / "lib")
+        make_project(tmp_path / "project")  # Generate Tables needs a KiCad project (D-06), kept out of the collection
         window = main_window.MainWindow(root, Source.CHOSEN)
         qtbot.addWidget(window)
         if wait:

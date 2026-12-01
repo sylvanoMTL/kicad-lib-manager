@@ -6,6 +6,7 @@ the window exists, and no dialog is ever opened.
 """
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ def _isolated_settings(tmp_path):
 
 @pytest.fixture
 def make_window(qtbot, monkeypatch, tmp_path, make_project):
-    def make(scan, *, project_name="board"):
+    def make(scan, *, project_name="board", remember=True):
         library = tmp_path / "library"
         library.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
@@ -41,7 +42,7 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         (global_folder / "sym-lib-table").write_bytes(b"(sym_lib_table\r\n  (version 7)\r\n)\r\n")
         (global_folder / "fp-lib-table").write_bytes(b"(fp_lib_table\r\n  (version 7)\r\n)\r\n")
         make.global_folder = global_folder
-        make.project = make_project(tmp_path / "board", project_name)
+        make.project = make_project(tmp_path / "board", project_name, remember=remember)
 
         def fake_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None,
                       prefixes=None):
@@ -631,3 +632,106 @@ def test_a_typed_kicad_pro_path_means_its_folder(qtbot, make_window, tmp_path):
     assert window._dest_path() is None
     window._dest_combo.setEditText("   ")
     assert window._dest_path() is None
+
+
+# -- the start without a library-folder default, and Generate waiting for a project (D-06, Pitfall 1) ----------------
+
+
+def test_empty_start_disables_generate(qtbot, make_window):
+    window = make_window(ticked_scan(), remember=False)
+    project = make_window.project
+    assert window._dest_combo.currentText() == ""
+    assert not window._dest_combo.itemText(0)
+    controls = (window._generate_btn, window._act_generate)
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == "Pick a KiCad project"
+
+    # a scan that finishes leaves them disabled (the busy refresh applies the project term)
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == "Pick a KiCad project"
+
+    # typing a folder enables Generate again, with no log line per keystroke
+    before = log_text(window)
+    window._dest_combo.setEditText(str(project))
+    for control in controls:
+        assert control.isEnabled()
+    assert window._act_generate.toolTip() == main_window._GENERATE_TIP
+    assert window._generate_btn.toolTip() == ""
+    assert log_text(window) == before
+
+    window._dest_combo.setEditText("")
+    assert not window._generate_btn.isEnabled() and not window._act_generate.isEnabled()
+
+    # a busy reason keeps its own tip while it applies, then the project tip or the normal one
+    window._catalog_busy = lambda: True
+    window._refresh_busy_controls()
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == main_window._WAIT_FOR_CATALOG
+    del window._catalog_busy
+    window._refresh_busy_controls()
+    for control in controls:
+        assert control.toolTip() == "Pick a KiCad project"
+
+    window._dest_combo.setEditText(str(project))
+    window._catalog_busy = lambda: True
+    window._refresh_busy_controls()
+    assert window._generate_btn.toolTip() == main_window._WAIT_FOR_CATALOG
+    del window._catalog_busy
+    window._refresh_busy_controls()
+    assert window._generate_btn.isEnabled() and window._act_generate.isEnabled()
+    assert window._act_generate.toolTip() == main_window._GENERATE_TIP
+
+
+def test_a_remembered_project_enables_generate_at_start(qtbot, make_window):
+    window = make_window(ticked_scan())
+    assert window._generate_btn.isEnabled() and window._act_generate.isEnabled()
+    assert window._act_generate.toolTip() == main_window._GENERATE_TIP
+
+
+def test_the_library_folder_is_never_put_in_the_box(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan(), remember=False)
+    library = tmp_path / "library"
+    settings.add_dest_to_history(str(library))
+    window._populate_dest_combo()
+    assert window._dest_combo.currentText() == ""
+    assert box_items(window) == []
+    assert settings.load_dest_history() == [str(library)]
+
+
+def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan(), remember=False)
+    folders = []
+    for number in range(10):
+        name = "board" if number in (3, 6) else f"p{number}"
+        folder = make_project(tmp_path / "recent" / f"f{number}", name, remember=True)
+        folders.append((name, folder))
+    window._populate_dest_combo()
+
+    expected = [f"{name} ({folder})" for name, folder in reversed(folders)]
+    assert box_items(window) == expected
+    boards = [text for text in box_items(window) if text.startswith("board (")]
+    assert len(boards) == 2 and boards[0] != boards[1]
+
+    # one project folder deleted: absent after the existence check, the other nine stay in order
+    gone_name, gone_folder = folders[5]
+    shutil.rmtree(gone_folder)
+    window._prune_dest_items()
+    qtbot.waitUntil(lambda: len(box_items(window)) == 9, timeout=30000)
+    assert box_items(window) == [text for text in expected if text != f"{gone_name} ({gone_folder})"]
+
+    # a long item never widens the toolbar
+    window.resize(900, 600)
+    window.show()
+    qtbot.waitExposed(window)
+    combo = window._dest_combo
+    width = combo.width()
+    combo.addItem("x" * 150 + " (" + "y" * 150 + ")")
+    qtbot.wait(50)
+    assert combo.width() == width
+    assert combo.sizeHint().width() < 700
+    assert window._generate_btn.geometry().right() <= window.width()

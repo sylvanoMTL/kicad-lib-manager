@@ -68,7 +68,7 @@ def _write_tables(dest: Path, sym_entries, fp_entries):
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(sym_entries=("Atomic_Connector",), fp_entries=("Atomic_Footprints",), wait=True,
              no_dest=False):
         repo = tmp_path / "repo"
@@ -76,9 +76,10 @@ def make_window(qtbot, monkeypatch, tmp_path):
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
 
-        # The Destination box defaults to the library folder passed to MainWindow when no history exists (D-18), so the
-        # tables live directly in repo
+        # The KiCad project box starts on the last project used (D-06): the repo folder is made a project and
+        # remembered, so its tables live directly in repo and the Pin tests read them there
         if not no_dest:
+            make_project(repo)
             _write_tables(repo, list(sym_entries), list(fp_entries))
 
         config_base = tmp_path / "kicad_cfg"

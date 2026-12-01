@@ -281,34 +281,42 @@ def switch_to(qtbot, window, folder, source=Source.CHOSEN):
     qtbot.waitUntil(lambda: window._root == folder and window._worker is None, timeout=30000)
 
 
-def test_destination_follows_a_switch_from_the_old_folder(qtbot, make_root_window):
+def test_project_stays_on_a_switch(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
-    settings.add_dest_to_history(str(a))
-    window = make_root_window(a)
-    assert window._dest_combo.currentText() == str(a)
+    window = make_root_window(a)  # the fixture makes the library folder a project and remembers it
+    shown = f"proj ({a})"
+    assert window._dest_combo.currentText() == shown
+    history = settings.load_dest_history()
+    items = [window._dest_combo.itemText(i) for i in range(window._dest_combo.count())]
+    before = len(log_lines(window))
 
     switch_to(qtbot, window, b)
 
-    assert window._dest_combo.currentText() == str(b)
-    assert settings.load_dest_history()[0] == str(b)
-    assert settings.load_dest_history()[1:] == [str(a)]
+    assert window._dest_combo.currentText() == shown
+    assert [window._dest_combo.itemText(i) for i in range(window._dest_combo.count())] == items
+    assert settings.load_dest_history() == history
+    assert str(b) not in " ".join(history)
+    # nothing is logged about the box
+    assert not [line for line in log_lines(window)[before:] if "proj (" in line or "KiCad project" in line]
 
 
-def test_destination_follows_a_switch_with_an_empty_history(qtbot, make_root_window):
+def test_empty_box_stays_empty_on_a_switch(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
     window = make_root_window(a)
+    settings.get_settings().setValue("dest_history", [])
+    window._populate_dest_combo()
+    assert window._dest_combo.currentText() == ""
+
+    switch_to(qtbot, window, b)
+
+    assert window._dest_combo.currentText() == ""
     assert settings.load_dest_history() == []
-    assert window._dest_combo.currentText() == str(a)
-
-    switch_to(qtbot, window, b)
-
-    assert window._dest_combo.currentText() == str(b)
-    assert settings.load_dest_history() == [str(b)]
+    assert not window._generate_btn.isEnabled()
 
 
-def test_destination_follows_a_switch_from_a_blank_box(qtbot, make_root_window):
+def test_a_blank_typed_box_stays_blank_on_a_switch(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
     window = make_root_window(a)
@@ -316,89 +324,72 @@ def test_destination_follows_a_switch_from_a_blank_box(qtbot, make_root_window):
 
     switch_to(qtbot, window, b)
 
-    assert window._dest_combo.currentText() == str(b)
-    assert settings.load_dest_history()[0] == str(b)
+    assert window._dest_combo.currentText().strip() == ""
+    assert str(b) not in " ".join(settings.load_dest_history())
 
 
-def test_a_switch_does_not_stat_a_dead_history_entry_on_the_gui_thread(qtbot, make_root_window, monkeypatch):
-    """Code review WR-08: a Destination history entry on a dead drive must not stall the switch."""
+def test_a_switch_does_not_read_a_dead_history_entry_on_the_gui_thread(
+    qtbot, make_root_window, monkeypatch, make_project
+):
+    """Code review WR-08: a recent project on a dead drive must not stall the switch (the box is not touched)."""
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
-    dead = other_collection(make_root_window, "dead")
-    gone = other_collection(make_root_window, "gone")
-    for entry in (dead, gone, a):  # newest first: a, gone, dead
-        settings.add_dest_to_history(str(entry))
-    shutil.rmtree(gone)
+    dead = make_project(make_root_window.tmp_path / "dead", "dead", remember=False)
+    settings.add_dest_to_history(str(dead / "dead.kicad_pro"))
     window = make_root_window(a)
-    assert window._dest_combo.currentText() == str(a)
+    shown = window._dest_combo.currentText()
     gui = threading.get_ident()
     gate = threading.Event()
-    seen = []  # (folder name, on the GUI thread)
+    seen = []  # (on the GUI thread) for every look at the dead drive
     real_is_dir = Path.is_dir
+    real_is_file = Path.is_file
 
     def is_dir(self):
-        if self.name in ("dead", "gone"):
-            seen.append((self.name, threading.get_ident() == gui))
+        if "dead" in self.parts:
+            seen.append(threading.get_ident() == gui)
             gate.wait(10)  # a disconnected drive: the answer takes a long time
         return real_is_dir(self)
 
+    def is_file(self):
+        if "dead" in self.parts:
+            seen.append(threading.get_ident() == gui)
+            gate.wait(10)
+        return real_is_file(self)
+
     monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr(Path, "is_file", is_file)
     try:
         started = time.monotonic()
         assert window._switch_root(b, Source.CHOSEN) is True
         assert time.monotonic() - started < 2.0
-        # Shown at once from the saved history; nothing is known to be gone yet
-        assert window._dest_combo.currentText() == str(b)
-        assert [window._dest_combo.itemText(i) for i in range(window._dest_combo.count())][:2] == [str(b), str(a)]
-        qtbot.waitUntil(lambda: bool(seen), timeout=30000)
+        assert window._dest_combo.currentText() == shown
     finally:
         gate.set()
-    # The gone entry is dropped once the worker has answered
-    qtbot.waitUntil(
-        lambda: [window._dest_combo.itemText(i) for i in range(window._dest_combo.count())]
-        == [str(b), str(a), str(dead)],
-        timeout=30000,
-    )
-    assert seen and not any(on_gui for _name, on_gui in seen)
-    assert window._dest_combo.currentText() == str(b)
     qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert not any(seen)  # no look at the dead drive on the GUI thread during the switch
+    assert window._dest_combo.currentText() == shown
 
 
-def test_destination_elsewhere_stays_on_a_switch(qtbot, make_root_window):
+def test_project_stays_on_use_kicads_folder(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
-    project = make_root_window.tmp_path / "project"
-    project.mkdir()
-    settings.add_dest_to_history(str(project))
     window = make_root_window(a)
-    assert window._dest_combo.currentText() == str(project)
+    shown = window._dest_combo.currentText()
     history = settings.load_dest_history()
-
-    switch_to(qtbot, window, b)
-
-    assert window._dest_combo.currentText() == str(project)
-    assert settings.load_dest_history() == history
-
-
-def test_destination_follows_use_kicads_folder(qtbot, make_root_window):
-    a = other_collection(make_root_window, "a")
-    b = other_collection(make_root_window, "b")
-    settings.add_dest_to_history(str(a))
-    window = make_root_window(a)
 
     switch_to(qtbot, window, b, Source.KICAD)
 
     assert window._source is Source.KICAD
-    assert window._dest_combo.currentText() == str(b)
-    assert settings.load_dest_history()[0] == str(b)
+    assert window._dest_combo.currentText() == shown
+    assert settings.load_dest_history() == history
 
 
-def test_refused_switch_leaves_the_destination(qtbot, make_root_window):
+def test_refused_switch_leaves_the_project(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
-    settings.add_dest_to_history(str(a))
     window = make_root_window(a)
     history = settings.load_dest_history()
+    shown = window._dest_combo.currentText()
     window._import_dialog = object()
     try:
         window._request_switch(b, Source.CHOSEN)
@@ -407,23 +398,26 @@ def test_refused_switch_leaves_the_destination(qtbot, make_root_window):
     finally:
         window._import_dialog = None
     assert window._root == a
-    assert window._dest_combo.currentText() == str(a)
+    assert window._dest_combo.currentText() == shown
     assert settings.load_dest_history() == history
 
 
-def test_followed_destination_is_used_for_preselection(qtbot, make_root_window):
+def test_ticks_after_a_switch_come_from_the_projects_lists(qtbot, make_root_window, make_project):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
+    project = make_project(make_root_window.tmp_path / "board", "board", remember=False)
     make_root_window.result_for = lambda root: ScanResult(symbol_libs=[
         SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom"),
         SymbolLibrary("Other", "Custom/Symbols/Other.kicad_sym", "Custom"),
     ])
-    write_tables(b, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
+    write_tables(project, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
     window = make_root_window(a)
+    window._use_destination(str(project))
+    assert window._dest_combo.currentText() == f"board ({project})"
 
     switch_to(qtbot, window, b)
 
-    assert window._dest_combo.currentText() == str(b)
+    assert window._dest_combo.currentText() == f"board ({project})"
     chosen = {lib.nickname: lib.selected for lib in window._scan_result.symbol_libs}
     assert chosen == {"Listed": True, "Other": False}
 

@@ -2249,13 +2249,15 @@ def test_guide_takes_clicks_while_the_libraries_load(qtbot, make_window):
     qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
 
 
-def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot):
-    """Finding 12 (17-38): a folder typed into the Destination box stays the Destination through Rescan."""
+def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot, make_project):
+    """Finding 12 (17-38): a folder typed into the KiCad project box stays there through Rescan."""
     w = make_window([ScanResult()])
     w.show()
     qtbot.waitExposed(w)
-    gone = tmp_path / "gone-project"
-    w._set_dest_items([str(make_window.repo), str(gone)], check_exists=False)  # an entry that will be reported gone
+    repo_project = str(make_window.repo / "proj.kicad_pro")
+    gone = str(make_project(tmp_path / "gone-project", "gone", remember=False) / "gone.kicad_pro")
+    items = [repo_project, gone]
+    w._set_dest_items(items)  # an item that will be reported gone
     history_before = settings.load_dest_history()
     edit = w._dest_combo.lineEdit()
     for number, (enter, how) in enumerate(((False, "button"), (True, "button"), (False, "action"), (True, "action"))):
@@ -2272,13 +2274,13 @@ def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot):
             w._act_rescan.trigger()
         qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
         assert w._dest_combo.currentText() == typed, (enter, how)
-        # a background check that reports another entry of the box gone keeps the typed folder
-        w._on_dest_existence({str(gone): False})
+        # a background check that reports another item of the box gone keeps the typed folder
+        w._on_dest_existence({gone: False})
         assert w._dest_combo.currentText() == typed, (enter, how, "existence")
-        w._set_dest_items([str(make_window.repo), str(gone)], check_exists=False)
-    # a typed folder that begins like an entry of the box is not completed to that entry
-    longer = str(tmp_path / "project-x-old")
-    w._set_dest_items([str(make_window.repo), longer], check_exists=False)
+        w._set_dest_items(items)
+    # a typed folder that begins like an item of the box is not completed to that item
+    longer = str(make_project(tmp_path / "project-x-old", "x", remember=False) / "x.kicad_pro")
+    w._set_dest_items([repo_project, longer])
     typed = str(tmp_path / "project-x")
     edit.setFocus()
     edit.selectAll()

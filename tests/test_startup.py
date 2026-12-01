@@ -92,8 +92,9 @@ def test_window_uses_only_the_folder_it_was_given(seams, qtbot, tmp_path):
     qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
     assert seams.scans and seams.caches and seams.mismatches
     assert {*seams.scans, *seams.caches, *seams.mismatches} == {root}
-    # The Destination box falls back to the library folder, never the code folder
-    assert window._dest_combo.currentText() == str(root)
+    # The KiCad project box is empty when no project is remembered: never the library folder, never the code folder
+    assert window._dest_combo.currentText() == ""
+    assert window._dest_combo.count() == 0
     assert str(collection.APP_DIR) not in window._dest_combo.currentText()
 
 
