@@ -70,9 +70,10 @@ def put_package(third: Path, folder: str = FOLDER, *, symbol: str = SYMBOL_TEXT,
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(results=None, *, wait=True, stock=()):
         repo = tmp_path / "repo"
+        make_project(repo)  # the library folder is also the KiCad project the lists are written into
         repo.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
@@ -356,7 +357,7 @@ def snapshot(*folders: Path) -> dict:
     return found
 
 
-def test_startup_check_of_kicads_list(make_window, tmp_path, qtbot, monkeypatch):
+def test_startup_check_of_kicads_list(make_window, tmp_path, qtbot, monkeypatch, make_project):
     from kicad_lib_manager.catalog import addons
     from kicad_lib_manager.models import Issue, Severity
 
@@ -371,8 +372,7 @@ def test_startup_check_of_kicads_list(make_window, tmp_path, qtbot, monkeypatch)
         return answer["index"]
 
     monkeypatch.setattr(addons, "read_index", read_index)
-    repo = tmp_path / "repo"
-    repo.mkdir()
+    repo = make_project(tmp_path / "repo")
     before = snapshot(repo, config, third)
     window = make_window()
     line = "1 library from KiCad's add-on list has an update: SparkFun"

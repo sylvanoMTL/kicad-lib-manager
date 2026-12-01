@@ -1,0 +1,229 @@
+"""The KiCad project behind a library-lists write (Phase 18): what the Destination box means, and the one check.
+
+The library lists (sym-lib-table, fp-lib-table) belong to a KiCad project: a folder that holds a .kicad_pro file.
+`resolve` turns the box text into a ProjectState; `check_write` is the one shared check every table write runs
+before it touches a file (the box, the folder, KiCad's global settings folder, the .kicad_pro, the ticks, and
+whether KiCad has the project open). A refusal is an Issue, never an exception and never a dialog.
+Qt-free.
+"""
+
+import getpass
+import os
+import socket
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import kicad_process
+from .models import Issue, Severity
+from .table_generator import GLOBAL_LISTS_TEXT, KICAD_SETTINGS_FILE, MISSING_FOLDER_TEXT, capped_names
+
+EMPTY = "empty"
+MISSING = "missing"
+GLOBAL = "global"
+NOT_A_PROJECT = "not_a_project"
+SEVERAL = "several"
+PROJECT = "project"
+
+PROJECT_SUFFIX = ".kicad_pro"
+LOCK_PREFIX = "~"
+LOCK_SUFFIX = ".kicad_pro.lck"
+
+_NAMES_SHOWN = 5
+
+NO_PROJECT_TEXT = (
+    "No KiCad project picked, so the library lists were not changed. Press Browse... and pick a project."
+)
+MISSING_TEXT = MISSING_FOLDER_TEXT
+NOT_A_PROJECT_TEXT = "This folder is not a KiCad project (no .kicad_pro). Pick a project."
+SEVERAL_TEXT = "This folder holds several KiCad projects: {names}. Press Browse... and pick the one you mean."
+NOTHING_SELECTED_TEXT = "No libraries selected."
+PROJECT_OPEN_TEXT = "Close this project in KiCad first: KiCad reads its library lists when it opens the project."
+KICAD_OPEN_UNKNOWN_TEXT = (
+    "KiCad is open ({names}), and the app cannot tell whether it has this project open. "
+    "Close KiCad, then try again."
+)
+CHECK_FAILED_TEXT = (
+    "The app could not check whether KiCad has this project open. Close KiCad, then try again."
+)
+
+# The process list; a test replaces this module attribute, so a default `running` is looked up at call time
+process_check: Callable[[], list[str] | None] = kicad_process.kicad_running_strict
+
+
+@dataclass(frozen=True)
+class ProjectState:
+    """What the Destination box text means: a kind, and for a project its name, folder and .kicad_pro file."""
+    kind: str
+    folder: Path | None = None
+    name: str | None = None  # the .kicad_pro stem of a project
+    file: Path | None = None  # the .kicad_pro file of a project
+    names: tuple[str, ...] = ()  # the stems of several projects in one folder
+
+    @property
+    def display(self) -> str:
+        """'{Name} ({folder})' for a project, else an empty text."""
+        if self.kind == PROJECT and self.name is not None and self.folder is not None:
+            return f"{self.name} ({self.folder})"
+        return ""
+
+
+@dataclass(frozen=True)
+class WriteCheck:
+    """The answer of the shared check: the state of the box and the refusal, None when the write may go ahead."""
+    state: ProjectState
+    issue: Issue | None
+
+
+def clean_text(text: str) -> str:
+    """The box text without surrounding white space and one pair of double quotes (Explorer's Copy as path)."""
+    cleaned = text.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] == '"':
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def list_projects(folder: Path) -> list[Path]:
+    """The .kicad_pro files directly in folder (real files only), sorted by name ignoring letter case."""
+    found: list[Path] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.lower().endswith(PROJECT_SUFFIX) and entry.is_file():
+                    found.append(Path(entry.path))
+    except OSError:
+        return []
+    return sorted(found, key=lambda path: (path.name.casefold(), path.name))
+
+
+def is_global_folder(folder: Path, global_folders: Collection[Path]) -> bool:
+    """Whether folder is KiCad's global settings folder (D-02).
+
+    A folder that holds kicad_common.json is one whatever its path; otherwise the folder is compared with every
+    candidate by os.path.samefile, so a link, a short name or another letter case of it is found too. A
+    candidate that cannot be read counts as not the same.
+    """
+    try:
+        if (folder / KICAD_SETTINGS_FILE).is_file():
+            return True
+    except OSError:
+        pass
+    for candidate in global_folders:
+        try:
+            if os.path.samefile(folder, candidate):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def resolve(text: str, global_folders: Collection[Path]) -> ProjectState:
+    """The state of the Destination box text: empty, missing, KiCad's global folder, no project, several, or a project.
+
+    The text is a folder or the path of a .kicad_pro file. A relative path is a missing folder: the working
+    directory means nothing here.
+    """
+    cleaned = clean_text(text)
+    if not cleaned:
+        return ProjectState(EMPTY)
+    path = Path(cleaned)
+    if not path.is_absolute():
+        return ProjectState(MISSING, folder=path)
+    folder = path
+    if cleaned.lower().endswith(PROJECT_SUFFIX):
+        if path.is_file():
+            if is_global_folder(path.parent, global_folders):
+                return ProjectState(GLOBAL, folder=path.parent)
+            return ProjectState(
+                PROJECT, folder=path.parent, name=path.name[: -len(PROJECT_SUFFIX)], file=path,
+            )
+        folder = path.parent
+    if not folder.is_dir():
+        return ProjectState(MISSING, folder=folder)
+    if is_global_folder(folder, global_folders):
+        return ProjectState(GLOBAL, folder=folder)
+    projects = list_projects(folder)
+    if not projects:
+        return ProjectState(NOT_A_PROJECT, folder=folder)
+    if len(projects) > 1:
+        return ProjectState(
+            SEVERAL, folder=folder, names=tuple(p.name[: -len(PROJECT_SUFFIX)] for p in projects),
+        )
+    only = projects[0]
+    return ProjectState(PROJECT, folder=folder, name=only.name[: -len(PROJECT_SUFFIX)], file=only)
+
+
+def current_user() -> str:
+    """The name of the user running the app; blank when it cannot be told."""
+    try:
+        return getpass.getuser()
+    except Exception:  # getpass raises several kinds of error when no user name can be found
+        return ""
+
+
+def current_hosts() -> frozenset[str]:
+    """The names this computer goes by (the host name and the NetBIOS name), in lower case."""
+    names = {socket.gethostname(), os.environ.get("COMPUTERNAME", "")}
+    return frozenset(name.strip().casefold() for name in names if name and name.strip())
+
+
+def lock_files(folder: Path) -> list[Path] | None:
+    """Every entry of folder named like a KiCad project lock (~name.kicad_pro.lck), whatever its type.
+
+    None when the folder cannot be listed. What an entry is (a file, a folder, a link) is judged later and an
+    entry is never followed here.
+    """
+    try:
+        with os.scandir(folder) as entries:
+            return [
+                Path(entry.path) for entry in entries
+                if entry.name.startswith(LOCK_PREFIX) and entry.name.lower().endswith(LOCK_SUFFIX)
+            ]
+    except OSError:
+        return None
+
+
+def judge_lock(folder: Path, *,
+               running: Callable[[], list[str] | None] | None = None,
+               user: str | None = None,
+               hosts: Collection[str] | None = None) -> Issue | None:
+    """None when the project may be written, else the Issue that says why not (D-05).
+
+    The process list is read only when a lock file exists. The lock rules follow in the next step; here a lock
+    file that is not judged refuses.
+    """
+    locks = lock_files(folder)
+    if locks is not None and not locks:
+        return None
+    return Issue(Severity.WARNING, "generate.project_open_unknown", CHECK_FAILED_TEXT)
+
+
+def check_write(text: str, *, global_folders: Collection[Path], ticked: bool = True,
+                running: Callable[[], list[str] | None] | None = None,
+                user: str | None = None,
+                hosts: Collection[str] | None = None) -> WriteCheck:
+    """The one check before a write of library lists, in this order, stopping at the first that fails.
+
+    The box is not empty, the folder exists, it is not KiCad's global folder, it holds exactly one .kicad_pro,
+    something is ticked (only when ticked is false), and KiCad does not have the project open. Nothing is
+    written or changed here.
+    """
+    state = resolve(text, global_folders)
+    if state.kind == EMPTY:
+        return WriteCheck(state, Issue(Severity.WARNING, "generate.no_destination", NO_PROJECT_TEXT))
+    if state.kind == MISSING:
+        return WriteCheck(state, Issue(
+            Severity.ERROR, "generate.destination_missing", MISSING_TEXT.format(folder=state.folder),
+        ))
+    if state.kind == GLOBAL:
+        return WriteCheck(state, Issue(Severity.ERROR, "generate.global_folder", GLOBAL_LISTS_TEXT))
+    if state.kind == NOT_A_PROJECT:
+        return WriteCheck(state, Issue(Severity.ERROR, "generate.not_a_project", NOT_A_PROJECT_TEXT))
+    if state.kind == SEVERAL:
+        return WriteCheck(state, Issue(
+            Severity.ERROR, "generate.several_projects",
+            SEVERAL_TEXT.format(names=capped_names(list(state.names), _NAMES_SHOWN)),
+        ))
+    if not ticked:
+        return WriteCheck(state, Issue(Severity.WARNING, "generate.nothing_selected", NOTHING_SELECTED_TEXT))
+    return WriteCheck(state, judge_lock(state.folder, running=running, user=user, hosts=hosts))

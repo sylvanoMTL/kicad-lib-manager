@@ -330,3 +330,71 @@ def test_the_moved_line_names_five_entries_then_counts_the_rest(tmp_path):
         "Moved 7 entries of sym-lib-table to their new folder: L0, L1, L2, L3, L4 and 2 more"
     )
     assert (tmp_path / "sym-lib-table").read_text(encoding="utf-8").count("(disabled)") == 7
+
+
+def test_write_project_tables_reports_what_it_wrote(tmp_path):
+    result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+
+    assert [(i.code, i.severity) for i in result.issues] == [
+        ("table.written", Severity.SUCCESS),
+        ("table.written", Severity.SUCCESS),
+    ]
+    assert result.sym_written == ("A",)
+    assert result.fp_written == ("B",)
+    assert result.changed is True
+    assert result.failed is False
+
+
+def test_write_project_tables_issues_equal_write_tables(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    for folder in (first, second):
+        (folder / "sym-lib-table").write_text(
+            '(sym_lib_table\n  (version 7)\n'
+            '  (lib (name "Old")(type "KiCad")(uri "${KICAD_LIB_GITHUB}/Custom/Symbols/Old.kicad_sym")'
+            '(options "")(descr ""))\n)\n',
+            encoding="utf-8",
+        )
+    expected = tg.write_tables(first, [_sym("A")], [_fp("B")])
+    result = tg.write_project_tables(second, [_sym("A")], [_fp("B")])
+    assert [(i.code, i.severity, i.text.replace(str(second), str(first))) for i in result.issues] == [
+        (i.code, i.severity, i.text) for i in expected
+    ]
+
+
+def test_write_project_tables_second_identical_call_changes_nothing(tmp_path):
+    tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+
+    again = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+
+    assert again.changed is False
+    assert again.failed is False
+    assert again.sym_written == ("A",)
+    assert again.fp_written == ("B",)
+    assert [i.code for i in again.issues] == ["table.unchanged", "table.unchanged"]
+
+
+def test_write_project_tables_read_only_table_is_a_failure(tmp_path):
+    path = tmp_path / "sym-lib-table"
+    path.write_text("(sym_lib_table\n  (version 7)\n)\n", encoding="utf-8")
+    os.chmod(path, stat.S_IREAD)
+    try:
+        result = tg.write_project_tables(tmp_path, [_sym("A")], [_fp("B")])
+    finally:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+
+    assert result.failed is True
+    assert any(i.severity is Severity.ERROR for i in result.issues)
+
+
+def test_library_counts_follow_the_number_they_stand_after():
+    assert tg.library_counts(14, 3) == "14 symbol and 3 footprint libraries"
+    assert tg.library_counts(1, 1) == "1 symbol and 1 footprint library"
+    assert tg.library_counts(1, 3) == "1 symbol and 3 footprint libraries"
+    assert tg.library_counts(14, 1) == "14 symbol and 1 footprint library"
+    assert tg.library_counts(14, 0) == "14 symbol libraries"
+    assert tg.library_counts(0, 1) == "1 footprint library"
+    assert tg.library_counts(1, 0) == "1 symbol library"
+    assert tg.library_counts(0, 0) == "0 symbol and 0 footprint libraries"

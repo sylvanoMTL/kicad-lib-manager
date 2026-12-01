@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QKeySequence
 
-from . import scan_cache
+from . import kicad_project, scan_cache
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
 from .catalog import curated as catalog_curated
@@ -33,13 +33,14 @@ from .kicad_setup import (
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
-    AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames, remove_source,
+    AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames,
+    kicad_global_folders, remove_source,
     rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
-    add_library_entries, capped_names, write_tables, restore_backup_pair, stock_descriptions,
-    table_info, TableInfo,
+    add_library_entries, capped_names, library_counts, write_project_tables, restore_backup_pair,
+    stock_descriptions, table_info, TableInfo,
 )
 from .models import Issue, ScanResult, Severity
 from .settings import (
@@ -2683,7 +2684,10 @@ class MainWindow(QMainWindow):
             if issue.severity is Severity.ERROR:
                 return issue.text, Severity.ERROR
         for issue in issues:
-            if issue.code in ("generate.no_destination", "generate.nothing_selected"):
+            if issue.code in (
+                "generate.no_destination", "generate.nothing_selected",
+                "generate.project_open", "generate.project_open_unknown",
+            ):
                 return issue.text, Severity.WARNING
         if any(issue.code == "table.written" for issue in issues):
             return f"Library tables written to {dest}", Severity.SUCCESS
@@ -2715,32 +2719,41 @@ class MainWindow(QMainWindow):
                 Issue(Severity.ERROR, "generate.no_scan", "No scan results available. Please wait for scan.")
             )
 
-        dest = self._dest_path()
-        if dest is None:
-            return self._generate_stop(Issue(Severity.WARNING, "generate.no_destination", _NO_DEST_TEXT))
-        if not dest.exists():
-            return self._generate_stop(Issue(
-                Severity.ERROR, "generate.destination_missing", f"Destination folder does not exist: {dest}",
-            ))
-
         sym_selected = [lib for lib in self._scan_result.symbol_libs if lib.selected]
         fp_selected = [lib for lib in self._scan_result.footprint_libs if lib.selected]
 
-        if not sym_selected and not fp_selected:
-            return self._generate_stop(
-                Issue(Severity.WARNING, "generate.nothing_selected", "No libraries selected.")
-            )
+        # The one shared check (Phase 18): a refusal writes nothing, makes no backup and asks nothing
+        check = kicad_project.check_write(
+            self._dest_combo.currentText(), global_folders=self._global_folders(),
+            ticked=bool(sym_selected or fp_selected),
+        )
+        if check.issue is not None:
+            return self._generate_stop(check.issue)
+        project = check.state
 
         self._log.log(
-            f"Generating tables ({len(sym_selected)} symbols, "
-            f"{len(fp_selected)} footprints)...",
+            f"Generating the library lists of {project.name} "
+            f"({library_counts(len(sym_selected), len(fp_selected))})...",
             "info",
         )
 
-        issues = write_tables(
-            dest, self._scan_result.symbol_libs, self._scan_result.footprint_libs,
+        written = write_project_tables(
+            project.folder, self._scan_result.symbol_libs, self._scan_result.footprint_libs,
             stock=self._stock_descriptions(),
         )
+        issues = list(written.issues)
+        counts = library_counts(len(written.sym_written), len(written.fp_written))
+        if not written.failed:
+            if written.changed:
+                issues.append(Issue(
+                    Severity.SUCCESS, "generate.written",
+                    f"Wrote the library lists of {project.name}: {counts}.",
+                ))
+            else:
+                issues.append(Issue(
+                    Severity.INFO, "generate.unchanged",
+                    f"The library lists of {project.name} are already up to date: {counts}.",
+                ))
         self._log_issues(issues)
 
         # D-26: warn, never block -- the tables above are already written
@@ -2751,8 +2764,12 @@ class MainWindow(QMainWindow):
         self._sync_path_vars()
 
         # Save destination to history
-        self._set_dest_items(add_dest_to_history(str(dest)))
+        self._set_dest_items(add_dest_to_history(str(project.folder)))
         return issues
+
+    def _global_folders(self) -> list[Path]:
+        """KiCad's global settings folders: the ones no table write may go into (D-02, scratch-aware)."""
+        return kicad_global_folders(CHECKOUT_CONFIG_BASE)
 
     def _generate_stop(self, issue: Issue) -> list[Issue]:
         """An early stop of Generate Tables: logged at its own level and returned for the caller."""

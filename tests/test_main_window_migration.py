@@ -19,7 +19,7 @@ from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QDialog, QMessageBox
 
-from kicad_lib_manager import kicad_setup, library_scanner, main_window, settings
+from kicad_lib_manager import kicad_project, kicad_setup, library_scanner, main_window, settings
 from kicad_lib_manager.importer.migration.applier import MigrationResult
 from kicad_lib_manager.importer.migration.gate import GateOutcome
 from kicad_lib_manager.importer.migration.inventory import Inventory
@@ -100,12 +100,13 @@ def _reset_fake_dialogs():
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(
         results, repo=None, wait=True,
         symbols=("IC_LDO_TI",), pretty_dirs=(), bak_files=(),
     ):
         repo = Path(repo) if repo is not None else tmp_path / "repo"
+        make_project(repo)  # the library folder is also the KiCad project the lists are written into
         repo.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
@@ -327,9 +328,9 @@ def test_generate_requested_during_rescan_waits(qtbot, make_window, tmp_path):
 
     sym_table = (repo / "sym-lib-table").read_text(encoding="utf-8")
     assert '(lib (name "Atomic_Connector")' in sym_table
-    # Generate ran exactly once after the scan finished (one "Generating tables" line)
+    # Generate ran exactly once after the scan finished (one "Generating the library lists" line)
     log_text = w._log._text.toPlainText()
-    assert log_text.count("Generating tables (") == 1
+    assert log_text.count("Generating the library lists of proj (") == 1
 
 
 # -- Task 2: enable rule, exclusion with the importer, chooser hand-off, closing -------------
@@ -475,12 +476,11 @@ def _real_dialog_core(tmp_path, pick):
 
 
 def test_real_result_view_changes_the_destination_end_to_end(
-    qtbot, make_window, monkeypatch, tmp_path
+    qtbot, make_window, monkeypatch, tmp_path, make_project
 ):
     repo = tmp_path / "repo"
     missing = tmp_path / "gone"
-    picked = tmp_path / "picked"
-    picked.mkdir()
+    picked = make_project(tmp_path / "picked")
     picks = []
 
     def fake_pick(parent, start):
@@ -511,7 +511,9 @@ def test_real_result_view_changes_the_destination_end_to_end(
     # Generate writes nothing and the Result view says why
     dialog._generate_btn.click()
     assert not missing.exists()
-    assert dialog._result_status.text() == f"Destination folder does not exist: {missing}"
+    assert dialog._result_status.text() == (
+        f"The folder {missing} does not exist. Press Browse... and pick a KiCad project."
+    )
     assert not dialog._result_status.isHidden()
 
     # Browse... changes the main window's Destination and shows the new folder
@@ -530,10 +532,9 @@ def test_real_result_view_changes_the_destination_end_to_end(
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
 
 
-def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_window, tmp_path):
+def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_window, tmp_path, make_project):
     repo = tmp_path / "repo"
-    new = tmp_path / "newdest"
-    new.mkdir()
+    new = make_project(tmp_path / "newdest")
     w = make_window([_v1_result(), _atomic_result()], repo=repo)
     w._open_migration()
     dialog = FakeMigrationDialog.instances[0]
@@ -561,11 +562,9 @@ def test_blank_destination_is_reported_in_the_result_view(qtbot, make_window, tm
     w._dest_combo.setCurrentText("")
 
     dialog.generate_requested.emit()
-    assert dialog.statuses[-1] == (
-        "No destination folder set; library tables not changed", Severity.WARNING,
-    )
+    assert dialog.statuses[-1] == (kicad_project.NO_PROJECT_TEXT, Severity.WARNING)
     assert not (repo / "sym-lib-table").exists()
-    assert "No destination folder set; library tables not changed" in w._log._text.toPlainText()
+    assert kicad_project.NO_PROJECT_TEXT in w._log._text.toPlainText()
 
     dialog.setup_chooser_requested.emit()
     assert dialog.statuses[-1] == (main_window._NO_DEST_CHOOSER_TEXT, Severity.WARNING)

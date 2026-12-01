@@ -17,7 +17,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
 
-from kicad_lib_manager import library_scanner, main_window, settings
+from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
 from kicad_lib_manager.library_scanner import ConfirmAnswer
 from kicad_lib_manager.widgets.log_panel import COLORS
 from kicad_lib_manager.models import (
@@ -38,9 +38,10 @@ def _isolated_settings(tmp_path):
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(results, repo=None, empty_config=False, wait=True):
         repo = Path(repo) if repo is not None else tmp_path / "repo"
+        make_project(repo)  # the library folder is also the KiCad project the lists are written into
         repo.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)
@@ -338,7 +339,7 @@ def test_destination_history_skips_folders_that_no_longer_exist(make_window, tmp
     assert [w2._dest_combo.itemText(i) for i in range(w2._dest_combo.count())] == [str(make_window.repo)]
 
 
-NO_DEST = "No destination folder set; library tables not changed"
+NO_DEST = kicad_project.NO_PROJECT_TEXT
 
 
 @pytest.mark.parametrize("blank", ["", "  "], ids=["empty", "spaces"])

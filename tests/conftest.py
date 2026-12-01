@@ -594,6 +594,32 @@ def _scratch_switch_reset(_isolated_user_state):
         os.environ["KICAD_CONFIG_HOME"] = config_home
 
 
+@pytest.fixture(autouse=True)
+def _no_process_list(monkeypatch):
+    """The process list a project's lock judgement falls back to answers 'no KiCad runs': no test starts the real one.
+
+    A test that wants another answer passes its own `running` to the check or patches
+    kicad_lib_manager.kicad_project.process_check itself (it runs later and wins).
+    """
+    from kicad_lib_manager import kicad_project
+
+    monkeypatch.setattr(kicad_project, "process_check", lambda: [])
+
+
+@pytest.fixture
+def make_project():
+    """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder."""
+    def make(folder, name="proj") -> Path:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        project = folder / f"{name}.kicad_pro"
+        if not project.exists():  # a second call leaves the file (and its modification time) alone
+            project.write_text("{}\n", encoding="utf-8")
+        return folder
+
+    return make
+
+
 @pytest.fixture
 def repo_root() -> Path:
     return REPO_ROOT

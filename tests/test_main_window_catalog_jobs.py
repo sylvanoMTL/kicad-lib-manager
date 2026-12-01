@@ -91,7 +91,7 @@ def tree_text(window) -> str:
 
 
 @pytest.fixture
-def harness(qtbot, monkeypatch, tmp_path):
+def harness(qtbot, monkeypatch, tmp_path, make_project):
     h = SimpleNamespace()
     h.tmp_path = tmp_path
     h.first_scan = ScanResult  # a factory: every full scan builds a fresh result
@@ -158,6 +158,7 @@ def harness(qtbot, monkeypatch, tmp_path):
     def make(root=None):
         if root is None:
             root = make_collection(tmp_path / "lib")
+        make_project(root)  # the library folder is also the KiCad project the lists are written into
         window = main_window.MainWindow(root, Source.CHOSEN)
         qtbot.addWidget(window)
         qtbot.waitUntil(lambda: window._worker is None, timeout=30000)

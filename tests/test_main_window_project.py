@@ -1,0 +1,232 @@
+"""Generate Tables writes the library lists of the KiCad project in the Destination box, never KiCad's global lists.
+
+Offscreen MainWindow tests (Phase 18). The harness never touches the owner's machine: QSettings is redirected,
+the scan, KiCad detection, the library folder, KiCad's config folder and the process list are replaced before
+the window exists, and no dialog is ever opened.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QMessageBox
+
+from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
+from kicad_lib_manager.models import FootprintLibrary, ScanResult, Severity, SymbolLibrary
+from kicad_lib_manager.widgets.log_panel import COLORS
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(tmp_path):
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "qsettings"))
+    file_name = Path(settings.get_settings().fileName()).resolve()
+    assert tmp_path.resolve() in file_name.parents
+
+
+@pytest.fixture
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
+    def make(scan, *, project_name="board"):
+        library = tmp_path / "library"
+        library.mkdir(parents=True, exist_ok=True)
+        fp_dir = tmp_path / "kicad_fp"
+        fp_dir.mkdir(exist_ok=True)
+        # KiCad's config: one version folder with kicad_common.json and the global lists, bytes known
+        config_base = tmp_path / "kicad_cfg"
+        global_folder = config_base / "10.0"
+        global_folder.mkdir(parents=True, exist_ok=True)
+        (global_folder / "kicad_common.json").write_text('{"environment": {"vars": null}}\n', encoding="utf-8")
+        (global_folder / "sym-lib-table").write_bytes(b"(sym_lib_table\r\n  (version 7)\r\n)\r\n")
+        (global_folder / "fp-lib-table").write_bytes(b"(fp_lib_table\r\n  (version 7)\r\n)\r\n")
+        make.global_folder = global_folder
+        make.project = make_project(tmp_path / "board", project_name)
+
+        def fake_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None,
+                      prefixes=None):
+            return scan
+
+        def fake_sync(repo_root, **kwargs):
+            kwargs.setdefault("running", lambda: [])
+            return library_scanner.sync_kicad_path_vars(
+                repo_root, **kwargs, config_base=config_base, backup_root=tmp_path / "backups",
+            )
+
+        monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
+        monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: fp_dir)
+        monkeypatch.setattr(main_window, "scan_all", fake_scan)
+        monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
+        monkeypatch.setattr(main_window, "kicad_running", lambda: [])
+        make.questions = []
+
+        def fake_question(self, *args):
+            make.questions.append(args)
+            return QMessageBox.StandardButton.No
+
+        monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
+        window = main_window.MainWindow(library)
+        qtbot.addWidget(window)
+        qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        return window
+
+    make.global_folder = None
+    make.project = None
+    make.questions = []
+    return make
+
+
+def ticked_scan() -> ScanResult:
+    return ScanResult(
+        symbol_libs=[SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True)],
+        footprint_libs=[FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom", selected=True)],
+    )
+
+
+def log_text(window) -> str:
+    return window._log._text.toPlainText()
+
+
+def line_of(window, text: str) -> str:
+    return next(line for line in window._log._text.toHtml().splitlines() if text in line)
+
+
+def settle(qtbot, window):
+    qtbot.waitUntil(lambda: not window._path_var_busy, timeout=30000)
+
+
+def folder_state(folder: Path) -> dict[str, tuple[bytes, int]]:
+    return {
+        path.name: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in sorted(folder.iterdir()) if path.is_file()
+    }
+
+
+def test_generate_writes_the_picked_project(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    sym = (project / "sym-lib-table").read_text(encoding="utf-8")
+    fp = (project / "fp-lib-table").read_text(encoding="utf-8")
+    assert '(uri "${KICAD_LIB_GITHUB}/Custom/Symbols/New.kicad_sym")' in sym
+    assert '(uri "${KICAD_LIB_GITHUB}/Custom/Footprints/NewFP.pretty")' in fp
+    lines = [line.split("] ", 1)[-1] for line in log_text(window).splitlines()]
+    start = lines.index("Generating the library lists of board (1 symbol and 1 footprint library)...")
+    done = lines.index("Wrote the library lists of board: 1 symbol and 1 footprint library.")
+    assert start < done
+    assert COLORS["success"].lower() in line_of(window, "Wrote the library lists of board").lower()
+
+    # nothing changed the second time
+    window._on_generate()
+    settle(qtbot, window)
+    assert "The library lists of board are already up to date: 1 symbol and 1 footprint library." in log_text(window)
+    # the library folder and KiCad's global lists were not written
+    assert not (make_window.global_folder / "sym-lib-table_backup_1").exists()
+    assert (make_window.global_folder / "sym-lib-table").read_bytes() == b"(sym_lib_table\r\n  (version 7)\r\n)\r\n"
+
+
+def test_generate_names_the_project_not_the_folder_in_both_lines(qtbot, make_window):
+    window = make_window(ticked_scan(), project_name="My Board")
+    window._dest_combo.setEditText(str(make_window.project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    text = log_text(window)
+    assert "Generating the library lists of My Board (1 symbol and 1 footprint library)..." in text
+    assert "Wrote the library lists of My Board: 1 symbol and 1 footprint library." in text
+
+
+def test_generate_accepts_the_path_of_the_kicad_pro_file(qtbot, make_window):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(f'"{make_window.project / "board.kicad_pro"}"')
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert (make_window.project / "sym-lib-table").is_file()
+
+
+def test_generate_refuses_kicads_global_folder(qtbot, make_window):
+    window = make_window(ticked_scan())
+    folder = make_window.global_folder
+    before = folder_state(folder)
+    window._dest_combo.setEditText(str(folder))
+
+    window._on_generate()
+
+    text = "KiCad's global library lists are not written. Pick a KiCad project."
+    assert text in log_text(window)
+    assert COLORS["error"].lower() in line_of(window, text).lower()
+    assert folder_state(folder) == before  # bytes and modification times
+    assert sorted(path.name for path in folder.iterdir()) == ["fp-lib-table", "kicad_common.json", "sym-lib-table"]
+    assert make_window.questions == []
+    assert "Generating the library lists" not in log_text(window)
+
+
+def test_generate_refuses_a_folder_without_a_project(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan())
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    window._dest_combo.setEditText(str(plain))
+
+    window._on_generate()
+
+    assert "This folder is not a KiCad project (no .kicad_pro). Pick a project." in log_text(window)
+    assert list(plain.iterdir()) == []
+    assert make_window.questions == []
+
+
+def test_generate_refuses_several_projects(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    many = make_project(tmp_path / "many", "alpha")
+    (many / "beta.kicad_pro").write_text("{}\n", encoding="utf-8")
+    window._dest_combo.setEditText(str(many))
+
+    window._on_generate()
+
+    assert (
+        "This folder holds several KiCad projects: alpha, beta. Press Browse... and pick the one you mean."
+        in log_text(window)
+    )
+    assert sorted(path.name for path in many.iterdir()) == ["alpha.kicad_pro", "beta.kicad_pro"]
+    assert make_window.questions == []
+
+
+def test_generate_refuses_a_missing_folder_and_a_blank_box(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan())
+    gone = tmp_path / "gone"
+    window._dest_combo.setEditText(str(gone))
+    window._on_generate()
+    assert f"The folder {gone} does not exist. Press Browse... and pick a KiCad project." in log_text(window)
+    assert not gone.exists()
+
+    window._dest_combo.setEditText("  ")
+    window._on_generate()
+    assert kicad_project.NO_PROJECT_TEXT in log_text(window)
+    assert make_window.questions == []
+
+
+def test_generate_with_nothing_ticked_writes_nothing(qtbot, make_window):
+    scan = ScanResult(
+        symbol_libs=[SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom")],
+        footprint_libs=[FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom")],
+    )
+    window = make_window(scan)
+    window._dest_combo.setEditText(str(make_window.project))
+
+    window._on_generate()
+
+    assert "No libraries selected." in log_text(window)
+    assert [path.name for path in make_window.project.iterdir()] == ["board.kicad_pro"]
+    assert make_window.questions == []
+
+
+def test_a_refusal_is_returned_as_its_issue(qtbot, make_window):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.global_folder))
+    issues = window._on_generate()
+    assert [(issue.code, issue.severity) for issue in issues] == [("generate.global_folder", Severity.ERROR)]
+    assert os.path.isdir(make_window.global_folder)

@@ -66,12 +66,8 @@ def newest_version_dirs(parent: Path) -> list[Path]:
     return [d for _, _, d in found]
 
 
-def find_kicad_config_dir(base: Path | None = None) -> Path | None:
-    """Find the newest KiCad user config directory (numeric version order).
-
-    Without a base, the scratch folder's kicad folder is read while the scratch switch is set (D-35): an empty
-    one means KiCad's settings are not found, never that the real ones are used.
-    """
+def _config_base(base: Path | None) -> Path | None:
+    """The folder that holds KiCad's version folders: base, else the scratch folder's, else the platform's own."""
     if base is None:
         base = userdirs.kicad_config_base()
     if base is None:
@@ -84,9 +80,39 @@ def find_kicad_config_dir(base: Path | None = None) -> Path | None:
             base = Path.home() / "Library" / "Preferences" / "kicad"
         else:
             base = Path.home() / ".config" / "kicad"
+    return base
 
+
+def find_kicad_config_dir(base: Path | None = None) -> Path | None:
+    """Find the newest KiCad user config directory (numeric version order).
+
+    Without a base, the scratch folder's kicad folder is read while the scratch switch is set (D-35): an empty
+    one means KiCad's settings are not found, never that the real ones are used.
+    """
+    base = _config_base(base)
+    if base is None:
+        return None
     versions = newest_version_dirs(base)
     return versions[0] if versions else None
+
+
+def kicad_global_folders(base: Path | None = None) -> list[Path]:
+    """Every KiCad settings folder that holds KiCad's global library lists (D-02), newest first.
+
+    All version folders of the base (the scratch folder's kicad folder while the switch is set, D-35), then the
+    version folders of KICAD_CONFIG_HOME when that variable names another folder. A write of the app's
+    library lists never goes into any of them.
+    """
+    found: list[Path] = []
+    config_base = _config_base(base)
+    if config_base is not None:
+        found.extend(newest_version_dirs(config_base))
+    home = os.environ.get("KICAD_CONFIG_HOME", "").strip()
+    if home:
+        home_path = Path(home)
+        if config_base is None or os.path.normcase(str(home_path)) != os.path.normcase(str(config_base)):
+            found.extend(newest_version_dirs(home_path))
+    return found
 
 
 _KICAD_COMMON_BACKUPS_KEPT = 10

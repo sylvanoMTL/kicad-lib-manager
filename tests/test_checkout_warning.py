@@ -50,9 +50,10 @@ def _new_lib_scan() -> ScanResult:
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
+def make_window(qtbot, monkeypatch, tmp_path, make_project):
     def make(scan=None, github=None, config_exists=True, wait=True):
         repo = tmp_path / "repo"
+        make_project(repo)  # the library folder is also the KiCad project the lists are written into
         repo.mkdir(parents=True, exist_ok=True)
         fp_dir = tmp_path / "kicad_fp"
         fp_dir.mkdir(exist_ok=True)

@@ -1,7 +1,7 @@
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import fsutil, kicad_files
@@ -22,6 +22,11 @@ ATOMIC_DESCRIPTION_PREFIX = "Atomic parts: "
 
 _MOVED_NAMES_SHOWN = 5  # names in the "Moved ..." log line
 
+# KiCad's own settings file: a folder that holds it is KiCad's global settings folder, never a project (D-02)
+KICAD_SETTINGS_FILE = "kicad_common.json"
+GLOBAL_LISTS_TEXT = "KiCad's global library lists are not written. Pick a KiCad project."
+MISSING_FOLDER_TEXT = "The folder {folder} does not exist. Press Browse... and pick a KiCad project."
+
 
 def capped_names(names: list[str], limit: int) -> str:
     """The first limit names, then 'and {n} more', so a log line stays readable."""
@@ -29,6 +34,22 @@ def capped_names(names: list[str], limit: int) -> str:
     if len(names) > limit:
         shown += f" and {len(names) - limit} more"
     return shown
+
+
+def library_counts(symbols: int, footprints: int) -> str:
+    """'14 symbol and 3 footprint libraries': the plural follows the number it stands after.
+
+    One kind only reads '14 symbol libraries' or '1 footprint library'; both zero reads '0 symbol and 0 footprint
+    libraries'.
+    """
+    def noun(count: int) -> str:
+        return "library" if count == 1 else "libraries"
+
+    if symbols and not footprints:
+        return f"{symbols} symbol {noun(symbols)}"
+    if footprints and not symbols:
+        return f"{footprints} footprint {noun(footprints)}"
+    return f"{symbols} symbol and {footprints} footprint {noun(footprints)}"
 
 
 def _entry_text(name: str, uri: str, descr: str = "", *, options: str = "",
@@ -110,18 +131,21 @@ def _whole_line(text: str, start: int, end: int) -> tuple[int, int] | None:
 
 class MergeResult:
     """Result of a table merge operation."""
-    __slots__ = ("content", "preserved", "added", "removed", "issues", "moved")
+    __slots__ = ("content", "preserved", "added", "removed", "issues", "moved", "written")
 
     def __init__(self, content: str, preserved: int, added: int,
                  removed: list[str] | None = None,
                  issues: list[Issue] | None = None,
-                 moved: list[str] | None = None):
+                 moved: list[str] | None = None,
+                 written: list[str] | None = None):
         self.content = content
         self.preserved = preserved
         self.added = added
         self.removed = removed or []
         self.issues = issues or []
         self.moved = moved or []
+        # The nicknames of the libraries the table now holds from this write (ticked, none blocked by an external row)
+        self.written = written or []
 
 
 def _is_managed(entry: kicad_files.LibEntry) -> bool:
@@ -178,7 +202,7 @@ def _merge_table(tag: str, existing: LoadedFile | None,
             for lib in selected
         ]
         lines.append(")\n")
-        return MergeResult("".join(lines), 0, len(selected))
+        return MergeResult("".join(lines), 0, len(selected), written=[lib.nickname for lib in selected])
 
     table = kicad_files.lib_table(existing.root)
     if table is None or table.tag != tag:
@@ -298,6 +322,7 @@ def _merge_table(tag: str, existing: LoadedFile | None,
         removed,
         issues,
         moved,
+        [lib.nickname for lib in generated],
     )
 
 
@@ -328,16 +353,30 @@ def _next_backup_number(folder: Path) -> int:
     return highest + 1
 
 
-def write_tables(dest_folder: Path,
-                 sym_libs: list[SymbolLibrary],
-                 fp_libs: list[FootprintLibrary],
-                 *, stock: Mapping[str, str] | None = None) -> list[Issue]:
-    issues: list[Issue] = []
+@dataclass
+class WriteResult:
+    """What a write of a project's library lists did: the Issues, the libraries now in each list, the outcome."""
+    issues: list[Issue] = field(default_factory=list)
+    sym_written: tuple[str, ...] = ()
+    fp_written: tuple[str, ...] = ()
+    changed: bool = False  # a table was written
+    failed: bool = False  # a table could not be read, merged, backed up or written
+
+
+def write_project_tables(dest_folder: Path,
+                         sym_libs: list[SymbolLibrary],
+                         fp_libs: list[FootprintLibrary],
+                         *, stock: Mapping[str, str] | None = None) -> WriteResult:
+    """Write the two library lists into dest_folder and report what was written (Phase 18)."""
+    outcome = WriteResult()
+    issues = outcome.issues
     try:
         dest_folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
-        return [Issue(Severity.ERROR, "fs.write_failed",
-                      f"Could not create {dest_folder}: {e.strerror or e}")]
+        issues.append(Issue(Severity.ERROR, "fs.write_failed",
+                            f"Could not create {dest_folder}: {e.strerror or e}"))
+        outcome.failed = True
+        return outcome
 
     backup_number = _next_backup_number(dest_folder)
 
@@ -352,6 +391,7 @@ def write_tables(dest_folder: Path,
             loaded = kicad_files.load(path)
             if isinstance(loaded, Issue):
                 issues.append(loaded)
+                outcome.failed = True
                 continue
             issues.extend(loaded.source.issues)
             existing = loaded
@@ -360,18 +400,21 @@ def write_tables(dest_folder: Path,
         result = _merge_table(tag, existing, libs, stock=stock)
         if isinstance(result, Issue):
             issues.append(result)
+            outcome.failed = True
             continue
 
         if existing is not None and result.content == existing.source.text:
             issues.append(Issue(Severity.INFO, "table.unchanged",
                                 f"{filename} is already up to date; not rewritten"))
             issues.extend(result.issues)
+            _record_written(outcome, tag, result)
             continue
 
         if existing is not None:
             backup = fsutil.backup_file(path, path.parent, number=backup_number)
             if isinstance(backup, Issue):
                 issues.append(backup)
+                outcome.failed = True
                 continue
             issues.append(Issue(Severity.INFO, "table.backed_up",
                                 f"Backed up {filename} -> {backup.name}"))
@@ -379,8 +422,11 @@ def write_tables(dest_folder: Path,
         failure = fsutil.atomic_write_text(path, result.content, bom=bom)
         if failure is not None:
             issues.append(failure)
+            outcome.failed = True
             continue
 
+        outcome.changed = True
+        _record_written(outcome, tag, result)
         issues.append(Issue(
             Severity.SUCCESS, "table.written",
             f"Written {filename}: preserved {result.preserved} external | "
@@ -402,7 +448,22 @@ def write_tables(dest_folder: Path,
             ))
         issues.extend(result.issues)
 
-    return issues
+    return outcome
+
+
+def _record_written(outcome: WriteResult, tag: str, result: MergeResult) -> None:
+    """Note the libraries a table now holds from this write."""
+    if tag == "sym_lib_table":
+        outcome.sym_written = tuple(result.written)
+    else:
+        outcome.fp_written = tuple(result.written)
+
+
+def write_tables(dest_folder: Path,
+                 sym_libs: list[SymbolLibrary],
+                 fp_libs: list[FootprintLibrary],
+                 *, stock: Mapping[str, str] | None = None) -> list[Issue]:
+    return write_project_tables(dest_folder, sym_libs, fp_libs, stock=stock).issues
 
 
 def _same_rel(a: str, b: str, *, fold: bool | None = None) -> bool:

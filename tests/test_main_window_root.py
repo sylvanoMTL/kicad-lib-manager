@@ -29,7 +29,7 @@ from kicad_lib_manager.widgets.log_panel import COLORS
 
 
 @pytest.fixture
-def make_root_window(qtbot, monkeypatch, tmp_path):
+def make_root_window(qtbot, monkeypatch, tmp_path, make_project):
     config_base = tmp_path / "kicad_cfg"
     config_base.mkdir()
     fp_dir = tmp_path / "kicad_fp"
@@ -83,6 +83,7 @@ def make_root_window(qtbot, monkeypatch, tmp_path):
     def make(root=None, source=Source.CHOSEN, notes=(), wait=True, switched=False):
         if root is None:
             root = make_collection(tmp_path / "lib")
+        make_project(root)  # the library folder is also the KiCad project the lists are written into
         window = main_window.MainWindow(root, source, startup_notes=notes, switched=switched)
         qtbot.addWidget(window)
         if wait:
@@ -1110,9 +1111,10 @@ def test_offer_with_kicad_open_uses_the_three_button_variant(qtbot, make_root_wi
     assert not [line for line in log_lines(window) if "(not set)" in line and "still points" in line]
 
 
-def test_generate_still_offers_after_a_declined_offer(qtbot, make_root_window):
+def test_generate_still_offers_after_a_declined_offer(qtbot, make_root_window, make_project):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
+    make_project(b)  # the Destination follows the switch, so the new folder is the project Generate writes into
     make_root_window.result_for = lambda root: ScanResult(
         symbol_libs=[SymbolLibrary("X", "Custom/Symbols/X.kicad_sym", "Custom", selected=True)]
     )
