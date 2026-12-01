@@ -217,3 +217,179 @@ def test_committed_icon_files_structure():
     assert (image.width(), image.height()) == (256, 256)
     for x, y in ((0, 0), (255, 0), (0, 255), (255, 255)):
         assert image.pixelColor(x, y).alpha() == 0
+
+
+# -- the loader -------------------------------------------------------------------------------------
+
+import ctypes  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from PySide6.QtGui import QIcon  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+
+from kicad_lib_manager import app_icon, startup  # noqa: E402
+
+
+def sizes_of(icon: QIcon) -> list[tuple[int, int]]:
+    return sorted((s.width(), s.height()) for s in icon.availableSizes())
+
+
+SQUARES = [(n, n) for n in EXPECTED_SIZES]
+
+
+@pytest.fixture
+def keep_window_icon(qapp):
+    """The QApplication is shared by every test of the worker: put its window icon back afterwards."""
+    saved = qapp.windowIcon()
+    yield qapp
+    qapp.setWindowIcon(saved)
+
+
+def test_icon_path_is_beside_the_module_and_exists():
+    path = app_icon.icon_path()
+    assert path == REPO_ROOT / "kicad_lib_manager" / "resources" / "app_icon.ico"
+    assert path.is_file()
+
+
+def test_load_app_icon_ignores_the_working_directory(qapp, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    icon = app_icon.load_app_icon()
+    assert icon is not None
+    assert sizes_of(icon) == SQUARES
+
+
+def test_apply_app_icon_sets_every_window(keep_window_icon):
+    app = keep_window_icon
+    assert app_icon.apply_app_icon(app) is True
+    assert not app.windowIcon().isNull()
+    assert sizes_of(app.windowIcon()) == SQUARES
+    widget = QWidget()
+    try:
+        assert sizes_of(widget.windowIcon()) == SQUARES
+    finally:
+        widget.deleteLater()
+
+
+def _truncated(tmp_path):
+    path = tmp_path / "cut.ico"
+    path.write_bytes((RESOURCES / "app_icon.ico").read_bytes()[:40])
+    return path
+
+
+def _bad_offset(tmp_path):
+    path = tmp_path / "far.ico"
+    path.write_bytes(struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 500, 9999))
+    return path
+
+
+def _not_png(tmp_path):
+    path = tmp_path / "zeros.ico"
+    body = b"\x00" * 64
+    path.write_bytes(struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, 64, 22) + body)
+    return path
+
+
+def _garbage(tmp_path):
+    path = tmp_path / "garbage.ico"
+    path.write_bytes(b"this is not an icon file" * 5)
+    return path
+
+
+def _missing(tmp_path):
+    return tmp_path / "missing.ico"
+
+
+def _folder(tmp_path):
+    path = tmp_path / "folder.ico"
+    path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("make", [_missing, _folder, _garbage, _truncated, _bad_offset, _not_png])
+def test_broken_icon_files_never_raise_and_change_nothing(keep_window_icon, monkeypatch, tmp_path, make):
+    app = keep_window_icon
+    bad = make(tmp_path)
+    monkeypatch.setattr(app_icon, "icon_path", lambda: bad)
+    null_before = app.windowIcon().isNull()
+    sizes_before = sizes_of(app.windowIcon())
+    assert app_icon.load_app_icon() is None
+    assert app_icon.apply_app_icon(app) is False
+    assert app.windowIcon().isNull() == null_before
+    assert sizes_of(app.windowIcon()) == sizes_before
+
+
+# -- the Windows taskbar id -------------------------------------------------------------------------
+
+
+class FakeShell32:
+    def __init__(self, result=0, error=None):
+        self.calls = []
+        self._result = result
+        self._error = error
+
+    def SetCurrentProcessExplicitAppUserModelID(self, app_id):  # noqa: N802
+        self.calls.append(app_id)
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def install_windll(monkeypatch, shell32=None, bare=False):
+    windll = SimpleNamespace() if bare else SimpleNamespace(shell32=shell32)
+    monkeypatch.setattr(ctypes, "windll", windll, raising=False)
+
+
+def test_app_user_model_id_is_set_on_windows(monkeypatch):
+    fake = FakeShell32()
+    install_windll(monkeypatch, fake)
+    assert app_icon.set_app_user_model_id(platform="win32") is True
+    assert fake.calls == ["KiCadExtLibManager.App"]
+    assert app_icon.APP_USER_MODEL_ID == "KiCadExtLibManager.App"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_app_user_model_id_calls_nothing_elsewhere(monkeypatch, platform):
+    fake = FakeShell32()
+    install_windll(monkeypatch, fake)
+    assert app_icon.set_app_user_model_id(platform=platform) is False
+    assert fake.calls == []
+
+
+def test_app_user_model_id_reads_sys_platform_at_call_time(monkeypatch):
+    fake = FakeShell32()
+    install_windll(monkeypatch, fake)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert app_icon.set_app_user_model_id() is False
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "shell32, bare",
+    [(FakeShell32(error=OSError("boom")), False), (None, True), (FakeShell32(result=1), False)],
+    ids=["oserror", "no-shell32", "bad-hresult"],
+)
+def test_app_user_model_id_failures_are_silent(monkeypatch, shell32, bare):
+    install_windll(monkeypatch, shell32, bare=bare)
+    assert app_icon.set_app_user_model_id(platform="win32") is False
+
+
+# -- the startup wiring -----------------------------------------------------------------------------
+
+
+def test_run_calls_app_id_then_icon_then_start_window(monkeypatch, qapp):
+    order = []
+    received = []
+    monkeypatch.setattr(startup, "set_app_user_model_id", lambda: order.append("id"))
+    monkeypatch.setattr(startup, "apply_app_icon", lambda app: (order.append("icon"), received.append(app)))
+    monkeypatch.setattr(startup, "start_window", lambda argv, env: (order.append("window"), 0)[1])
+    assert startup.run(["prog"]) == 0
+    assert order == ["id", "icon", "window"]
+    assert received == [QApplication.instance()]
+
+
+def test_run_leaves_the_seven_size_icon_on_the_application(keep_window_icon, monkeypatch):
+    app = keep_window_icon
+    monkeypatch.setattr(startup, "set_app_user_model_id", lambda: False)
+    monkeypatch.setattr(startup, "start_window", lambda argv, env: 0)
+    assert startup.run(["prog"]) == 0
+    assert sizes_of(app.windowIcon()) == SQUARES

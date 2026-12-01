@@ -11,6 +11,7 @@ from typing import Callable, Mapping
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from . import kicad_setup, settings, userdirs
+from .app_icon import apply_app_icon, set_app_user_model_id
 from .collection import (
     Candidate, FolderCheck, Resolution, Source, absolute_folder, check_folder,
     no_answer, resolve_library_root, spelling_key,
@@ -273,7 +274,10 @@ def run(argv: list[str] | None = None) -> int:
     """Start the app: resolve the folder, show the window, run the event loop."""
     argv = list(sys.argv if argv is None else argv)
     _cli, rest = parse_args(argv)
+    # Windows wants the ID before any window, so the taskbar groups the app under its own icon and not Python's.
+    set_app_user_model_id()
     app = QApplication.instance() or QApplication([argv[0], *rest])
+    apply_app_icon(app)
     outcome = start_window(argv, os.environ)
     if isinstance(outcome, int):
         return outcome
