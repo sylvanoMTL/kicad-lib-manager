@@ -1,12 +1,24 @@
 """kicad_running() with subprocess.run replaced; no real process list is read."""
 
+import ctypes
 import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from kicad_lib_manager import kicad_process
 from kicad_lib_manager.kicad_process import kicad_running
+
+# The real Toolhelp reader, taken at import time: the autouse fixture below replaces the module's own name
+_REAL_SNAPSHOT = getattr(kicad_process, "_snapshot_process_names", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_snapshot(monkeypatch):
+    """The snapshot gives None unless a test says otherwise, so the tasklist / ps tests keep testing those reads."""
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", lambda: None, raising=False)
 
 
 def _fake_run(stdout, calls=None):
@@ -204,3 +216,89 @@ def test_every_strict_caller_uses_the_retrying_check():
     # conftest replaces the module value for every test, so the default is read from the source
     source = inspect.getsource(kicad_project)
     assert "process_check: Callable[[], list[str] | None] = kicad_process.kicad_running_strict" in source
+
+
+# A13: on Windows the program names come from the Toolhelp snapshot, the process list is only the fallback
+
+
+def _snapshot_stub(names, calls):
+    def snapshot():
+        calls.append(1)
+        return names
+
+    return snapshot
+
+
+def _recording_run(calls):
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("no process may be started when the snapshot answers")
+
+    return run
+
+
+def test_snapshot_names_are_read_first_and_no_process_is_started(monkeypatch):
+    snapshot_calls, run_calls = [], []
+    names = ["System", "kicad.exe", "eeschema.exe", "kicad-cli.exe", "notepad.exe"]
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", _snapshot_stub(names, snapshot_calls))
+    monkeypatch.setattr(kicad_process, "run_process", _recording_run(run_calls))
+    assert kicad_process.kicad_running_strict(platform="win32") == ["eeschema", "kicad"]
+    assert len(snapshot_calls) == 1
+    assert kicad_running(platform="win32") == ["eeschema", "kicad"]
+    assert len(snapshot_calls) == 2
+    # A snapshot with no KiCad name is a closed KiCad
+    snapshot_calls.clear()
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", _snapshot_stub(["System", "notepad.exe"], snapshot_calls))
+    assert kicad_process.kicad_running_strict(platform="win32") == []
+    assert len(snapshot_calls) == 1
+    assert run_calls == []
+
+
+def test_failed_snapshot_falls_back_to_tasklist_with_its_retry(monkeypatch):
+    snapshot_calls, run_calls = [], []
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", _snapshot_stub(None, snapshot_calls))
+    answers = [subprocess.TimeoutExpired("tasklist", 5), _listing(_CSV)]
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run(answers, run_calls))
+    assert kicad_process.kicad_running_strict(platform="win32") == ["eeschema", "kicad"]
+    assert len(run_calls) == 2
+    assert [kwargs["timeout"] for _, kwargs in run_calls] == [5, 5]
+    assert len(snapshot_calls) == 1
+
+
+def test_strict_check_gives_none_when_snapshot_and_tasklist_fail(monkeypatch):
+    snapshot_calls, run_calls = [], []
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", _snapshot_stub(None, snapshot_calls))
+    answers = [subprocess.TimeoutExpired("tasklist", 5), subprocess.TimeoutExpired("tasklist", 5)]
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run(answers, run_calls))
+    assert kicad_process.kicad_running_strict(platform="win32") is None
+    assert len(snapshot_calls) == 1
+    assert len(run_calls) == 2
+    # The lenient meaning is unchanged: unknown reads as none running
+    answers.extend([subprocess.TimeoutExpired("tasklist", 5)] * 2)
+    assert kicad_running(platform="win32") == []
+
+
+def test_other_systems_never_take_a_snapshot(monkeypatch):
+    snapshot_calls, run_calls = [], []
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", _snapshot_stub(["kicad.exe"], snapshot_calls))
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run([_listing("/usr/bin/kicad\n/usr/bin/bash\n")], run_calls))
+    assert kicad_process.kicad_running_strict(platform="linux") == ["kicad"]
+    assert snapshot_calls == []
+    assert len(run_calls) == 1
+
+
+def test_snapshot_reader_gives_none_off_windows(monkeypatch):
+    monkeypatch.setattr(kicad_process.sys, "platform", "linux")
+    assert _REAL_SNAPSHOT() is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Toolhelp snapshot exists only on Windows")
+def test_snapshot_reader_lists_this_interpreter():
+    """Read only: the image names of the running processes, nothing is started or written."""
+    expected = 568 if ctypes.sizeof(ctypes.c_void_p) == 8 else 556
+    assert ctypes.sizeof(kicad_process._PROCESSENTRY32W) == expected
+    names = _REAL_SNAPSHOT()
+    assert isinstance(names, list) and len(names) > 1
+    assert all(isinstance(name, str) for name in names)
+    folded = {name.casefold() for name in names}
+    assert Path(sys.executable).name.casefold() in folded or "python.exe" in folded
