@@ -3,10 +3,10 @@ from collections.abc import Mapping
 
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QTreeWidget, QTreeWidgetItem,
-    QLabel, QMenu, QHeaderView, QToolButton,
+    QLabel, QMenu, QHeaderView,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont
 
 from ..models import (
     STATUS_CHANGED, STATUS_NEW, AddonScan, ChangedFootprint, Finding, ScanResult, SymbolEntry,
@@ -16,8 +16,6 @@ from .theme import ACCENT, AMBER, HEADING_PT
 
 # The source key of a group header (its text is the name shown, which a catalog source takes from the catalog)
 _SOURCE_ROLE = Qt.ItemDataRole.UserRole + 1
-# The column of the Symbols tree that carries the Import Part... button on its group row (the Status column)
-_IMPORT_COLUMN = 3
 # True on every item of the read-only KiCad add-ons group (the group, its packages and their libraries)
 _ADDON_ROLE = Qt.ItemDataRole.UserRole + 2
 # A row's own column-0 tooltip, kept here while the tick lock shows its sentence in that place (A8, A10)
@@ -112,12 +110,6 @@ class LibraryTableWidget(QWidget):
         self._fp_items: dict[str, QTreeWidgetItem] = {}  # rel_path -> item
         self._updating = False
         self._addons: AddonScan | None = None  # the read-only group, kept across populate
-        # The Import Part... button (A7): the action and the source whose group row carries it, the button on that
-        # row (made again by every populate) and the one beside the Symbols heading for when the row is missing
-        self._import_action: QAction | None = None
-        self._import_source = ""
-        self._import_row_btn: QToolButton | None = None
-        self._import_fallback: QToolButton | None = None
         # The tick lock (A8): while set, no tick can be changed by the user; the sentence is the tooltip of the tick column
         self._ticks_locked = False
         self._ticks_tip = ""
@@ -131,60 +123,6 @@ class LibraryTableWidget(QWidget):
         self._sym_heading.insertWidget(self._sym_heading.count() - 1, widget)
         # Keep the two trees level: the Footprints heading is as tall as the Symbols row
         self._fp_label.setMinimumHeight(max(self._fp_label.minimumHeight(), widget.sizeHint().height()))
-
-    def set_import_action(self, action: QAction, source: str) -> None:
-        """Show an Import Part... button for the action on the group row of source, else beside the Symbols heading.
-
-        Every button is a text-only tool button whose default action is the given one, so its enabled state, tooltip
-        and status tip are always the action's. The row button is made again by every populate.
-        """
-        self._import_action = action
-        self._import_source = source
-        if self._import_fallback is None:
-            self._import_fallback = self._make_import_button(action)
-            self.add_symbols_heading_widget(self._import_fallback)
-        else:
-            self._import_fallback.setDefaultAction(action)
-        self._place_import_button()
-
-    def import_button(self) -> QToolButton | None:
-        """The Import Part... button on the screen: the one on the source's group row, else the heading's."""
-        return self._import_row_btn if self._import_row_btn is not None else self._import_fallback
-
-    @staticmethod
-    def _make_import_button(action: QAction) -> QToolButton:
-        button = QToolButton()
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        button.setDefaultAction(action)
-        return button
-
-    def _place_import_button(self) -> None:
-        """Put a new button on the group row of the import source, or show the heading's when the tree has no such row."""
-        action = self._import_action
-        if action is None or self._import_fallback is None:
-            return
-        self._import_row_btn = None
-        group = next(
-            (
-                self._sym_tree.topLevelItem(index) for index in range(self._sym_tree.topLevelItemCount())
-                if self._sym_tree.topLevelItem(index).data(0, _SOURCE_ROLE) == self._import_source
-            ),
-            None,
-        )
-        if group is not None:
-            # At the right end of the row, in the Status column, which a group row leaves empty and which is sized
-            # to its contents, so the whole button is always shown; the tree deletes the container with the row, so
-            # a fresh button is made every time
-            container = QWidget()
-            row = QHBoxLayout(container)
-            row.setContentsMargins(0, 0, 0, 0)
-            button = self._make_import_button(action)
-            row.addWidget(button)
-            row.addStretch()
-            self._sym_tree.setItemWidget(group, _IMPORT_COLUMN, container)
-            self._sym_tree.resizeColumnToContents(_IMPORT_COLUMN)
-            self._import_row_btn = button
-        self._import_fallback.setVisible(group is None)
 
     def set_ticks_locked(self, locked: bool, tip: str = "") -> None:
         """Lock the tick boxes of both trees, or give them back (A8).
@@ -394,7 +332,6 @@ class LibraryTableWidget(QWidget):
 
         # Render the selected flags as given; footprint selection is never recomputed here
         self._append_addons()
-        self._place_import_button()
         # The rows above are made checkable; a scan that ends while the ticks are locked leaves them locked
         if self._ticks_locked:
             self._apply_tick_lock()

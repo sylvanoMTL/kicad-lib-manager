@@ -69,7 +69,8 @@ from .widgets.migration_dialog import MigrationCore, MigrationDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
 from .widgets.theme import (
-    AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM, SP_XS,
+    ACCENT_BUTTON_QSS, AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM,
+    SP_XS,
 )
 
 APP_TITLE = "KiCad External Lib Manager"
@@ -235,7 +236,10 @@ _PATH_VAR_EFFECT = "all your KiCad projects will then use the libraries in {fold
 _PATH_VAR_WOULD_CHANGE = "These KiCad path variables in KiCad's settings file would change:"
 _KICAD_MAY_UNDO = "KiCad may undo them when it exits. Close KiCad, then press Retry."
 _EMPTY_HEADING = "No libraries in this collection yet"
-_EMPTY_BODY = "Press Import Part... (Ctrl+I) to add your first part. It is saved in the {own} folder of {root}."
+_IMPORT_BAR_TEXT = "+ Import Part into Custom..."
+_EMPTY_BODY = (
+    "Press + Import Part into Custom... (Ctrl+I) to add your first part. It is saved in the {own} folder of {root}."
+)
 
 
 def catalog_model_vars(root: Path) -> dict[str, dict[str, str]]:
@@ -1085,12 +1089,31 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._project_box)
         self._show_project(self._project)
 
-        # Library tree, with Select All, Deselect All and Rescan beside the Symbols heading (A7) and Import Part... on
-        # the Custom row. Every Import Part... button shows this one action, so its state is set in one place.
+        # The action bar (A11): one slim row between the KiCad project box and the trees, always shown (also above the
+        # empty page): the green Import Part button on the left and Rescan on the right. The action is the one source
+        # of Import Part's state; the bar button only mirrors it.
         self._import_part_action = QAction("Import Part...", self)
-        self._import_part_action.setIconText("Import Part...")  # a tool button shows the icon text, which drops "..."
+        self._import_part_action.setIconText("Import Part...")
         self._import_part_action.setToolTip("Import a vendor package (Ctrl+I)")
         self._import_part_action.triggered.connect(lambda: self._open_import())
+        self._import_bar_button = QPushButton(_IMPORT_BAR_TEXT)
+        self._import_bar_button.setStyleSheet(ACCENT_BUTTON_QSS)
+        self._import_bar_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._import_bar_button.clicked.connect(lambda: self._import_part_action.trigger())
+        self._import_part_action.changed.connect(self._sync_import_bar_button)
+        self._sync_import_bar_button()
+        self._rescan_btn = QPushButton("Rescan")
+        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
+        self._rescan_btn.clicked.connect(self._on_rescan)
+        self._action_bar = QWidget()
+        action_bar_layout = QHBoxLayout(self._action_bar)
+        action_bar_layout.setContentsMargins(0, 0, 0, 0)
+        action_bar_layout.addWidget(self._import_bar_button)
+        action_bar_layout.addStretch(1)
+        action_bar_layout.addWidget(self._rescan_btn)
+        layout.addWidget(self._action_bar)
+
+        # Library tree, with Select All and Deselect All beside the Symbols heading (A11)
         self._tree = LibraryTableWidget()
         self._select_all_btn = QPushButton("Select All")
         self._select_all_btn.clicked.connect(self._on_select_all)
@@ -1098,11 +1121,6 @@ class MainWindow(QMainWindow):
         self._deselect_all_btn = QPushButton("Deselect All")
         self._deselect_all_btn.clicked.connect(self._on_deselect_all)
         self._tree.add_symbols_heading_widget(self._deselect_all_btn)
-        self._rescan_btn = QPushButton("Rescan")
-        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
-        self._rescan_btn.clicked.connect(self._on_rescan)
-        self._tree.add_symbols_heading_widget(self._rescan_btn)
-        self._tree.set_import_action(self._import_part_action, OWN_DIR)
         self._tree.symbol_activated.connect(self._on_symbol_activated)
         self._tree.library_rescan_requested.connect(self._on_library_rescan_requested)
 
@@ -1125,12 +1143,6 @@ class MainWindow(QMainWindow):
         self._empty_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_body.setStyleSheet(f"color: {MUTED};")
         empty_layout.addWidget(self._empty_body)
-        # This page replaces the whole tree widget, heading included, so Import Part... sits under its text
-        self._empty_import_button = QToolButton()
-        self._empty_import_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self._empty_import_button.setDefaultAction(self._import_part_action)
-        self._empty_import_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        empty_layout.addWidget(self._empty_import_button, alignment=Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         list_area = QWidget()
         self._list_stack = QStackedLayout(list_area)
@@ -1361,14 +1373,19 @@ class MainWindow(QMainWindow):
         self._list_stack.setCurrentWidget(self._empty_page if empty else self._tree)
 
     def _apply_focus(self):
-        """Focus the next step: the Symbols tree when a library holds a part, else Import Part..."""
+        """Focus the next step: the Symbols tree when a library holds a part, else the bar's Import Part button."""
         result = self._scan_result
         if result is not None and not result.holds_nothing:
             self._tree.focus_symbols()
-        elif result is not None:
-            self._empty_import_button.setFocus()
         else:
-            self._tree.import_button().setFocus()
+            self._import_bar_button.setFocus()
+
+    def _sync_import_bar_button(self):
+        """The bar button shows the one action's state: enabled, tooltip and status tip (A11)."""
+        action = self._import_part_action
+        self._import_bar_button.setEnabled(action.isEnabled())
+        self._import_bar_button.setToolTip(action.toolTip())
+        self._import_bar_button.setStatusTip(action.statusTip())
 
     def _populate_dest_combo(self):
         """Fill the box at construction; the project it then shows is already resolved, so line A has no wait."""

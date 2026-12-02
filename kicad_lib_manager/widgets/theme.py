@@ -31,6 +31,14 @@ PRIMARY_BUTTON_QSS = "\n".join([
     "QPushButton:disabled { background-color: #E1E1E1; color: #595959; }",
 ])
 
+# The green accent of the Import Part button in the action bar (A11): white text on #107C10 is about 5.4:1
+ACCENT_BUTTON_QSS = "\n".join([
+    "QPushButton { background-color: #107C10; color: white; padding: 8px 16px; "
+    "font-weight: bold; min-height: 12px; }",
+    "QPushButton:hover { background-color: #0B5A0B; }",
+    "QPushButton:disabled { background-color: #E1E1E1; color: #595959; }",
+])
+
 FIELD_FRAME_QSS = "\n".join([
     "QFrame#fieldFrame { border: 2px solid transparent; border-radius: 2px; }",
     f'QFrame#fieldFrame[blocked="true"] {{ border: 2px solid {AMBER}; }}',
