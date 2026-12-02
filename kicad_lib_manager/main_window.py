@@ -584,6 +584,13 @@ class MainWindow(QMainWindow):
         # The KiCad-open check runs on a worker before the path-variable confirm (REV-05):
         # one check at a time, and a close during it waits for it instead of blocking
         self._path_var_busy = False
+        # The window the running step started from (the catalog or the migration window; None: this window),
+        # whether the user asked for the step (the catalog's Set Path Variables... button), whether it asked
+        # its question, and the window that question opens over while it is open (WR-02, WR-03)
+        self._path_var_origin = None
+        self._path_var_requested = False
+        self._path_var_asked = False
+        self._question_parent = None
         self._path_var_check: TaskWorker | None = None
         self._path_var_workers: list[TaskWorker] = []
         self._close_after_check = False
@@ -2917,7 +2924,7 @@ class MainWindow(QMainWindow):
 
     def _question(self, title, text, buttons, default) -> QMessageBox.StandardButton:
         """A Yes/No question that blocks only the main window, so the User Guide stays usable."""
-        box = QMessageBox(QMessageBox.Icon.Question, title, text, buttons, self)
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, buttons, self._question_parent or self)
         box.setDefaultButton(default)
         box.setWindowModality(Qt.WindowModality.WindowModal)
         box.exec()
@@ -2936,6 +2943,16 @@ class MainWindow(QMainWindow):
     # The chooser setup's confirm (_confirm_chooser_changes, below) is the same sanctioned
     # exception for the pinned libraries and columns in KiCad's settings (D-17).
     def _confirm_path_var_changes(self, changes, names=()):
+        # The step asks: a warning or an error after the answer is said in a dialog (WR-03). The question opens
+        # over the window the step started from; its signature stays (many tests replace _question)
+        self._path_var_asked = True
+        self._question_parent = self._path_var_origin
+        try:
+            return self._ask_path_var_changes(changes, names)
+        finally:
+            self._question_parent = None
+
+    def _ask_path_var_changes(self, changes, names):
         if names:
             return self._ask_kicad_open(changes, names)
         lines = [
@@ -2976,7 +2993,7 @@ class MainWindow(QMainWindow):
         if outro is None:
             effect = _PATH_VAR_EFFECT.format(folder=self._root)
             outro = f"Change anyway changes them, and {effect}. {_KICAD_MAY_UNDO}"
-        box = QMessageBox(self)
+        box = QMessageBox(self._question_parent or self)
         box.setWindowModality(Qt.WindowModality.WindowModal)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("KiCad is open")
@@ -3001,11 +3018,19 @@ class MainWindow(QMainWindow):
         box.exec()
         return answers.get(box.clickedButton(), ConfirmAnswer.DECLINE)
 
-    def _sync_path_vars(self):
-        """Offer the KiCad path variable change: check for a running KiCad first, off the GUI thread."""
+    def _sync_path_vars(self, origin=None, requested=False):
+        """Offer the KiCad path variable change: check for a running KiCad first, off the GUI thread.
+
+        `origin` is the window the step started from: the question and the dialog open over it. `requested`
+        is True for a step the user asked for (the catalog's Set Path Variables... button), which says every
+        warning and error in a dialog; an offer that comes by itself says only what follows its question.
+        """
         if self._path_var_busy:
             return
         self._path_var_busy = True
+        self._path_var_origin = origin
+        self._path_var_requested = requested
+        self._path_var_asked = False
         self._refresh_library_actions()
         self._start_path_var_check()
 
@@ -3026,7 +3051,7 @@ class MainWindow(QMainWindow):
 
     def _on_path_var_check(self, names):
         if self._close_after_check:
-            self._path_var_busy = False
+            self._end_path_var_step()
             if self._catalog_finish_after_vars:
                 self._end_catalog_finishing()
             return
@@ -3044,8 +3069,15 @@ class MainWindow(QMainWindow):
             self._start_path_var_check()
             return
         # A4: a warning or an error of the step is also said in one dialog (the log lines above stay); the user's
-        # own answers (Retry, No) say nothing, and KiCad being open is the only warning of a step that is done
-        self._notify_issues(_PATH_VARS_TITLE, issues, ("config.kicad_running",), ("config.retry", "config.declined"))
+        # own answers (Retry, No) say nothing, and KiCad being open is the only warning of a step that is done.
+        # WR-03: an offer that came by itself and never asked anything stays in the log (a machine without
+        # KiCad settings would otherwise get a second box after every Generate Tables); only a step the user
+        # asked for, or one that asked its question, says its warnings and errors
+        if self._path_var_requested or self._path_var_asked:
+            self._notify_issues(
+                _PATH_VARS_TITLE, issues, ("config.kicad_running",), ("config.retry", "config.declined"),
+                origin=self._path_var_origin,
+            )
         if self._offer_from_switch:
             self._offer_from_switch = False
             if any(issue.code == "config.declined" for issue in issues):
@@ -3056,7 +3088,7 @@ class MainWindow(QMainWindow):
                     f"{where} Generate Tables and Install Part will offer the change again.",
                     "info",
                 )
-        self._path_var_busy = False
+        self._end_path_var_step()
         # KiCad's settings may have changed: the amber note and Use KiCad's Folder follow them
         self._refresh_root_tag()
         self._refresh_library_actions()
@@ -3065,6 +3097,14 @@ class MainWindow(QMainWindow):
         if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
             self._focus_after_scan = False
             self._apply_focus()
+
+    def _end_path_var_step(self):
+        """The step is over: another can start, and nothing of this one's window or answers carries on."""
+        self._path_var_busy = False
+        self._path_var_origin = None
+        self._path_var_requested = False
+        self._path_var_asked = False
+        self._question_parent = None
 
     def _on_path_var_check_finished(self, worker):
         # QThread.finished arrives just before the thread ends, so this only joins a thread
@@ -3381,9 +3421,10 @@ class MainWindow(QMainWindow):
         elif warnings:
             self._notify(_GENERATE_TITLE, warnings, "warning", done=True, origin=origin)
 
-        # Offer KiCad path variable changes (never written silently), independent of
-        # how the table writes went
-        self._sync_path_vars()
+        # Offer KiCad path variable changes (never written silently), independent of how the table writes went.
+        # It asks only when a variable would change, and says nothing in a dialog until it has asked (WR-03);
+        # the question and the dialog open over the window Generate Tables was pressed in (WR-02)
+        self._sync_path_vars(origin=origin)
         return issues
 
     def _global_folders(self) -> list[Path]:
@@ -3485,7 +3526,9 @@ class MainWindow(QMainWindow):
             dialog.job_finished.connect(self._on_catalog_job_finished)
             dialog.busy_changed.connect(self._on_catalog_busy_changed)
             dialog.generate_requested.connect(lambda: self._on_generate(origin=self._catalog))
-            dialog.path_vars_requested.connect(lambda _id: self._sync_path_vars())
+            dialog.path_vars_requested.connect(
+                lambda _id, d=dialog: self._sync_path_vars(origin=d, requested=True)
+            )
             self._catalog = dialog
             centre_window(dialog, self)
             dialog.set_kicad_fp_dir(self._kicad_fp_dir)
@@ -3952,7 +3995,7 @@ class MainWindow(QMainWindow):
             return False
         self._offer_from_switch = True  # a No logs the existing line
         self._catalog_finish_after_vars = True
-        self._sync_path_vars()
+        self._sync_path_vars(origin=self._catalog)
         return True
 
     def _end_addon_refresh(self):
