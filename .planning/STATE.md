@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-16-PLAN.md
-last_updated: "2026-12-02T12:59:10.224Z"
+stopped_at: Completed 18-17-PLAN.md
+last_updated: "2026-12-02T13:21:12.867Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: f68190045c72a21388e51736322d7880864b9efa
+state_head: 5dec140299d37e4c0941a5204a99be9dc972af4c
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 95
+  completed_plans: 96
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 17 of 19
+Plan: 18 of 19
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 18 execution started
 
@@ -134,6 +134,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P14 | 30min | 3 tasks | 9 files |
 | Phase 18 P15 | 20 min | 3 tasks | 8 files |
 | Phase 18 P16 | 35min | 3 tasks | 7 files |
+| Phase 18 P17 | 45 min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -245,6 +246,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-14: Generate dialogs go through MainWindow._notify; done-with-warning codes table.removed_gone, table.path_clash, table.external_clash, generate.split_pair, generate.shadowed plus the wrong-checkout text; dialog before the path-variable question
 - [Phase 18]: 18-15: a scan the user starts sets _scan_title; only its failure shows a dialog, the automatic scans stay log-only
 - [Phase 18]: 18-16: Pin resolves the KiCad project box at the press and needs a PROJECT; pin, path-variable and catalog follow-up outcomes show dialogs through _notify_issues/_notify
+- [Phase 18]: 18-17: an Add by URL flow keeps the title Add by URL for every step after the address check; the licence pages' plan-time refusals stay without a dialog
 
 ### Pending Todos
 
@@ -299,8 +301,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T12:59:08.673Z
-Stopped at: Completed 18-16-PLAN.md
+Last session: 2026-12-02T13:21:11.332Z
+Stopped at: Completed 18-17-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
