@@ -7,6 +7,8 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 from corpusfixtures import CORPUS_ENV, corpus_problem, corpus_raw, corpus_root, kicad_found, kicad_hidden
@@ -604,6 +606,34 @@ def _no_process_list(monkeypatch):
     from kicad_lib_manager import kicad_project
 
     monkeypatch.setattr(kicad_project, "process_check", lambda: [])
+
+
+class OutcomeCall(NamedTuple):
+    """One recorded call of notify.show_outcome."""
+
+    parent: object
+    title: str
+    lines: tuple
+    level: str
+    done: bool
+
+
+@pytest.fixture(autouse=True)
+def dialogs(monkeypatch):
+    """notify.show_outcome records its calls instead of showing a box: no test can hang on an outcome dialog.
+
+    `dialogs.calls` holds one OutcomeCall per call, `dialogs.real` is the real function for a test of the box itself.
+    """
+    from kicad_lib_manager.widgets import notify
+
+    calls: list[OutcomeCall] = []
+
+    def record(parent, title, lines, level, *, done=False):
+        calls.append(OutcomeCall(parent, title, tuple(lines), level, done))
+
+    real = notify.show_outcome
+    monkeypatch.setattr(notify, "show_outcome", record)
+    return SimpleNamespace(calls=calls, real=real)
 
 
 @pytest.fixture
