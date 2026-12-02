@@ -6835,3 +6835,169 @@ def test_commit_as_tall_as_close(qtbot, make_install_dialog):
     assert not commit.isDefault() and not commit.autoDefault()
     assert close.isDefault()
     assert "padding: 8px 16px" in theme.PRIMARY_BUTTON_QSS
+
+
+# -- Phase 18 plan 18-17 (A4, category D): the import window also shows a dialog over itself ------------
+
+
+def test_failed_install_shows_a_dialog_over_the_import_window(qtbot, make_install_dialog, dialogs):
+    dialog = make_install_dialog(apply_plan=failing_apply(stale("X appeared")))
+    logged = watch_logged(dialog)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: dialog._failure_banner.isVisible(), timeout=30000)
+    wait_current(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Install Part", "error")
+    assert call.lines == (TITLE_RESTORED, "X appeared", CLOSING_RETRY)
+    assert banner_lines(dialog) == ["X appeared", CLOSING_RETRY]  # the banner keeps its lines
+    assert [i.text for i in logged_codes(logged, "install.stale_plan")] == ["X appeared"]
+
+
+def test_install_worker_failure_shows_a_dialog(qtbot, make_install_dialog, dialogs):
+    def broken(plan, *, backup_root=None, progress=None):
+        raise RuntimeError("disk gone")
+
+    dialog = make_install_dialog(apply_plan=broken)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: dialog._failure_banner.isVisible(), timeout=30000)
+    wait_current(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Install Part", "error")
+    assert call.lines[1] == "Import step failed: disk gone"
+
+
+def test_refused_package_shows_a_dialog(qtbot, make_start_dialog, tmp_path, dialogs):
+    from zipfixtures import LEGACY_DCM_BYTES, LEGACY_LIB_BYTES, LEGACY_MOD_BYTES, make_zip
+
+    legacy = make_zip(
+        tmp_path / "kicad5_only.zip",
+        [("part.lib", LEGACY_LIB_BYTES), ("part.dcm", LEGACY_DCM_BYTES), ("part.mod", LEGACY_MOD_BYTES)],
+    )
+    dialog = make_start_dialog()
+    dialog.open_path(legacy)
+    wait_issue_box(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Import Part", "error")
+    assert call.lines == tuple(row[2:] for row in issue_rows(dialog))  # the Start page's rows, without the glyph
+    assert any("re-download as KiCad v6+" in line for line in call.lines)
+
+    nothing = Issue(Severity.WARNING, "intake.test_warning", "Skipped 2 unreadable files")
+    dialog2 = make_start_dialog(**nothing_found_core([nothing]))
+    dialog2.open_path(Path("some_package.zip"))
+    wait_issue_box(qtbot, dialog2)
+    call2 = dialogs.calls[-1]
+    assert len(dialogs.calls) == 2
+    assert call2.parent is dialog2
+    assert (call2.title, call2.level, call2.lines) == ("Import Part", "warning", ("Skipped 2 unreadable files",))
+
+
+def test_failed_package_read_shows_a_dialog(qtbot, make_start_dialog, dialogs):
+    def broken(path, repo_root, progress=None):
+        raise RuntimeError("zip unreadable")
+
+    dialog = make_start_dialog(open_package=broken)
+    dialog.open_path(Path("some_package.zip"))
+    wait_issue_box(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert (call.title, call.level, call.lines) == ("Import Part", "error", ("Import step failed: zip unreadable",))
+
+
+def test_failed_commit_shows_a_dialog(qtbot, make_install_dialog, dialogs):
+    refusal = Issue(Severity.ERROR, "commit.branch_changed", "Custom switched from main to feature/x; nothing was committed")
+    dialog = make_install_dialog(
+        probe_commit=fake_ready_probe(), run_commit=lambda *a, **k: CommitOutcome(issues=(refusal,)),
+    )
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=30000)
+    assert dialogs.calls == []
+    panel.commit_button.click()
+    qtbot.waitUntil(lambda: bool(panel.outcome_lines()) and not dialog.is_committing(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Commit", "error", (refusal.text,))
+    assert panel.outcome_lines()[0] == f"✖ {refusal.text}"  # the panel keeps its line
+
+    # a successful commit records nothing more
+    dialog2 = make_install_dialog(probe_commit=fake_ready_probe(), run_commit=lambda *a, **k: fake_committed())
+    install_ul(qtbot, dialog2)
+    (panel2,) = commit_panel_of(dialog2)
+    qtbot.waitUntil(lambda: panel2.state() == "ready", timeout=30000)
+    panel2.commit_button.click()
+    qtbot.waitUntil(lambda: panel2.state() == "done" and not dialog2.is_committing(), timeout=30000)
+    assert len(dialogs.calls) == 1
+
+
+def test_failed_commit_step_shows_a_dialog(qtbot, make_install_dialog, dialogs):
+    def broken(*args, **kwargs):
+        raise RuntimeError("git vanished")
+
+    dialog = make_install_dialog(probe_commit=fake_ready_probe(), run_commit=broken)
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=30000)
+    panel.commit_button.click()
+    qtbot.waitUntil(lambda: bool(dialogs.calls) and not dialog.is_committing(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert (call.title, call.level, call.lines) == ("Commit", "error", ("Commit step failed: git vanished",))
+
+
+def test_failed_switch_shows_a_dialog(qtbot, make_install_dialog, dialogs):
+    reason = "git refused to switch Custom to main; nothing was committed"
+
+    def probe(cplan, **kwargs):
+        return CommitProbe(
+            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
+        )
+
+    def refuse(cplan, **kwargs):
+        return SwitchOutcome(ok=False, issues=(Issue(Severity.ERROR, "commit.switch_failed", reason),), output="error")
+
+    dialog = make_install_dialog(probe_commit=probe, switch_to_main=refuse)
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "offer_switch", timeout=30000)
+    panel._switch_button.click()
+    qtbot.waitUntil(lambda: bool(panel.outcome_lines()) and not dialog.is_committing(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Commit", "error", (reason,))
+
+    def broken(cplan, **kwargs):
+        raise RuntimeError("git vanished")
+
+    dialog2 = make_install_dialog(probe_commit=probe, switch_to_main=broken)
+    install_ul(qtbot, dialog2)
+    (panel2,) = commit_panel_of(dialog2)
+    qtbot.waitUntil(lambda: panel2.state() == "offer_switch", timeout=30000)
+    panel2._switch_button.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 2 and not dialog2.is_committing(), timeout=30000)
+    assert dialogs.calls[-1].lines == ("Commit step failed: git vanished",)
+    assert dialogs.calls[-1].level == "error"
+
+
+def test_hints_show_no_dialog(qtbot, make_install_dialog, dialogs):
+    dialog = make_install_dialog(probe_commit=fake_ready_probe(), kicad_running=lambda: ["eeschema"])
+    logged = watch_logged(dialog)
+    install_ul(qtbot, dialog)
+    view = dialog._result_view
+    qtbot.waitUntil(lambda: view._kicad_notice.isVisible(), timeout=30000)  # the KiCad-running hint
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "ready" and not dialog.is_probing(), timeout=30000)
+    dialog.close()
+    qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=30000)  # closing without a commit: the Not committed hint
+
+    assert [i.text for i in logged_codes(logged, "commit.not_committed")] == [D02_TEXT]
+    assert logged_codes(logged, "import.kicad_running")
+    assert dialogs.calls == []
