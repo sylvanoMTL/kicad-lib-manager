@@ -368,6 +368,7 @@ def test_ticks_are_read_again_for_the_same_project_after_a_switch(qtbot, make_ro
     assert window._ticks_pending is False
 
     window._dest_combo.setEditText(str(project))
+    window._on_dest_changed()  # the text is confirmed
     qtbot.waitUntil(lambda: len(read_lines()) == first + 1, timeout=30000)
     assert window._ticks_for == key
 

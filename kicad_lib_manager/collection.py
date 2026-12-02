@@ -93,7 +93,10 @@ def source_of(rel_path: str) -> str:
 
 
 class Source(Enum):
-    """Where the library folder came from; the values are the tag texts of the main window."""
+    """Where the library folder came from; the values are internal names.
+
+    The main window shows the sentences of its _SOURCE_SENTENCES, never these values.
+    """
     CLI = "set by --library-root"
     ENV = "set by KICAD_LIBMGR_ROOT"
     CHOSEN = "your choice"

@@ -700,7 +700,8 @@ class MainWindow(QMainWindow):
 
     def _log_root(self):
         """Log the library folder and where it came from, and a warning when its path is long."""
-        self._log.log(f"Library folder: {self._root} ({self._source.value})", "info")
+        sentence = _SOURCE_SENTENCES[self._source]
+        self._log.log(f"Library folder: {self._root}" + (f". {sentence}" if sentence else ""), "info")
         path_length = len(str(self._root))
         if path_length > PATH_LENGTH_WARNING:
             self._log.log(
@@ -1282,6 +1283,9 @@ class MainWindow(QMainWindow):
         self._populate_tree(ScanResult())
         self._show_list_page(None)
         self._scan_result = None
+        # The ticks of the old folder's scan are gone, so no project is the source of any tick now (IN-02)
+        self._ticks_for = None
+        self._ticks_pending = False
         self._reset_catalog_for_switch()
         self._startup_pending = True
         self._focus_after_scan = True
