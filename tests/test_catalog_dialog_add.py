@@ -1191,3 +1191,69 @@ def test_kicads_list_unread_keeps_the_curated_list(qtbot, tmp_path, fakes):
     qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
     assert sorted(by_name(dialog)) == sorted([SPARKFUN.name, WURTH.name, THIRD.name])
     assert logs == []
+
+
+# -- Phase 18 plan 18-17 (A4, category D): a refused or failed job also shows one dialog over the catalog window ------
+
+
+def test_refused_add_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    lfs = Issue(Severity.ERROR, "catalog.lfs", "This library keeps its 3D models in Git LFS, which the catalog does not support. Nothing was added.")
+    fakes.stage_issues = [lfs]
+    dialog = build(qtbot, tmp_path, fakes)
+    logs, _, _ = record(dialog)
+    open_licence(qtbot, dialog)
+    dialog._licence_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "preview" and idle(dialog)), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Add Library", "error")
+    assert call.lines == ("Could not add SparkFun: " + lfs.text,)
+    assert ("error", "Could not add SparkFun: " + lfs.text) in logs  # the log keeps its line
+    assert "✖ " + lfs.text in texts(dialog._preview_page)  # and the page its own
+
+
+def test_register_failure_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    fakes.register_issues = [Issue(Severity.ERROR, "catalog.write_failed", "The record could not be written.")]
+    dialog = build(qtbot, tmp_path, fakes)
+    logs, _, _ = record(dialog)
+    to_preview(qtbot, dialog, fakes)
+    assert dialogs.calls == []
+    dialog._preview_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and logs), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level) == (dialog, "Add Library", "error")
+    assert call.lines == ("Could not add SparkFun: The record could not be written.",)
+
+
+def test_refused_url_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    refusal = Issue(Severity.ERROR, "catalog.already_listed", "This library is already in your catalog as SparkFun. Select it in the list.")
+    fakes.checks["https://github.com/acme/known"] = refusal
+    dialog = build(qtbot, tmp_path, fakes)
+    dialog._add_url_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "url"), timeout=5000)
+    page = dialog._url_page
+    page.field().setText("https://github.com/acme/known")
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(page.refusal_texts() and idle(dialog)), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add by URL", "error", (refusal.text,))
+    assert page.refusal_texts() == ["✖ " + refusal.text]  # the address page keeps its row
+
+
+def test_crashed_url_check_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    def boom(*a, **kw):
+        raise RuntimeError("kaput")
+
+    dialog = build(qtbot, tmp_path, fakes, check_repository=boom)
+    logs, _, _ = record(dialog)
+    dialog._add_url_btn.click()
+    dialog._url_page.field().setText("https://github.com/acme/parts")
+    dialog._url_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._url_page.refusal_texts() and idle(dialog)), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add by URL", "error", (cd.CHECK_CRASHED_TEXT,))
+    assert ("error", "Library catalog step failed: RuntimeError: kaput") in logs

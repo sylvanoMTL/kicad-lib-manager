@@ -1408,3 +1408,68 @@ def test_no_empty_staging_folder_is_left(qtbot, tmp_path):
     package.primary_button().click()
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes and outcomes[-1].ok), timeout=10000)
     assert not staging.exists() and (world.third / "symbols" / FOLDER_ID).is_dir()
+
+
+# -- Phase 18 plan 18-17 (A4, category D): a refused or failed KiCad-way job also shows one dialog --------------------
+
+
+def test_kicad_way_refusals_show_one_dialog(qtbot, tmp_path, dialogs):
+    world = World(tmp_path)
+    world.answers = [[], ["kicad"], []]  # KiCad starts between the plan and Add Library
+    dialog = build(qtbot, tmp_path, world)
+    logs, _ = record(dialog)
+    package = to_package(qtbot, dialog)
+    assert dialogs.calls == []
+    package.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and logs), timeout=10000)
+
+    reason = pcm_ops.KICAD_RUNNING_TEXT.format(names="kicad")
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level) == (dialog, "Add Library", "error")
+    assert call.lines == (f"Could not add {NAME}: {reason}",)
+    assert package.notice_text() == "✖ " + reason  # the page keeps its line
+
+
+def test_failed_kicad_way_remove_shows_one_dialog(qtbot, tmp_path, dialogs):
+    world = installed_world(tmp_path)
+    failure = Issue(
+        Severity.ERROR, "catalog.kicad_remove_failed",
+        pcm_ops.REMOVE_FAILED_TEXT.format(name=NAME, reason="a file is in use", folder="addons"),
+    )
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_apply_remove=lambda plan, *, running: [failure])
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    page = open_remove(qtbot, dialog)
+    assert dialogs.calls == []
+    page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and outcomes), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level) == (dialog, "Remove Library", "error")
+    assert call.lines == (failure.text,)
+    assert logs == [("error", failure.text)] and "✖ " + failure.text in texts(page)
+
+
+def test_kicad_remove_refused_at_the_plan_shows_one_dialog(qtbot, tmp_path, dialogs):
+    world = installed_world(tmp_path)
+    world.answers = [["kicad"]]  # KiCad is open when Remove is planned
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world))
+    logs, outcomes = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "✓ Installed", timeout=10000)
+    select(dialog)
+    dialog._remove_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "remove" and idle(dialog) and outcomes), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level) == (dialog, "Remove Library", "error")
+    assert call.lines == (logs[0][1],) and logs[0][1].startswith(f"Could not remove {NAME}: ")
+
+
+def test_a_failed_read_of_kicads_list_shows_no_dialog(qtbot, tmp_path, dialogs):
+    world = World(tmp_path)
+    issue = Issue(Severity.ERROR, "addons.unreadable", addons.OFFLINE_TEXT)
+    dialog = build(qtbot, tmp_path, world, read_index=lambda: addons.IndexRead((world.listing,), issue, False, ""))
+    logs, _ = record(dialog)
+    qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
+    assert logs == []
+    assert dialogs.calls == []

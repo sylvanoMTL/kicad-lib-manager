@@ -1548,3 +1548,11 @@ def test_overview_explains_messages():
     section = _page_text("overview").split("Messages", 1)[1].casefold()
     assert "message box" in section
     assert "only write to the log" in section
+
+
+def test_windows_with_their_own_area_also_show_a_message():
+    # plan 18-17 (A4): the import, catalog and migration windows show a refusal or failure in a message box as well
+    for key in ("importing", "catalog", "migrating"):
+        text = _page_text(key).casefold()
+        assert "also shown in a message box over this window" in text, key
+        assert "the log keep" in text, key

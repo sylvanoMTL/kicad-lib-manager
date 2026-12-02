@@ -881,3 +881,93 @@ def test_set_path_variables_button(qtbot, tmp_path, fakes):
     assert shown(dialog, dialog._vars_btn)
     select(dialog, "Third One")  # not installed on disk: never offered
     assert not shown(dialog, dialog._vars_btn)
+
+
+# -- Phase 18 plan 18-17 (A4, category D): a refused or failed job also shows one dialog over the window --
+
+
+def test_update_refusal_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    dialog = build_window(qtbot, tmp_path, fakes, entries=(listed("SparkFun"),), folders=("SparkFun",))
+    logs, _ = record(dialog)
+    available(dialog)
+    select(dialog, "SparkFun")
+    unreachable = "GitHub could not be reached. Check your internet connection, then try again."
+    fakes.plan = Issue(Severity.ERROR, "git.unreachable", unreachable)
+    start_update(qtbot, dialog)
+    assert "✖ " + unreachable in texts(dialog._update_page)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Update Library", "error", ("Could not update SparkFun: " + unreachable,))
+    assert ("error", "Could not update SparkFun: " + unreachable) in logs  # the log keeps its line
+
+
+def test_dirty_update_refusal_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    dialog = build_window(qtbot, tmp_path, fakes, entries=(listed("SparkFun"),), folders=("SparkFun",))
+    available(dialog)
+    select(dialog, "SparkFun")
+    dirty = tuple(f"symbols/f{n}.kicad_sym" for n in range(3))
+    fakes.plan = update_plan(name="SparkFun", dirty=dirty, refusal=dirty_issue("SparkFun"))
+    start_update(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert (call.title, call.level) == ("Update Library", "error")
+    assert call.lines == ("Could not update SparkFun: " + dirty_issue("SparkFun").text,)
+
+
+def test_crashed_update_apply_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    def boom(root, plan, net, *, cancel=None):
+        raise RuntimeError("boom")
+
+    dialog = build_window(
+        qtbot, tmp_path, fakes, entries=(listed("SparkFun"),), folders=("SparkFun",), apply_update=boom,
+    )
+    logs, _ = record(dialog)
+    available(dialog)
+    select(dialog, "SparkFun")
+    start_update(qtbot, dialog)
+    assert dialogs.calls == []  # a plan that previews fine is no refusal
+    dialog._update_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(idle(dialog) and any("step failed" in text for _, text in logs)), timeout=10000)
+
+    (call,) = dialogs.calls  # one job, one box: the crash path reaches the notifying helper once
+    assert (call.parent, call.title, call.level) == (dialog, "Update Library", "error")
+    assert call.lines[0].startswith("Could not update SparkFun: ")
+
+
+def test_failed_remove_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    dialog = build_window(qtbot, tmp_path, fakes, entries=(listed("SparkFun"),), folders=("SparkFun",))
+    select(dialog, "SparkFun")
+    reason = "Could not remove SparkFun: a file is in use. The catalog entry was kept."
+    fakes.remove_issues = [Issue(Severity.ERROR, "catalog.remove_failed", reason)]
+    start_remove(qtbot, dialog)
+    assert dialogs.calls == []
+    dialog._remove_page.primary_button().click()
+    qtbot.waitUntil(lambda: bool(len(fakes.remove_calls) == 1 and idle(dialog)), timeout=10000)
+
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Remove Library", "error", (reason,))
+
+
+def test_update_check_shows_no_dialog(qtbot, tmp_path, fakes, dialogs):
+    unknown = {"SparkFun": UpdateState("SparkFun", Check.UNKNOWN, None, NOW)}  # GitHub could not be reached
+    dialog = build_window(
+        qtbot, tmp_path, fakes, entries=(listed("SparkFun"),), folders=("SparkFun",),
+        check_updates=lambda root, mf, net, **kw: unknown,
+    )
+    logs, _ = record(dialog)
+    dialog._check_btn.click()
+    qtbot.waitUntil(lambda: bool(logs), timeout=5000)
+    assert logs[0][0] == "warning"
+
+    def broken(root, mf, net, **kw):
+        raise RuntimeError("boom")
+
+    failing = build_window(
+        qtbot, tmp_path / "failing", fakes, entries=(listed("SparkFun"),), folders=("SparkFun",), check_updates=broken,
+    )
+    logs2, _ = record(failing)
+    failing._check_btn.click()
+    qtbot.waitUntil(lambda: bool(logs2), timeout=5000)
+    assert logs2[0][0] == "error"
+    assert dialogs.calls == []  # an update check is background work: the log only
