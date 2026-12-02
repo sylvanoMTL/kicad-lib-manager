@@ -445,7 +445,7 @@ Symbols      [Select All] [Deselect All]              Footprints
 | State | Generate Tables and `Ctrl+G` | Tooltip and status tip |
 |-------|------------------------------|------------------------|
 | Empty box | disabled | `Pick a KiCad project` |
-| Checking the folder | unchanged from the previous state until the answer arrives **(discretion)** | - |
+| Checking the folder | disabled | `Checking the folder...` |
 | Folder does not exist / KiCad's global settings folder / no `.kicad_pro` / several | **disabled** | line A's sentence without the `⚠` |
 | A project | enabled | the existing tooltip |
 
@@ -466,3 +466,11 @@ Busy reasons keep winning as today. The writers and `check_write` keep every ref
 ### A5. Code review findings fixed in the same gap closure
 
 CR-01 (a typed or pasted project must never be written with another project's ticks), WR-01..WR-04 and IN-01..IN-05 of 18-REVIEW.md, as recorded in 18-REVIEW-DISPOSITION.md.
+
+### A6. Copy added by the gap closure
+
+| Event | Level | Copy |
+|-------|-------|------|
+| Generate pressed while the ticks come from another project than the one in the box (CR-01): the ticks of the box's project are read back first (the existing read-back line), nothing is written | warning (dialog `Generate Tables`) | `The ticks now come from the library lists of {Name}. Check them, then press Generate Tables again.` |
+| A typed `.kicad_pro` path that does not exist (IN-05): a state of line A and a refusal, never a silent fall-back to another project in that folder | error (line A amber with `⚠`) | `The project file {file name} does not exist. Press Browse... and pick a KiCad project.` |
+| Pin Atomic Libraries in KiCad with a box that holds no usable project (IN-04) | warning (dialog `Pin Atomic Libraries in KiCad`) | the existing `_NO_DEST_CHOOSER_TEXT` sentence for an empty box; line A's sentence (without `⚠`) for an unusable folder |
