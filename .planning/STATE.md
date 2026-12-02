@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-12-PLAN.md
-last_updated: "2026-12-02T12:13:03.967Z"
+stopped_at: Completed 18-13-PLAN.md
+last_updated: "2026-12-02T12:22:56.851Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 3773135c11a666143df82931d4264d69d1dd65c9
+state_head: 665b7565510a27252912cbe3cab75569257b9b13
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 91
+  completed_plans: 92
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 13 of 19
+Plan: 14 of 19
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 18 execution started
 
@@ -130,6 +130,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P10 | 16 min | 2 tasks | 5 files |
 | Phase 18 P11 | 25 min | 3 tasks | 8 files |
 | Phase 18 P12 | 62 min | 3 tasks | 15 files |
+| Phase 18 P13 | 20min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -237,6 +238,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-11: no Existing ... table found line is logged on any box change, start or Rescan; a Generate whose write failed remembers nothing
 - [Phase 18]: 18-12: the wrong-checkout tag and the D-26 notice stay two lines inside the Library collection box (the tag is permanent, the notice is dismissible)
 - [Phase 18]: 18-12: project box items read {Name}, bracketed by the parent folder's name when two share a stem; the migration Result view keeps Name (folder); minimum width 1440 -> 686
+- [Phase 18]: 18-13: outcome dialogs go through the module function notify.show_outcome (one override point for all windows); tests record it via the autouse dialogs fixture and a guard fails a real modal QMessageBox unless marked real_dialogs
 
 ### Pending Todos
 
@@ -291,8 +293,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T12:13:02.234Z
-Stopped at: Completed 18-12-PLAN.md
+Last session: 2026-12-02T12:22:55.021Z
+Stopped at: Completed 18-13-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
