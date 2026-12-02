@@ -9,6 +9,7 @@ reading a real inventory or opening a real Qt window -- migration_dialog.py's ow
 behavior is covered by tests/test_migration_dialog*.py.
 """
 
+import os
 import threading
 from pathlib import Path
 
@@ -542,6 +543,8 @@ def test_real_result_view_changes_the_destination_end_to_end(
     qtbot.waitUntil(lambda: dialog.destination_text() == f"proj ({picked})", timeout=30000)
     assert dialog._dest_note.isHidden()
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
+    # the pick is answered and its ticks are read before Generate runs (CR-01)
+    qtbot.waitUntil(lambda: w._ticks_for == os.path.normcase(str(picked / "proj.kicad_pro")), timeout=30000)
 
     # Generate again: the tables go to the picked folder and the Result view reports it
     dialog._generate_btn.click()
@@ -571,6 +574,8 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     qtbot.waitUntil(lambda: dialog.destinations[-1] == f"proj ({new})", timeout=30000)
     assert dialog.notes[-1] is None
     assert dialog.folders[-1] == str(new)
+    # the pick is answered and its ticks are read before Generate runs (CR-01)
+    qtbot.waitUntil(lambda: w._ticks_for == os.path.normcase(str(new / "proj.kicad_pro")), timeout=30000)
 
     dialog.generate_requested.emit()
     settle(qtbot, w)

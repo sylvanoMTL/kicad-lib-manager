@@ -52,6 +52,8 @@ GLOBAL_NOTE_TEXT = "KiCad's global library lists are not written. Press Browse..
 NOT_A_PROJECT_NOTE_TEXT = "This folder is not a KiCad project (no .kicad_pro). Press Browse... and pick a project."
 SEVERAL_NOTE_TEXT = "This folder holds several KiCad projects. Press Browse... and pick one."
 NOTHING_SELECTED_TEXT = "No libraries selected."
+# Generate pressed while the ticks come from another project than the one it would write (CR-01): nothing is written
+TICKS_CHANGED_TEXT = "The ticks now come from the library lists of {name}. Check them, then press Generate Tables again."
 PROJECT_OPEN_TEXT = "Close this project in KiCad first: KiCad reads its library lists when it opens the project."
 KICAD_OPEN_UNKNOWN_TEXT = (
     "KiCad is open ({names}), and the app cannot tell whether it has this project open. "

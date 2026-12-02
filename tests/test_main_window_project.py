@@ -555,6 +555,10 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(picked)
     assert settings.load_dest_history()[0] == str(file)
 
+    # the pick is answered and its ticks are read; the owner ticks, then presses Generate Tables
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    tick(window, "New", "NewFP")
     window._on_generate()
     settle(qtbot, window)
     assert (picked / "sym-lib-table").is_file() and (picked / "fp-lib-table").is_file()
@@ -622,6 +626,10 @@ def test_typed_text_reaches_the_write(qtbot, make_window, tmp_path, make_project
     combo.setEditText(str(typed))
     combo.lineEdit().editingFinished.emit()
     assert window._dest_text() == str(typed)
+    window._on_generate()  # the ticks come from another project: they are read first, nothing is written (CR-01)
+    settle(qtbot, window)
+    assert not (typed / "sym-lib-table").exists()
+    tick(window, "New", "NewFP")  # the owner checks the ticks, then presses again
     window._on_generate()
     settle(qtbot, window)
     assert (typed / "sym-lib-table").is_file()
@@ -1447,3 +1455,94 @@ def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, mo
     dialog.set_destination(state.display, None, folder=str(state.folder))
     assert dialog.destination_text() == f"{typed} ({tmp_path / 'typed'})"
     dialog.close()
+
+
+# -- Generate makes the ticks belong to the project it writes (CR-01, A6) ------------------------------
+
+TICKS_CHANGED = "The ticks now come from the library lists of {name}. Check them, then press Generate Tables again."
+
+
+def test_generate_reads_the_ticks_of_a_typed_project_first(qtbot, make_window, tmp_path, make_project):
+    scan = ScanResult(
+        symbol_libs=[sym("S1"), sym("S2", links=["F2"])],
+        footprint_libs=[fp("F1"), fp("F2")],
+    )
+    window = make_window(scan)
+    a = make_project(tmp_path / "a", "a", remember=False)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(a, {"S1": "Custom/Symbols/S1.kicad_sym"}, {"F1": "Custom/Footprints/F1.pretty"})
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    pick(qtbot, window, a, "a")
+    assert ticked(window) == (["S1"], ["F1"])
+    before_a, before_b = folder_state(a), folder_state(b)
+    window._log._text.clear()
+
+    # a pasted folder, never confirmed: Ctrl+G arrives first
+    window._dest_combo.setEditText(str(b))
+    window._act_generate.trigger()
+    settle(qtbot, window)
+
+    assert folder_state(a) == before_a and folder_state(b) == before_b  # bytes and modification times
+    assert not list(a.glob("*_backup_*")) and not list(b.glob("*_backup_*"))
+    assert ticked(window) == (["S2"], ["F2"])
+    lines = _lines(window)
+    read = lines.index("Read the ticks from the library lists of b: 1 symbol and 1 footprint library are ticked.")
+    warned = lines.index(TICKS_CHANGED.format(name="b"))
+    assert read < warned
+    assert COLORS["warning"].lower() in line_of(window, "The ticks now come from").lower()
+    assert not any(line.startswith("Generating the library lists of") for line in lines)
+
+    window._act_generate.trigger()
+    settle(qtbot, window)
+
+    text = log_text(window)
+    assert "Wrote the library lists of b" in text or "The library lists of b are already up to date" in text
+    assert "S2" in (b / "sym-lib-table").read_text(encoding="utf-8")
+    assert "S1" not in (b / "sym-lib-table").read_text(encoding="utf-8")
+    assert folder_state(a) == before_a
+
+
+def test_ticks_never_read_count_as_another_project(qtbot, make_window, make_project, tmp_path):
+    window = make_window(ticked_scan(), remember=False)
+    project = make_window.project
+    assert window._ticks_for is None
+    window._dest_combo.setEditText(str(project))
+    window._log._text.clear()
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert not (project / "sym-lib-table").exists() and not (project / "fp-lib-table").exists()
+    assert "Read the ticks from the library lists of board" in log_text(window) or "has no library lists yet" in log_text(window)
+    assert TICKS_CHANGED.format(name="board") in log_text(window)
+    tick(window, "New", "NewFP")
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert (project / "sym-lib-table").is_file()
+    assert "Wrote the library lists of board" in log_text(window)
+
+
+def test_generate_on_the_project_the_ticks_come_from_writes_at_once(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    a = make_project(tmp_path / "a", "a", remember=False)
+    pick(qtbot, window, a, "a")
+    tick(window, "New", "NewFP")
+    window._log._text.clear()
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert (a / "sym-lib-table").is_file()
+    assert "The ticks now come from" not in log_text(window)
+    assert "Read the ticks from" not in log_text(window)
+    assert "Wrote the library lists of a" in log_text(window)
+
+
+def test_migration_outcome_names_the_ticks_warning():
+    from kicad_lib_manager.models import Issue
+
+    text = TICKS_CHANGED.format(name="b")
+    issues = [Issue(Severity.WARNING, "generate.ticks_changed", text)]
+    assert main_window.MainWindow._generate_outcome(issues) == (text, Severity.WARNING)

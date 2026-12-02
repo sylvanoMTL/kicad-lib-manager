@@ -3011,7 +3011,7 @@ class MainWindow(QMainWindow):
         for issue in issues:
             if issue.code in (
                 "generate.no_destination", "generate.nothing_selected",
-                "generate.project_open", "generate.project_open_unknown",
+                "generate.project_open", "generate.project_open_unknown", "generate.ticks_changed",
             ):
                 return issue.text, Severity.WARNING
         text, severity = "Library tables checked", Severity.INFO
@@ -3063,6 +3063,16 @@ class MainWindow(QMainWindow):
         if check.issue is not None:
             return self._generate_stop(check.issue)
         project = check.state
+
+        # Ctrl+G and a click can arrive before the box is confirmed, so the ticks are made to belong to the project
+        # written: when they come from another project (or from none) they are read now and nothing is written (CR-01)
+        if project.file is not None and self._ticks_for != os.path.normcase(str(project.file)):
+            self._apply_project_ticks(self._scan_result, project)
+            self._populate_tree(self._scan_result)
+            return self._generate_stop(Issue(
+                Severity.WARNING, "generate.ticks_changed",
+                kicad_project.TICKS_CHANGED_TEXT.format(name=project.name),
+            ))
 
         self._log.log(
             f"Generating the library lists of {project.name} "
