@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-19-PLAN.md
-last_updated: "2026-12-02T16:09:24.066Z"
+stopped_at: Completed 18-20-PLAN.md
+last_updated: "2026-12-02T16:25:33.404Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: fe90fc62fc16c46d7d42eb4ef430f701e01b9932
+state_head: c36d674b2e4e56b55a555ac3aa63b0dc4890a0a7
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 104
-  completed_plans: 98
+  completed_plans: 99
   percent: 50
 ---
 
@@ -137,6 +137,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P17 | 45 min | 3 tasks | 11 files |
 | Phase 18 P18 | 13 min | 3 tasks | 13 files |
 | Phase 18 P19 | owner look | 2 tasks | 0 files |
+| Phase 18 P20 | 17min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -252,6 +253,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-18: an install into an existing library with no usable project refuses nothing and gives no Generate hint; the project check runs only before a write that adds or repoints a row (found by a dry run)
 - [Phase 18]: 18-18: the path-variable offer after Install Part follows the Install Part dialog (_PostInstall.sync_path_vars)
 - [Phase 18]: 18-19: gate green (6445 passed, 5 skipped) and the owner look passed on KiCad 10.0 with the real global lists byte-identical; layout wishes a-d and four findings recorded as follow-ups for the next gap plan
+- [Phase 18]: A7: Import Part... on the Custom row (Status column, not Linked Footprints: that Stretch column clips the button at 900 px), Rescan at the Symbols heading, one QAction drives every Import Part... button
 
 ### Pending Todos
 
@@ -306,8 +308,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T15:03:59.253Z
-Stopped at: Completed 18-19-PLAN.md
+Last session: 2026-12-02T16:25:31.209Z
+Stopped at: Completed 18-20-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
