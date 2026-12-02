@@ -203,6 +203,14 @@ def test_claude_md_describes_the_library_folder():
     assert "Change Folder..." not in gui_behavior
     assert "new collection" in gui_behavior.casefold()
 
+    # A7: the Library collection box holds no button; Import Part... is on the Custom row, Rescan at the Symbols heading
+    assert "it holds no button, so a box with no sentence and no warning is the folder line alone" in gui_behavior
+    assert "and, right-aligned, **Import Part...**" not in text
+    assert "**Import Part...** is a small button on the `Custom` row of the Symbols tree" in gui_behavior
+    assert "**Select All / Deselect All / Rescan**" in gui_behavior
+    importing = _section(text, "## Importing Parts", "## Python Environment")
+    assert "button on the `Custom` row of the Symbols tree" in importing
+
     # edge SPLIT-08 ordering: four sources in this order, then the first-run window
     assert (
         "`--library-root`, `KICAD_LIBMGR_ROOT`, the folder you chose last time, KiCad's `KICAD_LIB_GITHUB`"
