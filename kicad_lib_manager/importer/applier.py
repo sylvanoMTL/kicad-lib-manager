@@ -1,7 +1,7 @@
 """Carry out an InstallPlan as one transaction: back up, write in order, verify, undo on any failure (D-18, D-19).
 
 fsutil and verify are called through their module attributes so tests can inject a failure
-at any write (the same seam table_generator.write_tables uses).
+at any write (the same seam table_generator.write_project_tables uses).
 """
 
 import hashlib

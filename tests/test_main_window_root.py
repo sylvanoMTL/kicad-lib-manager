@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from collectionfixtures import make_collection, recording_git
+from tablefixtures import write_tables_issues
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
@@ -24,7 +25,6 @@ from kicad_lib_manager.library_scanner import ConfirmAnswer
 from kicad_lib_manager.widgets.theme import AMBER, MUTED
 from kicad_lib_manager.collection import PATH_LENGTH_WARNING, Source, check_folder, create_collection
 from kicad_lib_manager.models import Issue, ScanResult, Severity, SymbolLibrary
-from kicad_lib_manager.table_generator import write_tables
 from kicad_lib_manager.widgets.log_panel import COLORS
 
 
@@ -272,7 +272,7 @@ def test_switch_starts_fresh_selection(qtbot, make_root_window, make_project):
 
     make_root_window.result_for = result
     make_project(dest, "dest", remember=False)
-    write_tables(dest, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
+    write_tables_issues(dest, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
     window = make_root_window(a)
     window._use_destination(str(dest / "dest.kicad_pro"))
     qtbot.waitUntil(lambda: window._project.name == "dest" and window._project_check is None, timeout=30000)
@@ -426,7 +426,7 @@ def test_ticks_after_a_switch_come_from_the_projects_lists(qtbot, make_root_wind
         SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom"),
         SymbolLibrary("Other", "Custom/Symbols/Other.kicad_sym", "Custom"),
     ])
-    write_tables(project, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
+    write_tables_issues(project, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
     window = make_root_window(a)
     window._use_destination(str(project))
     qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)

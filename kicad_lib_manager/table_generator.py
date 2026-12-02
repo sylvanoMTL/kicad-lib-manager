@@ -528,13 +528,6 @@ def _record_written(outcome: WriteResult, tag: str, result: MergeResult) -> None
         outcome.fp_written = tuple(result.written)
 
 
-def write_tables(dest_folder: Path,
-                 sym_libs: list[SymbolLibrary],
-                 fp_libs: list[FootprintLibrary],
-                 *, stock: Mapping[str, str] | None = None) -> list[Issue]:
-    return write_project_tables(dest_folder, sym_libs, fp_libs, name=dest_folder.name, stock=stock).issues
-
-
 def _same_rel(a: str, b: str, *, fold: bool | None = None) -> bool:
     """True when two repo-relative paths name the same place.
 
@@ -666,17 +659,6 @@ class AddResult:
     issues: list[Issue] = field(default_factory=list)
     sym_written: tuple[str, ...] = ()
     fp_written: tuple[str, ...] = ()
-
-
-def add_library_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = None,
-                        footprint: tuple[str, str] | None = None, repo_root: Path,
-                        add_missing: bool = True, fold: bool | None = None,
-                        stock: Mapping[str, str] | None = None) -> list[Issue]:
-    """The Issues of add_project_entries, for a caller that needs no more."""
-    return add_project_entries(
-        dest_folder, symbol=symbol, footprint=footprint, repo_root=repo_root,
-        add_missing=add_missing, fold=fold, stock=stock,
-    ).issues
 
 
 def add_project_entries(dest_folder: Path, *, symbol: tuple[str, str] | None = None,

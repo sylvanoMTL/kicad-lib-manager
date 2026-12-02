@@ -1,10 +1,11 @@
-"""write_tables and restore_backup_pair report through Issue lists and never raise."""
+"""write_project_tables and restore_backup_pair report through Issue lists and never raise."""
 
 import errno
 import os
 import stat
 
 import pytest
+from tablefixtures import write_tables_issues
 
 from kicad_lib_manager import fsutil
 from kicad_lib_manager import table_generator as tg
@@ -20,7 +21,7 @@ def _fp(name="NewFP"):
 
 
 def test_write_tables_into_empty_folder_writes_both(tmp_path):
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
     assert [(i.code, i.severity) for i in issues] == [
         ("table.written", Severity.SUCCESS),
         ("table.written", Severity.SUCCESS),
@@ -34,7 +35,7 @@ def test_unparseable_table_is_not_backed_up_or_written_and_other_table_still_is(
     broken = b"(sym_lib_table\n  (version 7)\n"
     (tmp_path / "sym-lib-table").write_bytes(broken)
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     errors = [i for i in issues if i.severity is Severity.ERROR]
     assert len(errors) == 1
@@ -138,7 +139,7 @@ def test_read_only_sym_table_gives_one_error_and_fp_table_is_still_written(tmp_p
     sym = tmp_path / "sym-lib-table"
     os.chmod(sym, stat.S_IREAD)
     try:
-        issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+        issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
         (error,) = _errors(issues)
         assert error.code == "fs.read_only" and "sym-lib-table" in error.text
         assert sym.read_bytes() == SYM_TABLE
@@ -152,7 +153,7 @@ def test_locked_fp_table_gives_one_error_and_sym_table_is_still_written(tmp_path
     _seed(tmp_path)
     _fail_replace_for(monkeypatch, "fp-lib-table", PermissionError(errno.EACCES, "in use"))
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     (error,) = _errors(issues)
     assert error.code == "fs.locked" and "fp-lib-table" in error.text
@@ -172,7 +173,7 @@ def test_backup_failure_blocks_only_that_table(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fsutil, "backup_file", backup)
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     assert _errors(issues) == [failure]
     assert (tmp_path / "sym-lib-table").read_bytes() == SYM_TABLE
@@ -183,7 +184,7 @@ def test_interrupted_replace_keeps_the_table_and_the_backup_made_before_it(tmp_p
     _seed(tmp_path)
     _fail_replace_for(monkeypatch, "sym-lib-table", OSError(errno.EIO, "I/O error"))
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     (error,) = _errors(issues)
     assert error.code == "fs.write_failed"
@@ -196,7 +197,7 @@ def test_both_tables_of_one_generate_share_the_next_backup_number(tmp_path):
     (tmp_path / "sym-lib-table_backup_3").write_bytes(b"old-sym")
     (tmp_path / "fp-lib-table_backup_1").write_bytes(b"old-fp")
 
-    tg.write_tables(tmp_path, [_sym()], [_fp()])
+    write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     assert (tmp_path / "sym-lib-table_backup_4").read_bytes() == SYM_TABLE
     assert (tmp_path / "fp-lib-table_backup_4").read_bytes() == FP_TABLE
@@ -209,17 +210,17 @@ def test_refused_sym_table_still_leaves_the_fp_backup_on_the_shared_number(tmp_p
     _seed(tmp_path, sym=b"(sym_lib_table\n  (version 7)\n")
     (tmp_path / "sym-lib-table_backup_3").write_bytes(b"old-sym")
 
-    tg.write_tables(tmp_path, [_sym()], [_fp()])
+    write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     assert (tmp_path / "fp-lib-table_backup_4").read_bytes() == FP_TABLE
     assert not (tmp_path / "sym-lib-table_backup_4").exists()
 
 
 def test_unchanged_table_is_neither_backed_up_nor_rewritten(tmp_path):
-    tg.write_tables(tmp_path, [_sym()], [_fp()])
+    write_tables_issues(tmp_path, [_sym()], [_fp()])
     before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     assert [(i.code, i.severity) for i in issues] == [
         ("table.unchanged", Severity.INFO),
@@ -229,10 +230,10 @@ def test_unchanged_table_is_neither_backed_up_nor_rewritten(tmp_path):
 
 
 def test_deselecting_a_library_is_reported_once_as_removed(tmp_path):
-    tg.write_tables(tmp_path, [_sym()], [_fp()])
+    write_tables_issues(tmp_path, [_sym()], [_fp()])
 
     deselected = SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=False)
-    issues = tg.write_tables(tmp_path, [deselected], [])
+    issues = write_tables_issues(tmp_path, [deselected], [])
     (removed,) = [i for i in issues if i.code == "table.removed_unticked"]
     assert removed.severity is Severity.INFO and "New" in removed.text
     assert removed.text == (
@@ -242,7 +243,7 @@ def test_deselecting_a_library_is_reported_once_as_removed(tmp_path):
 
 def _seed_managed(folder, sym_names, fp_names):
     """Write a project's two lists holding managed rows for the given library names."""
-    tg.write_tables(
+    write_tables_issues(
         folder, [_sym(name) for name in sym_names], [_fp(name) for name in fp_names],
     )
 
@@ -346,7 +347,7 @@ def test_destination_that_is_a_file_gives_one_error_and_no_exception(tmp_path):
     blocker = tmp_path / "not-a-folder"
     blocker.write_bytes(b"x")
 
-    issues = tg.write_tables(blocker, [_sym()], [_fp()])
+    issues = write_tables_issues(blocker, [_sym()], [_fp()])
 
     assert len(issues) == 1 and issues[0].severity is Severity.ERROR
 
@@ -365,7 +366,7 @@ def test_writers_refuse_kicads_settings_folder(tmp_path):
     before = state()
     refusal = [("table.global_folder", Severity.ERROR, tg.GLOBAL_LISTS_TEXT)]
 
-    issues = tg.write_tables(tmp_path, [_sym()], [_fp()])
+    issues = write_tables_issues(tmp_path, [_sym()], [_fp()])
     assert [(i.code, i.severity, i.text) for i in issues] == refusal
     written = tg.write_project_tables(tmp_path, [_sym()], [_fp()], name="board")
     assert [(i.code, i.severity, i.text) for i in written.issues] == refusal
@@ -409,7 +410,7 @@ def test_a_moved_entry_is_reported_as_moved_not_removed(tmp_path):
         f"(sym_lib_table\n  (version 7)\n  {entry}\n)\n", encoding="utf-8"
     )
 
-    issues = tg.write_tables(tmp_path, [old_lib, new_lib], [])
+    issues = write_tables_issues(tmp_path, [old_lib, new_lib], [])
 
     moved = [i for i in issues if i.code == "table.moved"]
     assert [(i.severity, i.text) for i in moved] == [
@@ -432,7 +433,7 @@ def test_the_moved_line_names_five_entries_then_counts_the_rest(tmp_path):
         f"(sym_lib_table\n  (version 7)\n{entries}\n)\n", encoding="utf-8"
     )
 
-    issues = tg.write_tables(tmp_path, [lib for pair in pairs for lib in pair], [])
+    issues = write_tables_issues(tmp_path, [lib for pair in pairs for lib in pair], [])
 
     (line,) = [i for i in issues if i.code == "table.moved"]
     assert line.text == (
@@ -466,7 +467,7 @@ def test_write_project_tables_issues_equal_write_tables(tmp_path):
             '(options "")(descr ""))\n)\n',
             encoding="utf-8",
         )
-    expected = tg.write_tables(first, [_sym("A")], [_fp("B")])
+    expected = write_tables_issues(first, [_sym("A")], [_fp("B")])
     result = tg.write_project_tables(second, [_sym("A")], [_fp("B")], name=first.name)
     assert [(i.code, i.severity, i.text.replace(str(second), str(first))) for i in result.issues] == [
         (i.code, i.severity, i.text) for i in expected

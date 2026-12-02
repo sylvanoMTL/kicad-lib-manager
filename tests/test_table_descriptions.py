@@ -1,5 +1,7 @@
 """Library description rules (TBL-01, D-20) and the stock-table reader."""
 
+from tablefixtures import add_entries_issues, write_tables_issues
+
 from kicad_lib_manager import kicad_files
 from kicad_lib_manager import table_generator as tg
 from kicad_lib_manager.models import Issue, Severity, SymbolLibrary
@@ -104,7 +106,7 @@ def test_existing_description_is_kept(tmp_path):
         SymbolLibrary("Other", "Custom/Symbols/Other.kicad_sym", "Custom", selected=True),
     ]
 
-    tg.write_tables(tmp_path, libs, [])
+    write_tables_issues(tmp_path, libs, [])
 
     text = path.read_text(encoding="utf-8")
     assert '(descr "My connectors")' in text
@@ -130,7 +132,7 @@ def test_external_entries_untouched(tmp_path):
     )
     libs = [SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True)]
 
-    tg.write_tables(tmp_path, libs, [])
+    write_tables_issues(tmp_path, libs, [])
 
     text = path.read_text(encoding="utf-8")
     assert external_table in text
@@ -138,7 +140,7 @@ def test_external_entries_untouched(tmp_path):
 
 
 def test_add_only_entry_is_described(tmp_path):
-    issues = tg.add_library_entries(
+    issues = add_entries_issues(
         tmp_path,
         symbol=("Atomic_Transistor_FET", "Custom/Symbols/Atomic_Transistor_FET.kicad_sym"),
         footprint=("Atomic_Footprints", "Custom/Footprints/Atomic_Footprints.pretty"),
@@ -163,7 +165,7 @@ def test_repoint_keeps_description(tmp_path):
     )
     (tmp_path / "sym-lib-table").write_bytes(original)
 
-    tg.add_library_entries(
+    add_entries_issues(
         tmp_path,
         symbol=("Atomic_Transistor_FET", "Custom/Symbols/Atomic_Transistor_FET.kicad_sym"),
         repo_root=tmp_path,
@@ -183,7 +185,7 @@ def test_descriptions_are_quoted(tmp_path):
         ),
     ]
 
-    tg.write_tables(tmp_path, libs, [], stock=stock)
+    write_tables_issues(tmp_path, libs, [], stock=stock)
 
     loaded = kicad_files.load(tmp_path / "sym-lib-table")
     assert not isinstance(loaded, Issue)
