@@ -60,11 +60,11 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 ### Library tables (TBL)
 
-- [ ] **TBL-03**: Generate Tables writes project-local `sym-lib-table` / `fp-lib-table` into the KiCad project folder chosen as Destination, and never writes KiCad's global tables
-- [ ] **TBL-04**: The Destination shows which KiCad project it is and warns when the folder has no `.kicad_pro`; recent project folders are kept
+- [x] **TBL-03**: Generate Tables writes project-local `sym-lib-table` / `fp-lib-table` into the KiCad project folder chosen as Destination, and never writes KiCad's global tables
+- [x] **TBL-04**: The Destination shows which KiCad project it is and warns when the folder has no `.kicad_pro`; recent project folders are kept
 - [x] **TBL-05**: A library removed from the collection drops out of a project's table on the next Generate, reported in the log
-- [ ] **TBL-06**: The table model is stated at Generate and in the User Guide
-- [ ] **TBL-07**: The app warns when KiCad's global tables also list a managed library (the project table shadows it)
+- [x] **TBL-06**: The table model is stated at Generate and in the User Guide
+- [x] **TBL-07**: The app warns when KiCad's global tables also list a managed library (the project table shadows it)
 
 ### Menus (MENU)
 
@@ -155,11 +155,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CAT-10 | Phase 17 | Complete |
 | CAT-11 | Phase 17 | Complete |
 | CAT-12 | Phase 17 | Complete |
-| TBL-03 | Phase 18 | Pending |
-| TBL-04 | Phase 18 | Pending |
+| TBL-03 | Phase 18 | Complete |
+| TBL-04 | Phase 18 | Complete |
 | TBL-05 | Phase 18 | Complete |
-| TBL-06 | Phase 18 | Pending |
-| TBL-07 | Phase 18 | Pending |
+| TBL-06 | Phase 18 | Complete |
+| TBL-07 | Phase 18 | Complete |
 | MENU-01 | Phase 19 | Pending |
 | MENU-02 | Phase 19 | Pending |
 | MENU-03 | Phase 19 | Pending |

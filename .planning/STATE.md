@@ -4,17 +4,17 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
-status: executing
-stopped_at: Completed 18-07-PLAN.md
-last_updated: "2026-12-01T18:19:04.718Z"
+status: verifying
+stopped_at: Completed 18-08-PLAN.md
+last_updated: "2026-12-02T09:51:29.250Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 18 execution started
-state_head: 2249492ee7ea49a2e8fc75878fd39841ecc6d91c
+state_head: caac44443597c2a3530acec07a202164d0becd50
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 87
-  completed_plans: 86
+  completed_plans: 87
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
 Plan: 8 of 8
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-01 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
@@ -125,6 +125,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P05 | 20 min | 3 tasks | 13 files |
 | Phase 18 P06 | 40 min | 3 tasks | 11 files |
 | Phase 18 P07 | 40 min | 2 tasks | 11 files |
+| Phase 18 P08 | 12 min + owner check | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -225,6 +226,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-06: Install Part's shadowing line is judged only on libraries add_project_entries added or repointed; a no-change install leaves the recent list alone and adds no line
 - [Phase 18]: 18-06: Pin keeps its _dest_path() condition (it reads the Atomic_ names from the box's lists) and only asks for a project in its sentence
 - [Phase 18]: Migration Result view follows the main window's resolved KiCad project state (state_note beside state_line); its Browse picks a .kicad_pro; while a check runs it shows the box text with no note
+- [Phase 18]: 18-08: Owner check passed 12/12 steps with KiCad 10.0.7; project rows win over global rows, open project refuses Generate, stale lock does not block, real global lists byte-identical
 
 ### Pending Todos
 
@@ -279,8 +281,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T18:19:03.222Z
-Stopped at: Completed 18-07-PLAN.md
+Last session: 2026-12-02T09:51:27.718Z
+Stopped at: Completed 18-08-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
