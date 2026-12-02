@@ -299,6 +299,44 @@ def test_generate_refuses_when_the_process_list_cannot_be_read(qtbot, make_windo
     assert make_window.questions == []
 
 
+@pytest.mark.parametrize("answer", [[], ["kicad"], "raises"])
+def test_generate_shows_a_busy_cursor_while_the_project_check_runs(qtbot, make_window, monkeypatch, answer):
+    """A9a: the synchronous project check runs under a wait cursor that is always given back."""
+    from PySide6.QtWidgets import QApplication
+
+    window = make_window(ticked_scan())
+    project = make_window.project
+    put_lock(project)
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    seen = []
+
+    def check():
+        cursor = QApplication.overrideCursor()
+        seen.append(None if cursor is None else cursor.shape())
+        if answer == "raises":
+            raise RuntimeError("process list broke")
+        return answer
+
+    monkeypatch.setattr(kicad_project, "process_check", check)
+    window._dest_combo.setEditText(str(project))
+    before = folder_state(project)
+
+    if answer == "raises":
+        with pytest.raises(RuntimeError):
+            window._on_generate()
+    else:
+        window._on_generate()
+        settle(qtbot, window)
+
+    assert seen == [Qt.CursorShape.WaitCursor]
+    assert QApplication.overrideCursor() is None
+    if answer == ["kicad"]:
+        assert folder_state(project) == before  # refused, nothing written
+    elif answer == []:
+        assert (project / "sym-lib-table").is_file()
+
+
 # -- Removed rows (TBL-05, D-10, D-11) ------------------------------------------------------
 
 def _lines(window) -> list[str]:

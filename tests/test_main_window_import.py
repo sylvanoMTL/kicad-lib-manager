@@ -789,6 +789,33 @@ def test_install_refusals_fill_the_row(qtbot, make_window, make_project, tmp_pat
     assert shown[0].parent is dialog
 
 
+def test_install_check_shows_a_busy_cursor(qtbot, make_window, make_project, tmp_path, monkeypatch, dialogs):
+    """A9a: a new-library install checks the project under a wait cursor that is given back after the table step."""
+    from PySide6.QtWidgets import QApplication
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    usb_tables(repo, shared_listed=False)
+    lib = NEW_LIB
+    w = make_window([scan_with(with_installed=False), scan_with(lib=lib)], repo=repo)
+    text, sentence, severity = refusal_case("open", tmp_path, make_window, make_project, monkeypatch)
+    seen = []
+
+    def check():
+        cursor = QApplication.overrideCursor()
+        seen.append(None if cursor is None else cursor.shape())
+        return ["kicad"]
+
+    monkeypatch.setattr(kicad_project, "process_check", check)
+    w._dest_combo.setCurrentText(text)
+
+    dialog, _ = run_install(qtbot, w, repo, lib, True)
+
+    assert dialog.rows["tables"] == (sentence, severity)
+    assert seen == [Qt.CursorShape.WaitCursor]
+    assert QApplication.overrideCursor() is None
+
+
 def install_titles(dialogs) -> list:
     """The Install Part dialogs recorded so far."""
     return [call for call in dialogs.calls if call.title == "Install Part"]

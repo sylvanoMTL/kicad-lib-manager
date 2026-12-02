@@ -125,3 +125,82 @@ def test_posix_parses_ps_output(monkeypatch):
     (args, kwargs), = calls
     assert args == ["ps", "-A", "-o", "comm="]
     assert not kwargs.get("shell")
+
+
+def _scripted_run(answers, calls):
+    """A run_process stand-in that answers per call: an exception is raised, anything else is returned."""
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        answer = answers[len(calls) - 1]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    return run
+
+
+def _listing(stdout, returncode=0):
+    return SimpleNamespace(stdout=stdout, returncode=returncode)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        subprocess.TimeoutExpired("tasklist", 5),
+        OSError("cannot start"),
+        _listing("", 1),
+        _listing("INFO: No tasks are running which match the specified criteria.\r\n", 0),
+    ],
+    ids=["timeout", "cannot-start", "non-zero-exit", "no-process"],
+)
+def test_strict_check_reads_once_more_after_a_failed_read(monkeypatch, first):
+    """A9a: a first read that fails is read once more, each read with its own 5 s limit."""
+    calls = []
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run([first, _listing(_CSV)], calls))
+    assert kicad_process.kicad_running_strict(platform="win32") == ["eeschema", "kicad"]
+    assert len(calls) == 2
+    assert [kwargs["timeout"] for _, kwargs in calls] == [5, 5]
+
+
+def test_strict_check_gives_none_after_two_failed_reads(monkeypatch):
+    calls = []
+    answers = [subprocess.TimeoutExpired("tasklist", 5), subprocess.TimeoutExpired("tasklist", 5)]
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run(answers, calls))
+    assert kicad_process.kicad_running_strict(platform="win32") is None
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("stdout, expected", [('"notepad.exe","3456","Console","1","10,000 K"\r\n', []), (_CSV, ["eeschema", "kicad"])])
+def test_strict_check_reads_once_after_a_good_listing(monkeypatch, stdout, expected):
+    calls = []
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run([_listing(stdout)], calls))
+    assert kicad_process.kicad_running_strict(platform="win32") == expected
+    assert len(calls) == 1
+
+
+def test_lenient_check_shares_the_retry(monkeypatch):
+    calls = []
+    answers = [subprocess.TimeoutExpired("tasklist", 5), _listing(_CSV)]
+    monkeypatch.setattr(kicad_process, "run_process", _scripted_run(answers, calls))
+    assert kicad_running(platform="win32") == ["eeschema", "kicad"]
+    assert len(calls) == 2
+
+
+def test_every_strict_caller_uses_the_retrying_check():
+    """Every strict caller binds kicad_running_strict, so each one gets the second read."""
+    import inspect
+
+    from kicad_lib_manager import kicad_project
+    from kicad_lib_manager.catalog import pcm_ops
+    from kicad_lib_manager.widgets.catalog_dialog import CatalogServices
+
+    for name in (
+        "plan_install", "apply_install", "plan_update", "apply_update", "plan_remove", "apply_remove",
+    ):
+        default = inspect.signature(getattr(pcm_ops, name)).parameters["running"].default
+        assert default is kicad_process.kicad_running_strict, name
+    assert CatalogServices.kicad_running_strict is kicad_process.kicad_running_strict
+    # conftest replaces the module value for every test, so the default is read from the source
+    source = inspect.getsource(kicad_project)
+    assert "process_check: Callable[[], list[str] | None] = kicad_process.kicad_running_strict" in source
