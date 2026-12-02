@@ -791,3 +791,30 @@ def test_box_labels():
 
     # nothing of this exists: the function reads no disk
     assert labels([Path("/nowhere/at/all/ghost.kicad_pro")]) == ["ghost"]
+
+
+def test_box_labels_tell_same_named_parents_apart():
+    """IN-03: items of one name in folders of one name show the shortest end of the folder that tells them apart."""
+    from pathlib import Path
+
+    labels = kicad_project.box_labels
+    shown = labels([Path("work/proj/board.kicad_pro"), Path("old/proj/board.kicad_pro")])
+    assert shown == ["board (" + str(Path("work/proj")) + ")", "board (" + str(Path("old/proj")) + ")"]
+
+    # two share the parent's name, the third does not: it keeps the short form
+    shown = labels([Path("a/x/proj/board.kicad_pro"), Path("b/y/proj/board.kicad_pro"), Path("c/other/board.kicad_pro")])
+    assert shown == [
+        "board (" + str(Path("x/proj")) + ")", "board (" + str(Path("y/proj")) + ")", "board (other)",
+    ]
+
+    # the shorter folder has nothing more to show: it reads the whole folder, the other one its two names
+    shown = labels([Path("proj/board.kicad_pro"), Path("x/proj/board.kicad_pro")])
+    assert shown == ["board (proj)", "board (" + str(Path("x/proj")) + ")"]
+
+    # a deeper clash needs three folder names, and the data of the item is still the file, never the label
+    shown = labels([Path("a/z/proj/board.kicad_pro"), Path("b/z/proj/board.kicad_pro")])
+    assert shown == ["board (" + str(Path("a/z/proj")) + ")", "board (" + str(Path("b/z/proj")) + ")"]
+
+    # folder names are compared without letter case
+    shown = labels([Path("work/Proj/board.kicad_pro"), Path("old/proj/board.kicad_pro")])
+    assert shown == ["board (" + str(Path("work/Proj")) + ")", "board (" + str(Path("old/proj")) + ")"]

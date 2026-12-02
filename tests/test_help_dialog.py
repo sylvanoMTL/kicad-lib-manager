@@ -288,6 +288,18 @@ def test_help_describes_phase_12_behaviour():
         assert "kicad_common" not in text, key
 
 
+def test_refused_switch_sentence_reads_correctly():
+    """IN-01: the refused-switch sentence has a space between its two source literals."""
+    assert "while a scan runs, while the import window" in _page_text("library_folder")
+
+
+def test_project_page_says_how_same_named_projects_read():
+    """IN-03: two projects of one name show the end of their folder, more of it when the folder name is shared."""
+    text = _page_text("generating")
+    assert "or more of the folder" in text
+    assert "show the end of their folder in brackets" in text
+
+
 def test_generating_page_explains_project_lists():
     # TBL-06 (D-13.3): the first section of the page says why the lists are per project and what the report means
     sections = help_dialog.page_sections("generating")
