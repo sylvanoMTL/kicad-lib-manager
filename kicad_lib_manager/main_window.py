@@ -635,7 +635,6 @@ class MainWindow(QMainWindow):
 
         # Detect KiCad installation, then start scan
         self._detect_kicad()
-        self._log_existing_tables(self._dest_path())
         # Reuse the saved scan when no library file changed (O-01)
         self._start_scan(reuse_cache=True)
 
@@ -1376,11 +1375,12 @@ class MainWindow(QMainWindow):
             return
         self._set_project_line(f"⚠ {sentence}", AMBER)
 
-    def _resolve_project(self):
+    def _resolve_project(self, *, remember: bool = False):
         """Find out off the GUI thread what the box holds and show it on line A; the newest answer wins (TBL-04).
 
         A blank box shows nothing at once. Otherwise line A reads "Checking the folder..." until the answer comes;
         a folder on a dead network drive never freezes the window, and an older answer arriving late is dropped.
+        remember is set by a Browse pick: a project answer then goes to the top of the recent list (IN-03).
         """
         self._project_seq += 1
         seq = self._project_seq
@@ -1402,7 +1402,7 @@ class MainWindow(QMainWindow):
 
         self._project_check = run_in_background(
             work,
-            lambda state: self._on_project_resolved(seq, text, state),
+            lambda state: self._on_project_resolved(seq, text, state, remember),
             lambda _text: self._on_project_failed(seq),
             name="project-check",
         )
@@ -1418,8 +1418,12 @@ class MainWindow(QMainWindow):
         self._project_text = ""
         self._show_project(self._project)
 
-    def _on_project_resolved(self, seq: int, text: str, state: kicad_project.ProjectState):
-        """Show the newest answer; a project typed into the box becomes its item, and its ticks are read (D-07)."""
+    def _on_project_resolved(self, seq: int, text: str, state: kicad_project.ProjectState, remember: bool = False):
+        """Show the newest answer; a project typed into the box becomes its item, and its ticks are read (D-07).
+
+        A project that a Browse pick resolved (remember) is stored and goes to the top of the recent list instead,
+        while the box still holds what was picked.
+        """
         if self._closing or seq != self._project_seq:
             return
         self._project_check = None
@@ -1429,7 +1433,10 @@ class MainWindow(QMainWindow):
         if state.kind != kicad_project.PROJECT:
             self._ticks_pending = False  # the box moved away from the project that waited for a scan (WR-01)
             return
-        self._adopt_project_item(text, state)
+        if remember and self._dest_text() == text:
+            self._remember_project(state)
+        else:
+            self._adopt_project_item(text, state)
         self._read_ticks_for(state)
 
     def _adopt_project_item(self, text: str, state: kicad_project.ProjectState):
@@ -1607,24 +1614,6 @@ class MainWindow(QMainWindow):
         if text.lower().endswith(kicad_project.PROJECT_SUFFIX):
             return path.parent
         return path
-
-    def _log_existing_tables(self, dest: Path | None):
-        """Log which table files exist at the destination; never touches selection."""
-        if dest is None or not dest.is_dir():
-            return
-        for name in ("sym-lib-table", "fp-lib-table"):
-            info = table_info(dest / name)
-            if info is None:
-                continue
-            if isinstance(info, Issue):
-                self._log.log_issue(info)
-                continue
-            self._log.log(
-                f"Existing {name} found at {dest} ({info.entry_count} entries, "
-                f"{len(info.managed)} managed) - external entries will be "
-                "preserved on generate",
-                "info",
-            )
 
     def _set_scan_running(self, running: bool):
         """Disable the controls that must not act while a scan is in flight."""
@@ -3171,7 +3160,6 @@ class MainWindow(QMainWindow):
 
     def _on_rescan(self):
         self._log.log("Rescanning repository...", "info")
-        self._log_existing_tables(self._dest_path())
         self._start_scan()
 
     def _on_restore_backup(self):
@@ -3214,24 +3202,22 @@ class MainWindow(QMainWindow):
             self._use_destination(picked)
 
     def _use_destination(self, folder: str):
-        """Make a chosen project the one in the box: history, the box, and a note of the lists found there.
+        """Put a chosen project into the box; the off-thread project check resolves it and then remembers it.
 
-        folder is the path of a .kicad_pro file or the folder of one project; a project is stored by its file.
-        Anything else is stored as it is, which the box drops, and shows as typed text so that Generate Tables says
-        why it is no project.
+        folder is the path of a .kicad_pro file or the folder of one project. It shows as typed text with line A
+        reading "Checking the folder..." until the check answers (no disk access here: a pick on a dead drive never
+        freezes the window). A project answer is stored by its file and goes to the top of the recent list; a pick
+        that is no project stays as typed text with its line A state and is never stored (IN-03).
         """
-        state = kicad_project.resolve(folder, self._global_folders())
-        if state.kind == kicad_project.PROJECT:
-            self._remember_project(state)
-        else:
-            self._set_dest_items(add_dest_to_history(folder))
-            self._dest_combo.setEditText(folder)
-        self._log_existing_tables(self._dest_path())
-        self._resolve_project()
+        combo = self._dest_combo
+        combo.blockSignals(True)
+        combo.setEditText(folder)
+        combo.blockSignals(False)
+        self._keep_typed_destination()
+        self._resolve_project(remember=True)
 
     def _on_dest_changed(self, *_args):
-        """A project picked or a folder typed: report which library lists exist there and resolve what it is."""
-        self._log_existing_tables(self._dest_path())
+        """A project picked or a folder typed: resolve what the box holds off the GUI thread (nothing is logged)."""
         self._resolve_project()
 
     def _on_select_all(self):

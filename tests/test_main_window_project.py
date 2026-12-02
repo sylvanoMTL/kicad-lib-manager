@@ -656,8 +656,7 @@ def test_a_browse_pick_that_is_no_project_is_not_stored(qtbot, make_window, tmp_
         assert window._project.kind == kind
         assert settings.load_dest_history() == history  # never stored
         assert window._dest_combo.currentText() == text  # stays as typed text
-        assert window._project_state.text().startswith("⚠ ")
-        assert window._project_state.text() == f"⚠ {kicad_project.state_line(window._project)}"
+        assert window._project_state.full_text() == f"⚠ {kicad_project.state_line(window._project)}"
         assert not window._generate_btn.isEnabled()
 
     # a later start does not show any of them

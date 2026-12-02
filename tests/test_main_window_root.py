@@ -418,6 +418,7 @@ def test_ticks_after_a_switch_come_from_the_projects_lists(qtbot, make_root_wind
     write_tables(project, [SymbolLibrary("Listed", "Custom/Symbols/Listed.kicad_sym", "Custom", selected=True)], [])
     window = make_root_window(a)
     window._use_destination(str(project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
     assert window._dest_combo.currentText() == f"board ({project})"
 
     switch_to(qtbot, window, b)
