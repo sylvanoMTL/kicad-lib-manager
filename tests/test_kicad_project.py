@@ -120,15 +120,21 @@ def test_resolve_text_wrapped_in_double_quotes_with_spaces(tmp_path):
     assert state.folder == folder
 
 
-def test_resolve_kicad_pro_path_whose_file_is_gone_uses_the_parent_folder(tmp_path):
+def test_resolve_a_kicad_pro_path_whose_file_is_gone_is_missing(tmp_path):
+    # IN-05: a typed .kicad_pro that does not exist is never read as another project of its folder
     folder = touch(tmp_path / "p", "board.kicad_pro")
     state = resolve(str(folder / "gone.kicad_pro"), [])
-    assert state.kind == PROJECT
-    assert state.name == "board"
+    assert state.kind == MISSING
+    assert state.folder == folder
+    assert state.file == folder / "gone.kicad_pro"
+    assert state.name is None
     empty = tmp_path / "q"
     empty.mkdir()
-    assert resolve(str(empty / "gone.kicad_pro"), []).kind == NOT_A_PROJECT
-    assert resolve(str(tmp_path / "nope" / "gone.kicad_pro"), []).kind == MISSING
+    state = resolve(str(empty / "gone.kicad_pro"), [])
+    assert (state.kind, state.folder, state.file) == (MISSING, empty, empty / "gone.kicad_pro")
+    nowhere = tmp_path / "nope"
+    state = resolve(str(nowhere / "gone.kicad_pro"), [])
+    assert (state.kind, state.folder, state.file) == (MISSING, nowhere, nowhere / "gone.kicad_pro")
 
 
 def test_display_is_empty_unless_a_project(tmp_path):
@@ -168,6 +174,12 @@ def test_check_write_order_and_texts(tmp_path):
     assert (codes(check), check.issue.severity) == ("generate.destination_missing", Severity.ERROR)
     assert check.issue.text == (
         f"The folder {tmp_path / 'gone'} does not exist. Press Browse... and pick a KiCad project."
+    )
+
+    check = check_write(str(one / "gone.kicad_pro"), **kwargs)
+    assert (codes(check), check.issue.severity) == ("generate.project_file_missing", Severity.ERROR)
+    assert check.issue.text == (
+        "The project file gone.kicad_pro does not exist. Press Browse... and pick a KiCad project."
     )
 
     check = check_write(str(version), **kwargs)
@@ -662,6 +674,15 @@ def test_remembered_projects_keeps_projects_once_in_order(tmp_path):
     assert [s.display for s in states] == [f"board ({board})", f"b ({other})"]
 
 
+def test_remembered_projects_drops_a_project_file_that_is_gone(tmp_path):
+    board = touch(tmp_path / "board", "board.kicad_pro")
+    entries = [str(board / "gone.kicad_pro"), str(board / "board.kicad_pro")]
+
+    states = kicad_project.remembered_projects(entries, [])
+
+    assert [s.file for s in states] == [board / "board.kicad_pro"]
+
+
 def test_remembered_projects_compares_a_file_by_its_normalised_case(tmp_path):
     board = touch(tmp_path / "board", "board.kicad_pro")
     entries = [str(board / "board.kicad_pro"), str(board / "board.kicad_pro").upper()]
@@ -686,6 +707,10 @@ def test_state_line(tmp_path):
     assert (
         kicad_project.state_line(kicad_project.ProjectState(MISSING, folder=folder))
         == "This folder does not exist. Press Browse... and pick a KiCad project."
+    )
+    assert (
+        kicad_project.state_line(kicad_project.ProjectState(MISSING, folder=folder, file=folder / "gone.kicad_pro"))
+        == "The project file gone.kicad_pro does not exist. Press Browse... and pick a KiCad project."
     )
     assert (
         kicad_project.state_line(kicad_project.ProjectState(GLOBAL, folder=folder))
@@ -713,6 +738,9 @@ def test_state_note(tmp_path):
     )
     assert note(kicad_project.ProjectState(MISSING, folder=folder)) == (
         "This folder does not exist. Press Browse... and pick a KiCad project."
+    )
+    assert note(kicad_project.ProjectState(MISSING, folder=folder, file=folder / "gone.kicad_pro")) == (
+        "The project file gone.kicad_pro does not exist. Press Browse... and pick a KiCad project."
     )
     assert note(kicad_project.ProjectState(GLOBAL, folder=folder)) == (
         "KiCad's global library lists are not written. Press Browse... and pick a KiCad project."

@@ -1383,6 +1383,7 @@ class MainWindow(QMainWindow):
             self._project_check = None
         text = self._dest_text()
         if not kicad_project.clean_text(text):
+            self._ticks_pending = False
             self._project = kicad_project.ProjectState(kicad_project.EMPTY)
             self._show_project(self._project)
             return
@@ -1404,6 +1405,7 @@ class MainWindow(QMainWindow):
         if self._closing or seq != self._project_seq:
             return
         self._project_check = None
+        self._ticks_pending = False
         self._project = kicad_project.ProjectState(kicad_project.EMPTY)
         self._show_project(self._project)
 
@@ -1415,6 +1417,7 @@ class MainWindow(QMainWindow):
         self._project = state
         self._show_project(state)
         if state.kind != kicad_project.PROJECT:
+            self._ticks_pending = False  # the box moved away from the project that waited for a scan (WR-01)
             return
         self._adopt_project_item(text, state)
         self._read_ticks_for(state)
@@ -1836,6 +1839,14 @@ class MainWindow(QMainWindow):
             self._worker.wait()
             self._worker = None
         self._set_scan_running(False)
+        if self._ticks_pending:
+            # A project was picked while a scan ran and no full scan consumed the flag (a library rescan, a scan that
+            # failed): its ticks are read now; a box that no longer holds a project drops the wait (WR-01)
+            if self._project.kind == kicad_project.PROJECT and self._scan_result is not None:
+                self._apply_project_ticks(self._scan_result, self._project)
+                self._populate_tree(self._scan_result)
+            else:
+                self._ticks_pending = False
         pending = self._pending_post_install
         if pending is not None and not pending.scan_started:
             # An install finished while another scan ran; scan again now, quietly

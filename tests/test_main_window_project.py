@@ -1546,3 +1546,141 @@ def test_migration_outcome_names_the_ticks_warning():
     text = TICKS_CHANGED.format(name="b")
     issues = [Issue(Severity.WARNING, "generate.ticks_changed", text)]
     assert main_window.MainWindow._generate_outcome(issues) == (text, Severity.WARNING)
+
+
+# -- A typed .kicad_pro that does not exist is its own state (IN-05) -----------------------------------------
+
+def test_typed_missing_project_file_is_refused(qtbot, make_window):
+    from kicad_lib_manager.widgets.theme import AMBER
+
+    window = make_window(ticked_scan())
+    board = make_window.project
+    before = folder_state(board)
+    sentence = "The project file gone.kicad_pro does not exist. Press Browse... and pick a KiCad project."
+
+    confirm(window, str(board / "gone.kicad_pro"))
+    wait_for_line(qtbot, window)
+
+    assert window._project_state.full_text() == f"⚠ {sentence}"  # the label may elide what it shows
+    assert AMBER in window._project_state.styleSheet()
+    assert kicad_project.state_note(window._project) == sentence  # the migration Result view's note
+
+    window._log._text.clear()
+    issues = window._on_generate()
+
+    assert [(issue.code, issue.severity, issue.text) for issue in issues] == [
+        ("generate.project_file_missing", Severity.ERROR, sentence),
+    ]
+    assert sentence in log_text(window)
+    assert COLORS["error"].lower() in line_of(window, sentence).lower()
+    assert folder_state(board) == before  # no write, no backup
+    assert not list(board.glob("*_backup_*"))
+
+
+# -- A pick waiting for a scan is read when any scan ends (WR-01) --------------------------------------------
+
+def _hold_rescan_library(monkeypatch, *, fail=False):
+    import copy
+    import threading
+
+    release = threading.Event()
+
+    def held(root, previous, kind, rel_path, kicad_fp_dir=None, *, model_vars=None, prefixes=None):
+        release.wait(20)
+        return library_scanner.LibraryRescan(copy.deepcopy(previous), [], [])
+
+    monkeypatch.setattr(main_window, "rescan_library", held)
+    return release
+
+
+def test_pending_ticks_read_after_a_library_rescan(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    tick(window, "S1")
+    window._log._text.clear()
+    release = _hold_rescan_library(monkeypatch)
+    window._on_library_rescan_requested("symbol", "Custom/Symbols/S1.kicad_sym")
+    qtbot.waitUntil(lambda: window._scan_running, timeout=5000)
+
+    pick(qtbot, window, b, "b")
+
+    assert "Read the ticks from" not in log_text(window)
+    release.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert ticked(window) == (["S2"], [])
+    assert log_text(window).count("Read the ticks from the library lists of b") == 1
+
+
+def test_pending_ticks_read_after_a_failed_scan(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    tick(window, "S1")
+    window._log._text.clear()
+    release = threading.Event()
+
+    def failing_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None,
+                     prefixes=None):
+        release.wait(20)
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(main_window, "scan_all", failing_scan)
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._scan_running, timeout=5000)
+
+    pick(qtbot, window, b, "b")
+
+    assert "Read the ticks from" not in log_text(window)
+    release.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert "Scan error: disk gone" in log_text(window)
+    assert ticked(window) == (["S2"], [])
+    assert log_text(window).count("Read the ticks from the library lists of b") == 1
+
+
+def test_pending_ticks_dropped_for_a_non_project(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    scan = ScanResult(symbol_libs=[sym("S1"), sym("S2")], footprint_libs=[fp("F1")])
+    window = make_window(scan)
+    b = make_project(tmp_path / "b", "b", remember=False)
+    write_lists(b, {"S2": "Custom/Symbols/S2.kicad_sym"}, {})
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    tick(window, "S1")
+    window._log._text.clear()
+    release = threading.Event()
+
+    def held_scan(root, progress=None, kicad_fp_dir=None, *, skip=None, checking=None, model_vars=None,
+                  prefixes=None):
+        release.wait(20)
+        return scan
+
+    monkeypatch.setattr(main_window, "scan_all", held_scan)
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._scan_running, timeout=5000)
+    pick(qtbot, window, b, "b")
+    assert window._ticks_pending
+
+    confirm(window, str(plain))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    assert not window._ticks_pending
+
+    release.set()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert "Read the ticks from" not in log_text(window)
+    assert ticked(window) == (["S1"], [])
+    assert "Kept 1 selection after rescan" in log_text(window) or "Kept 1 selections after rescan" in log_text(window)
+
+    # a later Rescan reads nothing either and keeps the ticks
+    window._log._text.clear()
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert "Read the ticks from" not in log_text(window)
+    assert ticked(window) == (["S1"], [])

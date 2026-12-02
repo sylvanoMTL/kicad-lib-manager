@@ -54,6 +54,8 @@ SEVERAL_NOTE_TEXT = "This folder holds several KiCad projects. Press Browse... a
 NOTHING_SELECTED_TEXT = "No libraries selected."
 # Generate pressed while the ticks come from another project than the one it would write (CR-01): nothing is written
 TICKS_CHANGED_TEXT = "The ticks now come from the library lists of {name}. Check them, then press Generate Tables again."
+# A typed .kicad_pro path whose file does not exist (IN-05): its own state, never another project of that folder
+MISSING_FILE_TEXT = "The project file {file} does not exist. Press Browse... and pick a KiCad project."
 PROJECT_OPEN_TEXT = "Close this project in KiCad first: KiCad reads its library lists when it opens the project."
 KICAD_OPEN_UNKNOWN_TEXT = (
     "KiCad is open ({names}), and the app cannot tell whether it has this project open. "
@@ -80,7 +82,7 @@ class ProjectState:
     kind: str
     folder: Path | None = None
     name: str | None = None  # the .kicad_pro stem of a project
-    file: Path | None = None  # the .kicad_pro file of a project
+    file: Path | None = None  # the .kicad_pro file of a project, or the typed .kicad_pro of a MISSING state
     names: tuple[str, ...] = ()  # the stems of several projects in one folder
 
     @property
@@ -144,7 +146,8 @@ def resolve(text: str, global_folders: Collection[Path]) -> ProjectState:
     """The state of the Destination box text: empty, missing, KiCad's global folder, no project, several, or a project.
 
     The text is a folder or the path of a .kicad_pro file. A relative path is a missing folder: the working
-    directory means nothing here.
+    directory means nothing here. A .kicad_pro path whose file does not exist is MISSING with file set to it (IN-05):
+    it never means another project of its folder.
     """
     cleaned = clean_text(text)
     if not cleaned:
@@ -154,13 +157,11 @@ def resolve(text: str, global_folders: Collection[Path]) -> ProjectState:
         return ProjectState(MISSING, folder=path)
     folder = path
     if cleaned.lower().endswith(PROJECT_SUFFIX):
-        if path.is_file():
-            if is_global_folder(path.parent, global_folders):
-                return ProjectState(GLOBAL, folder=path.parent)
-            return ProjectState(
-                PROJECT, folder=path.parent, name=path.name[: -len(PROJECT_SUFFIX)], file=path,
-            )
-        folder = path.parent
+        if not path.is_file():
+            return ProjectState(MISSING, folder=path.parent, file=path)
+        if is_global_folder(path.parent, global_folders):
+            return ProjectState(GLOBAL, folder=path.parent)
+        return ProjectState(PROJECT, folder=path.parent, name=path.name[: -len(PROJECT_SUFFIX)], file=path)
     if not folder.is_dir():
         return ProjectState(MISSING, folder=folder)
     if is_global_folder(folder, global_folders):
@@ -179,6 +180,8 @@ def resolve(text: str, global_folders: Collection[Path]) -> ProjectState:
 def state_line(state: ProjectState) -> str | None:
     """The sentence line A shows for a folder that is no project; None for an empty box and for a project (TBL-04)."""
     if state.kind == MISSING:
+        if state.file is not None:
+            return MISSING_FILE_TEXT.format(file=state.file.name)
         return MISSING_LINE_TEXT
     if state.kind == GLOBAL:
         return GLOBAL_LISTS_TEXT
@@ -194,6 +197,8 @@ def state_note(state: ProjectState) -> str | None:
     if state.kind == EMPTY:
         return EMPTY_NOTE_TEXT
     if state.kind == MISSING:
+        if state.file is not None:
+            return MISSING_FILE_TEXT.format(file=state.file.name)
         return MISSING_LINE_TEXT
     if state.kind == GLOBAL:
         return GLOBAL_NOTE_TEXT
@@ -317,13 +322,17 @@ def check_write(text: str, *, global_folders: Collection[Path], ticked: bool = T
                 hosts: Collection[str] | None = None) -> WriteCheck:
     """The one check before a write of library lists, in this order, stopping at the first that fails.
 
-    The box is not empty, the folder exists, it is not KiCad's global folder, it holds exactly one .kicad_pro,
+    The box is not empty, the folder (or the typed .kicad_pro) exists, it is not KiCad's global folder, it holds exactly one .kicad_pro,
     something is ticked (only when ticked is false), and KiCad does not have the project open. Nothing is
     written or changed here.
     """
     state = resolve(text, global_folders)
     if state.kind == EMPTY:
         return WriteCheck(state, Issue(Severity.WARNING, "generate.no_destination", NO_PROJECT_TEXT))
+    if state.kind == MISSING and state.file is not None:
+        return WriteCheck(state, Issue(
+            Severity.ERROR, "generate.project_file_missing", MISSING_FILE_TEXT.format(file=state.file.name),
+        ))
     if state.kind == MISSING:
         return WriteCheck(state, Issue(
             Severity.ERROR, "generate.destination_missing", MISSING_TEXT.format(folder=state.folder),
