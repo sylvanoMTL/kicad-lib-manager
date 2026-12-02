@@ -563,6 +563,7 @@ def controls(window):
         "generate button": window._generate_btn,
         "generate action": window._act_generate,
         "import button": window._import_part_action,
+        "import bar button": window._import_bar_button,
         "import action": window._act_import,
         "migrate action": window._act_migrate,
     }
@@ -584,42 +585,32 @@ def test_main_actions_disabled_during_catalog_job(harness, monkeypatch):
         assert control.statusTip() == originals[name], name
 
 
-def test_every_import_part_button_follows_the_busy_rules(harness, monkeypatch):
-    from PySide6.QtWidgets import QToolButton
-
-    from kicad_lib_manager.models import SymbolLibrary
-
+def test_action_bar_follows_the_busy_rules(harness, monkeypatch):
     window = harness()
-    idle_tip = "Import a vendor package (Ctrl+I)"
-
-    def buttons():
-        # the empty page's button and the one on the Custom row, which the window shows once a library holds a part
-        row = window._tree.import_button()
-        assert row is not window._tree._import_fallback
-        return {"empty page": window._empty_import_button, "Custom row": row}
-
-    window._populate_tree(ScanResult(symbol_libs=[SymbolLibrary("X", "Custom/Symbols/X.kicad_sym", "Custom")]))
-    assert all(isinstance(button, QToolButton) for button in buttons().values())
-    for name, button in buttons().items():
-        assert button.defaultAction() is window._import_part_action, name
-        assert button.isEnabled() and button.toolTip() == idle_tip, name
+    import_tip = "Import a vendor package (Ctrl+I)"
+    rescan_tip = "Rescan repository for libraries (Ctrl+Shift+R)"
+    buttons = {"import": window._import_bar_button, "rescan": window._rescan_btn}
+    tips = {"import": import_tip, "rescan": rescan_tip}
+    assert buttons["import"].parent() is window._action_bar and buttons["rescan"].parent() is window._action_bar
+    for name, button in buttons.items():
+        assert button.isEnabled() and button.toolTip() == tips[name], name
 
     set_job(window, monkeypatch, True)
-    assert not window._import_part_action.isEnabled()
-    for name, button in buttons().items():
+    for name, button in buttons.items():
         assert not button.isEnabled(), name
         assert button.toolTip() == WAIT_FOR_CATALOG and button.statusTip() == WAIT_FOR_CATALOG, name
 
     set_job(window, monkeypatch, False)
-    for name, button in buttons().items():
-        assert button.isEnabled() and button.toolTip() == idle_tip and button.statusTip() == "", name
+    for name, button in buttons.items():
+        assert button.isEnabled() and button.toolTip() == tips[name], name
+    assert buttons["import"].statusTip() == ""
 
     # a running scan disables them as well
     window._set_scan_running(True)
-    for name, button in buttons().items():
+    for name, button in buttons.items():
         assert not button.isEnabled(), name
     window._set_scan_running(False)
-    for name, button in buttons().items():
+    for name, button in buttons.items():
         assert button.isEnabled(), name
 
 

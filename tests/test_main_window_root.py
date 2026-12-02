@@ -18,7 +18,7 @@ from collectionfixtures import make_collection, recording_git
 from tablefixtures import write_tables_issues
 from PySide6.QtCore import QObject, QPoint, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QToolButton
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from kicad_lib_manager import kicad_setup, library_scanner, main_window, settings
 from kicad_lib_manager.library_scanner import ConfirmAnswer
@@ -1626,7 +1626,7 @@ def test_new_collection_skeleton_shows_the_empty_page(make_root_window):
     assert window._scan_result.footprint_libs[0].empty is True
     assert window._list_stack.currentWidget() is window._empty_page
     assert str(root) in window._empty_body.text()
-    assert window.focusWidget() is window._empty_import_button
+    assert window.focusWidget() is window._import_bar_button
 
 
 def test_skeleton_with_a_footprint_shows_the_trees(qtbot, make_root_window):
@@ -1646,7 +1646,7 @@ def test_empty_collection_page(qtbot, make_root_window):
     assert window._list_stack.currentWidget() is window._empty_page
     assert window._empty_heading.text() == EMPTY_HEADING
     assert window._empty_body.text() == (
-        f"Press Import Part... (Ctrl+I) to add your first part. It is saved in the Custom folder of {root}."
+        f"Press + Import Part into Custom... (Ctrl+I) to add your first part. It is saved in the Custom folder of {root}."
     )
 
     # hidden while a scan runs
@@ -1724,7 +1724,7 @@ def test_focus_goes_to_the_symbols_tree_after_the_first_scan(make_root_window):
 
 def test_focus_goes_to_import_when_empty(make_root_window):
     window = make_root_window()
-    assert window.focusWidget() is window._empty_import_button
+    assert window.focusWidget() is window._import_bar_button
 
 
 def test_root_row_never_takes_focus(make_root_window):
@@ -1791,31 +1791,34 @@ def test_row_controls_fit_at_900px(qtbot, make_root_window):
     window.show()
     qtbot.waitExposed(window)
     qtbot.wait(50)
-    for button in (window._tree.import_button(), window._rescan_btn):
+    for button in (window._import_bar_button, window._rescan_btn):
         assert button.isVisible()
         assert button.mapTo(window, button.rect().topRight()).x() <= window.width()
         assert button.width() >= button.sizeHint().width()
 
 
-def test_empty_page_holds_an_import_part_button(qtbot, make_root_window, monkeypatch):
+def test_action_bar_shows_above_the_empty_page(qtbot, make_root_window, monkeypatch):
+    from PySide6.QtWidgets import QAbstractButton
+
     window = make_root_window()
     window.resize(900, 700)
     window.show()
     qtbot.waitExposed(window)
     assert window._list_stack.currentWidget() is window._empty_page
-    button = window._empty_import_button
-    assert button.text() == "Import Part..."
-    assert button.defaultAction() is window._import_part_action
-    assert button.isVisible()
+    bar, button = window._action_bar, window._import_bar_button
+    assert bar.isVisible() and button.isVisible()
     top = lambda widget: widget.mapTo(window, QPoint(0, 0)).y()  # noqa: E731
-    assert top(button) >= top(window._empty_body) + window._empty_body.height()
+    assert top(bar) + bar.height() <= top(window._empty_page)
+    assert window._empty_page.findChildren(QAbstractButton) == []
     calls = []
     monkeypatch.setattr(window, "_open_import", lambda *args: calls.append(args))
     button.click()
     assert calls == [()]
 
 
-def test_import_part_beside_the_heading_without_a_custom_row(qtbot, make_root_window, monkeypatch):
+def test_action_bar_without_a_custom_row(qtbot, make_root_window, monkeypatch):
+    from PySide6.QtWidgets import QAbstractButton
+
     make_root_window.result_for = lambda root: ScanResult(
         symbol_libs=[SymbolLibrary("W", "WurthElektronik/KiCad-Library/symbols/W.kicad_sym", "WurthElektronik")],
     )
@@ -1829,58 +1832,49 @@ def test_import_part_beside_the_heading_without_a_custom_row(qtbot, make_root_wi
         tree.itemWidget(tree.topLevelItem(i), column) is None
         for i in range(tree.topLevelItemCount()) for column in range(4)
     )
-    button = window._tree.import_button()
-    assert button.isVisible() and button.defaultAction() is window._import_part_action
-    assert button.parent() is window._tree
-    left = lambda widget: widget.mapTo(window, QPoint(0, 0)).x()  # noqa: E731
-    assert left(button) > left(window._rescan_btn)
-    # at 900 px both stay inside the window, whole
-    window.resize(900, 600)
-    qtbot.wait(50)
-    for control in (window._rescan_btn, button):
-        assert control.mapTo(window, control.rect().topRight()).x() <= window.width()
-        assert control.width() >= control.sizeHint().width()
+    assert not [b for b in window._tree.findChildren(QAbstractButton) if "Import Part" in b.text()]
+    button = window._import_bar_button
+    assert button.isVisible() and button.isEnabled()
     calls = []
     monkeypatch.setattr(window, "_open_import", lambda *args: calls.append(args))
     button.click()
     assert calls == [()]
 
 
-def test_import_button_comes_back_after_every_fill(qtbot, make_root_window, monkeypatch):
+def test_action_bar_survives_every_fill(qtbot, make_root_window, monkeypatch):
     make_root_window.result_for = one_library
     window = make_root_window()
+    button = window._import_bar_button
     calls = []
     monkeypatch.setattr(window, "_open_import", lambda *args: calls.append(args))
 
-    def check_row_button():
+    def check_bar():
+        assert window._import_bar_button is button
+        assert button.isVisibleTo(window) and button.isEnabled()
         tree = window._tree._sym_tree
-        custom = next(
-            tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Custom"
+        assert all(
+            tree.itemWidget(tree.topLevelItem(i), column) is None
+            for i in range(tree.topLevelItemCount()) for column in range(tree.columnCount())
         )
-        container = tree.itemWidget(custom, 3)
-        assert container is not None
-        button = container.findChild(QToolButton)
-        assert button is window._tree.import_button()
-        assert button.isVisibleTo(window._tree)
         calls.clear()
         button.click()
         assert calls == [()]
 
-    check_row_button()
+    check_bar()
     # Rescan
     window._start_scan()
     settle_scan(qtbot, window)
-    check_row_button()
+    check_bar()
     # a library rescan of a Custom library
     window._on_library_rescanned(
         library_scanner.LibraryRescan(result=one_library(None), issues=[], rechecked=[])
     )
-    check_row_button()
+    check_bar()
     # a folder switch
     other = other_collection(make_root_window, "other")
     window._request_switch(other, Source.CHOSEN)
     qtbot.waitUntil(lambda: window._root == other and window._worker is None, timeout=30000)
-    check_row_button()
+    check_bar()
 
 
 def test_default_dialog_class_is_the_real_one():

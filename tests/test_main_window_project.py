@@ -607,25 +607,27 @@ def test_top_of_window_layout(qtbot, make_window):
     assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
     assert not [label for label in window.findChildren(QLabel) if label.text() == "KiCad project:"]
 
-    # Select All, Deselect All and Rescan sit beside the Symbols heading of the trees, in that order
+    # A11: the action bar sits between the KiCad project box and the trees, Import Part on its left, Rescan on its right
+    bar = window._action_bar
+    assert bottom(project) <= top(bar) and bottom(bar) <= top(window._tree)
+    assert window._import_bar_button.parent() is bar and window._rescan_btn.parent() is bar
+    assert left(window._import_bar_button) < left(window._rescan_btn)
+
+    # Select All and Deselect All sit beside the Symbols heading of the trees, in that order; no Rescan or Import Part
+    # button is on that row or on the Custom row
     heading = next(label for label in window._tree.findChildren(QLabel) if label.text() == "Symbols")
-    heading_buttons = (window._select_all_btn, window._deselect_all_btn, window._rescan_btn)
+    heading_buttons = (window._select_all_btn, window._deselect_all_btn)
     for button in heading_buttons:
         assert button.parent() is window._tree
         assert abs((top(button) + button.height() // 2) - (top(heading) + heading.height() // 2)) <= 6
         assert left(button) > left(heading)
-    assert left(heading_buttons[0]) < left(heading_buttons[1]) < left(heading_buttons[2])
-
-    # Import Part... sits on the Custom row of the Symbols tree
+    assert left(heading_buttons[0]) < left(heading_buttons[1])
+    assert [b.text() for b in window._tree.findChildren(QPushButton)] == ["Select All", "Deselect All"]
     sym_tree = window._tree._sym_tree
-    custom = next(
-        sym_tree.topLevelItem(i) for i in range(sym_tree.topLevelItemCount())
-        if sym_tree.topLevelItem(i).text(0) == "Custom"
+    assert all(
+        sym_tree.itemWidget(sym_tree.topLevelItem(i), column) is None
+        for i in range(sym_tree.topLevelItemCount()) for column in range(sym_tree.columnCount())
     )
-    import_button = window._tree.import_button()
-    assert sym_tree.isAncestorOf(import_button)
-    centre = import_button.mapTo(sym_tree.viewport(), QPoint(import_button.width() // 2, import_button.height() // 2))
-    assert sym_tree.visualItemRect(custom).contains(centre)
 
 
 def test_the_box_reads_kicad_project(qtbot, make_window):
@@ -1984,47 +1986,45 @@ def test_layout_fits_at_900_by_600(qtbot, make_window, tmp_path, make_project):
     window._root_tag.show()
     qtbot.wait(50)
 
-    for button in (window._tree.import_button(), window._rescan_btn, window._dest_combo, window._browse_btn,
+    for button in (window._import_bar_button, window._rescan_btn, window._dest_combo, window._browse_btn,
                    window._generate_btn):
         assert button.isVisible()
         top_left = button.mapTo(window, button.rect().topLeft())
         bottom_right = button.mapTo(window, button.rect().bottomRight())
         assert top_left.x() >= 0 and top_left.y() >= 0
         assert bottom_right.x() < window.width() and bottom_right.y() < window.height()
-    for button in (window._tree.import_button(), window._rescan_btn, window._generate_btn):
+    for button in (window._import_bar_button, window._rescan_btn, window._generate_btn):
         assert button.width() >= button.sizeHint().width()
+    # the bar lies between the project box and the trees, and the window keeps its height
+    box_bottom = window._project_box.mapTo(window, window._project_box.rect().bottomLeft()).y()
+    assert window._action_bar.mapTo(window, window._action_bar.rect().topLeft()).y() > box_bottom
+    bar_bottom = window._action_bar.mapTo(window, window._action_bar.rect().bottomLeft()).y()
+    assert bar_bottom <= window._tree.mapTo(window, window._tree.rect().topLeft()).y()
+    assert window.height() == 600
     assert window.minimumSizeHint().width() <= 900
 
 
-def test_heading_buttons_never_widen_the_window(qtbot, make_window):
-    """A1, A7 backstop: Rescan and the heading's Import Part... button leave the window's minimum width alone."""
+def test_action_bar_never_widens_the_window(qtbot, make_window):
+    """A1, A7, A11 backstop: the action bar leaves the window's minimum width alone."""
     window = make_window(ticked_scan())
     window.show()
     qtbot.waitExposed(window)
-    fallback = window._tree._import_fallback
-    assert fallback is not None and fallback is not window._tree.import_button()  # the Custom row has the button
 
     def minimum_width() -> int:
-        window._tree._sym_heading.invalidate()
+        window._action_bar.layout().invalidate()
         window._tree.layout().invalidate()
         window.centralWidget().layout().activate()
         window.layout().activate()
         return window.minimumSizeHint().width()
 
-    # The usual case: the Custom row holds Import Part..., so the heading carries Rescan only; Rescan is no wider
-    # than the project row below it, which sets the window's minimum width
-    window._rescan_btn.hide()
+    window._action_bar.hide()
     without = minimum_width()
-    heading_without = window._tree._sym_heading.minimumSize().width()
-    window._rescan_btn.show()
-    with_rescan = minimum_width()
-    assert window._tree._sym_heading.minimumSize().width() > heading_without  # the button really is in the row
-    assert with_rescan == without
-    # The worst case: no Custom row, so the heading carries the Import Part... button as well; the window may need
-    # more width for the five buttons (the offscreen font is about twice as wide as a real one) but never above 900
-    fallback.show()
-    with_both = minimum_width()
-    assert with_both <= 900
+    window._action_bar.show()
+    with_bar = minimum_width()
+    assert with_bar == without
+    # the bar is narrower than the project box, which sets the window's minimum width
+    assert window._action_bar.minimumSizeHint().width() < window._project_box.minimumSizeHint().width()
+    assert with_bar <= 900
 
 
 def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, monkeypatch):

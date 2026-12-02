@@ -700,6 +700,28 @@ def test_refresh_disables_the_list_controls(harness):
     assert window._generate_btn.toolTip() == tip
 
 
+def test_refresh_disables_the_action_bar(harness):
+    h = harness.h
+    root = make_collection(h.tmp_path / "lib")
+    acme(root)
+    window = harness(root)
+    buttons = (window._import_bar_button, window._rescan_btn)
+    tips = [button.toolTip() for button in buttons]
+    assert all(button.isEnabled() for button in buttons)
+    h.source_gate = threading.Event()
+
+    window._catalog.job_finished.emit(outcome("add"))
+
+    assert window._refresh_overlay.isVisibleTo(window)
+    assert not any(button.isEnabled() for button in buttons)
+    assert window._import_bar_button.toolTip() == main_window._WAIT_FOR_CATALOG
+    h.source_gate.set()
+    harness.finish(window)
+
+    assert all(button.isEnabled() for button in buttons)
+    assert [button.toolTip() for button in buttons] == tips
+
+
 def test_refresh_controls_stay_off_while_a_scan_runs(harness):
     h = harness.h
     root = make_collection(h.tmp_path / "lib")
