@@ -2,7 +2,7 @@
 
 import pytest
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from kicad_lib_manager.models import Issue, Severity
@@ -126,3 +126,19 @@ def test_unexpected_modal_box_fails_the_test(request, _no_real_message_box):
     assert "Surprise" in str(raised.value)
     assert _no_real_message_box.titles == ["Surprise"]
     _no_real_message_box.titles.clear()  # the guard's own teardown would fail this test otherwise
+
+
+@pytest.mark.real_dialogs
+def test_box_is_deleted_after_it_closes(qtbot, dialogs, monkeypatch):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    runs = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: runs.append(self) or 0)
+
+    dialogs.real(parent, "Title", ["line"], "warning")
+
+    assert len(runs) == 1
+    # control: the box is still a child of its parent until the event loop deletes it
+    assert len(parent.findChildren(QMessageBox)) == 1
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert parent.findChildren(QMessageBox) == []

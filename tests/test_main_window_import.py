@@ -997,21 +997,38 @@ def opened(monkeypatch):
     return calls
 
 
-def test_drop_one_zip_opens_dialog(make_window, opened, tmp_path):
+def test_drop_one_zip_opens_dialog(qtbot, make_window, opened, tmp_path):
     w = make_window([scan_with()])
     zip_path = tmp_path / "Part.ZIP"
     zip_path.write_bytes(b"PK")
     mime = _mime(zip_path)
     event = _drop_event(mime)
     w.dropEvent(event)
-    assert opened == [zip_path]
     assert event.isAccepted()
+    qtbot.waitUntil(lambda: opened == [zip_path])  # the window opens once the drop has ended
 
     folder = tmp_path / "vendor_folder"
     folder.mkdir()
     mime2 = _mime(folder)
     w.dropEvent(_drop_event(mime2))
-    assert opened == [zip_path, folder]
+    qtbot.waitUntil(lambda: opened == [zip_path, folder])
+
+
+def test_accepted_drop_opens_the_import_window_after_the_drop(qtbot, make_window, opened, tmp_path):
+    w = make_window([scan_with()])
+    zip_path = tmp_path / "Part.zip"
+    zip_path.write_bytes(b"PK")
+    mime = _mime(zip_path)
+    event = _drop_event(mime)
+
+    w.dropEvent(event)
+
+    # inside the drop nothing is opened: the drag source is not held by a window or a box (WR-01)
+    assert event.isAccepted()
+    assert opened == []
+    qtbot.waitUntil(lambda: opened == [zip_path])
+    qtbot.wait(50)
+    assert opened == [zip_path]  # once
 
 
 def test_drop_several_paths_refused(make_window, opened, tmp_path):
@@ -1081,7 +1098,32 @@ def test_drop_refused_while_busy(make_window, opened, tmp_path):
     assert opened == []
 
 
-def test_ignored_drop_shows_a_dialog(make_window, opened, tmp_path, dialogs):
+def test_ignored_drop_shows_its_dialog_after_the_drop(qtbot, make_window, opened, tmp_path, dialogs):
+    w = make_window([scan_with()])
+    one = tmp_path / "a.zip"
+    two = tmp_path / "b.zip"
+    one.write_bytes(b"PK")
+    two.write_bytes(b"PK")
+    sentence = "Drop ignored: drop one .zip file or one folder at a time."
+    several = _mime(one, two)  # the event does not own its mime data: keep it alive
+    event = _drop_event(several)
+
+    w.dropEvent(event)
+
+    # inside the drop: the decision and the log line, no box (a box would hold the drag source, WR-01)
+    assert not event.isAccepted()
+    assert sentence in w._log._text.toPlainText()
+    assert dialogs.calls == []
+    # on the next turn of the event loop: the one dialog, and no second one
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1)
+    qtbot.wait(50)
+    assert [(c.parent, c.title, c.lines, c.level, c.done) for c in dialogs.calls] == [
+        (w, "Import Part", (sentence,), "warning", False),
+    ]
+    assert opened == []
+
+
+def test_ignored_drop_shows_a_dialog(qtbot, make_window, opened, tmp_path, dialogs):
     w = make_window([scan_with()])
     one = tmp_path / "a.zip"
     two = tmp_path / "b.zip"
@@ -1094,6 +1136,7 @@ def test_ignored_drop_shows_a_dialog(make_window, opened, tmp_path, dialogs):
     several, text_file, single = _mime(one, two), _mime(notes), _mime(one)
     w.dropEvent(_drop_event(several))
     w.dropEvent(_drop_event(text_file))
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 2)
 
     sentences = (
         "Drop ignored: drop one .zip file or one folder at a time.",
@@ -1109,7 +1152,7 @@ def test_ignored_drop_shows_a_dialog(make_window, opened, tmp_path, dialogs):
     # an accepted drop opens the import window and shows no dialog
     del dialogs.calls[:]
     w.dropEvent(_drop_event(single))
-    assert opened == [one]
+    qtbot.waitUntil(lambda: opened == [one])
     assert dialogs.calls == []
 
     # a drag refused while a scan runs stays a status-bar message: no drop happens
