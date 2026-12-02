@@ -52,9 +52,14 @@ class LibraryTableWidget(QWidget):
 
         # Left: Symbols
         sym_col = QVBoxLayout()
+        # The heading row: the label first, then whatever the window adds beside it (Select All, Deselect All)
+        self._sym_heading = QHBoxLayout()
+        self._sym_heading.setContentsMargins(0, 0, 0, 0)
         sym_label = QLabel("Symbols")
         sym_label.setFont(self._heading_font())
-        sym_col.addWidget(sym_label)
+        self._sym_heading.addWidget(sym_label)
+        self._sym_heading.addStretch()
+        sym_col.addLayout(self._sym_heading)
         self._sym_tree = QTreeWidget()
         self._sym_tree.setHeaderLabels(["Library Name", "Source", "Linked Footprints", "Status"])
         sym_header = self._sym_tree.header()
@@ -76,9 +81,9 @@ class LibraryTableWidget(QWidget):
 
         # Right: Footprints
         fp_col = QVBoxLayout()
-        fp_label = QLabel("Footprints")
-        fp_label.setFont(self._heading_font())
-        fp_col.addWidget(fp_label)
+        self._fp_label = QLabel("Footprints")
+        self._fp_label.setFont(self._heading_font())
+        fp_col.addWidget(self._fp_label)
         self._fp_tree = QTreeWidget()
         self._fp_tree.setHeaderLabels(["Library Name", "Source", "Status"])
         fp_header = self._fp_tree.header()
@@ -107,6 +112,12 @@ class LibraryTableWidget(QWidget):
         self._sym_tree.itemChanged.connect(self._on_sym_item_changed)
         self._sym_tree.itemDoubleClicked.connect(self._on_sym_item_double_clicked)
         self._fp_tree.itemChanged.connect(self._on_fp_item_changed)
+
+    def add_symbols_heading_widget(self, widget: QWidget) -> None:
+        """Put a widget on the Symbols heading row, after the label and the widgets added before it."""
+        self._sym_heading.insertWidget(self._sym_heading.count() - 1, widget)
+        # Keep the two trees level: the Footprints heading is as tall as the Symbols row
+        self._fp_label.setMinimumHeight(max(self._fp_label.minimumHeight(), widget.sizeHint().height()))
 
     @staticmethod
     def _heading_font() -> QFont:

@@ -1936,7 +1936,8 @@ def test_main_window_help_opens_one_shared_non_modal_guide(qtbot, make_window):
 
 
 def test_main_window_and_guide_both_take_clicks(qtbot, make_window):
-    w = make_window([ScanResult()])
+    # Select All sits beside the Symbols heading, which shows only when the collection has libraries
+    w = make_window([_new_lib_scan()])
     w.show()
     qtbot.waitExposed(w)
     help_menu_action(w).trigger()

@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QComboBox, QLabel, QFileDialog, QMessageBox, QFrame, QToolButton, QMenu,
-    QSizePolicy, QStackedLayout,
+    QSizePolicy, QStackedLayout, QGroupBox,
 )
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontMetrics, QKeySequence
@@ -191,7 +191,13 @@ _CATALOG_WAIT_IMPORT = "Close the import window first."
 _CATALOG_WAIT_MIGRATION = "Close the migration window first."
 _NOT_SENT = object()  # no reason has been given to the catalog window yet
 _MISMATCH_TAG = "⚠ KiCad reads a different folder"
-_CHANGE_FOLDER_TIP = "Open another library collection"
+# Where the folder came from, said only when that tells the user something (A1; your own choice says nothing)
+_SOURCE_SENTENCES = {
+    Source.CLI: "Opened with --library-root for this run only; your saved folder is not changed.",
+    Source.ENV: "Opened with KICAD_LIBMGR_ROOT for this run only; your saved folder is not changed.",
+    Source.KICAD: "This is the folder KiCad reads (KICAD_LIB_GITHUB).",
+    Source.CHOSEN: "",
+}
 # The KiCad path-variable question (owner test 2026-11-23): it is not part of Install Part or Generate Tables
 _PATH_VAR_SEPARATE = (
     "This is separate from Install Part and Generate Tables: they do not need this change, "
@@ -869,10 +875,6 @@ class MainWindow(QMainWindow):
         busy = self._library_actions_busy(running)
         self._act_new_collection.setEnabled(not busy)
         self._act_choose_folder.setEnabled(not busy)
-        # _build_menu runs before _build_ui, so the button may not exist yet
-        button = getattr(self, "_change_folder_btn", None)
-        if button is not None:
-            button.setEnabled(not busy)
         self._recent_menu.menuAction().setEnabled(bool(self._recent_menu.actions()) and not busy)
 
         configured = configured_library_folder(config_base=CHECKOUT_CONFIG_BASE)
@@ -923,115 +925,25 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
 
-        # Library folder row: the folder this window works on and where that choice came from
-        root_row = QHBoxLayout()
-        root_row.setContentsMargins(0, 0, 0, 0)
-        root_row.setSpacing(SP_SM)
-        root_row.addWidget(QLabel("Library folder:"))
+        # The Library collection box (A1): the folder this window works on, where it came from, the wrong-checkout
+        # notice (D-26) and the two actions that act on the collection
+        self._collection_box = QGroupBox("Library collection")
+        collection_layout = QVBoxLayout(self._collection_box)
+        collection_layout.setSpacing(SP_XS)
         self._root_path = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
         self._root_path.setFont(QFont(MONO_FAMILY, MONO_PT))
         self._root_path.setAccessibleName("Library folder")
-        root_row.addWidget(self._root_path, stretch=1)
+        collection_layout.addWidget(self._root_path)
+        self._root_source = QLabel()
+        self._root_source.setTextFormat(Qt.TextFormat.PlainText)
+        self._root_source.setWordWrap(True)
+        self._root_source.setStyleSheet(f"color: {MUTED};")
+        collection_layout.addWidget(self._root_source)
         self._root_tag = QLabel()
         self._root_tag.setTextFormat(Qt.TextFormat.PlainText)
-        self._root_tag.setStyleSheet(f"color: {MUTED};")
-        root_row.addWidget(self._root_tag)
-        self._change_folder_btn = QPushButton("Change Folder...")
-        self._change_folder_btn.setToolTip(_CHANGE_FOLDER_TIP)
-        self._change_folder_btn.setAutoDefault(False)
-        self._change_folder_btn.setMinimumHeight(28)
-        self._change_folder_btn.clicked.connect(self._open_choose_folder)
-        root_row.addWidget(self._change_folder_btn)
-        layout.addLayout(root_row)
+        self._root_tag.setWordWrap(True)
+        collection_layout.addWidget(self._root_tag)
         self._show_root()
-
-        # Toolbar row
-        toolbar = QHBoxLayout()
-
-        self._import_btn = QPushButton("Import Part...")
-        self._import_btn.setToolTip("Import a vendor package (Ctrl+I)")
-        self._import_btn.clicked.connect(lambda: self._open_import())
-        toolbar.addWidget(self._import_btn)
-        toolbar.addSpacing(16)
-
-        self._select_all_btn = QPushButton("Select All")
-        self._select_all_btn.clicked.connect(self._on_select_all)
-        toolbar.addWidget(self._select_all_btn)
-
-        self._deselect_all_btn = QPushButton("Deselect All")
-        self._deselect_all_btn.clicked.connect(self._on_deselect_all)
-        toolbar.addWidget(self._deselect_all_btn)
-
-        toolbar.addStretch()
-
-        toolbar.addWidget(QLabel("KiCad project:"))
-        self._dest_combo = QComboBox()
-        self._dest_combo.setEditable(True)
-        self._dest_combo.setMinimumWidth(300)
-        # A long "Name (folder)" item never widens the toolbar
-        self._dest_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self._dest_combo.setMinimumContentsLength(30)
-        self._dest_combo.setAccessibleName("KiCad project")
-        self._dest_combo.setToolTip(
-            "The KiCad project the library lists are written into. Press Browse... or paste the project's folder."
-        )
-        self._dest_combo.lineEdit().setPlaceholderText(_PICK_PROJECT_TEXT)
-        self._populate_dest_combo()
-        # Not currentTextChanged: that fires on every keystroke of a typed path
-        self._dest_combo.textActivated.connect(self._on_dest_changed)
-        self._dest_combo.lineEdit().editingFinished.connect(self._keep_typed_destination)
-        self._dest_combo.lineEdit().editingFinished.connect(self._on_dest_changed)
-        toolbar.addWidget(self._dest_combo)
-
-        self._browse_btn = QPushButton("Browse...")
-        self._browse_btn.setToolTip("Pick the KiCad project the library lists go into")
-        self._browse_btn.setAccessibleName("Browse for a KiCad project")
-        self._browse_btn.clicked.connect(self._on_browse_dest)
-        toolbar.addWidget(self._browse_btn)
-
-        self._rescan_btn = QPushButton("Rescan")
-        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
-        self._rescan_btn.clicked.connect(self._on_rescan)
-        toolbar.addWidget(self._rescan_btn)
-
-        self._generate_btn = QPushButton("Generate Tables")
-        self._generate_btn.setStyleSheet(PRIMARY_BUTTON_QSS)
-        self._generate_btn.clicked.connect(self._on_generate)
-        toolbar.addWidget(self._generate_btn)
-        # Generate waits for a project; typing a folder enables it again (no disk access, no log per keystroke)
-        self._dest_combo.currentTextChanged.connect(self._refresh_generate_controls)
-        self._refresh_generate_controls()
-
-        layout.addLayout(toolbar)
-
-        # The project block (TBL-04, TBL-06): line A says which project the box resolves to or what is wrong with the
-        # folder, line B says that the library lists are written into it. Line A keeps its height when its labels are
-        # hidden, so the trees below never move.
-        project_block = QVBoxLayout()
-        project_block.setContentsMargins(0, 0, 0, 0)
-        project_block.setSpacing(SP_XS)
-        self._project_row = QWidget()
-        project_row = QHBoxLayout(self._project_row)
-        project_row.setContentsMargins(0, 0, 0, 0)
-        project_row.setSpacing(SP_SM)
-        self._project_name = QLabel()
-        self._project_name.setTextFormat(Qt.TextFormat.PlainText)
-        project_row.addWidget(self._project_name)
-        mono = QFont(MONO_FAMILY, MONO_PT)
-        self._project_folder = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
-        self._project_folder.setFont(mono)
-        project_row.addWidget(self._project_folder, stretch=1)
-        self._project_state = ElidedLabel(full_tooltip=True)
-        project_row.addWidget(self._project_state, stretch=1)
-        self._project_row.setFixedHeight(max(self.fontMetrics().height(), QFontMetrics(mono).height()) + 4)
-        project_block.addWidget(self._project_row)
-        self._model_line = QLabel(_MODEL_LINE_TEXT)
-        self._model_line.setTextFormat(Qt.TextFormat.PlainText)
-        self._model_line.setStyleSheet(f"color: {MUTED};")
-        self._model_line.setToolTip(_MODEL_LINE_TIP)
-        project_block.addWidget(self._model_line)
-        layout.addLayout(project_block)
-        self._show_project(self._project)
 
         # D-26: the wrong-checkout notice, hidden until _check_checkout finds a mismatch
         self._checkout_banner = QFrame()
@@ -1054,10 +966,92 @@ class MainWindow(QMainWindow):
         checkout_dismiss.clicked.connect(self._checkout_banner.hide)
         checkout_layout.addWidget(checkout_dismiss, alignment=Qt.AlignmentFlag.AlignTop)
         self._checkout_banner.hide()
-        layout.addWidget(self._checkout_banner)
+        collection_layout.addWidget(self._checkout_banner)
 
-        # Library tree
+        collection_actions = QHBoxLayout()
+        collection_actions.addStretch()
+        self._import_btn = QPushButton("Import Part...")
+        self._import_btn.setToolTip("Import a vendor package (Ctrl+I)")
+        self._import_btn.clicked.connect(lambda: self._open_import())
+        collection_actions.addWidget(self._import_btn)
+        self._rescan_btn = QPushButton("Rescan")
+        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
+        self._rescan_btn.clicked.connect(self._on_rescan)
+        collection_actions.addWidget(self._rescan_btn)
+        collection_layout.addLayout(collection_actions)
+        layout.addWidget(self._collection_box)
+
+        # The KiCad project box (A1): the project box with Browse... and Generate Tables beside it, line A right under
+        # it and line B
+        self._project_box = QGroupBox("KiCad project")
+        project_layout = QVBoxLayout(self._project_box)
+        project_layout.setSpacing(SP_XS)
+        toolbar = QHBoxLayout()
+        self._dest_combo = QComboBox()
+        self._dest_combo.setEditable(True)
+        self._dest_combo.setMinimumWidth(300)
+        # A long "Name (folder)" item never widens the toolbar
+        self._dest_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._dest_combo.setMinimumContentsLength(30)
+        self._dest_combo.setAccessibleName("KiCad project")
+        self._dest_combo.setToolTip(
+            "The KiCad project the library lists are written into. Press Browse... or paste the project's folder."
+        )
+        self._dest_combo.lineEdit().setPlaceholderText(_PICK_PROJECT_TEXT)
+        self._populate_dest_combo()
+        # Not currentTextChanged: that fires on every keystroke of a typed path
+        self._dest_combo.textActivated.connect(self._on_dest_changed)
+        self._dest_combo.lineEdit().editingFinished.connect(self._keep_typed_destination)
+        self._dest_combo.lineEdit().editingFinished.connect(self._on_dest_changed)
+        toolbar.addWidget(self._dest_combo, stretch=1)
+
+        self._browse_btn = QPushButton("Browse...")
+        self._browse_btn.setToolTip("Pick the KiCad project the library lists go into")
+        self._browse_btn.setAccessibleName("Browse for a KiCad project")
+        self._browse_btn.clicked.connect(self._on_browse_dest)
+        toolbar.addWidget(self._browse_btn)
+
+        self._generate_btn = QPushButton("Generate Tables")
+        self._generate_btn.setStyleSheet(PRIMARY_BUTTON_QSS)
+        self._generate_btn.clicked.connect(self._on_generate)
+        toolbar.addWidget(self._generate_btn)
+        # Generate waits for a project; typing a folder enables it again (no disk access, no log per keystroke)
+        self._dest_combo.currentTextChanged.connect(self._refresh_generate_controls)
+        self._refresh_generate_controls()
+
+        project_layout.addLayout(toolbar)
+
+        # Line A says which folder the project is in or what is wrong with the box, line B says that the library lists
+        # are written into the project (TBL-04, TBL-06). Line A keeps its height when its labels are hidden, so the
+        # trees below never move.
+        self._project_row = QWidget()
+        project_row = QHBoxLayout(self._project_row)
+        project_row.setContentsMargins(0, 0, 0, 0)
+        project_row.setSpacing(SP_SM)
+        mono = QFont(MONO_FAMILY, MONO_PT)
+        self._project_folder = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle, full_tooltip=True)
+        self._project_folder.setFont(mono)
+        project_row.addWidget(self._project_folder, stretch=1)
+        self._project_state = ElidedLabel(full_tooltip=True)
+        project_row.addWidget(self._project_state, stretch=1)
+        self._project_row.setFixedHeight(max(self.fontMetrics().height(), QFontMetrics(mono).height()) + 4)
+        project_layout.addWidget(self._project_row)
+        self._model_line = QLabel(_MODEL_LINE_TEXT)
+        self._model_line.setTextFormat(Qt.TextFormat.PlainText)
+        self._model_line.setStyleSheet(f"color: {MUTED};")
+        self._model_line.setToolTip(_MODEL_LINE_TIP)
+        project_layout.addWidget(self._model_line)
+        layout.addWidget(self._project_box)
+        self._show_project(self._project)
+
+        # Library tree, with Select All and Deselect All beside the Symbols heading
         self._tree = LibraryTableWidget()
+        self._select_all_btn = QPushButton("Select All")
+        self._select_all_btn.clicked.connect(self._on_select_all)
+        self._tree.add_symbols_heading_widget(self._select_all_btn)
+        self._deselect_all_btn = QPushButton("Deselect All")
+        self._deselect_all_btn.clicked.connect(self._on_deselect_all)
+        self._tree.add_symbols_heading_widget(self._deselect_all_btn)
         self._tree.symbol_activated.connect(self._on_symbol_activated)
         self._tree.library_rescan_requested.connect(self._on_library_rescan_requested)
 
@@ -1100,19 +1094,23 @@ class MainWindow(QMainWindow):
         self._refresh_root_tag()
 
     def _refresh_root_tag(self):
-        """The source tag, or the amber note when KICAD_LIB_GITHUB names another folder (D-26).
+        """The source sentence, and the amber line when KICAD_LIB_GITHUB names another folder (D-26).
 
         Nothing is added when the variable is unset or KiCad's config cannot be read.
         """
+        sentence = _SOURCE_SENTENCES[self._source]
+        self._root_source.setText(sentence)
+        self._root_source.setVisible(bool(sentence))
         mismatch = checkout_mismatch(self._root, config_base=CHECKOUT_CONFIG_BASE)
         if mismatch is None:
-            self._root_tag.setText(self._source.value)
-            self._root_tag.setStyleSheet(f"color: {MUTED};")
+            self._root_tag.setText("")
             self._root_tag.setToolTip("")
+            self._root_tag.hide()
         else:
             self._root_tag.setText(_MISMATCH_TAG)
             self._root_tag.setStyleSheet(f"color: {AMBER};")
             self._root_tag.setToolTip(f"KiCad reads {mismatch.kicad_folder}.")
+            self._root_tag.show()
 
     def _library_actions_busy(self, running: bool | None = None) -> bool:
         """True while the library folder actions must be disabled (the states of _switch_refusal).
@@ -1230,7 +1228,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _open_choose_folder(self):
-        """File > Open Library Collection... and Change Folder...: open the Open window over this one."""
+        """File > Open Library Collection...: open the Open window over this one."""
         refusal = self._switch_refusal()
         if refusal is not None:
             self._refuse_switch(refusal)
@@ -1431,7 +1429,6 @@ class MainWindow(QMainWindow):
 
     def _set_project_line(self, text: str, color: str):
         """Line A as one sentence in one colour, with the project's name and folder hidden."""
-        self._project_name.hide()
         self._project_folder.hide()
         self._project_state.set_full_text(text)
         self._project_state.setStyleSheet(f"color: {color};")
@@ -1444,18 +1441,18 @@ class MainWindow(QMainWindow):
         self._refresh_generate_controls()
 
     def _paint_project(self, state: kicad_project.ProjectState):
-        """Fill line A from a state: the project's name and folder, an amber sentence, or nothing (the height stays)."""
+        """Fill line A from a state: the project's folder (its name is in the box), an amber sentence, or nothing.
+
+        The height of the line stays in every case.
+        """
         if state.kind == kicad_project.PROJECT and state.name is not None and state.folder is not None:
-            self._project_name.setText(state.name)
             self._project_folder.set_full_text(str(state.folder))
             self._project_state.hide()
             self._project_state.set_full_text("")
-            self._project_name.show()
             self._project_folder.show()
             return
         sentence = kicad_project.state_line(state)
         if sentence is None:
-            self._project_name.hide()
             self._project_folder.hide()
             self._project_state.hide()
             self._project_state.set_full_text("")

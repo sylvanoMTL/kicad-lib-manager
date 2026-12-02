@@ -1236,7 +1236,6 @@ def test_new_and_open_actions_head_the_file_menu(make_root_window):
 def test_collection_box_has_no_change_folder_button(make_root_window):
     window = make_root_window()
     assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
-    assert not hasattr(window, "_change_folder_btn")
     # switching stays in the File menu
     assert window._act_choose_folder.text() == "&Open Library Collection..."
 
