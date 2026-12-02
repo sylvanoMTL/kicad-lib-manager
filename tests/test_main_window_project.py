@@ -2129,3 +2129,49 @@ def test_pending_ticks_dropped_for_a_non_project(qtbot, make_window, tmp_path, m
     qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
     assert "Read the ticks from" not in log_text(window)
     assert ticked(window) == (["S1"], [])
+
+
+# -- A refusal of Generate Tables also shows one dialog over the main window (A4) ------------------------------
+
+
+def test_generate_refusal_shows_one_dialog(qtbot, make_window, monkeypatch, dialogs):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    put_lock(project)
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+    window._dest_combo.setEditText(str(project))
+
+    window._act_generate.trigger()
+
+    assert [(c.parent, c.title, c.lines, c.level, c.done) for c in dialogs.calls] == [
+        (window, "Generate Tables", (kicad_project.PROJECT_OPEN_TEXT,), "warning", False),
+    ]
+    assert kicad_project.PROJECT_OPEN_TEXT in log_text(window)
+
+    # KiCad's global settings folder: an error box, the same one dialog
+    dialogs.calls.clear()
+    window._dest_combo.setEditText(str(make_window.global_folder))
+    window._act_generate.trigger()
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Generate Tables", ("KiCad's global library lists are not written. Pick a KiCad project.",), "error"),
+    ]
+
+    # the Generate Tables button asks the same way
+    dialogs.calls.clear()
+    window._generate_btn.click()
+    assert len(dialogs.calls) == 1
+
+
+def test_generate_ticks_warning_shows_one_dialog(qtbot, make_window, tmp_path, make_project, dialogs):
+    window = make_window(ticked_scan())
+    other = make_project(tmp_path / "other", "other", remember=False)
+    window._dest_combo.setEditText(str(other))
+
+    window._act_generate.trigger()
+    settle(qtbot, window)
+
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Generate Tables", (TICKS_CHANGED.format(name="other"),), "warning"),
+    ]
