@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 19/19 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 planned; executors run sequentially on main
+**Plans**: 19/25 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 planned (second round, UI-SPEC amendment 2); executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -349,6 +349,9 @@ Plans:
 **Wave 8** *(blocked on Wave 7 completion)*
 - [x] 18-08-PLAN.md — Gate (full run, skip budget, pre-publish scan of tree and history) and the owner check on a scratch KiCad project
 
+**Cross-cutting constraints:** <!-- gsd:generated -->
+- KiCad's real global sym-lib-table and fp-lib-table are byte-identical to the copy taken before (Get-FileHash and fc.exe /b)
+
 Gap closure (from 18-VERIFICATION.md, 18-REVIEW.md and the owner check of 18-08; UI-SPEC amendment A1..A6; gap waves 1-11, one plan per wave):
 - [x] 18-09-PLAN.md — Tracer: Generate never writes a project with another project's ticks (CR-01), a pending tick read ends with every scan (WR-01), a typed missing .kicad_pro is MISSING (IN-05)
 - [x] 18-10-PLAN.md — Generate and Ctrl+G greyed out for an unusable folder and while checking, reason as tooltip (A2, owner 6b)
@@ -361,6 +364,14 @@ Gap closure (from 18-VERIFICATION.md, 18-REVIEW.md and the owner check of 18-08;
 - [x] 18-17-PLAN.md — Dialogs inside the import, migration and catalog windows (A4)
 - [x] 18-18-PLAN.md — Install Part checks the project only when it writes (WR-04), Install Part dialog, dead table wrappers removed (IN-02)
 - [x] 18-19-PLAN.md — Gate (full run, skip budget, scan of tree and history) and a short owner look at the layout and the dialogs
+
+Gap closure, second round (from the 18-VERIFICATION.md re-verification, the 18-REVIEW.md re-review and the 18-19 owner look; UI-SPEC amendment 2, A7..A10; gap waves 1-6, one plan per wave):
+- [ ] 18-20-PLAN.md — Tracer: Import Part... on the Custom row, Rescan at the Symbols heading, the Library collection box without a button row (A7)
+- [ ] 18-21-PLAN.md — Ticks locked while the box holds no project, Select All and Deselect All greyed with the A10 tooltip (A8, A10)
+- [ ] 18-22-PLAN.md — Path-variable question and dialog over the window the step started from, quiet until it asks (WR-02, WR-03); no modal box inside a drop (WR-01); outcome boxes deleted (IN-04)
+- [ ] 18-23-PLAN.md — Catalog: a licence page that opens with a refusal and a failed discard each show one dialog (A9b, WR-04)
+- [ ] 18-24-PLAN.md — KiCad-open check reads the process list once more under a busy cursor (A9a); start log sentence (A9c); User Guide space (IN-01); tick source reset on a switch (IN-02); distinct box labels (IN-03)
+- [ ] 18-25-PLAN.md — Gate (full run, skip budget, scan of tree and history) and a short owner look at A7, A8 and A9a
 **UI hint**: yes
 
 ### Phase 19: Menu Regroup
