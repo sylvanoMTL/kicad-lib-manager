@@ -105,6 +105,12 @@ def test_help_generating_page_explains_pinning():
         assert word in page, word
 
 
+def test_pin_section_says_it_needs_a_project():
+    page = " ".join(_page_text("generating").split())
+    assert "nothing is pinned and a message says why" in page
+    assert "or a folder that is not one" in page
+
+
 def test_help_no_page_uses_the_old_menu_name():
     # Renamed by gap G-13-1-c; the old name must not survive on any guide page
     for key, raw in HELP_PAGES.items():
@@ -1532,7 +1538,7 @@ def test_user_guide_describes_install_pin_and_restore_with_the_project_rules():
         assert claim in restoring, claim
     assert "defaults to the destination" not in restoring
     generating = _page_text("generating").casefold()
-    assert "pins nothing" in generating
+    assert "nothing is pinned" in generating
     assert "a message and the log say why" in generating
 
 

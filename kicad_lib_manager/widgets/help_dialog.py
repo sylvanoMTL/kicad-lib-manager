@@ -434,8 +434,9 @@ HELP_PAGES["generating"] = _wrap(
     "<b>Not now</b>, the same choice as the path-variable change. It never runs on a "
     "library folder that is a git worktree or that is not the folder your KiCad settings "
     "point at, and changes nothing when they are already pinned. With no KiCad project "
-    "picked it says so and pins nothing, because it reads the <code>Atomic_</code> names "
-    "from the library lists of the picked project.</p>"
+    "picked, or a folder that is not one, nothing is pinned and a message says why, because it "
+    "reads the <code>Atomic_</code> names from the library lists of the picked project. A "
+    "message also says when a step ends with a warning or an error.</p>"
 )
 
 HELP_PAGES["importing"] = _wrap(
