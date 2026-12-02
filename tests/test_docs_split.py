@@ -185,6 +185,15 @@ def test_claude_md_names_the_new_actions():
     assert "another folder" in gui_behavior
 
 
+def test_claude_md_says_the_program_names_are_read_directly():
+    """A13: on Windows the KiCad-open check reads the program names directly, the process list is the fallback."""
+    gui_behavior = _section(_read("CLAUDE.md"), "### GUI Behavior", "### Menu Shortcuts")
+    assert gui_behavior.count("the program names are read directly") >= 2
+    assert "once more when the first read fails" in gui_behavior
+    # the catalog sentence names the direct read first, not only a second read of the list
+    assert "(the process list is read a second time first)" not in gui_behavior
+
+
 def test_claude_md_describes_the_library_folder():
     text = _read("CLAUDE.md")
     gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
