@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: verifying
-stopped_at: Completed 18-25-PLAN.md (gate green, owner look found 3 gaps)
-last_updated: "2026-12-02T22:21:16.991Z"
+stopped_at: Completed 18-26-PLAN.md
+last_updated: "2026-12-02T22:30:05.695Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: f38080064c750dbe0852f5a55f316c688a4fb9ea
+state_head: 6f96972199e665c5f23e61ec7d80fe3579d311a0
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 108
-  completed_plans: 104
+  completed_plans: 105
   percent: 50
 ---
 
@@ -143,6 +143,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P23 | 7 min | 3 tasks | 6 files |
 | Phase 18 P24 | 35min | 3 tasks | 12 files |
 | Phase 18 P25 | owner look | 1 tasks | 0 files |
+| Phase 18 P26 | 20 min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -266,6 +267,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-25 G2: Import Part into Custom... (green) and Rescan move to their own always-visible action bar between the project box and the trees (owner decision, replaces the A7 placement)
 - [Phase 18]: 18-25 G3: locked tick check marks must look greyed (disabled look); names and status stay readable (owner decision)
 - [Phase 18]: 18-25 G1: process names are read with the Windows Toolhelp snapshot, tasklist only as fallback, because tasklist stalls while KiCad starts
+- [Phase 18]: 18-26: on Windows the KiCad-open check reads process names with the Toolhelp snapshot first (ctypes); tasklist with its retry is only the fallback; a failed or empty listing stays unknown (None)
 
 ### Pending Todos
 
@@ -321,8 +323,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T21:40:42.958Z
-Stopped at: Completed 18-25-PLAN.md (gate green, owner look found 3 gaps)
+Last session: 2026-12-02T22:30:03.288Z
+Stopped at: Completed 18-26-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
