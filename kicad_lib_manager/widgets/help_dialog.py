@@ -157,7 +157,7 @@ HELP_PAGES["library_folder"] = _wrap(
     "<li><b>File &rarr; Show Library Folder in Explorer</b> opens the folder. It works "
     "while a scan runs.</li>"
     "</ul>"
-    "<p>A switch is refused, with a line in the log and the status bar, while a scan runs, "
+    "<p>A switch is refused, with a message box, a line in the log and the status bar, while a scan runs,"
     "while the import window or the migration window is open, or while KiCad's settings "
     "are being checked. Nothing is deleted by a switch. Every switch scans the new folder "
     "and starts the selection fresh; each folder keeps its own saved scan. "

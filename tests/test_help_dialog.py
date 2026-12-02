@@ -1451,6 +1451,7 @@ def test_help_library_folder_page():
         "--library-root", "KICAD_LIBMGR_ROOT", "branch main", "Nothing is committed", "stay uncommitted",
         "No is the default", "separate from Install Part and Generate Tables",
         "all your KiCad projects use the libraries in that folder",
+        "with a message box",
     ):
         assert text in page, text
     for old in ("Choose Library Folder", "Recent Library Folders", "Open Library Folder in", "Choose Folder...",
