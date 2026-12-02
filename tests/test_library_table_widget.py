@@ -1048,3 +1048,167 @@ def test_import_button_is_none_before_an_action_is_set(qtbot, scan):
     qtbot.addWidget(w)
     w.populate(scan)
     assert w.import_button() is None
+
+
+# -- the tick lock (A8, A10): no project in the box, so no tick can be changed ----------------------------------
+
+LOCK_TIP = "Pick a KiCad project first: the ticks are the libraries of that project."
+
+
+def _tick_rows(widget):
+    """Every group row and library row of both trees (the add-on group and symbol rows excluded)."""
+    rows = []
+    for tree in (widget._sym_tree, widget._fp_tree):
+        for index in range(tree.topLevelItemCount()):
+            group = tree.topLevelItem(index)
+            if group.data(0, Qt.ItemDataRole.UserRole + 2):
+                continue
+            rows.append(group)
+            rows.extend(group.child(child) for child in range(group.childCount()))
+    return rows
+
+
+def _check_states(widget):
+    return [(row.text(0), row.checkState(0)) for row in _tick_rows(widget)]
+
+
+def _press_space(qtbot, tree, item):
+    tree.setCurrentItem(item)
+    qtbot.keyClick(tree, Qt.Key.Key_Space)
+
+
+def test_locked_ticks_cannot_be_changed_and_stay_visible(qtbot, widget, scan):
+    widget.show()
+    qtbot.waitExposed(widget)
+    tree = widget._sym_tree
+    row = _sym_item(widget, SYM_C)
+
+    # control: unlocked, the Space key toggles the tick of the current row
+    _press_space(qtbot, tree, row)
+    assert row.checkState(0) == Qt.CheckState.Checked
+    assert scan.symbol_libs[0].selected is True
+    _press_space(qtbot, tree, row)
+    assert row.checkState(0) == Qt.CheckState.Unchecked
+
+    row.setCheckState(0, Qt.CheckState.Checked)
+    states = _check_states(widget)
+    rows = _tick_rows(widget)
+    own_tips = {id(each): each.toolTip(0) for each in rows}
+
+    widget.set_ticks_locked(True, LOCK_TIP)
+
+    assert widget.ticks_locked() is True
+    for each in rows:
+        assert not each.flags() & Qt.ItemFlag.ItemIsUserCheckable
+        assert each.toolTip(0) == LOCK_TIP
+    assert tree.headerItem().toolTip(0) == LOCK_TIP
+    assert widget._fp_tree.headerItem().toolTip(0) == LOCK_TIP
+    assert _check_states(widget) == states
+    assert row.checkState(0) == Qt.CheckState.Checked
+
+    # a locked row ignores the Space key and a double-click on its tick
+    _press_space(qtbot, tree, row)
+    assert row.checkState(0) == Qt.CheckState.Checked
+    assert scan.symbol_libs[0].selected is True
+    group = tree.topLevelItem(0)
+    _press_space(qtbot, tree, group)
+    assert _check_states(widget) == states
+
+    widget.set_ticks_locked(False, "")
+
+    assert widget.ticks_locked() is False
+    for each in rows:
+        assert each.flags() & Qt.ItemFlag.ItemIsUserCheckable
+        assert each.toolTip(0) == own_tips[id(each)]
+    assert tree.headerItem().toolTip(0) == ""
+    assert _check_states(widget) == states
+
+
+def test_unlocking_gives_a_collision_row_its_own_tip_back(qtbot):
+    scan = _collision_scan()
+    w = _make_widget(qtbot, scan)
+    row = _sym_item(w, SAME_SYM_C)
+    own = row.toolTip(0)
+    assert own
+
+    w.set_ticks_locked(True, LOCK_TIP)
+    assert row.toolTip(0) == LOCK_TIP
+    w.set_ticks_locked(False, "")
+    assert row.toolTip(0) == own
+
+
+def test_tick_lock_survives_populate(qtbot, widget, scan):
+    widget.set_ticks_locked(True, LOCK_TIP)
+    scan.symbol_libs[0].selected = True
+    widget.populate(scan)
+
+    assert widget.ticks_locked() is True
+    for each in _tick_rows(widget):
+        assert not each.flags() & Qt.ItemFlag.ItemIsUserCheckable
+        assert each.toolTip(0) == LOCK_TIP
+    assert _sym_item(widget, SYM_C).checkState(0) == Qt.CheckState.Checked
+
+    # a programmatic tick (Select All of the window, a read-back) still works and the rows stay locked
+    widget.select_all()
+    assert all(lib.selected for lib in scan.symbol_libs)
+    assert _sym_item(widget, SYM_W).checkState(0) == Qt.CheckState.Checked
+    for each in _tick_rows(widget):
+        assert not each.flags() & Qt.ItemFlag.ItemIsUserCheckable
+    widget.deselect_all()
+    assert not any(lib.selected for lib in scan.symbol_libs)
+
+
+def test_tick_lock_changes_no_selection(qtbot, scan):
+    # a footprint library ticked while its symbol library is not (the split a project may hold)
+    scan.footprint_libs[0].selected = True
+    w = _make_widget(qtbot, scan)
+    before = [(lib.rel_path, lib.selected) for lib in scan.symbol_libs + scan.footprint_libs]
+    states = _check_states(w)
+
+    w.set_ticks_locked(True, LOCK_TIP)
+    assert [(lib.rel_path, lib.selected) for lib in scan.symbol_libs + scan.footprint_libs] == before
+    assert _check_states(w) == states
+    w.set_ticks_locked(False, "")
+    assert [(lib.rel_path, lib.selected) for lib in scan.symbol_libs + scan.footprint_libs] == before
+    assert _check_states(w) == states
+    assert _fp_item(w, FP_C).checkState(0) == Qt.CheckState.Checked
+
+
+def test_tick_lock_keeps_the_addon_group_and_the_menu(qtbot, widget):
+    widget.set_addons(_addon_scan())
+    addon_rows = []
+    for tree in (widget._sym_tree, widget._fp_tree):
+        stack = [tree.topLevelItem(index) for index in range(tree.topLevelItemCount())]
+        while stack:
+            each = stack.pop()
+            stack.extend(each.child(child) for child in range(each.childCount()))
+            if each.data(0, Qt.ItemDataRole.UserRole + 2):
+                addon_rows.append(each)
+    assert addon_rows
+    before = [(each.flags(), each.toolTip(0)) for each in addon_rows]
+
+    widget.set_ticks_locked(True, LOCK_TIP)
+
+    assert [(each.flags(), each.toolTip(0)) for each in addon_rows] == before
+    tree = widget._sym_tree
+    assert tree.isEnabled() and widget._fp_tree.isEnabled()
+    row = _sym_item(widget, SYM_C)
+    menu = widget._build_context_menu(tree, row)
+    actions = {action.text(): action for action in menu.actions() if action.text()}
+    assert set(actions) == {"Expand All", "Collapse All", "Rescan this library"}
+    assert actions["Rescan this library"].isEnabled()
+
+    # rows can be made current, collapsed and expanded
+    group = tree.topLevelItem(0)
+    tree.setCurrentItem(row)
+    assert tree.currentItem() is row
+    group.setExpanded(False)
+    assert not group.isExpanded()
+    group.setExpanded(True)
+    assert group.isExpanded()
+    tree.collapseAll()
+    tree.expandAll()
+
+    # the same call again changes nothing
+    widget.set_ticks_locked(True, LOCK_TIP)
+    assert widget.ticks_locked() is True

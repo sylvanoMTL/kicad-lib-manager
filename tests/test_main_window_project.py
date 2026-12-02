@@ -2404,3 +2404,54 @@ def test_generate_write_failure_shows_an_error_dialog(qtbot, make_window, monkey
         (window, "Generate Tables", ("Could not write sym-lib-table.",), "error", False),
     ]
     assert "Could not write sym-lib-table." in log_text(window)
+
+
+# -- the ticks wait for a project (A8, A10) -----------------------------------------------------------------------
+
+TICKS_LOCKED = "Pick a KiCad project first: the ticks are the libraries of that project."
+
+
+def _library_rows(window):
+    """Every group row and library row of both trees (the add-on group excluded)."""
+    rows = []
+    for tree in (window._tree._sym_tree, window._tree._fp_tree):
+        for index in range(tree.topLevelItemCount()):
+            group = tree.topLevelItem(index)
+            if group.data(0, Qt.ItemDataRole.UserRole + 2):
+                continue
+            rows.append(group)
+            rows.extend(group.child(child) for child in range(group.childCount()))
+    return rows
+
+
+def _ticks_are_locked(window) -> bool:
+    return window._tree.ticks_locked() and all(
+        not row.flags() & Qt.ItemFlag.ItemIsUserCheckable for row in _library_rows(window)
+    )
+
+
+def test_ticks_locked_until_a_project_is_picked(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    buttons = (window._select_all_btn, window._deselect_all_btn)
+    assert not window._tree.ticks_locked()  # the remembered project is in the box
+
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+
+    assert _ticks_are_locked(window)
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == TICKS_LOCKED
+    assert window._tree.isEnabled()
+    assert window._tree._sym_tree.headerItem().toolTip(0) == TICKS_LOCKED
+
+    window._use_destination(str(project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+    assert not window._tree.ticks_locked()
+    assert all(row.flags() & Qt.ItemFlag.ItemIsUserCheckable for row in _library_rows(window))
+    for button in buttons:
+        assert button.isEnabled()
+        assert button.toolTip() == "" and button.statusTip() == ""
+    assert window._generate_btn.isEnabled() and window._act_generate.isEnabled()
