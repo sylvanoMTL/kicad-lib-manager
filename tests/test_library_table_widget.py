@@ -965,8 +965,10 @@ def test_import_button_on_the_custom_row(qtbot, scan):
 
     groups = {tree.topLevelItem(i).text(0): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
     custom, wurth = groups["Custom"], groups["WurthElektronik"]
-    assert tree.itemWidget(wurth, 2) is None
-    container = tree.itemWidget(custom, 2)
+    # the Status column, at the right end of the row
+    assert all(tree.itemWidget(wurth, column) is None for column in range(4))
+    assert all(tree.itemWidget(custom, column) is None for column in range(3))
+    container = tree.itemWidget(custom, 3)
     assert container is not None
     button = container.findChild(QToolButton)
     assert button.defaultAction() is action
@@ -974,7 +976,10 @@ def test_import_button_on_the_custom_row(qtbot, scan):
     assert w.import_button() is button
     # the heading fallback is hidden while the row button exists
     fallbacks = [b for b in w.findChildren(QToolButton) if b is not button and b.defaultAction() is action]
-    assert len(fallbacks) == 1 and fallbacks[0].isHidden()
+    w.resize(900, 400)
+    w.show()
+    qtbot.waitExposed(w)
+    assert len(fallbacks) == 1 and not fallbacks[0].isVisible() and button.isVisible()
 
     checked_before = custom.checkState(0)
     flags_before = custom.flags()
@@ -996,7 +1001,7 @@ def test_import_button_on_the_custom_row(qtbot, scan):
     custom = next(
         tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Custom"
     )
-    assert tree.itemWidget(custom, 2).findChild(QToolButton) is again
+    assert tree.itemWidget(custom, 3).findChild(QToolButton) is again
     triggered.clear()
     again.click()
     assert triggered == [1]
@@ -1021,7 +1026,10 @@ def test_import_button_beside_the_heading_without_a_custom_row(qtbot):
         w.show()
         qtbot.waitExposed(w)
         tree = w._sym_tree
-        assert all(tree.itemWidget(tree.topLevelItem(i), 2) is None for i in range(tree.topLevelItemCount()))
+        assert all(
+            tree.itemWidget(tree.topLevelItem(i), column) is None
+            for i in range(tree.topLevelItemCount()) for column in range(4)
+        )
         button = w.import_button()
         assert isinstance(button, QToolButton) and button.isVisible()
         assert button.defaultAction() is action

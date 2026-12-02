@@ -958,8 +958,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
 
-        # The Library collection box (A1): the folder this window works on, where it came from, the wrong-checkout
-        # notice (D-26) and the two actions that act on the collection
+        # The Library collection box (A1, A7): the folder this window works on, where it came from and the
+        # wrong-checkout notice (D-26); it holds no button, so with no sentence and no warning it is the folder line
         self._collection_box = QGroupBox("Library collection")
         collection_layout = QVBoxLayout(self._collection_box)
         collection_layout.setSpacing(SP_XS)
@@ -1000,18 +1000,6 @@ class MainWindow(QMainWindow):
         checkout_layout.addWidget(checkout_dismiss, alignment=Qt.AlignmentFlag.AlignTop)
         self._checkout_banner.hide()
         collection_layout.addWidget(self._checkout_banner)
-
-        collection_actions = QHBoxLayout()
-        collection_actions.addStretch()
-        self._import_btn = QPushButton("Import Part...")
-        self._import_btn.setToolTip("Import a vendor package (Ctrl+I)")
-        self._import_btn.clicked.connect(lambda: self._open_import())
-        collection_actions.addWidget(self._import_btn)
-        self._rescan_btn = QPushButton("Rescan")
-        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
-        self._rescan_btn.clicked.connect(self._on_rescan)
-        collection_actions.addWidget(self._rescan_btn)
-        collection_layout.addLayout(collection_actions)
         layout.addWidget(self._collection_box)
 
         # The KiCad project box (A1): the project box with Browse... and Generate Tables beside it, line A right under
@@ -1077,7 +1065,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._project_box)
         self._show_project(self._project)
 
-        # Library tree, with Select All and Deselect All beside the Symbols heading
+        # Library tree, with Select All, Deselect All and Rescan beside the Symbols heading (A7) and Import Part... on
+        # the Custom row. Every Import Part... button shows this one action, so its state is set in one place.
+        self._import_part_action = QAction("Import Part...", self)
+        self._import_part_action.setIconText("Import Part...")  # a tool button shows the icon text, which drops "..."
+        self._import_part_action.setToolTip("Import a vendor package (Ctrl+I)")
+        self._import_part_action.triggered.connect(lambda: self._open_import())
         self._tree = LibraryTableWidget()
         self._select_all_btn = QPushButton("Select All")
         self._select_all_btn.clicked.connect(self._on_select_all)
@@ -1085,6 +1078,11 @@ class MainWindow(QMainWindow):
         self._deselect_all_btn = QPushButton("Deselect All")
         self._deselect_all_btn.clicked.connect(self._on_deselect_all)
         self._tree.add_symbols_heading_widget(self._deselect_all_btn)
+        self._rescan_btn = QPushButton("Rescan")
+        self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
+        self._rescan_btn.clicked.connect(self._on_rescan)
+        self._tree.add_symbols_heading_widget(self._rescan_btn)
+        self._tree.set_import_action(self._import_part_action, OWN_DIR)
         self._tree.symbol_activated.connect(self._on_symbol_activated)
         self._tree.library_rescan_requested.connect(self._on_library_rescan_requested)
 
@@ -1107,6 +1105,12 @@ class MainWindow(QMainWindow):
         self._empty_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_body.setStyleSheet(f"color: {MUTED};")
         empty_layout.addWidget(self._empty_body)
+        # This page replaces the whole tree widget, heading included, so Import Part... sits under its text
+        self._empty_import_button = QToolButton()
+        self._empty_import_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self._empty_import_button.setDefaultAction(self._import_part_action)
+        self._empty_import_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        empty_layout.addWidget(self._empty_import_button, alignment=Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         list_area = QWidget()
         self._list_stack = QStackedLayout(list_area)
@@ -1335,8 +1339,10 @@ class MainWindow(QMainWindow):
         result = self._scan_result
         if result is not None and not result.holds_nothing:
             self._tree.focus_symbols()
+        elif result is not None:
+            self._empty_import_button.setFocus()
         else:
-            self._import_btn.setFocus()
+            self._tree.import_button().setFocus()
 
     def _populate_dest_combo(self):
         """Fill the box at construction; the project it then shows is already resolved, so line A has no wait."""
@@ -1702,12 +1708,12 @@ class MainWindow(QMainWindow):
         catalog = self._catalog_busy()
         catalog_gated = (
             self._rescan_btn, self._act_rescan, self._act_generate, self._generate_btn,
-            self._act_import, self._import_btn,
+            self._act_import, self._import_part_action,
         )
         for control in (
             self._rescan_btn, self._act_rescan, self._act_set_kicad_path,
             self._act_generate, self._generate_btn, self._act_import,
-            self._import_btn, self._select_all_btn, self._deselect_all_btn,
+            self._import_part_action, self._select_all_btn, self._deselect_all_btn,
             self._act_check_atomic, self._act_setup_chooser,
         ):
             waiting = catalog and any(control is gated for gated in catalog_gated)
