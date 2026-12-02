@@ -179,6 +179,17 @@ _BUSY_CATALOG_DOWNLOAD = (
 _WAIT_FOR_CATALOG = "Wait for the library catalog to finish."
 # The title of the dialog of a library-folder switch or of Show Library Folder in Explorer that did not happen (A4)
 _FOLDER_TITLE = "Library Folder"
+# The title of the dialog of an ignored drop (A4)
+_IMPORT_TITLE = "Import Part"
+# The titles of the dialogs of a scan the user started or an action refused while a scan runs (A4)
+_RESCAN_TITLE = "Rescan"
+_ATOMIC_TITLE = "Check Atomic Parts"
+_MIGRATE_TITLE = "Migrate to Atomic Libraries"
+_KICAD_PATH_TITLE = "Set KiCad Footprint Path"
+# The log line of a scan request that arrives while a scan runs
+_SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
+# The log line of an action that needs a scan result before the first scan ended
+_NO_SCAN_RESULT_TEXT = "No scan result yet; rescan first."
 # The KiCad project box: its placeholder, and the tooltip of Generate Tables while no project is picked (D-06)
 _PICK_PROJECT_TEXT = "Pick a KiCad project"
 # Line A and line B under the toolbar (TBL-04, TBL-06)
@@ -535,6 +546,9 @@ class MainWindow(QMainWindow):
         self._worker: QThread | None = None
         # (kind, nickname) of the library rescan in flight, for its one log line
         self._rescan_label: tuple[str, str] | None = None
+        # The dialog title of a scan the user started (Rescan, Rescan this library, Set KiCad Footprint Path): a
+        # failure of that scan shows a dialog (A4). None for every automatic scan; _finish_scan clears it.
+        self._scan_title: str | None = None
         # Armed once here; _finish_scan consumes it after the first scan ends,
         # however that scan ended. Only that scan pre-selects from the tables.
         self._startup_pending = True
@@ -1781,7 +1795,7 @@ class MainWindow(QMainWindow):
         finished signal fires while run() has not returned yet.
         """
         if self._worker is not None:
-            self._log.log("A scan is already running; request ignored.", "info")
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
             return
 
         self._set_scan_running(True)
@@ -1835,13 +1849,16 @@ class MainWindow(QMainWindow):
     def _on_library_rescan_requested(self, kind: str, rel_path: str):
         """Rescan one library from the right-click menu; same busy guard as _start_scan (O-09)."""
         if self._worker is not None:
-            self._log.log("A scan is already running; request ignored.", "info")
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_RESCAN_TITLE, [_SCAN_RUNNING_TEXT], "info")
             return
         if self._scan_result is None:
-            self._log.log("No scan result yet; rescan first.", "info")
+            self._log.log(_NO_SCAN_RESULT_TEXT, "info")
+            self._notify(_RESCAN_TITLE, [_NO_SCAN_RESULT_TEXT], "info")
             return
         libs = self._scan_result.symbol_libs if kind == "symbol" else self._scan_result.footprint_libs
         nickname = next((lib.nickname for lib in libs if lib.rel_path == rel_path), rel_path)
+        self._scan_title = _RESCAN_TITLE
         self._set_scan_running(True)
         self._progress = None
         self._rescan_label = (kind, nickname)
@@ -1893,6 +1910,8 @@ class MainWindow(QMainWindow):
 
     def _finish_scan(self):
         """Release the worker and re-enable the controls; always runs after a scan."""
+        # A scan started afterwards by a follow-up rule is automatic and never inherits the title
+        self._scan_title = None
         self._startup_pending = False
         if self._worker is not None:
             self._worker.wait()
@@ -2192,7 +2211,11 @@ class MainWindow(QMainWindow):
         try:
             if self._progress is not None:
                 self._progress.finish()
-            self._log.log(f"Scan error: {error_msg}", "error")
+            line = f"Scan error: {error_msg}"
+            self._log.log(line, "error")
+            # Only a scan the user started shows a dialog; the start scan and the follow-up scans stay log-only
+            if self._scan_title is not None:
+                self._notify(self._scan_title, [line], "error")
             if self._startup_pending:
                 self._log.log(
                     "Startup scan failed, so the ticks were not read from the project's library lists; "
@@ -2432,17 +2455,12 @@ class MainWindow(QMainWindow):
             return
         urls = event.mimeData().urls()
         if len(urls) != 1:
-            self._log.log(
-                "Drop ignored: drop one .zip file or one folder at a time.", "warning"
-            )
+            self._drop_ignored("Drop ignored: drop one .zip file or one folder at a time.")
             event.ignore()
             return
         url = urls[0]
         if not url.isLocalFile():
-            self._log.log(
-                f"Drop ignored: '{url.fileName()}' is not a .zip file or a folder.",
-                "warning",
-            )
+            self._drop_ignored(f"Drop ignored: '{url.fileName()}' is not a .zip file or a folder.")
             event.ignore()
             return
         path = Path(url.toLocalFile())
@@ -2450,20 +2468,26 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
             self._open_import(path)
             return
-        self._log.log(
-            f"Drop ignored: '{path.name}' is not a .zip file or a folder.", "warning"
-        )
+        self._drop_ignored(f"Drop ignored: '{path.name}' is not a .zip file or a folder.")
         event.ignore()
+
+    def _drop_ignored(self, text: str):
+        """A drop that opens nothing: its line in the log and one Import Part dialog (A4)."""
+        self._log.log(text, "warning")
+        self._notify(_IMPORT_TITLE, [text], "warning")
 
     def _open_import(self, path: Path | None = None):
         """Open the Import Part dialog, optionally with a package already chosen."""
         if self._migration_dialog is not None:
-            self._log.log("Close the migration window before importing.", "info")
+            text = "Close the migration window before importing."
+            self._log.log(text, "info")
+            self._notify(_IMPORT_TITLE, [text], "info")
             return
         if self._import_busy():
             return
         if self._catalog_busy():
             self._log.log(_WAIT_FOR_CATALOG, "info")
+            self._notify(_IMPORT_TITLE, [_WAIT_FOR_CATALOG], "info")
             return
         dialog = ImportDialog(
             self._root,
@@ -2503,14 +2527,16 @@ class MainWindow(QMainWindow):
     def _open_atomic_check(self, focus: tuple[str, str] | None = None):
         """Open Check Atomic Parts on the last scan; it never scans or checks on the GUI thread (D-12)."""
         if self._worker is not None:
-            self._log.log("A scan is already running; request ignored.", "info")
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_ATOMIC_TITLE, [_SCAN_RUNNING_TEXT], "info")
             return
         if self._atomic_dialog is not None:
             self._atomic_dialog.raise_()
             self._atomic_dialog.activateWindow()
             return
         if self._scan_result is None:
-            self._log.log("No scan result yet; rescan first.", "info")
+            self._log.log(_NO_SCAN_RESULT_TEXT, "info")
+            self._notify(_ATOMIC_TITLE, [_NO_SCAN_RESULT_TEXT], "info")
             return
         dialog = AtomicCheckDialog(
             self._scan_result,
@@ -2544,13 +2570,17 @@ class MainWindow(QMainWindow):
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
         if self._worker is not None:
-            self._log.log("A scan is already running; request ignored.", "info")
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_MIGRATE_TITLE, [_SCAN_RUNNING_TEXT], "info")
             return
         if self._import_dialog is not None:
-            self._log.log("Close the import window before migrating.", "info")
+            text = "Close the import window before migrating."
+            self._log.log(text, "info")
+            self._notify(_MIGRATE_TITLE, [text], "info")
             return
         if self._catalog_busy():
             self._log.log(_WAIT_FOR_CATALOG, "info")
+            self._notify(_MIGRATE_TITLE, [_WAIT_FOR_CATALOG], "info")
             return
         if self._migration_dialog is not None:
             self._migration_dialog.raise_()
@@ -2559,6 +2589,7 @@ class MainWindow(QMainWindow):
         reason = migration_reason(RepoLayout.for_repo(self._root))
         if reason is None:
             self._log.log(_NOTHING_TO_MIGRATE, "info")
+            self._notify(_MIGRATE_TITLE, [_NOTHING_TO_MIGRATE], "info")
             return
         dialog = MigrationDialog(self._root, self._kicad_fp_dir, core=MIGRATION_CORE, parent=self)
         dialog.issues_logged.connect(self._log_issues)
@@ -3245,7 +3276,12 @@ class MainWindow(QMainWindow):
         return [issue]
 
     def _on_rescan(self):
+        if self._worker is not None:
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_RESCAN_TITLE, [_SCAN_RUNNING_TEXT], "info")
+            return
         self._log.log("Rescanning repository...", "info")
+        self._scan_title = _RESCAN_TITLE
         self._start_scan()
 
     def _on_restore_backup(self):
@@ -3255,13 +3291,16 @@ class MainWindow(QMainWindow):
         )
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
         if dialog.exec() and dialog.selected_backup_num is not None:
-            self._log_issues(restore_backup_pair(
-                dialog.selected_folder, dialog.selected_backup_num
-            ))
+            issues = restore_backup_pair(dialog.selected_folder, dialog.selected_backup_num)
+            self._log_issues(issues)
+            errors = [issue.text for issue in issues if issue.severity is Severity.ERROR]
+            if errors:
+                self._notify("Restore Backup", [*errors], "error")
 
     def _on_set_kicad_path(self):
         if self._worker is not None:
-            self._log.log("A scan is already running; request ignored.", "info")
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_KICAD_PATH_TITLE, [_SCAN_RUNNING_TEXT], "info")
             return
         current = str(self._kicad_fp_dir) if self._kicad_fp_dir else "C:/Program Files"
         folder = QFileDialog.getExistingDirectory(
@@ -3278,6 +3317,7 @@ class MainWindow(QMainWindow):
             if self._catalog is not None:
                 self._catalog.set_kicad_fp_dir(self._kicad_fp_dir)
             self._log.log("Rescanning with updated KiCad path...", "info")
+            self._scan_title = _KICAD_PATH_TITLE
             self._start_scan()
 
     def _on_browse_dest(self):
