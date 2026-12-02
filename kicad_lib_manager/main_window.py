@@ -569,8 +569,10 @@ class MainWindow(QMainWindow):
         self._dest_check: BackgroundTask | None = None
         # The project the box resolves to (line A) and the check that is finding it out off the GUI thread; only the
         # newest answer may show (_project_seq). _ticks_for is the .kicad_pro (normalised) the ticks were last read
-        # from or written to, _ticks_pending says a picked project waits for the running scan to end (D-07)
+        # from or written to, _ticks_pending says a picked project waits for the running scan to end (D-07).
+        # _project_text is the box text the shown state was resolved for (Generate Tables follows it, A2)
         self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+        self._project_text = ""
         self._project_check: BackgroundTask | None = None
         self._project_seq = 0
         self._ticks_for: str | None = None
@@ -1304,6 +1306,8 @@ class MainWindow(QMainWindow):
         """Fill the box at construction; the project it then shows is already resolved, so line A has no wait."""
         states = self._set_dest_items(load_dest_history())
         self._project = states[0] if states else kicad_project.ProjectState(kicad_project.EMPTY)
+        self._project_text = self._dest_text()
+        self._refresh_generate_controls()
 
     def _set_dest_items(self, history: list[str]) -> list[kicad_project.ProjectState]:
         """Refill the KiCad project box with the newest remembered project current; no project means an empty box.
@@ -1334,6 +1338,7 @@ class MainWindow(QMainWindow):
         """Put a written or picked project at the top of the recent list and show it (its .kicad_pro path is stored)."""
         self._set_dest_items(add_dest_to_history(str(state.file)))
         self._project = state
+        self._project_text = self._dest_text()
         self._show_project(state)
 
     # ── The project line (line A, TBL-04) ────────────────────────────────────────────────────
@@ -1350,6 +1355,7 @@ class MainWindow(QMainWindow):
         """Show a state on line A and in the migration Result view, so both follow the newest answer."""
         self._paint_project(state)
         self._mirror_destination()
+        self._refresh_generate_controls()
 
     def _paint_project(self, state: kicad_project.ProjectState):
         """Fill line A from a state: the project's name and folder, an amber sentence, or nothing (the height stays)."""
@@ -1385,6 +1391,7 @@ class MainWindow(QMainWindow):
         if not kicad_project.clean_text(text):
             self._ticks_pending = False
             self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+            self._project_text = ""
             self._show_project(self._project)
             return
         self._set_project_line(_CHECKING_TEXT, MUTED)
@@ -1399,6 +1406,7 @@ class MainWindow(QMainWindow):
             lambda _text: self._on_project_failed(seq),
             name="project-check",
         )
+        self._refresh_generate_controls()  # the check disables Generate Tables at once (A2)
 
     def _on_project_failed(self, seq: int):
         """The folder check itself failed: line A shows nothing; Generate Tables states the problem when pressed."""
@@ -1407,6 +1415,7 @@ class MainWindow(QMainWindow):
         self._project_check = None
         self._ticks_pending = False
         self._project = kicad_project.ProjectState(kicad_project.EMPTY)
+        self._project_text = ""
         self._show_project(self._project)
 
     def _on_project_resolved(self, seq: int, text: str, state: kicad_project.ProjectState):
@@ -1415,6 +1424,7 @@ class MainWindow(QMainWindow):
             return
         self._project_check = None
         self._project = state
+        self._project_text = text
         self._show_project(state)
         if state.kind != kicad_project.PROJECT:
             self._ticks_pending = False  # the box moved away from the project that waited for a scan (WR-01)
@@ -1449,6 +1459,7 @@ class MainWindow(QMainWindow):
             combo.setItemData(index, str(state.folder), Qt.ItemDataRole.ToolTipRole)
             combo.setEditText(state.display)
         combo.blockSignals(False)
+        self._project_text = self._dest_text()
         self._refresh_generate_controls()
 
     def _prune_dest_items(self):
@@ -1668,21 +1679,34 @@ class MainWindow(QMainWindow):
             self._act_migrate.setEnabled(False)
 
     def _refresh_generate_controls(self, *_args):
-        """Generate Tables (button and Ctrl+G) wait for a project: disabled while the box holds nothing (D-06).
+        """Generate Tables (button and Ctrl+G) follow what the KiCad project box resolved to (D-06, A2).
 
         Touches only these two controls and reads no disk, so it can run on every change of the box text. A scan,
         or the catalog working on the collection, disables them as well; the catalog's wait text is set by
-        _refresh_busy_controls and wins while it applies, then the project text, then the normal tips.
+        _refresh_busy_controls and wins while it applies. Otherwise the first that applies gives the tip of a
+        disabled control: a blank box (Pick a KiCad project), a folder being checked (Checking the folder...), a
+        resolved folder that is no project (line A's sentence without the warning sign; only while the box still
+        holds the text it was resolved for, so text typed and not yet confirmed counts as no state and keeps
+        Generate enabled, the press being checked by check_write); else enabled with the normal tips.
         """
         if getattr(self, "_generate_btn", None) is None:
             return  # the toolbar is still being built
         blank = not kicad_project.clean_text(self._dest_text())
         catalog = self._catalog_busy()
+        reason = ""
+        if blank:
+            reason = _PICK_PROJECT_TEXT
+        elif self._project_check is not None:
+            reason = _CHECKING_TEXT
+        elif self._project.kind not in (kicad_project.PROJECT, kicad_project.EMPTY) and (
+            kicad_project.clean_text(self._dest_text()) == kicad_project.clean_text(self._project_text)
+        ):
+            reason = kicad_project.state_line(self._project) or ""
         for control, normal in ((self._act_generate, _GENERATE_TIP), (self._generate_btn, "")):
-            control.setEnabled(not self._scan_running and not catalog and not blank)
+            control.setEnabled(not self._scan_running and not catalog and not reason)
             if catalog:
                 continue
-            tip = _PICK_PROJECT_TEXT if blank else normal
+            tip = reason or normal
             control.setToolTip(tip)
             control.setStatusTip(tip)
 
