@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-23-PLAN.md
-last_updated: "2026-12-02T17:01:44.319Z"
+stopped_at: Completed 18-24-PLAN.md
+last_updated: "2026-12-02T17:21:44.098Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: fa588f1a22e16fc8a5128fe8efa53c8603f2fe8a
+state_head: e238487dae4e6b360a1536e47afddc7dc9bac42e
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 104
-  completed_plans: 102
+  completed_plans: 103
   percent: 50
 ---
 
@@ -141,6 +141,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P21 | 25 min | 3 tasks | 7 files |
 | Phase 18 P22 | 40 min | 3 tasks | 10 files |
 | Phase 18 P23 | 7 min | 3 tasks | 6 files |
+| Phase 18 P24 | 35min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -260,6 +261,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-21: the tick lock clears ItemIsUserCheckable on group and library rows (rows stay enabled, marks not greyed); Select All and Deselect All are decided only in _refresh_tick_lock
 - [Phase 18]: 18-22: the path-variable dialog rule keys on whether the confirm was called (_path_var_asked); a requested step (the catalog's Set Path Variables...) always shows its warnings and errors; the question and dialog open over the step's origin window through _question_parent
 - [Phase 18]: 18-23: plan-time licence-page refusals are shown in one dialog titled after the job, joined with a blank line; they stay unlogged
+- [Phase 18]: 18-24: the strict process check reads once more after a failed read; the wait cursor wraps only the check_write calls; box labels use the shortest distinguishing end of the folder
 
 ### Pending Todos
 
@@ -314,8 +316,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T17:01:42.254Z
-Stopped at: Completed 18-23-PLAN.md
+Last session: 2026-12-02T17:21:42.096Z
+Stopped at: Completed 18-24-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
