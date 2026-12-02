@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-13-PLAN.md
-last_updated: "2026-12-02T12:22:56.851Z"
+stopped_at: Completed 18-14-PLAN.md
+last_updated: "2026-12-02T12:34:53.980Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 665b7565510a27252912cbe3cab75569257b9b13
+state_head: 13cd8109e8b9dd0d36cfe1354784c702ebfdea3b
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 92
+  completed_plans: 93
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 14 of 19
+Plan: 15 of 19
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 18 execution started
 
@@ -131,6 +131,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P11 | 25 min | 3 tasks | 8 files |
 | Phase 18 P12 | 62 min | 3 tasks | 15 files |
 | Phase 18 P13 | 20min | 3 tasks | 9 files |
+| Phase 18 P14 | 30min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -239,6 +240,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-12: the wrong-checkout tag and the D-26 notice stay two lines inside the Library collection box (the tag is permanent, the notice is dismissible)
 - [Phase 18]: 18-12: project box items read {Name}, bracketed by the parent folder's name when two share a stem; the migration Result view keeps Name (folder); minimum width 1440 -> 686
 - [Phase 18]: 18-13: outcome dialogs go through the module function notify.show_outcome (one override point for all windows); tests record it via the autouse dialogs fixture and a guard fails a real modal QMessageBox unless marked real_dialogs
+- [Phase 18]: 18-14: Generate dialogs go through MainWindow._notify; done-with-warning codes table.removed_gone, table.path_clash, table.external_clash, generate.split_pair, generate.shadowed plus the wrong-checkout text; dialog before the path-variable question
 
 ### Pending Todos
 
@@ -293,8 +295,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T12:22:55.021Z
-Stopped at: Completed 18-13-PLAN.md
+Last session: 2026-12-02T12:34:52.179Z
+Stopped at: Completed 18-14-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

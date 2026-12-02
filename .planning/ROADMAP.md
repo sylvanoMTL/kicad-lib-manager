@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 13/19 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 planned; executors run sequentially on main
+**Plans**: 14/19 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 planned; executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -355,7 +355,7 @@ Gap closure (from 18-VERIFICATION.md, 18-REVIEW.md and the owner check of 18-08;
 - [x] 18-11-PLAN.md — Box handlers: no "Existing ... found" lines, no GUI-thread disk access, live off-thread recent list, only projects remembered (A3, 6a, WR-02, WR-03, IN-01, IN-03)
 - [x] 18-12-PLAN.md — Layout: Library collection and KiCad project boxes, no Change Folder button, source sentence, Select All by Symbols, line A under the box (A1, owner 6c)
 - [x] 18-13-PLAN.md — Dialog machinery: widgets/notify.py, done-with-warning switch, test recorder and guard, rule texts (A4)
-- [ ] 18-14-PLAN.md — Generate Tables dialogs from the main, catalog and migration windows (A4, A6)
+- [x] 18-14-PLAN.md — Generate Tables dialogs from the main, catalog and migration windows (A4, A6)
 - [ ] 18-15-PLAN.md — Dialogs for the folder switch, Explorer, Restore Backup, drops, busy refusals and user scans (A4)
 - [ ] 18-16-PLAN.md — Pin needs a real project (IN-04); dialogs for Pin, path variables and the catalog follow-up (A4)
 - [ ] 18-17-PLAN.md — Dialogs inside the import, migration and catalog windows (A4)
@@ -425,7 +425,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
-| 18. Project-Local Table Model | v3.0 | 13/19 | In Progress | - |
+| 18. Project-Local Table Model | v3.0 | 14/19 | In Progress | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
