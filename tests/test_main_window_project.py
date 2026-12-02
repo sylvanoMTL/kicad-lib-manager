@@ -714,6 +714,126 @@ def test_a_remembered_project_enables_generate_at_start(qtbot, make_window):
     assert window._act_generate.toolTip() == main_window._GENERATE_TIP
 
 
+# -- Generate Tables follows what the box resolved to (owner decision 6b, A2) ------------------------------------
+
+
+def _unusable_text(kind: str, make_window, tmp_path: Path, make_project) -> str:
+    """The text of one unusable folder state."""
+    if kind == "global":
+        return str(make_window.global_folder)
+    if kind == "plain":
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        return str(plain)
+    if kind == "several":
+        many = make_project(tmp_path / "many", "alpha", remember=False)
+        (many / "beta.kicad_pro").write_text("{}\n", encoding="utf-8")
+        return str(many)
+    if kind == "gone":
+        return str(tmp_path / "gone")
+    return str(tmp_path / "board" / "gone.kicad_pro")
+
+
+@pytest.mark.parametrize("kind", ["global", "plain", "several", "gone", "missing_file"])
+def test_generate_disabled_for_an_unusable_folder(qtbot, make_window, tmp_path, make_project, kind):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    text = _unusable_text(kind, make_window, tmp_path, make_project)
+    controls = (window._generate_btn, window._act_generate)
+
+    confirm(window, text)
+    wait_for_line(qtbot, window)
+
+    sentence = kicad_project.state_line(window._project)
+    assert sentence and "⚠" not in sentence
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == sentence
+
+    # text typed after the answer and not confirmed is not a resolved state: today's rule (enabled when not blank)
+    window._dest_combo.setEditText(text + "x")
+    for control in controls:
+        assert control.isEnabled()
+    assert window._act_generate.toolTip() == main_window._GENERATE_TIP
+    assert window._generate_btn.toolTip() == ""
+
+    # confirming a project enables them with the existing tooltips
+    confirm(window, str(project))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    for control in controls:
+        assert control.isEnabled()
+    assert window._act_generate.toolTip() == window._act_generate.statusTip() == main_window._GENERATE_TIP
+    assert window._generate_btn.toolTip() == ""
+
+
+def test_generate_disabled_while_checking(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    window = make_window(ticked_scan())
+    first = make_project(tmp_path / "first", "first", remember=False)
+    gate = threading.Event()
+    started = []
+    real = kicad_project.resolve
+
+    def slow(text, folders):
+        started.append(text)
+        gate.wait(10)
+        return real(text, folders)
+
+    monkeypatch.setattr(kicad_project, "resolve", slow)
+    controls = (window._generate_btn, window._act_generate)
+    assert all(control.isEnabled() for control in controls)
+
+    confirm(window, str(first))
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == "Checking the folder..."
+    qtbot.waitUntil(lambda: bool(started), timeout=5000)
+
+    gate.set()
+    qtbot.waitUntil(lambda: window._project_name.text() == "first", timeout=10000)
+    for control in controls:
+        assert control.isEnabled()
+    assert window._act_generate.toolTip() == window._act_generate.statusTip() == main_window._GENERATE_TIP
+    assert window._generate_btn.toolTip() == ""
+
+
+def test_busy_reasons_win_over_the_folder_state(qtbot, make_window, tmp_path):
+    window = make_window(ticked_scan())
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    controls = (window._generate_btn, window._act_generate)
+    confirm(window, str(plain))
+    wait_for_line(qtbot, window)
+    sentence = kicad_project.state_line(window._project)
+    assert sentence
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == sentence
+
+    window._catalog_busy = lambda: True
+    window._refresh_busy_controls()
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == main_window._WAIT_FOR_CATALOG
+
+    del window._catalog_busy
+    window._refresh_busy_controls()
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == control.statusTip() == sentence
+
+    # a running scan disables them whatever the folder state is
+    window._set_scan_running(True)
+    for control in controls:
+        assert not control.isEnabled()
+    window._set_scan_running(False)
+    for control in controls:
+        assert not control.isEnabled()
+        assert control.toolTip() == sentence
+
+
 def test_the_library_folder_is_never_put_in_the_box(qtbot, make_window, tmp_path):
     window = make_window(ticked_scan(), remember=False)
     library = tmp_path / "library"
