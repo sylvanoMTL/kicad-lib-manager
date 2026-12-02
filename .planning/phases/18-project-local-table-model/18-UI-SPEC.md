@@ -398,3 +398,71 @@ Not applicable. This is a PySide6 desktop app: no component registry, no `npx sh
 - [x] Dimension 7 Inventory Provenance: PASS
 
 **Approval:** approved 2026-12-01 (gsd-ui-checker: 5 PASS, 2 FLAG accepted)
+
+---
+
+## Gap-closure amendment (2026-12-02, owner check 18-08)
+
+Owner decisions taken during the 18-08 owner check. Where this section and the sections above disagree, this section wins. Copy in backticks is the contract; the planner may adjust layout details marked **(discretion)**.
+
+### A1. Top of the main window: two stacked boxes (replaces "Destination row and project block" layout and the Library folder row)
+
+```
+┌ Library collection ───────────────────────────────────────────────────────┐
+│ <collection folder>                       (Mono, ElideMiddle, full tooltip) │
+│ <source sentence>                          (muted, only when it says something) │
+│ ⚠ <wrong-checkout / folder warnings>        (amber, only when true)          │
+│                                                   [Import Part...] [Rescan] │
+└────────────────────────────────────────────────────────────────────────────┘
+┌ KiCad project ────────────────────────────────────────────────────────────┐
+│ [ board                                   v ] [Browse...] [Generate Tables] │
+│ <project folder>  or  ⚠ <state sentence>   (line A, directly under the box) │
+│ Library lists are written into this KiCad project.        (line B, muted)  │
+└────────────────────────────────────────────────────────────────────────────┘
+Symbols      [Select All] [Deselect All]              Footprints
+```
+
+- Two `QGroupBox`es titled `Library collection` and `KiCad project`, full width, stacked. Everything the main window says about the collection sits in the first box; everything about the project in the second. No other control sits beside them.
+- **Change Folder... is removed from the main window.** Switching collection stays in the File menu (Open Library Collection..., New Library Collection..., Use KiCad's Folder, Recent Library Collections); Phase 19 moves those items to a Settings menu. Tests that pressed the button use the menu action.
+- **The source tag (`set by --library-root`, `your choice`, ...) is removed.** In its place one muted sentence under the folder, only when it tells the user something:
+
+| Source | Sentence |
+|--------|----------|
+| `--library-root` | `Opened with --library-root for this run only; your saved folder is not changed.` |
+| `KICAD_LIBMGR_ROOT` | `Opened with KICAD_LIBMGR_ROOT for this run only; your saved folder is not changed.` |
+| KiCad's `KICAD_LIB_GITHUB` (fallback) | `This is the folder KiCad reads (KICAD_LIB_GITHUB).` |
+| your choice | no sentence (the line is hidden) |
+
+- The amber `KiCad reads a different folder` indication and the D-26 wrong-checkout banner text move inside the Library collection box, under the folder (one amber `⚠` line, word-wrapped, dismiss button kept for the banner) **(discretion: merge the tag and the banner into one line if the texts allow)**.
+- **Import Part...** and **Rescan** sit right-aligned in the Library collection box (they act on the collection). **Generate Tables** (primary style) and **Browse...** sit in the KiCad project box beside the project box.
+- **Select All / Deselect All** move beside the `Symbols` heading of the trees (they act on the ticks).
+- **Line A sits directly under the project box**, left-aligned with it, inside the KiCad project box. In the project state it shows the project folder in Mono, `ElideMiddle`, full folder as tooltip (the name is already in the box, so it is not repeated). Its other states keep their amber sentences. It keeps its height when hidden.
+- **Project box items** read `{Name}`; when two recent items share a stem, both read `{Name} ({parent folder name})`. Each item's tooltip is the full folder. The item's data stays the `.kicad_pro` path (writes never read the display text). A typed folder still works. **(discretion: if Qt makes `{Name}` alone unworkable, keep `Name (folder)` and drop the folder from line A instead — never show the folder twice.)**
+- The window's minimum width does not grow; the 900 x 600 backstop of the long-text row still holds.
+
+### A2. Generate Tables is disabled while the box holds an unusable folder (replaces the "enabled; press refuses" cells)
+
+| State | Generate Tables and `Ctrl+G` | Tooltip and status tip |
+|-------|------------------------------|------------------------|
+| Empty box | disabled | `Pick a KiCad project` |
+| Checking the folder | unchanged from the previous state until the answer arrives **(discretion)** | - |
+| Folder does not exist / KiCad's global settings folder / no `.kicad_pro` / several | **disabled** | line A's sentence without the `⚠` |
+| A project | enabled | the existing tooltip |
+
+Busy reasons keep winning as today. The writers and `check_write` keep every refusal (the migration Result view's and the catalog's Generate buttons, and Install Part, still go through `check_write`).
+
+### A3. No "Existing ... table found" lines on a box change
+
+`_log_existing_tables` no longer runs when the box changes (the tick read-back line already says what the project's lists hold). Nothing is logged for a refused folder and no line is logged twice. **(discretion: remove the method if nothing else uses it.)**
+
+### A4. Dialogs for refusals, failures and warnings of actions the user started (replaces "none reaches a dialog")
+
+- **When:** (1) every refusal or failure of an action the user started (Generate Tables from any window, Install Part's table step, Restore Backup, Pin Atomic Libraries in KiCad, the path-variable change, a library-folder switch refused or failed, Show Library Folder in Explorer, a drop that is ignored, Rescan or another action refused because a scan or a window is busy, a scan that fails after Rescan); (2) every action that was done but carries an important warning (the shadowing line, the split warning, the wrong-checkout warning, rows removed because a library left the collection, a library not added to the lists after Install Part). Also when the action was started from a window that has its own message area (import Result view, migration Result view, catalog window): the dialog comes on top of that window, and its own area still shows the line.
+- **Never:** background or automatic messages (startup lines, scan warnings of the automatic start scan, update checks, add-on folder reads) — they stay log-only.
+- **Form:** one `QMessageBox` per action run (never one per line): window-modal to the window the action started from; title = the action name (`Generate Tables`, `Install Part`, `Restore Backup`, `Pin Atomic Libraries in KiCad`, `KiCad Path Variables`, `Library Folder`, `Rescan`); icon `Critical` for an error, `Warning` for a warning, `Information` for an info-level busy refusal; text = the same sentence(s) as the log, several lines of one run joined with blank lines; one `OK` button. The log line stays, unchanged.
+- **Routing:** one overridable `MainWindow` method shows every such dialog (like `_question`); the "done, with a warning" dialogs pass through one switch so they can be turned off later without touching the call sites (the owner may drop them in the long run). Tests replace the method with a recorder in an autouse fixture, so no test can hang on a modal box.
+- The rule "a refusal is an Issue, never a dialog" (kicad_project.py docstring), the CONVENTIONS line "Errors go to the log panel" and CLAUDE.md's GUI Behavior text are updated to this rule. The catalog's update count stays "never a popup" (background).
+
+### A5. Code review findings fixed in the same gap closure
+
+CR-01 (a typed or pasted project must never be written with another project's ticks), WR-01..WR-04 and IN-01..IN-05 of 18-REVIEW.md, as recorded in 18-REVIEW-DISPOSITION.md.
