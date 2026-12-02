@@ -43,7 +43,7 @@ findings:
     severity: info
     disposition: fixed
     title: "A typed `.kicad_pro` that does not exist silently resolves to another project"
-open: 8
+open: 0
 total: 10
 recorded: 2026-12-02T15:16:12.519Z
 ---
