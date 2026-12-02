@@ -1513,3 +1513,36 @@ def test_licence_page_refusal_shows_one_dialog(qtbot, tmp_path, dialogs):
     dialogs.calls.clear()
     open_licence(qtbot, dialog)
     assert dialogs.calls == []
+
+
+def test_failed_kicad_discard_shows_one_dialog(qtbot, tmp_path, dialogs):
+    world = World(tmp_path)
+    failure = Issue(Severity.ERROR, "catalog.discard_failed", "The file is in use.")
+    dialog = build(qtbot, tmp_path, world, pcm_discard=lambda staged: failure)
+    logs, _ = record(dialog)
+    package = to_package(qtbot, dialog)
+    assert dialogs.calls == []
+    package.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+
+    text = cd.LOG_DISCARD_FAILED.format(name=NAME, text=failure.text)
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add Library", "error", (text,))
+    assert ("error", text) in logs
+
+
+def test_failed_keep_current_version_shows_one_dialog(qtbot, tmp_path, dialogs):
+    world = update_world(tmp_path)
+    failure = Issue(Severity.ERROR, "catalog.discard_failed", "The file is in use.")
+    dialog = build(qtbot, tmp_path, world, read_index=index_of(world), pcm_discard=lambda staged: failure)
+    logs, _ = record(dialog)
+    qtbot.waitUntil(lambda: by_name(dialog)[NAME].text(1) == "⚠ Update available", timeout=10000)
+    page = start_update(qtbot, dialog)
+    assert dialogs.calls == []
+    page.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+
+    text = cd.LOG_DISCARD_FAILED.format(name=NAME, text=failure.text)
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Update Library", "error", (text,))
+    assert ("error", text) in logs

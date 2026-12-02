@@ -1319,3 +1319,36 @@ def test_licence_page_refusals_show_one_dialog(qtbot, tmp_path, fakes, dialogs):
     dialog = build(qtbot, tmp_path / "plain", fakes)
     open_licence(qtbot, dialog)
     assert dialogs.calls == []
+
+
+def test_failed_discard_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    fakes.discard_issue = Issue(Severity.ERROR, "catalog.discard_failed", "The file is in use.")
+    dialog = build(qtbot, tmp_path, fakes)
+    logs, _, _ = record(dialog)
+    to_preview(qtbot, dialog, fakes)
+    assert dialogs.calls == []
+    dialog._preview_page.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+
+    text = "Could not delete the downloaded copy of SparkFun: The file is in use."
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add Library", "error", (text,))
+    assert ("error", text) in logs  # the log keeps its line
+    assert dialog._pages.currentWidget() is dialog._details_page  # and the window is back on the list
+
+
+def test_successful_discard_and_a_closing_window_show_no_dialog(qtbot, tmp_path, fakes, dialogs):
+    dialog = build(qtbot, tmp_path / "ok", fakes)
+    to_preview(qtbot, dialog, fakes)
+    dialog._preview_page.back_button().click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog)), timeout=10000)
+    assert dialogs.calls == []
+
+    # closing with a waiting download whose deletion fails stays in the log
+    fakes.discard_issue = Issue(Severity.ERROR, "catalog.discard_failed", "The file is in use.")
+    dialog = build(qtbot, tmp_path / "closing", fakes)
+    logs, _, _ = record(dialog)
+    to_preview(qtbot, dialog, fakes)
+    dialog.close()
+    assert ("error", "Could not delete the downloaded copy of SparkFun: The file is in use.") in logs
+    assert dialogs.calls == []
