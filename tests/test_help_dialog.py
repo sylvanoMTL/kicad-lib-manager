@@ -1483,6 +1483,14 @@ def test_selecting_page_says_the_ticks_wait_for_a_project():
     assert "Until then the ticks cannot be changed either" in _page_text("generating")
 
 
+def test_path_variable_section_says_when_it_stays_quiet():
+    # WR-03, WR-02: an offer that cannot ask stays in the log; the catalog button says it; the question opens over its window
+    page = _page_text("library_folder")
+    assert "asks nothing and only the log says so" in page
+    assert "Set Path Variables..." in page
+    assert "The question opens over the window you used." in page
+
+
 # Every key the outline carried before the Library Folder page; Phase 19 keeps the saved last section by name
 _KEYS_BEFORE_LIBRARY_FOLDER = (
     "overview", "_getting_started", "requirements", "how_to_run", "_on_launch", "kicad_detection",
