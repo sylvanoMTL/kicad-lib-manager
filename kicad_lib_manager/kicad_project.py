@@ -455,21 +455,35 @@ def box_labels(files: Sequence[Path]) -> list[str]:
     """The item texts of the KiCad project box for these .kicad_pro files: no disk access.
 
     An item reads the project's name (the file name without the suffix, the rule of resolve). When two or more files
-    share a name, letter case ignored, each of them reads "Name (parent folder name)", or the whole parent folder when
-    the folder has no name (a drive root), so two projects of one name stay apart. The full folder is each item's
-    tooltip and the item's data is the file: a label is never read as a path.
+    share a name, letter case ignored, each of them reads "Name (end)", where end is the shortest trailing part of its
+    parent folder, counted in folder names, that no other item of that name shares at the same length (folder names
+    compared without letter case): the parent folder's name first, then the last two names, and so on. When no
+    trailing part is unique (one folder holds nothing more to show, or a drive root), end is the whole parent folder.
+    The full folder is each item's tooltip and the item's data is the file: a label is never read as a path.
     """
     names = [file.name[: -len(PROJECT_SUFFIX)] if file.name.lower().endswith(PROJECT_SUFFIX) else file.stem
              for file in files]
-    counts: dict[str, int] = {}
-    for name in names:
-        counts[name.casefold()] = counts.get(name.casefold(), 0) + 1
-    labels = []
-    for name, file in zip(names, files):
-        if counts[name.casefold()] > 1:
-            labels.append(f"{name} ({file.parent.name or file.parent})")
-        else:
-            labels.append(name)
+    groups: dict[str, list[int]] = {}
+    for index, name in enumerate(names):
+        groups.setdefault(name.casefold(), []).append(index)
+    labels = list(names)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        parts = {index: files[index].parent.parts for index in members}
+        for index in members:
+            own = parts[index]
+            for depth in range(1, len(own) + 1):
+                tail = tuple(part.casefold() for part in own[-depth:])
+                if not any(
+                    other != index and tuple(part.casefold() for part in parts[other][-depth:]) == tail
+                    for other in members
+                ):
+                    end = str(Path(*own[-depth:]))
+                    break
+            else:
+                end = str(files[index].parent)
+            labels[index] = f"{names[index]} ({end})"
     return labels
 
 
