@@ -1,10 +1,12 @@
 """Detect running KiCad editors so a config write can warn about them (D-15).
 
-Stdlib only. No shell is used and a failure to list processes is silent; the strict check reads the list once
-more when the first read fails (A9a).
+Stdlib only. No shell is used and a failure to list processes is silent, and never means "KiCad closed". On
+Windows the program names are read with the Toolhelp snapshot (A13); the tasklist / ps read, made once more when
+the first read fails (A9a), is the fallback.
 """
 
 import csv
+import ctypes
 import io
 import os
 import subprocess
@@ -17,6 +19,69 @@ from .procs import run_process
 _KICAD_PROCESSES = frozenset(
     {"kicad", "eeschema", "pcbnew", "pl_editor", "gerbview", "pcb_calculator"}
 )
+
+
+_TH32CS_SNAPPROCESS = 0x2
+# What a pointer-sized HANDLE restype gives for INVALID_HANDLE_VALUE on this interpreter
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    """The Windows PROCESSENTRY32W structure; only szExeFile is read."""
+
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_size_t),  # ULONG_PTR: pointer-sized
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_int32),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+def _snapshot_process_names() -> list[str] | None:
+    """The image names of the running processes from the Toolhelp snapshot, or None.
+
+    Names only: no subprocess and no per-process query (A13). None when the snapshot cannot be taken or lists
+    nothing, never anything on another system: a failed listing is unknown, never "KiCad closed" (WR-01).
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        # A private instance: ctypes.windll.kernel32 shares its prototypes with other code
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = (ctypes.c_uint32, ctypes.c_uint32)
+        kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        kernel32.Process32FirstW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W))
+        kernel32.Process32FirstW.restype = ctypes.c_int
+        kernel32.Process32NextW.argtypes = (ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W))
+        kernel32.Process32NextW.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        kernel32.CloseHandle.restype = ctypes.c_int
+        handle = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+        if handle is None or handle == _INVALID_HANDLE_VALUE:
+            return None
+        names: list[str] = []
+        try:
+            entry = _PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            if not kernel32.Process32FirstW(handle, ctypes.byref(entry)):
+                return None
+            names.append(entry.szExeFile)
+            while kernel32.Process32NextW(handle, ctypes.byref(entry)):
+                names.append(entry.szExeFile)
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
+        return None
+    # A real process list always holds at least one process (WR-01)
+    if not any(name.strip() for name in names):
+        return None
+    return names
 
 
 def _read_process_names(platform: str) -> list[str] | None:
@@ -50,11 +115,15 @@ def kicad_running_strict(*, platform: str | None = None) -> list[str] | None:
     """Names of running KiCad processes; None when the process list could not be read.
 
     None means the caller cannot know whether KiCad runs, so a write into KiCad's folders must not count it as
-    closed (D-43). A read that fails is made once more, each read with its own 5 s limit (right after KiCad
-    starts the list can be slow, A9a); only a second failure gives None. A read that succeeds is never repeated.
+    closed (D-43). On Windows the names come from the Toolhelp snapshot (A13), asked once and never retried; only
+    when it cannot be taken is the process list read, and a read that fails is made once more, each read with its
+    own 5 s limit (right after KiCad starts the list can be slow, A9a); only a second failure gives None. A read
+    that succeeds is never repeated.
     """
     platform = sys.platform if platform is None else platform
-    names = _read_process_names(platform)
+    names = _snapshot_process_names() if platform == "win32" else None
+    if names is None:
+        names = _read_process_names(platform)
     if names is None:
         names = _read_process_names(platform)
     if names is None:

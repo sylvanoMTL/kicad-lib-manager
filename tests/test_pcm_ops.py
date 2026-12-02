@@ -117,6 +117,8 @@ def test_unknown_kicad_state_refuses_every_write(tmp_path, monkeypatch):
     def boom(args, **kwargs):
         raise OSError("no tasklist")
 
+    # Neither reader works: the snapshot gives nothing and the process list cannot start (A13)
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", lambda: None)
     monkeypatch.setattr(kicad_process.subprocess, "run", boom)
     assert kicad_process.kicad_running_strict() is None
     assert kicad_process.kicad_running() == []

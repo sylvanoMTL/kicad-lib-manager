@@ -12,13 +12,13 @@ from kicad_lib_manager import kicad_process
 from kicad_lib_manager.kicad_process import kicad_running
 
 # The real Toolhelp reader, taken at import time: the autouse fixture below replaces the module's own name
-_REAL_SNAPSHOT = getattr(kicad_process, "_snapshot_process_names", None)
+_REAL_SNAPSHOT = kicad_process._snapshot_process_names
 
 
 @pytest.fixture(autouse=True)
 def _no_snapshot(monkeypatch):
     """The snapshot gives None unless a test says otherwise, so the tasklist / ps tests keep testing those reads."""
-    monkeypatch.setattr(kicad_process, "_snapshot_process_names", lambda: None, raising=False)
+    monkeypatch.setattr(kicad_process, "_snapshot_process_names", lambda: None)
 
 
 def _fake_run(stdout, calls=None):
