@@ -2,16 +2,17 @@ import os
 import sys
 import threading
 from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QComboBox, QLabel, QFileDialog, QMessageBox, QFrame, QToolButton, QMenu,
     QSizePolicy, QStackedLayout, QGroupBox,
 )
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontMetrics, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont, QFontMetrics, QKeySequence
 
 from . import kicad_project, scan_cache
 from .atomic_check import is_atomic
@@ -687,6 +688,15 @@ class MainWindow(QMainWindow):
         self._detect_kicad()
         # Reuse the saved scan when no library file changed (O-01)
         self._start_scan(reuse_cache=True)
+
+    @contextmanager
+    def _busy_cursor(self):
+        """A wait cursor over the whole app while the synchronous project check runs; always given back."""
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        try:
+            yield
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _log_root(self):
         """Log the library folder and where it came from, and a warning when its path is long."""
@@ -2367,9 +2377,10 @@ class MainWindow(QMainWindow):
         warnings: list[str] = []
 
         if pending.new_library:
-            check = kicad_project.check_write(
-                self._dest_text(), global_folders=self._global_folders(),
-            )
+            with self._busy_cursor():
+                check = kicad_project.check_write(
+                    self._dest_text(), global_folders=self._global_folders(),
+                )
             if check.issue is not None:
                 self._log_issues([check.issue])
                 self._set_import_status("tables", check.issue.text, check.issue.severity)
@@ -2414,7 +2425,8 @@ class MainWindow(QMainWindow):
         result = looked
         project = state
         if looked.sym_written or looked.fp_written:
-            check = kicad_project.check_write(self._dest_text(), global_folders=self._global_folders())
+            with self._busy_cursor():
+                check = kicad_project.check_write(self._dest_text(), global_folders=self._global_folders())
             if check.issue is not None:
                 self._log_issues([check.issue])
                 self._set_import_status("tables", check.issue.text, check.issue.severity)
@@ -3350,10 +3362,11 @@ class MainWindow(QMainWindow):
         fp_selected = [lib for lib in self._scan_result.footprint_libs if lib.selected]
 
         # The one shared check (Phase 18): a refusal writes nothing, makes no backup and asks nothing
-        check = kicad_project.check_write(
-            self._dest_text(), global_folders=self._global_folders(),
-            ticked=bool(sym_selected or fp_selected),
-        )
+        with self._busy_cursor():
+            check = kicad_project.check_write(
+                self._dest_text(), global_folders=self._global_folders(),
+                ticked=bool(sym_selected or fp_selected),
+            )
         if check.issue is not None:
             return self._generate_stop(check.issue, origin)
         project = check.state
