@@ -89,6 +89,13 @@ Two run-level guards compare your real folders before and after the run:
 Both name paths only, never contents.
 If you used the app or KiCad during a run, run the suite again.
 
+## Dialogs in tests
+
+An action that was refused, failed or carries an important warning shows its outcome through `kicad_lib_manager.widgets.notify.show_outcome`, always called through the module attribute.
+- The autouse fixture `dialogs` replaces that function with a recorder in every test: `dialogs.calls` holds one record per call (`parent`, `title`, `lines`, `level`, `done`), `dialogs.real` is the real function for a test of the box itself. Request `dialogs` by name to read the records.
+- The autouse guard `_no_real_message_box` makes a real modal `QMessageBox.exec` fail the test at once with `<nodeid> opened a real modal message box (<title>)`, instead of a hang until the 300 s timeout. A test that patches `QMessageBox.exec` or the method that opens the box itself overrides it.
+- A test that opens a real modal box on purpose and closes it itself carries `@pytest.mark.real_dialogs`, which turns the guard off for that test.
+
 ## Shared git templates
 
 The git repository builders copy a template that is built once per run in the pytest base temp, under a lock, and removed at the end of the run.

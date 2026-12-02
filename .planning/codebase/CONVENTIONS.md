@@ -79,7 +79,7 @@ last_mapped_at: 2026-10-18
 - Broad `except Exception as e` is used only at the thread boundary: `ScanWorker.run` catches any exception and emits `self.error.emit(str(e))` (`kicad_lib_manager/main_window.py`).
 - Bare `except:` is not used.
 - Validation of user-facing state is done with early returns plus a log entry, not dialogs. Examples: `_on_generate` logs `"No libraries selected."` at `warning` level and returns; `_on_generate` checks `dest.exists()` first.
-- `QMessageBox` is used only for the About dialog (`_on_about`). Errors go to the log panel.
+- `QMessageBox` is used for the About dialog, the sanctioned confirms and the outcome dialogs: a refusal, a failure or an important warning of an action the user started is logged and also shown through `notify.show_outcome` (one dialog per action run, parented to the window it started from); background messages go to the log only.
 
 **Guard pattern:**
 

@@ -3,7 +3,8 @@
 The library lists (sym-lib-table, fp-lib-table) belong to a KiCad project: a folder that holds a .kicad_pro file.
 `resolve` turns the box text into a ProjectState; `check_write` is the one shared check every table write runs
 before it touches a file (the box, the folder, KiCad's global settings folder, the .kicad_pro, the ticks, and
-whether KiCad has the project open). A refusal is an Issue, never an exception and never a dialog.
+whether KiCad has the project open). A refusal is an Issue, never an exception; the window that started the
+write logs it and shows it in a dialog.
 The lock rule is KiCad's own: a lock of this user and host with no KiCad running is stale (KiCad overrides it
 itself), and a lock entry that is not a regular file (a folder, a symlink, a junction) is never followed and
 counts as unreadable. The app never writes, renames or deletes a lock file.
