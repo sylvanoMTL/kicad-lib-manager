@@ -65,6 +65,7 @@ from ..kicad_setup import PIN_ACTION_TEXT, checkout_mismatch, wrong_checkout_ref
 from ..library_scanner import ConfirmAnswer
 from ..models import Issue, Severity
 from ..settings import migration_draft_file
+from . import notify
 from .commit_panel import CommitPanel
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
@@ -444,7 +445,9 @@ class _CommitStepHost:
             self._start_probe(reprobe=True)
             return
         texts = [i.text for i in outcome.issues if i.severity is Severity.ERROR] or [i.text for i in outcome.issues]
-        self._panel.show_switch_failed(texts[0] if texts else "git could not switch Custom to main")
+        shown = texts[0] if texts else "git could not switch Custom to main"
+        self._panel.show_switch_failed(shown)
+        self._dialog._notify("Commit", [shown], "error")
 
     def _on_commit_requested(self, message: str, bump_parent: bool):
         if self._git_worker is not None or self._probe_worker is not None or self._closing or self._plan is None:
@@ -478,6 +481,9 @@ class _CommitStepHost:
             self._dialog.issues_logged.emit(list(outcome.issues))
         if not self._panel.committed():
             self._start_probe(reprobe=True)
+            problems = [i for i in outcome.issues if i.severity in (Severity.ERROR, Severity.WARNING)]
+            if problems:
+                self._dialog._notify("Commit", [i.text for i in problems], notify.level_for(problems))
 
     def _on_file_activated(self, rel: str):
         cplan, probe = self._plan, self._probe
@@ -1136,6 +1142,9 @@ class MigrationDialog(QDialog):
             text = "\n\n".join(issue.text for issue in precheck.issues)
             self._refusal_text.setPlainText(text)
             self._show_page(self._refusal_page)
+            self._notify(
+                "Migrate to Atomic Libraries", [issue.text for issue in precheck.issues], notify.level_for(precheck.issues)
+            )
             return
         self._start_load()
 
@@ -1697,6 +1706,11 @@ class MigrationDialog(QDialog):
         self._run_failure_body.setPlainText(text)
         self._run_failure_banner.show()
         self._show_page(self._edit_page)
+        self._notify("Run Migration", [title, text], "error")
+
+    def _notify(self, title: str, lines, level: str):
+        """One dialog over this window for a refused or failed action; the pages and the log keep the line (A4)."""
+        notify.show_outcome(self, title, lines, level)
 
     def _show_run_failure(self, result: MigrationResult):
         """List every reason and say every file was restored, or name the backup folder (MIG-03)."""
