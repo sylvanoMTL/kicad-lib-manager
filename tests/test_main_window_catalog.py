@@ -528,7 +528,7 @@ def test_switch_refused_while_download_waits(harness, monkeypatch):
     assert log_lines(window).count(BUSY_DOWNLOAD) == 1
     assert window.statusBar().currentMessage() == BUSY_DOWNLOAD
     window._open_choose_folder()
-    assert window._choose_dialog is None  # Change Folder... refuses the same way
+    assert window._choose_dialog is None  # Open Library Collection... refuses the same way
 
 
 def test_idle_catalog_never_blocks_a_switch(harness):

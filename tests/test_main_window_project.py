@@ -522,11 +522,69 @@ def pick_returning(monkeypatch, answer: str) -> list[str]:
     return starts
 
 
+def test_top_of_window_layout(qtbot, make_window):
+    """A1: two stacked boxes, the collection above the project, each action in the box it acts on."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QGroupBox, QPushButton
+
+    window = make_window(ticked_scan())
+    window.resize(1100, 750)
+    window.show()
+    qtbot.waitExposed(window)
+    qtbot.wait(50)
+
+    boxes = window.findChildren(QGroupBox)
+    assert [box.title() for box in boxes] == ["Library collection", "KiCad project"]
+    collection, project = window._collection_box, window._project_box
+    assert boxes == [collection, project]
+
+    def top(widget):
+        return widget.mapTo(window, QPoint(0, 0)).y()
+
+    def left(widget):
+        return widget.mapTo(window, QPoint(0, 0)).x()
+
+    def bottom(widget):
+        return top(widget) + widget.height()
+
+    assert bottom(collection) <= top(project) and bottom(project) <= top(window._tree)
+    for box in (collection, project):
+        assert box.width() >= window.centralWidget().width() - 40  # full width, nothing beside it
+
+    for widget in (window._root_path, window._root_source, window._root_tag, window._import_btn, window._rescan_btn,
+                   window._checkout_banner):
+        assert widget.parent() is collection or widget.parent().parent() is collection
+    for widget in (window._dest_combo, window._browse_btn, window._generate_btn, window._project_row,
+                   window._model_line):
+        assert widget.parent() is project
+    assert window._import_btn.parent() is collection and window._rescan_btn.parent() is collection
+    assert left(window._import_btn) > left(window._root_path) + window._root_path.width() // 2
+    assert left(window._rescan_btn) > left(window._import_btn)
+    assert left(window._rescan_btn) + window._rescan_btn.width() >= left(collection) + collection.width() - 40
+
+    # line A directly under the box, left-aligned with it, above line B
+    assert top(window._project_row) >= bottom(window._dest_combo)
+    assert top(window._project_row) < top(window._model_line)
+    assert left(window._project_folder) == left(window._dest_combo)
+    assert left(window._generate_btn) > left(window._browse_btn) > left(window._dest_combo)
+
+    assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
+    assert not [label for label in window.findChildren(QLabel) if label.text() == "KiCad project:"]
+
+    # Select All and Deselect All sit beside the Symbols heading of the trees
+    heading = next(label for label in window._tree.findChildren(QLabel) if label.text() == "Symbols")
+    for button in (window._select_all_btn, window._deselect_all_btn):
+        assert button.parent() is window._tree
+        assert abs((top(button) + button.height() // 2) - (top(heading) + heading.height() // 2)) <= 6
+        assert left(button) > left(heading)
+
+
 def test_the_box_reads_kicad_project(qtbot, make_window):
     window = make_window(ticked_scan())
     combo = window._dest_combo
 
-    assert any(label.text() == "KiCad project:" for label in window.findChildren(QLabel))
+    assert not any(label.text() == "KiCad project:" for label in window.findChildren(QLabel))
+    assert window._project_box.title() == "KiCad project"
     assert not any(label.text() == "Destination:" for label in window.findChildren(QLabel))
     assert combo.accessibleName() == "KiCad project"
     assert combo.toolTip() == (
@@ -932,7 +990,7 @@ def test_generate_disabled_while_checking(qtbot, make_window, tmp_path, make_pro
     qtbot.waitUntil(lambda: bool(started), timeout=5000)
 
     gate.set()
-    qtbot.waitUntil(lambda: window._project_name.text() == "first", timeout=10000)
+    qtbot.waitUntil(lambda: window._project_folder.full_text() == str(first), timeout=10000)
     for control in controls:
         assert control.isEnabled()
     assert window._act_generate.toolTip() == window._act_generate.statusTip() == main_window._GENERATE_TIP
@@ -1115,7 +1173,7 @@ def wait_for_line(qtbot, window):
 
 
 def line_a_is_hidden(window) -> bool:
-    return all(label.isHidden() for label in (window._project_name, window._project_folder, window._project_state))
+    return all(label.isHidden() for label in (window._project_folder, window._project_state))
 
 
 def test_project_line_states(qtbot, make_window, tmp_path, make_project):
@@ -1132,7 +1190,6 @@ def test_project_line_states(qtbot, make_window, tmp_path, make_project):
     gone = tmp_path / "gone"
 
     # the remembered project shows at the start, resolved without a wait
-    assert window._project_name.text() == "board"
     assert window._project_folder.full_text() == str(project)
     assert window._project_folder.toolTip() == str(project)
     assert window._project_folder.font().family() == "Consolas"
@@ -1153,15 +1210,15 @@ def test_project_line_states(qtbot, make_window, tmp_path, make_project):
         wait_for_line(qtbot, window)
         assert window._project_state.text() == expected
         assert AMBER in window._project_state.styleSheet()
-        assert window._project_name.isHidden() and window._project_folder.isHidden()
+        assert window._project_folder.isHidden()
         assert not window._project_state.isHidden()
         assert window._model_line.text() == MODEL_LINE
         assert window._tree.mapTo(window, window._tree.rect().topLeft()).y() == top
 
-    # a project again: name and folder, no amber
+    # a project again: only its folder (the name is in the box), no amber
     confirm(window, str(project))
     wait_for_line(qtbot, window)
-    assert window._project_name.text() == "board"
+    assert window._project_folder.full_text() == str(project)
     assert window._project_state.isHidden()
     assert window._tree.mapTo(window, window._tree.rect().topLeft()).y() == top
 
@@ -1204,7 +1261,7 @@ def test_project_line_checks_off_the_gui_thread(qtbot, make_window, tmp_path, ma
     confirm(window, str(first))
     assert window._project_state.text() == "Checking the folder..."
     assert MUTED in window._project_state.styleSheet()
-    assert window._project_name.isHidden() and window._project_folder.isHidden()
+    assert window._project_folder.isHidden()
     qtbot.waitUntil(lambda: bool(started), timeout=5000)
     # the window answers while the check waits
     window._dest_combo.setToolTip("still responsive")
@@ -1213,10 +1270,9 @@ def test_project_line_checks_off_the_gui_thread(qtbot, make_window, tmp_path, ma
     confirm(window, str(second))
     qtbot.waitUntil(lambda: len(started) == 2, timeout=5000)
     gates[str(second)].set()
-    qtbot.waitUntil(lambda: window._project_name.text() == "second", timeout=10000)
+    qtbot.waitUntil(lambda: window._project_folder.full_text() == str(second), timeout=10000)
     gates[str(first)].set()  # the older answer arrives late and is ignored
     qtbot.wait(300)
-    assert window._project_name.text() == "second"
     assert window._project_folder.full_text() == str(second)
 
 
@@ -1242,10 +1298,9 @@ def test_project_name_shown_as_typed(qtbot, make_window, tmp_path, make_project)
 
     confirm(window, str(odd))
     wait_for_line(qtbot, window)
-    qtbot.waitUntil(lambda: window._project_name.text() == "A&B 1", timeout=10000)
+    qtbot.waitUntil(lambda: window._project_folder.full_text() == str(odd), timeout=10000)
 
-    assert window._project_name.textFormat() == Qt.TextFormat.PlainText
-    assert window._project_name.text() == "A&B 1"
+    assert window._dest_combo.itemText(window._dest_combo.currentIndex()).startswith("A&B 1")
     assert window._model_line.textFormat() == Qt.TextFormat.PlainText
 
 
@@ -1744,8 +1799,7 @@ def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, mo
     qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
     qtbot.wait(50)
 
-    # line A: the folder is elided in the middle with the whole folder as its tooltip, the name stays whole
-    assert window._project_name.text() == name
+    # line A: the folder is elided in the middle with the whole folder as its tooltip (the name is in the box)
     shown = window._project_folder.text()
     assert "…" in shown and shown != str(folder)
     assert window._project_folder.full_text() == str(folder)
@@ -1784,8 +1838,8 @@ def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, mo
         kicad_project.PROJECT, folder=tmp_path / "typed", name=typed, file=tmp_path / "typed" / f"{typed}.kicad_pro",
     )
     window._paint_project(state)
-    assert window._project_name.text() == typed
-    assert window._project_name.textFormat() == Qt.TextFormat.PlainText
+    assert window._project_folder.full_text() == str(tmp_path / "typed")
+    assert window._project_folder.textFormat() == Qt.TextFormat.PlainText
     window._dest_combo.addItem(state.display)
     assert window._dest_combo.itemText(window._dest_combo.count() - 1) == f"{typed} ({tmp_path / 'typed'})"
     dialog.set_destination(state.display, None, folder=str(state.folder))

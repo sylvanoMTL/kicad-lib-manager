@@ -915,3 +915,30 @@ def test_a_broken_link_in_the_group_is_amber_missing_fp(widget):
     assert row.foreground(0).color().name().lower() == theme.AMBER.lower()
     ok = _addon_group(widget._fp_tree).child(0).child(0)
     assert ok.text(2) == "OK"
+
+
+def test_symbols_heading_holds_added_widgets(qtbot, widget):
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    first, second = QPushButton("One"), QPushButton("Two")
+    widget.add_symbols_heading_widget(first)
+    widget.add_symbols_heading_widget(second)
+    widget.resize(900, 400)
+    widget.show()
+    qtbot.waitExposed(widget)
+
+    label = next(item for item in widget.findChildren(QLabel) if item.text() == "Symbols")
+    assert label.font().bold()
+    assert first.parent() is widget and second.parent() is widget
+
+    def top_left(item):
+        return item.mapTo(widget, QPoint(0, 0))
+
+    # one row: the label first, then the buttons in the order they were added, all above the symbol tree
+    centres = [top_left(item).y() + item.height() // 2 for item in (label, first, second)]
+    assert max(centres) - min(centres) <= 6
+    assert top_left(label).x() < top_left(first).x() < top_left(second).x()
+    tree_top = widget._sym_tree.mapTo(widget, QPoint(0, 0)).y()
+    assert all(top_left(item).y() + item.height() <= tree_top for item in (label, first, second))
+    # the buttons stay in the left half, beside the Symbols heading, never over the Footprints column
+    assert top_left(second).x() + second.width() < widget._fp_tree.mapTo(widget, QPoint(0, 0)).x()

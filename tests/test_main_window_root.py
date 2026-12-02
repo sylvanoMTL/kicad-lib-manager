@@ -120,14 +120,25 @@ def test_title_and_row_show_the_folder(make_root_window):
     assert window._root_path.toolTip() == str(root)
     assert window._root_path.accessibleName() == "Library folder"
     assert make_root_window.scan_calls == [root]
-    labels = [label.text() for label in window.findChildren(QLabel)]
-    assert "Library folder:" in labels
+    assert window._collection_box.title() == "Library collection"
+    assert "Library folder:" not in [label.text() for label in window.findChildren(QLabel)]
+
+
+SOURCE_SENTENCES = {
+    Source.CLI: "Opened with --library-root for this run only; your saved folder is not changed.",
+    Source.ENV: "Opened with KICAD_LIBMGR_ROOT for this run only; your saved folder is not changed.",
+    Source.KICAD: "This is the folder KiCad reads (KICAD_LIB_GITHUB).",
+    Source.CHOSEN: "",
+}
 
 
 @pytest.mark.parametrize("source", list(Source))
-def test_row_tag_names_the_source(make_root_window, source):
+def test_source_sentence_says_where_the_folder_came_from(make_root_window, source):
     window = make_root_window(source=source)
-    assert window._root_tag.text() == source.value
+    assert window._root_source.text() == SOURCE_SENTENCES[source]
+    assert window._root_source.isHidden() is (source is Source.CHOSEN)
+    assert MUTED in window._root_source.styleSheet()
+    assert window._root_source.textFormat().name == "PlainText"
 
 
 def test_folder_with_ampersand_is_shown_as_typed(make_root_window):
@@ -219,7 +230,7 @@ def test_switch_rescans_new_folder(qtbot, make_root_window):
     assert window._source is Source.CHOSEN
     assert window.windowTitle() == "b - KiCad External Lib Manager"
     assert window._root_path.full_text() == str(b)
-    assert window._root_tag.text() == Source.CHOSEN.value
+    assert window._root_source.text() == "" and window._root_source.isHidden()
     assert settings.load_library_root() == b
     assert settings.load_library_recent()[0] == str(b)
     assert f"Library folder: {b} (your choice)" in log_lines(window)
@@ -780,7 +791,8 @@ def test_use_kicads_folder_switches_and_forgets_choice(qtbot, make_root_window):
     qtbot.waitUntil(lambda: window._root == b and window._worker is None, timeout=30000)
 
     assert window._source is Source.KICAD
-    assert window._root_tag.text() == "KiCad's folder"
+    assert window._root_source.text() == "This is the folder KiCad reads (KICAD_LIB_GITHUB)."
+    assert not window._root_source.isHidden()
     assert settings.load_library_root() is None
     assert make_root_window.scan_calls == [a, b]
     # it is the current folder now
@@ -876,23 +888,24 @@ def test_tag_amber_when_kicad_reads_another_folder(make_root_window):
     window = make_root_window(a)
 
     assert window._root_tag.text() == "⚠ KiCad reads a different folder"
+    assert not window._root_tag.isHidden()
     assert AMBER in window._root_tag.styleSheet()
     assert window._root_tag.toolTip() == f"KiCad reads {str(elsewhere).replace(chr(92), '/')}."
     assert window._root_tag.textFormat().name == "PlainText"
+    assert window._root_tag.parent() is window._collection_box
 
 
 def test_tag_is_plain_when_nothing_to_compare(make_root_window):
     # no KiCad config at all
     window = make_root_window(other_collection(make_root_window, "a"))
-    assert window._root_tag.text() == Source.CHOSEN.value
-    assert MUTED in window._root_tag.styleSheet() and AMBER not in window._root_tag.styleSheet()
+    assert window._root_tag.text() == "" and window._root_tag.isHidden()
     assert window._root_tag.toolTip() == ""
     assert not [line for line in log_lines(window) if "KiCad reads its libraries from" in line]
 
     # a config whose KICAD_LIB_GITHUB is unset
     write_kicad_common(make_root_window.config_base, github=None)
     other = make_root_window(other_collection(make_root_window, "b"))
-    assert other._root_tag.text() == Source.CHOSEN.value
+    assert other._root_tag.text() == "" and other._root_tag.isHidden()
     assert not [line for line in log_lines(other) if "KiCad reads its libraries from" in line]
 
 
@@ -906,7 +919,7 @@ def test_tag_follows_a_switch(qtbot, make_root_window):
     window._request_switch(b, Source.CHOSEN)
     qtbot.waitUntil(lambda: window._root == b and window._worker is None, timeout=30000)
 
-    assert window._root_tag.text() == Source.CHOSEN.value
+    assert window._root_tag.text() == "" and window._root_tag.isHidden()
     assert window._root_tag.toolTip() == ""
 
 
@@ -1014,7 +1027,7 @@ def test_offer_yes_writes_both_variables_and_clears_the_amber_tag(qtbot, make_ro
 
     desired = library_scanner._desired_path_vars(b)
     assert config_vars(make_root_window) == desired
-    assert window._root_tag.text() == Source.CHOSEN.value
+    assert window._root_tag.text() == "" and window._root_tag.isHidden()
     assert not [line for line in log_lines(window) if line.startswith("KiCad still points at")]
 
 
@@ -1198,10 +1211,6 @@ def one_library(root):
     return ScanResult(symbol_libs=[SymbolLibrary("X", "Custom/Symbols/X.kicad_sym", "Custom")])
 
 
-def change_button(window):
-    return next(b for b in window.findChildren(QPushButton) if b.text() == "Change Folder...")
-
-
 def test_new_and_open_actions_head_the_file_menu(make_root_window):
     window = make_root_window()
     actions = file_menu(window).actions()[:5]
@@ -1224,21 +1233,17 @@ def test_new_and_open_actions_head_the_file_menu(make_root_window):
     assert file_menu(window).actions()[5].isSeparator()
 
 
-def test_change_folder_button_ends_the_row(make_root_window):
+def test_collection_box_has_no_change_folder_button(make_root_window):
     window = make_root_window()
-    button = change_button(window)
-    row = window.centralWidget().layout().itemAt(0).layout()
-    assert row.itemAt(row.count() - 1).widget() is button
-    assert button is window._change_folder_btn
-    assert button.toolTip() == "Open another library collection"
-    assert not button.autoDefault()
-    assert button.minimumHeight() >= 28
+    assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
+    assert not hasattr(window, "_change_folder_btn")
+    # switching stays in the File menu
+    assert window._act_choose_folder.text() == "&Open Library Collection..."
 
 
-@pytest.mark.parametrize("how", ["action", "button"])
-def test_choose_dialog_opens_window_modal(make_root_window, fake_choose, how):
+def test_choose_dialog_opens_window_modal(make_root_window, fake_choose):
     window = make_root_window()
-    (window._act_choose_folder.trigger if how == "action" else window._change_folder_btn.click)()
+    window._act_choose_folder.trigger()
     assert len(fake_choose.instances) == 1
     dialog = fake_choose.instances[0]
     assert dialog.current == window._root
@@ -1307,7 +1312,6 @@ def test_choose_refused_while_busy(qtbot, make_root_window, fake_choose):
     qtbot.waitUntil(lambda: len(make_root_window.scan_calls) == 1, timeout=30000)
     try:
         assert not window._act_choose_folder.isEnabled()
-        assert not window._change_folder_btn.isEnabled()
         text = BUSY_TEXTS["scan"]
         window._open_choose_folder()
         assert fake_choose.instances == []
@@ -1317,7 +1321,6 @@ def test_choose_refused_while_busy(qtbot, make_root_window, fake_choose):
         make_root_window.gate.set()
     settle_scan(qtbot, window)
     assert window._act_choose_folder.isEnabled()
-    assert window._change_folder_btn.isEnabled()
 
 
 class FakeNewCollectionDialog(QObject):
@@ -1581,7 +1584,7 @@ def test_focus_goes_to_import_when_empty(make_root_window):
 
 def test_root_row_never_takes_focus(make_root_window):
     window = make_root_window()
-    assert window.focusWidget() is not window._change_folder_btn
+    assert window.focusWidget() is not window._root_path
     assert window._root_path.focusPolicy() == Qt.FocusPolicy.NoFocus
 
 
@@ -1631,7 +1634,7 @@ def test_focus_waits_for_the_path_variable_question(qtbot, make_root_window, mon
 
 
 def test_row_controls_fit_at_900px(qtbot, make_root_window):
-    """Backstop: a 200-character path and the amber tag never push Change Folder... out of a 900 px window."""
+    """Backstop: a 200-character path and the amber tag never push Import Part... or Rescan out of a 900 px window."""
     root = make_collection(make_root_window.tmp_path / "lib")
     window = make_root_window(root)
     long_path = ("C:/" + "/".join(["very_long_folder_name_x"] * 9))[:200]
@@ -1642,10 +1645,10 @@ def test_row_controls_fit_at_900px(qtbot, make_root_window):
     window.show()
     qtbot.waitExposed(window)
     qtbot.wait(50)
-    button = change_button(window)
-    assert button.isVisible()
-    assert button.mapTo(window, button.rect().topRight()).x() <= window.width()
-    assert button.width() >= button.sizeHint().width()
+    for button in (window._import_btn, window._rescan_btn):
+        assert button.isVisible()
+        assert button.mapTo(window, button.rect().topRight()).x() <= window.width()
+        assert button.width() >= button.sizeHint().width()
 
 
 def test_default_dialog_class_is_the_real_one():

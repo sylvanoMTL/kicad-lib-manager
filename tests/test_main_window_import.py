@@ -1001,16 +1001,18 @@ def test_busy_state_controls(qtbot, make_window):
     assert [c.isEnabled() for c in controls] == [True] * len(controls)
 
 
-def test_toolbar_import_button_first(qtbot, make_window, monkeypatch):
+def test_import_button_in_the_collection_box(qtbot, make_window, monkeypatch):
     w = make_window([scan_with()])
-    # Item 0 is the Library folder row (Phase 15); the toolbar row follows it
-    toolbar = w.centralWidget().layout().itemAt(1).layout()
-    assert toolbar.itemAt(0).widget() is w._import_btn
+    # The button acts on the collection, so it sits in the Library collection box, right before Rescan
+    assert w._import_btn.parent() is w._collection_box
+    row = next(
+        item.layout() for item in map(w._collection_box.layout().itemAt, range(w._collection_box.layout().count()))
+        if item.layout() is not None
+    )
+    widgets = [row.itemAt(i).widget() for i in range(row.count()) if row.itemAt(i).widget() is not None]
+    assert widgets == [w._import_btn, w._rescan_btn]
     assert w._import_btn.text() == "Import Part..."
     assert w._import_btn.toolTip() == "Import a vendor package (Ctrl+I)"
-    assert toolbar.itemAt(1).spacerItem() is not None
-    assert toolbar.itemAt(1).spacerItem().sizeHint().width() == 16
-    assert toolbar.itemAt(2).widget() is w._select_all_btn
     assert w._import_btn.styleSheet() == ""
 
     calls = []
