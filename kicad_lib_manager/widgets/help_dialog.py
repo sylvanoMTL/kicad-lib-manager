@@ -636,8 +636,10 @@ HELP_PAGES["importing"] = _wrap(
     "table. A name that already points at another library that exists, or at an entry "
     "you added by hand, is left alone and a warning says so. The install writes into the "
     "<code>sym-lib-table</code> and <code>fp-lib-table</code> of the KiCad project picked in "
-    "the KiCad project box. With no KiCad project picked, or a folder that is not one, no list "
-    "is written and the Library tables row and the log say why.</p>"
+    "the KiCad project box. An install into a library the project's lists already hold writes nothing and needs no project, "
+    "even while the project is open in KiCad. When a row must be added or pointed at the installed library and there is "
+    "no KiCad project picked, the folder is not one, or the project is open in KiCad, no list is written and a message, "
+    "the Library tables row and the log say why.</p>"
     "<p>When KiCad's global lists also hold a library this install wrote or pointed at the "
     "installed library, the Library tables row and the log add an amber note naming it: the "
     "project uses its own row, which wins over the global one. The install never changes a "
@@ -647,6 +649,10 @@ HELP_PAGES["importing"] = _wrap(
     "commit that is refused or fails are also shown in a message box over this window; the window's own "
     "line and the log keep the same sentence. Hints that appear by themselves, such as the note that "
     "KiCad is running, only write to the window and the log.</p>"
+    "<p>The Library tables step shows its own message box after an install: when it could not write a list, "
+    "and, as a note that the install is done, when KiCad's global lists also hold a library of the install, "
+    "when a name is already used by another row, when a library is left out of the lists "
+    "(press <b>Generate Tables</b> to add it) or when KiCad reads another library folder.</p>"
 )
 
 HELP_PAGES["catalog"] = _wrap(

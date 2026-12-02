@@ -1542,6 +1542,16 @@ def test_user_guide_describes_install_pin_and_restore_with_the_project_rules():
     assert "a message and the log say why" in generating
 
 
+def test_importing_page_says_when_install_needs_a_project():
+    # plan 18-18 (WR-04): an install into a listed library needs no project; a row to add or repoint does
+    importing = _page_text("importing").casefold()
+    assert "writes nothing and needs no project" in importing
+    assert "open in kicad" in importing
+    assert "a message, the library tables row and the log say why" in importing
+    assert "library tables step shows its own message box" in importing
+    assert "with no kicad project picked, or a folder that is not one, no list is written" not in importing
+
+
 def test_overview_explains_messages():
     raw = HELP_PAGES["overview"]
     assert "<h3>Messages</h3>" in raw
