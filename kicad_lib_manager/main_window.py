@@ -177,6 +177,8 @@ _BUSY_CATALOG_DOWNLOAD = (
 )
 # The status tip of the main window's controls while the catalog works, and why the catalog window's actions wait
 _WAIT_FOR_CATALOG = "Wait for the library catalog to finish."
+# The title of the dialog of a library-folder switch or of Show Library Folder in Explorer that did not happen (A4)
+_FOLDER_TITLE = "Library Folder"
 # The KiCad project box: its placeholder, and the tooltip of Generate Tables while no project is picked (D-06)
 _PICK_PROJECT_TEXT = "Pick a KiCad project"
 # Line A and line B under the toolbar (TBL-04, TBL-06)
@@ -915,17 +917,17 @@ class MainWindow(QMainWindow):
     def _open_library_folder(self):
         """File > Show Library Folder in Explorer: hand the existing folder to the desktop, nothing else."""
         if not self._root.is_dir():
-            self._log.log(
-                f"Cannot open {self._root}: the folder no longer exists. Choose another library folder.",
-                "error",
-            )
+            text = f"Cannot open {self._root}: the folder no longer exists. Choose another library folder."
+            self._log.log(text, "error")
+            self._notify(_FOLDER_TITLE, [text], "error")
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._root))):
-            self._log.log(
+            text = (
                 f"Could not open {self._root} in Explorer. "
-                "Check that a file manager is installed, then try again.",
-                "warning",
+                "Check that a file manager is installed, then try again."
             )
+            self._log.log(text, "warning")
+            self._notify(_FOLDER_TITLE, [text], "warning")
 
     def _build_ui(self):
         central = QWidget()
@@ -1152,6 +1154,7 @@ class MainWindow(QMainWindow):
     def _refuse_switch(self, text: str):
         self._log.log(text, "warning")
         self.statusBar().showMessage(text, 5000)
+        self._notify(_FOLDER_TITLE, [text], "warning")
 
     def _request_switch(self, path: Path, source: Source):
         """Switch to a folder after checking it off the GUI thread (Recent, Use KiCad's Folder).
@@ -1182,7 +1185,9 @@ class MainWindow(QMainWindow):
         self._root_checks.append(task)
 
     def _on_root_check_failed(self, text: str):
-        self._log.log(f"Library folder step failed: {text}", "error")
+        line = f"Library folder step failed: {text}"
+        self._log.log(line, "error")
+        self._notify(_FOLDER_TITLE, [line], "error")
 
     def _on_root_checked(self, seq: int, path: Path, source: Source, check):
         if seq != self._root_check_seq or self._closing:
@@ -1195,6 +1200,7 @@ class MainWindow(QMainWindow):
             text = f"Not using {path}: {check.reason}"
             self._log.log(text, "error")
             self.statusBar().showMessage(text, 5000)
+            self._notify(_FOLDER_TITLE, [text], "error")
 
     def _switch_root(self, path: Path, source: Source) -> bool:
         """Make path the library folder and rescan it in full; False when the window is busy (nothing changes).
