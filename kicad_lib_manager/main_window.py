@@ -2959,6 +2959,9 @@ class MainWindow(QMainWindow):
             # nothing is written without a confirm. _path_var_busy stays set meanwhile.
             self._start_path_var_check()
             return
+        # A4: a warning or an error of the step is also said in one dialog (the log lines above stay); the user's
+        # own answers (Retry, No) say nothing, and KiCad being open is the only warning of a step that is done
+        self._notify_issues(_PATH_VARS_TITLE, issues, ("config.kicad_running",), ("config.retry", "config.declined"))
         if self._offer_from_switch:
             self._offer_from_switch = False
             if any(issue.code == "config.declined" for issue in issues):
@@ -3754,14 +3757,18 @@ class MainWindow(QMainWindow):
             self._log_catalog_rescanned(followup, merged, previous)
             followup.applied = True
         except Exception as e:
-            self._log.log(STEP_FAILED.format(text=f"{type(e).__name__}: {e}"), "error")
+            line = STEP_FAILED.format(text=f"{type(e).__name__}: {e}")
+            self._log.log(line, "error")
+            self._notify("Library Catalog", [line], "error", origin=self._catalog)
             followup.applied = False
         finally:
             self._end_refreshing()
         try:
             self._finish_catalog_followup()
         except Exception as e:
-            self._log.log(STEP_FAILED.format(text=f"{type(e).__name__}: {e}"), "error")
+            line = STEP_FAILED.format(text=f"{type(e).__name__}: {e}")
+            self._log.log(line, "error")
+            self._notify("Library Catalog", [line], "error", origin=self._catalog)
             self._catalog_followup = None
             self._end_catalog_finishing()
 
@@ -3769,7 +3776,9 @@ class MainWindow(QMainWindow):
         followup = self._catalog_followup
         if followup is None:
             return
-        self._log.log(STEP_FAILED.format(text=text), "error")
+        line = STEP_FAILED.format(text=text)
+        self._log.log(line, "error")
+        self._notify("Library Catalog", [line], "error", origin=self._catalog)
         self._catalog_full_scan(followup)
 
     def _catalog_full_scan(self, followup: _CatalogFollowup):
