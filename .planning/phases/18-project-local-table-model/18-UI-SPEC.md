@@ -518,3 +518,36 @@ Symbols  [Select All] [Deselect All] [Rescan]          Footprints
 | Event | Copy |
 |-------|------|
 | Tooltip of the tick column, Select All and Deselect All with no project | `Pick a KiCad project first: the ticks are the libraries of that project.` |
+
+## Gap-closure amendment 3 (2026-12-02, owner look 18-25)
+
+Owner decisions and one finding from the 18-25 owner look. Where this section and the sections above (amendments 1 and 2 included) disagree, this section wins. Copy in backticks is the contract; details marked **(discretion)** are the planner's.
+
+### A11. Import Part and Rescan get their own action bar (replaces the A7 placement of both buttons)
+
+```
+┌ Library collection ───────────────────────────────────────────────────────┐
+│ <collection folder>                                                         │
+│ <source sentence> / ⚠ <warnings>              (only when there is one)      │
+└────────────────────────────────────────────────────────────────────────────┘
+┌ KiCad project ────────────────────────────────────────────────────────────┐
+│ [ board                                   v ] [Browse...] [Generate Tables] │
+│ <project folder>  or  ⚠ <state sentence>   (line A)                         │
+│ Library lists are written into this KiCad project.        (line B, muted)  │
+└────────────────────────────────────────────────────────────────────────────┘
+[ + Import Part into Custom... ]                                    [Rescan]
+Symbols  [Select All] [Deselect All]                        Footprints
+```
+
+- One slim row (no group box, no title) between the KiCad project box and the trees: on the left the button `+ Import Part into Custom...`, on the right `Rescan`. It is always visible, also above the empty-collection page (which then needs no Import Part button of its own; its text keeps pointing at Import Part).
+- The Import Part button is filled with an accent colour that is not the blue of Generate Tables (green; **(discretion: the exact shade, as long as its white text keeps a contrast of at least 4.5:1, and its disabled look is the normal disabled look)**), at normal button height. Its tooltip, shortcut text, enabled state and busy reasons are those of Import Part today; File > Import Part... (`Ctrl+I`) and drag and drop stay.
+- Rescan keeps its tooltip, shortcut, enabled state and busy reasons. The Symbols heading keeps only Select All and Deselect All; the Custom row and the Symbols heading carry no Import Part button.
+- The window's minimum width does not grow.
+
+### A12. Locked ticks look locked (extends A8)
+
+While the ticks are locked (A8), the check boxes of both trees are drawn greyed (the disabled look of a check box), the library names, sources and status keep their normal colours and stay readable, and the right-click menu, selection, scrolling and expand/collapse keep working **(discretion: how, as long as the rows' text is not greyed and unlocking restores the normal look)**.
+
+### A13. The KiCad-open check reads the program names directly (replaces the A9a mechanism)
+
+The 18-25 owner look showed the one retry is not enough: `tasklist` stalls for more than 5 s while KiCad starts (a probe saw one read time out right at KiCad's start, the next take 2.2 s; normal reads take 1.1-1.5 s), so both reads can fall inside the stall. On Windows the process names are read with the Toolhelp snapshot (`CreateToolhelp32Snapshot` with `Process32FirstW` / `Process32NextW` through `ctypes`, names only, no subprocess, no per-process query); `tasklist` with its retry stays only as the fallback when the snapshot cannot be taken. The strict check keeps its meaning: an empty or failed listing is unknown (None), never "KiCad closed". The busy cursor of A9 stays.
