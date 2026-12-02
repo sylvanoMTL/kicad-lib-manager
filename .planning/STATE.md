@@ -4,17 +4,17 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
-status: executing
-stopped_at: Completed 18-24-PLAN.md
-last_updated: "2026-12-02T17:21:44.098Z"
+status: verifying
+stopped_at: Completed 18-25-PLAN.md (gate green, owner look found 3 gaps)
+last_updated: "2026-12-02T21:40:45.303Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: e238487dae4e6b360a1536e47afddc7dc9bac42e
+state_head: 65766c07873c6946c6139f464ff34979361354ce
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 104
-  completed_plans: 103
+  completed_plans: 104
   percent: 50
 ---
 
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 ## Current Position
 
-Phase: 18 (Project-Local Table Model) — READY TO EXECUTE
-Plan: 19 of 19
-Status: Ready to execute
+Phase: 18 (Project-Local Table Model) — GAP ROUND 3 OPEN
+Plan: 25 of 25 executed
+Status: All 25 plans executed; the 18-25 owner look found 3 gaps (G1 Toolhelp process read, G2 action bar, G3 greyed locked ticks); plan a third gap round
 Last activity: 2026-12-02 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
@@ -142,6 +142,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P22 | 40 min | 3 tasks | 10 files |
 | Phase 18 P23 | 7 min | 3 tasks | 6 files |
 | Phase 18 P24 | 35min | 3 tasks | 12 files |
+| Phase 18 P25 | owner look | 1 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -262,6 +263,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-22: the path-variable dialog rule keys on whether the confirm was called (_path_var_asked); a requested step (the catalog's Set Path Variables...) always shows its warnings and errors; the question and dialog open over the step's origin window through _question_parent
 - [Phase 18]: 18-23: plan-time licence-page refusals are shown in one dialog titled after the job, joined with a blank line; they stay unlogged
 - [Phase 18]: 18-24: the strict process check reads once more after a failed read; the wait cursor wraps only the check_write calls; box labels use the shortest distinguishing end of the folder
+- [Phase 18]: 18-25 G2: Import Part into Custom... (green) and Rescan move to their own always-visible action bar between the project box and the trees (owner decision, replaces the A7 placement)
+- [Phase 18]: 18-25 G3: locked tick check marks must look greyed (disabled look); names and status stay readable (owner decision)
+- [Phase 18]: 18-25 G1: process names are read with the Windows Toolhelp snapshot, tasklist only as fallback, because tasklist stalls while KiCad starts
 
 ### Pending Todos
 
@@ -287,6 +291,7 @@ block Phase 17. Open, non-blocking:
 - [Backlog]: 999.1 regroup the main-window menus (now MENU-01..MENU-03, Phase 19); 999.3 re-test the KiCad-open question from the main checkout; 999.4 Finishing strip with a real kicad-cli rebuild
 - [From v1.0]: Phase 4 WR-04 deferred as REF-01 (split `build_plan`); Phase 4 IN-01/02/03/05 and Phase 5 IN-01..IN-06 not addressed. REVIEW-DISPOSITION files under `milestones/v1.0-phases/` and `milestones/v2.0-phases/`.
 - Before 17-20 (owner): commit the untracked REFLECTION.md in the main checkout first (owner decision 2026-11-29; the conversion script refuses on untracked files; written into the 17-20 steps). The dropped (disabled) flags half is resolved by quick task 261129-kvy (d44af1b; simulated on a copy of the real table: 246 of 246 stay disabled)
+- Phase 18 gap round 3 open: G1 (Toolhelp process read, owner step 5 failed), G2 (action bar), G3 (greyed locked ticks); TBL-03..TBL-07 not marked complete
 
 ### Quick Tasks Completed
 
@@ -316,8 +321,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T17:21:42.096Z
-Stopped at: Completed 18-24-PLAN.md
+Last session: 2026-12-02T21:40:42.958Z
+Stopped at: Completed 18-25-PLAN.md (gate green, owner look found 3 gaps)
 Resume file: None
 
 ## Operator Next Steps
