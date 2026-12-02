@@ -37,7 +37,7 @@ from ..catalog.licences import LicenceClass
 from ..catalog.manifest import CatalogEntry
 from ..catalog.status import Check, State
 from ..models import Issue, Severity
-from . import catalog_pages, theme
+from . import catalog_pages, notify, theme
 from .background import BackgroundTask, run_in_background
 from .catalog_pages import (
     AddByUrlPage, AddPreviewPage, LicencePage, PackagePreviewPage, RemovePage, ReviewPage, UpdatePreviewPage,
@@ -261,6 +261,11 @@ LOG_STOPPED_REINSTALLING = "Stopped reinstalling {name}. Nothing was added."
 LOG_DISCARDED = "Discarded the download of {name}. Nothing was added."
 LOG_DISCARD_FAILED = "Could not delete the downloaded copy of {name}: {text}"
 LOG_COULD_NOT = "Could not {verb} {name}: {text}"
+# the title of the dialog a refused or failed job shows over the window (A4, category D), by the kind of the flow
+_ACTION_TITLES = {
+    "add": "Add Library", "reinstall": "Reinstall Library", "update": "Update Library", "remove": "Remove Library",
+    "url": "Add by URL",
+}
 LOOKING_TEXT = "Looking for changes in {name}..."
 UPDATING_NAME_TEXT = "Updating {name}..."
 REMOVING_NAME_TEXT = "Removing {name}..."
@@ -2221,9 +2226,11 @@ class CatalogDialog(QDialog):
         if self._pending_close is None:
             phase = job.phase
             if phase == "plan":
+                self._notify_failure(self._failure_kind(), STEP_FAILED.format(text=text), Severity.ERROR)
                 self._leave_pages(clear_selection=bool(self._flow and self._flow.url))
             elif phase == "check":
                 self._url_page.show_refusals([Issue(Severity.ERROR, "catalog.step_failed", CHECK_CRASHED_TEXT)])
+                self._notify_failure("url", CHECK_CRASHED_TEXT, Severity.ERROR)
             elif phase == "stage":
                 self._show_refusal(Issue(Severity.ERROR, "catalog.step_failed", STAGE_CRASHED_TEXT))
             elif phase == "register":
@@ -2235,6 +2242,7 @@ class CatalogDialog(QDialog):
                     self._package_page.show_notice(REGISTER_CRASHED_TEXT)
                 else:
                     self._preview_page.show_notice(REGISTER_CRASHED_TEXT)
+                    self._notify_failure(self._failure_kind(), REGISTER_CRASHED_TEXT, Severity.ERROR)
             elif phase == "look":
                 self._show_update_refusal(Issue(Severity.ERROR, "catalog.step_failed", UPDATE_CRASHED_TEXT))
             elif phase == "apply":
@@ -2251,6 +2259,7 @@ class CatalogDialog(QDialog):
                         self._start_view_read()  # KiCad's folders may have changed before the worker failed
                 self.refresh()  # the disk may have changed before the worker failed
             else:  # discard
+                self._notify_failure(self._failure_kind(), STEP_FAILED.format(text=text), Severity.ERROR)
                 self._staged = None
                 self._leave_pages(clear_selection=bool(self._flow and self._flow.url))
         self._emit_busy()
@@ -2578,6 +2587,7 @@ class CatalogDialog(QDialog):
             return  # stopped: the address page stays as it was, the field editable
         if isinstance(value, Issue):
             self._url_page.show_refusals([value])
+            self._notify_failure("url", value.text, value.severity)
             return
         checked, plan = value
         ref = checked.ref
@@ -2665,11 +2675,13 @@ class CatalogDialog(QDialog):
         if flow is None:
             return
         verb = "reinstall" if flow.kind == "reinstall" else "add"
-        self.log_line.emit(LOG_COULD_NOT.format(verb=verb, name=flow.name, text=issue.text), "error")
+        logged = LOG_COULD_NOT.format(verb=verb, name=flow.name, text=issue.text)
+        self.log_line.emit(logged, "error")
         heading = (catalog_pages.REINSTALL_HEADING if flow.kind == "reinstall" else catalog_pages.ADD_HEADING).format(name=flow.name)
         self._preview_page.show_refusal(issue, can_retry=issue.code in RETRY_CODES, heading=heading)
         self._enter_page("preview")
         self._emit_outcome(flow, ok=False)
+        self._notify_failure(self._failure_kind(), logged, issue.severity)
 
     def _emit_outcome(self, flow: _Flow, *, ok: bool, **fields) -> None:
         kind = flow.kind if flow.kind in ("reinstall", "update", "remove") else "add"
@@ -2703,8 +2715,10 @@ class CatalogDialog(QDialog):
         verb = "reinstall" if flow.kind == "reinstall" else "add"
         if errors:  # the download is still waiting: the preview shows why, and Add Library or Discard Download remain
             text = errors[0].text
-            self.log_line.emit(LOG_COULD_NOT.format(verb=verb, name=flow.name, text=text), "error")
+            logged = LOG_COULD_NOT.format(verb=verb, name=flow.name, text=text)
+            self.log_line.emit(logged, "error")
             self._preview_page.show_notice(text)
+            self._notify_failure(self._failure_kind(), logged, errors[0].severity)
             return
         for issue in issues:
             self.log_line.emit(issue.text, issue.severity.value)
@@ -2812,6 +2826,24 @@ class CatalogDialog(QDialog):
         name = flow.name if flow is not None else ""
         text = issue.text if issue.text.startswith(f"Could not {verb} ") else LOG_COULD_NOT.format(verb=verb, name=name, text=issue.text)
         self.log_line.emit(text, "error")
+        self._notify_failure(self._failure_kind(verb), text, issue.severity)
+
+    def _failure_kind(self, kind: str | None = None) -> str:
+        """The kind of the flow in progress for the title of its dialog: url for Add by URL, else the verb or the flow's own kind."""
+        flow = self._flow
+        if flow is not None and (flow.url or flow.kind == "url"):
+            return "url"
+        return kind or (flow.kind if flow is not None else "")
+
+    def _notify_failure(self, kind: str, text: str, severity: Severity) -> None:
+        """One dialog over the window for a refused or failed job the user started; its page and the log keep the line (A4).
+
+        Called once per branch and never from a helper another notifying helper calls, so one job never shows two boxes.
+        Nothing is shown with no flow in progress or while a close waits for the job.
+        """
+        if self._flow is None or self._pending_close is not None:
+            return
+        notify.show_outcome(self, _ACTION_TITLES.get(kind, "Library Catalog"), [text], "error" if severity is Severity.ERROR else "warning")
 
     def _on_vars_clicked(self) -> None:
         row = self.current_row()
@@ -3121,6 +3153,7 @@ class CatalogDialog(QDialog):
                 self.log_line.emit(issue.text, issue.severity.value)
             self._remove_page.show_refusal(errors[0])
             self._emit_outcome(flow, ok=False)
+            self._notify_failure("remove", errors[0].text, errors[0].severity)
             return
         for issue in issues:
             self.log_line.emit(issue.text, issue.severity.value)

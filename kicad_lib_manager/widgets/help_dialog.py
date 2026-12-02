@@ -643,6 +643,10 @@ HELP_PAGES["importing"] = _wrap(
     "project uses its own row, which wins over the global one. The install never changes a "
     "global list. After a write the project moves to the top of the recent list in the KiCad "
     "project box.</p>"
+    "<p>A package that is refused or cannot be read, an install that fails, and a switch to main or a "
+    "commit that is refused or fails are also shown in a message box over this window; the window's own "
+    "line and the log keep the same sentence. Hints that appear by themselves, such as the note that "
+    "KiCad is running, only write to the window and the log.</p>"
 )
 
 HELP_PAGES["catalog"] = _wrap(
@@ -747,6 +751,10 @@ HELP_PAGES["catalog"] = _wrap(
     "free disk space, when the folder is already there, when the repository holds no usable library, only the old "
     "KiCad 5 format, or only a Plugin and Content Manager package, or when its 3D models are kept in a way the "
     "catalog does not support. Nothing is added then.</p>"
+    "<p>A step you started that is refused or fails, whether an add, a reinstall, an update, a removal or "
+    "an address you pasted, is also shown in a message box over this window; the message area under the "
+    "buttons and the log keep the same sentence. The checks for updates and the reading of KiCad's list "
+    "run by themselves and only write to the log.</p>"
     "<p>A library from KiCad's add-on list is added with the same buttons, but KiCad's way: its pages show KiCad's "
     "version and the section <b>Names in KiCad</b>, and KiCad adds its libraries to its library lists the next time "
     "it starts. The next section explains it.</p>"
@@ -914,6 +922,9 @@ HELP_PAGES["migrating"] = _wrap(
     "migration again.</p>"
     "<p>Close KiCad before you run the migration: a locked file stops it. The migration "
     "window checks for KiCad again right before it writes anything.</p>"
+    "<p>A check that refuses to start the migration, a run that is refused or fails, and a switch to "
+    "main or a commit that is refused or fails are also shown in a message box over this window; the "
+    "window's own pages and the log keep the same lines.</p>"
     "<p>Before the first write, the app tags the current commit "
     "<code>pre-atomic</code>, so the state before the migration is always recoverable "
     "from that tag, even after the migration commits its own changes.</p>"
