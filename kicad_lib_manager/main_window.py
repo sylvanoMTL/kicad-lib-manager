@@ -51,6 +51,7 @@ from .settings import (
     add_library_recent, clear_library_root, load_library_recent, save_library_root,
     addon_index_file, addon_read_store_file, scan_cache_folder,
 )
+from .widgets import notify
 from .widgets.library_table import LibraryTableWidget
 from .widgets.log_panel import LogPanel
 from .widgets.refresh_overlay import RefreshOverlay
@@ -186,6 +187,12 @@ _MODEL_LINE_TIP = (
     "set of libraries."
 )
 _GENERATE_TIP = "Generate sym-lib-table and fp-lib-table from selected libraries"
+# The title of every Generate Tables dialog, whichever window started it (A4)
+_GENERATE_TITLE = "Generate Tables"
+# What a Generate that wrote says in its done-with-a-warning dialog (the log keeps every other line too)
+_DONE_WARNING_CODES = (
+    "table.removed_gone", "table.path_clash", "table.external_clash", "generate.split_pair", "generate.shadowed",
+)
 _CATALOG_WAIT_SCAN = "Wait for the scan in the main window to end."
 _CATALOG_WAIT_IMPORT = "Close the import window first."
 _CATALOG_WAIT_MIGRATION = "Close the migration window first."
@@ -685,7 +692,7 @@ class MainWindow(QMainWindow):
         self._act_generate.setShortcut(QKeySequence("Ctrl+G"))
         self._act_generate.setToolTip(_GENERATE_TIP)
         self._act_generate.setStatusTip(_GENERATE_TIP)
-        self._act_generate.triggered.connect(self._on_generate)
+        self._act_generate.triggered.connect(lambda: self._on_generate())
         file_menu.addAction(self._act_generate)
 
         self._act_restore = QAction("&Restore Backup...", self)
@@ -1013,7 +1020,7 @@ class MainWindow(QMainWindow):
 
         self._generate_btn = QPushButton("Generate Tables")
         self._generate_btn.setStyleSheet(PRIMARY_BUTTON_QSS)
-        self._generate_btn.clicked.connect(self._on_generate)
+        self._generate_btn.clicked.connect(lambda: self._on_generate())
         toolbar.addWidget(self._generate_btn)
         # Generate waits for a project; typing a folder enables it again (no disk access, no log per keystroke)
         self._dest_combo.currentTextChanged.connect(self._refresh_generate_controls)
@@ -3103,10 +3110,34 @@ class MainWindow(QMainWindow):
                 "info",
             )
 
-    def _on_generate(self) -> list[Issue]:
+    def _dialog_parent(self, origin=None):
+        """The window an outcome dialog opens over: the window the action started from.
+
+        `origin` when given; else the open migration window, else the open import window (both are
+        window-modal, so an action of the main window that runs while one is open came from it); else
+        the main window.
+        """
+        if origin is not None:
+            return origin
+        if self._migration_dialog is not None:
+            return self._migration_dialog
+        if self._import_dialog is not None:
+            return self._import_dialog
+        return self
+
+    def _notify(self, title: str, lines, level: str, *, done: bool = False, origin=None) -> None:
+        """The one dialog call of this module: an outcome of an action the user started, over its window.
+
+        The caller has logged the same lines; background messages (the start, the automatic scans, the
+        update checks, the add-on folder read) never come here.
+        """
+        notify.show_outcome(self._dialog_parent(origin), title, lines, level, done=done)
+
+    def _on_generate(self, *, origin=None) -> list[Issue]:
         if not self._scan_result:
             return self._generate_stop(
-                Issue(Severity.ERROR, "generate.no_scan", "No scan results available. Please wait for scan.")
+                Issue(Severity.ERROR, "generate.no_scan", "No scan results available. Please wait for scan."),
+                origin,
             )
 
         sym_selected = [lib for lib in self._scan_result.symbol_libs if lib.selected]
@@ -3118,7 +3149,7 @@ class MainWindow(QMainWindow):
             ticked=bool(sym_selected or fp_selected),
         )
         if check.issue is not None:
-            return self._generate_stop(check.issue)
+            return self._generate_stop(check.issue, origin)
         project = check.state
 
         # Ctrl+G and a click can arrive before the box is confirmed, so the ticks are made to belong to the project
@@ -3129,7 +3160,7 @@ class MainWindow(QMainWindow):
             return self._generate_stop(Issue(
                 Severity.WARNING, "generate.ticks_changed",
                 kicad_project.TICKS_CHANGED_TEXT.format(name=project.name),
-            ))
+            ), origin)
 
         self._log.log(
             f"Generating the library lists of {project.name} "
@@ -3188,9 +3219,10 @@ class MainWindow(QMainWindow):
         """KiCad's global settings folders: the ones no table write may go into (D-02, scratch-aware)."""
         return kicad_global_folders(CHECKOUT_CONFIG_BASE)
 
-    def _generate_stop(self, issue: Issue) -> list[Issue]:
-        """An early stop of Generate Tables: logged at its own level and returned for the caller."""
+    def _generate_stop(self, issue: Issue, origin=None) -> list[Issue]:
+        """An early stop of Generate Tables: logged at its own level, shown in one dialog, returned for the caller."""
         self._log_issues([issue])
+        self._notify(_GENERATE_TITLE, [issue.text], notify.level_for([issue]), origin=origin)
         return [issue]
 
     def _on_rescan(self):
