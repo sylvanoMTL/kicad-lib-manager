@@ -297,6 +297,10 @@ class _PostInstall:
     fp_rel_path: str | None
     new_footprint_lib: bool
     scan_started: bool = False
+    # The wrong-checkout warning of the install (D-26), one more line of the Install Part dialog
+    checkout_text: str | None = None
+    # Set by the table step when a table was written: the path variables are offered after the dialog
+    sync_path_vars: bool = False
 
     @property
     def new_library(self) -> bool:
@@ -2268,7 +2272,7 @@ class MainWindow(QMainWindow):
         Runs after the selection step, whether the rescan succeeded (result) or failed
         (None): the table entries come from the install plan, not from the scan. Only the
         installed library's own entries are written, never the tree's ungenerated
-        selection (D-17), so write_tables is deliberately not used here.
+        selection (D-17), so write_project_tables is deliberately not used here.
         """
         pending, self._pending_post_install = self._pending_post_install, None
         self._refresh_library_actions()
@@ -2289,60 +2293,92 @@ class MainWindow(QMainWindow):
                     "library_list", f"Updated; {library} was not found in the scan", Severity.WARNING
                 )
 
-        # The one shared check (Phase 18, D-02, D-04, D-05): a refusal writes nothing, makes no backup and asks
-        # nothing; the part stays installed and the row says why no list was written
-        check = kicad_project.check_write(
-            self._dest_text(), global_folders=self._global_folders(),
+        problems, warnings = self._install_tables(pending)
+        if pending.checkout_text is not None:
+            warnings.append(pending.checkout_text)
+        # One dialog for the whole table step (A4): a refusal or a failed write at its level, else the
+        # done-with-a-warning sentences; the rows and the log lines are already set
+        if problems:
+            self._notify("Install Part", [issue.text for issue in problems] + warnings, notify.level_for(problems))
+        elif warnings:
+            self._notify("Install Part", warnings, "warning", done=True)
+        # The path variables are offered after the dialog, like Generate: after every table write, never silently
+        if pending.sync_path_vars:
+            self._sync_path_vars()
+
+    def _install_tables(self, pending: _PostInstall) -> tuple[list[Issue], list[str]]:
+        """The table step of Install Part: set the Library tables row and the Generate hint, write what must be written.
+
+        Returns the refusal or ERROR Issues of the step and the sentences of a step that is done with a warning
+        (the shadowing line, a name clash, the library left out of the lists), in that order. Every row update and
+        log line is made here. The shared project check (Phase 18, D-02, D-04, D-05) runs only before a write that
+        adds or repoints a row (WR-04): a refusal writes nothing, makes no backup and asks nothing; the part stays
+        installed and the row says why no list was written.
+        """
+        library = pending.library
+        footprint = (
+            (pending.footprint_library, pending.fp_rel_path)
+            if pending.footprint_library and pending.fp_rel_path
+            else None
         )
-        if check.issue is not None:
-            self._log_issues([check.issue])
-            self._set_import_status("tables", check.issue.text, check.issue.severity)
-            return
-        dest = check.state.folder
+        warnings: list[str] = []
 
         if pending.new_library:
+            check = kicad_project.check_write(
+                self._dest_text(), global_folders=self._global_folders(),
+            )
+            if check.issue is not None:
+                self._log_issues([check.issue])
+                self._set_import_status("tables", check.issue.text, check.issue.severity)
+                return [check.issue], warnings
             # The footprint library's entry is offered whenever it is a folder of this repo, new or not,
-            # so a shared Atomic_Footprints missing from fp-lib-table is added (WR-05); add_library_entries
+            # so a shared Atomic_Footprints missing from fp-lib-table is added (WR-05); add_project_entries
             # leaves a table that already lists it unchanged
             added = add_project_entries(
-                dest,
+                check.state.folder,
                 symbol=(library, pending.sym_rel_path) if pending.new_symbol_lib else None,
-                footprint=(
-                    (pending.footprint_library, pending.fp_rel_path)
-                    if pending.footprint_library and pending.fp_rel_path
-                    else None
-                ),
+                footprint=footprint,
                 repo_root=self._root,
                 stock=self._stock_descriptions(),
             )
             issues = added.issues
             self._log_issues(issues)
             text, severity = self._tables_outcome(issues)
-            text, severity = self._after_install_write(check.state, added, text, severity)
+            text, severity, shadow = self._after_install_write(check.state, added, text, severity)
             self._set_import_status("tables", text, severity)
-            # Same rule as Generate: the path variables are offered for change after every
-            # table write, never written silently
-            self._sync_path_vars()
-            return
+            if shadow is not None:
+                warnings.append(shadow.text)
+            warnings.extend(self._clash_texts(issues))
+            pending.sync_path_vars = True
+            return [issue for issue in issues if issue.severity is Severity.ERROR], warnings
 
-        # The libraries the tables must list: the symbol library, and the footprint library when
-        # it is a folder of this repo (one outside the repo is never in fp-lib-table, D-16).
-        # An existing library is never added here (D-04): a stale entry is repointed, a clash is
-        # warned about, and a library the tables lack keeps the Generate hint. An unreadable
-        # table now shows its read error in the tables row instead of the Generate hint.
-        repointed = add_project_entries(
-            dest,
-            symbol=(library, pending.sym_rel_path),
-            footprint=(
-                (pending.footprint_library, pending.fp_rel_path)
-                if pending.footprint_library and pending.fp_rel_path
-                else None
-            ),
-            repo_root=self._root,
-            add_missing=False,
-            stock=self._stock_descriptions(),
+        # An existing library is never added here (D-04): a stale entry is repointed, a clash is warned about,
+        # and a library the tables lack keeps the Generate hint. The libraries the tables must list are the
+        # symbol library and the footprint library when it is a folder of this repo (one outside the repo is
+        # never in fp-lib-table, D-16). With no project in the box there are no lists to look at: nothing is
+        # written, nothing is refused and the row keeps "Not needed: existing libraries".
+        state = kicad_project.resolve(self._dest_text(), self._global_folders())
+        if state.kind != kicad_project.PROJECT:
+            return [], warnings
+        entries = dict(
+            symbol=(library, pending.sym_rel_path), footprint=footprint, repo_root=self._root,
+            add_missing=False, stock=self._stock_descriptions(),
         )
-        issues = repointed.issues
+        # A dry run reads the two small lists once, at the end of an install the user started, like the install's
+        # own write (an accepted user-initiated exception to WR-02, which is about the box handlers): it writes,
+        # backs up and creates nothing, and names the rows a real call would repoint
+        looked = add_project_entries(state.folder, dry_run=True, **entries)
+        result = looked
+        project = state
+        if looked.sym_written or looked.fp_written:
+            check = kicad_project.check_write(self._dest_text(), global_folders=self._global_folders())
+            if check.issue is not None:
+                self._log_issues([check.issue])
+                self._set_import_status("tables", check.issue.text, check.issue.severity)
+                return [check.issue], warnings
+            project = check.state
+            result = add_project_entries(project.folder, **entries)
+        issues = result.issues
         not_listed = {issue.text for issue in issues if issue.code == "table.not_listed"}
         missing = [
             name for name, table in (
@@ -2357,10 +2393,13 @@ class MainWindow(QMainWindow):
             for issue in issues
         ):
             text, severity = self._tables_outcome(issues)
-            text, severity = self._after_install_write(check.state, repointed, text, severity)
+            text, severity, shadow = self._after_install_write(project, result, text, severity)
             self._set_import_status("tables", text, severity)
+            if shadow is not None:
+                warnings.append(shadow.text)
+        warnings.extend(self._clash_texts(issues))
         if any(issue.code == "table.entry_updated" for issue in issues):
-            self._sync_path_vars()
+            pending.sync_path_vars = True
         if missing:
             names = " and ".join(dict.fromkeys(missing))
             two = len(set(missing)) > 1
@@ -2370,24 +2409,32 @@ class MainWindow(QMainWindow):
             )
             self._log_issues([Issue(Severity.WARNING, "import.not_in_tables", hint)])
             self._set_import_status("generate_hint", f"⚠ {hint}", Severity.WARNING)
+            warnings.append(hint)
+        return [issue for issue in issues if issue.severity is Severity.ERROR], warnings
+
+    @staticmethod
+    def _clash_texts(issues: list[Issue]) -> list[str]:
+        """The sentences of the name clashes among the Issues of a table write (a row left out of the lists)."""
+        return [issue.text for issue in issues if issue.code in ("table.path_clash", "table.external_clash")]
 
     def _after_install_write(self, project: kicad_project.ProjectState, added: AddResult,
-                             text: str, severity: Severity) -> tuple[str, Severity]:
+                             text: str, severity: Severity) -> tuple[str, Severity, Issue | None]:
         """After Install Part wrote or repointed a row: remember the project and name a shadowed global library.
 
         Nothing happens when no row changed. The shadowing line (D-12, TBL-07) is logged as a warning and appended
-        to the Library tables row after a space, which raises the row to a warning. Returns the row's text and severity.
+        to the Library tables row after a space, which raises the row to a warning. Returns the row's text and
+        severity, and the shadowing Issue (None when there is none).
         """
         if not (added.sym_written or added.fp_written):
-            return text, severity
+            return text, severity, None
         self._remember_project(project)
         shadow = kicad_project.shadow_issue(kicad_project.shadowed_names(
             added.sym_written, added.fp_written, self._global_folders(),
         ))
         if shadow is None:
-            return text, severity
+            return text, severity, None
         self._log_issues([shadow])
-        return f"{text} {shadow.text}", Severity.WARNING
+        return f"{text} {shadow.text}", Severity.WARNING, shadow
 
     def _set_import_status(self, row: str, text: str, severity: Severity):
         """Update a status row of the Result view; nothing happens once the dialog is closed."""
@@ -2706,6 +2753,7 @@ class MainWindow(QMainWindow):
             footprint_library=plan.footprint_library if in_repo else None,
             fp_rel_path=plan.pretty_path.relative_to(root).as_posix() if in_repo else None,
             new_footprint_lib=plan.new_footprint_lib and in_repo,
+            checkout_text=text,
         )
         self.statusBar().showMessage(f"Installed {plan.symbol_name} into {result.library}", 5000)
         self._set_import_status("library_list", "Rescanning...", Severity.INFO)
