@@ -194,11 +194,13 @@ def test_claude_md_describes_the_library_folder():
         "Use KiCad's Folder",
         "Recent Library Collections",
         "Show Library Folder in Explorer",
-        "Change Folder...",
+        "Library collection",
         "separate from Install Part and Generate Tables",
         "--library-root",
     ):
         assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
+    # the window has no button to change the folder: switching is in the File menu
+    assert "Change Folder..." not in gui_behavior
     assert "new collection" in gui_behavior.casefold()
 
     # edge SPLIT-08 ordering: four sources in this order, then the first-run window

@@ -292,15 +292,17 @@ def test_generating_page_explains_project_lists():
     for claim in (
         "library lists", "shadows", "restore backup", "pcm_", "kicad_lib_github", "sym-lib-table", "fp-lib-table",
         "before it reads its global lists", "backs up", "no longer in the collection", "names each one and says why",
-        "writes no row for them", "moving an old project over", ".kicad_pro", "name (folder)", "picking a project",
+        "writes no row for them", "moving an old project over", ".kicad_pro", "the same name", "picking a project",
         "read from the project's own library lists", "atomic_", "a grey line", "why the folder is refused",
         "reads the ticks of the project in the box first", "never uses another project of that folder",
-        "greyed out until the box holds a usable kicad project",
+        "greyed out until the box holds a usable kicad project", "a line under the project box",
     ):
         assert claim in section, claim
     # the project step and the library folder page speak of the KiCad project, not the Destination box
     page = _page_text("generating").casefold()
-    assert "name (folder)" in page[: page.index("project library lists")]
+    assert "the same name" in page[: page.index("project library lists")]
+    assert "name (folder)" not in page
+    assert "line under the toolbar" not in page
     assert "defaults to the repository root" not in page
     assert "stays as it is when you switch the library folder" in _page_text("library_folder")
     assert "follows the new folder" not in _page_text("library_folder")
@@ -1445,13 +1447,14 @@ def test_help_library_folder_page():
     page = _page_text("library_folder")
     for text in (
         "New Library Collection...", "Open Library Collection...", "Use KiCad's Folder",
-        "Recent Library Collections", "Show Library Folder in Explorer", "Change Folder...",
+        "Recent Library Collections", "Show Library Folder in Explorer", "Library collection",
         "--library-root", "KICAD_LIBMGR_ROOT", "branch main", "Nothing is committed", "stay uncommitted",
         "No is the default", "separate from Install Part and Generate Tables",
         "all your KiCad projects use the libraries in that folder",
     ):
         assert text in page, text
-    for old in ("Choose Library Folder", "Recent Library Folders", "Open Library Folder in", "Choose Folder..."):
+    for old in ("Choose Library Folder", "Recent Library Folders", "Open Library Folder in", "Choose Folder...",
+                "Change Folder...", "set by --library-root"):
         assert old not in page, old
     importing = _page_text("importing")
     assert "no parent option is shown" in importing
