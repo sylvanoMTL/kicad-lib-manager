@@ -441,6 +441,15 @@ def split_issue(name: str, footprints: list[str]) -> Issue | None:
 MAX_REMEMBERED = 10
 
 
+def project_from_file(file: Path) -> ProjectState:
+    """The PROJECT state a stored .kicad_pro path stands for, from the path alone: no disk access (WR-02).
+
+    The name follows the rule of resolve: the file name without the suffix, whatever its letter case. Whether the
+    file still exists is for remembered_projects to find out, off the GUI thread.
+    """
+    return ProjectState(PROJECT, folder=file.parent, name=file.name[: -len(PROJECT_SUFFIX)], file=file)
+
+
 def remembered_projects(entries: Collection[str], global_folders: Collection[Path]) -> list[ProjectState]:
     """The projects the stored recent entries stand for, newest first, at most MAX_REMEMBERED (D-06).
 

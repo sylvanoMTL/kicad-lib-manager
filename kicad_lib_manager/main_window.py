@@ -565,8 +565,10 @@ class MainWindow(QMainWindow):
         # Which saved recent folders exist, as last checked off the GUI thread (unknown counts as existing)
         self._recent_exists: dict[str, bool] = {}
         self._recent_check: BackgroundTask | None = None
-        # The existence check of the Destination entries after a switch (WR-08); a newer one replaces it
-        self._dest_check: BackgroundTask | None = None
+        # The check of the recent list of the KiCad project box (which projects still exist), run off the GUI thread
+        # after a Browse pick, a Generate or an Install Part; a newer one replaces it (_project_list_seq)
+        self._project_list_check: BackgroundTask | None = None
+        self._project_list_seq = 0
         # The project the box resolves to (line A) and the check that is finding it out off the GUI thread; only the
         # newest answer may show (_project_seq). _ticks_for is the .kicad_pro (normalised) the ticks were last read
         # from or written to, _ticks_pending says a picked project waits for the running scan to end (D-07).
@@ -1319,10 +1321,19 @@ class MainWindow(QMainWindow):
         no project or several) are dropped silently, and the library folder is never put in (D-06). The saved
         history itself is never rewritten.
         """
+        states = kicad_project.remembered_projects(history, self._global_folders())
+        self._fill_dest_items(states)
+        return states
+
+    def _fill_dest_items(self, states: list[kicad_project.ProjectState]):
+        """Fill the KiCad project box from project states, the first one current; no disk access.
+
+        An item reads "Name (folder)", its data is the project's .kicad_pro path and its tooltip the folder. No
+        state means an empty box.
+        """
         combo = self._dest_combo
         combo.blockSignals(True)
         combo.clear()
-        states = kicad_project.remembered_projects(history, self._global_folders())
         for state in states:
             combo.addItem(state.display, str(state.file))
             combo.setItemData(combo.count() - 1, str(state.folder), Qt.ItemDataRole.ToolTipRole)
@@ -1331,14 +1342,90 @@ class MainWindow(QMainWindow):
             combo.setEditText("")
         combo.blockSignals(False)
         self._refresh_generate_controls()
-        return states
 
     def _remember_project(self, state: kicad_project.ProjectState):
-        """Put a written or picked project at the top of the recent list and show it (its .kicad_pro path is stored)."""
-        self._set_dest_items(add_dest_to_history(str(state.file)))
+        """Put a written or picked project at the top of the recent list and show it (its .kicad_pro path is stored).
+
+        The box is refilled at once from the project and the projects it already holds, without disk access; which of
+        them still exist is checked afterwards off the GUI thread (WR-02).
+        """
+        history = add_dest_to_history(str(state.file))
+        states = [state]
+        seen = {os.path.normcase(str(state.file))}
+        combo = self._dest_combo
+        for index in range(combo.count()):
+            data = combo.itemData(index, Qt.ItemDataRole.UserRole)
+            if not data or os.path.normcase(str(data)) in seen:
+                continue
+            seen.add(os.path.normcase(str(data)))
+            states.append(kicad_project.project_from_file(Path(str(data))))
+        self._fill_dest_items(states[: kicad_project.MAX_REMEMBERED])
         self._project = state
         self._project_text = self._dest_text()
         self._show_project(state)
+        self._check_project_list(history)
+
+    def _check_project_list(self, history: list[str]):
+        """Find out off the GUI thread which remembered projects still exist; the newest answer refills the box.
+
+        The settings folder of KiCad is listed on the task too, so nothing here touches the disk on the GUI thread.
+        """
+        self._project_list_seq += 1
+        seq = self._project_list_seq
+        if self._project_list_check is not None:
+            self._project_list_check.cancel()
+            self._project_list_check = None
+        config_base = CHECKOUT_CONFIG_BASE
+        entries = list(history)
+
+        def work():
+            return kicad_project.remembered_projects(entries, kicad_global_folders(config_base))
+
+        # On failure the box keeps its items
+        self._project_list_check = run_in_background(
+            work,
+            lambda states: self._on_project_list_checked(seq, states),
+            lambda _text: None,
+            name="project-list-check",
+        )
+
+    def _on_project_list_checked(self, seq: int, states: list[kicad_project.ProjectState]):
+        """Drop the projects the check found gone; what the owner sees stays: the current project or the typed text.
+
+        The previous current item stays current when its project is still listed; a typed text (an item without a
+        project) stays as the edit text; when the current project is gone the first item takes its place and line A
+        follows it.
+        """
+        if self._closing or seq != self._project_list_seq:
+            return
+        self._project_list_check = None
+        combo = self._dest_combo
+        files = [str(state.file) for state in states]
+        listed = [
+            str(data) for data in (combo.itemData(i, Qt.ItemDataRole.UserRole) for i in range(combo.count())) if data
+        ]
+        if listed == files:
+            return
+        current = combo.currentText()
+        index = combo.currentIndex()
+        current_file = combo.itemData(index, Qt.ItemDataRole.UserRole) if index >= 0 else None
+        if current_file and current != combo.itemText(index):
+            current_file = None  # an edited text is typed text
+        self._fill_dest_items(states)
+        keys = [os.path.normcase(file) for file in files]
+        if current_file and os.path.normcase(str(current_file)) in keys:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(keys.index(os.path.normcase(str(current_file))))
+            combo.blockSignals(False)
+            return
+        if not current_file and current.strip():
+            combo.blockSignals(True)
+            combo.setCurrentIndex(-1)
+            combo.setEditText(current)
+            combo.blockSignals(False)
+            self._refresh_generate_controls()
+            return
+        self._resolve_project()  # the current project is gone: line A follows the first item or the empty box
 
     # ── The project line (line A, TBL-04) ────────────────────────────────────────────────────
 
@@ -1468,63 +1555,6 @@ class MainWindow(QMainWindow):
         combo.blockSignals(False)
         self._project_text = self._dest_text()
         self._refresh_generate_controls()
-
-    def _prune_dest_items(self):
-        """Check off the GUI thread which project items still exist, then drop the gone ones."""
-        combo = self._dest_combo
-        entries = [
-            str(data) for data in (combo.itemData(i, Qt.ItemDataRole.UserRole) for i in range(combo.count())) if data
-        ]
-        if not entries:
-            return
-        folders = self._global_folders()
-
-        def work():
-            return {entry: kicad_project.resolve(entry, folders).kind == kicad_project.PROJECT for entry in entries}
-
-        if self._dest_check is not None:
-            self._dest_check.cancel()
-        # On failure the box keeps its entries
-        self._dest_check = run_in_background(
-            work, self._on_dest_existence, lambda _text: None, name="destination-check"
-        )
-
-    def _on_dest_existence(self, found: dict):
-        """Drop the items the background check found gone; a typed text that is none of the items stays."""
-        if self._closing:
-            return
-        combo = self._dest_combo
-        current = combo.currentText()
-        items = [
-            (combo.itemText(i), combo.itemData(i, Qt.ItemDataRole.UserRole),
-             combo.itemData(i, Qt.ItemDataRole.ToolTipRole))
-            for i in range(combo.count())
-        ]
-        kept = [item for item in items if not item[1] or found.get(item[1], True)]
-        if len(kept) == len(items):
-            return
-        gone_texts = {item[0] for item in items if item not in kept}
-        combo.blockSignals(True)
-        combo.clear()
-        for text, data, tip in kept:
-            combo.addItem(text, data)
-            if tip is not None:
-                combo.setItemData(combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
-        kept_texts = [item[0] for item in kept]
-        if current in kept_texts:
-            combo.setCurrentIndex(kept_texts.index(current))
-        else:
-            combo.setCurrentIndex(0 if kept else -1)
-            if current.strip() and current not in gone_texts:
-                # A typed text that is not one of the items stays (finding 12 of 17-38): only the items that are
-                # gone leave the box, never the text the owner typed
-                combo.setEditText(current)
-            elif not kept:
-                combo.setEditText("")
-        combo.blockSignals(False)
-        self._refresh_generate_controls()
-        if combo.currentText() != current:
-            self._resolve_project()
 
     def _keep_typed_destination(self):
         """A typed folder that is none of the entries becomes the box's current entry when editing ends (finding 12).
@@ -3135,18 +3165,20 @@ class MainWindow(QMainWindow):
                 issues.append(shadow)
         self._log_issues(issues)
 
+        # The written project goes to the top of the recent list, before the path-variable question; a write that
+        # failed remembers nothing (IN-01). The ticks now match its lists, so a later pick of the same project does
+        # not read them again
+        if not written.failed:
+            self._remember_project(project)
+            if project.file is not None:
+                self._ticks_for = os.path.normcase(str(project.file))
+
         # D-26: warn, never block -- the tables above are already written
         self._check_checkout("generate")
 
         # Offer KiCad path variable changes (never written silently), independent of
         # how the table writes went
         self._sync_path_vars()
-
-        # The written project goes to the top of the recent list; the ticks now match its lists, so a later pick of
-        # the same project does not read them again
-        self._remember_project(project)
-        if not written.failed and project.file is not None:
-            self._ticks_for = os.path.normcase(str(project.file))
         return issues
 
     def _global_folders(self) -> list[Path]:
@@ -3840,10 +3872,10 @@ class MainWindow(QMainWindow):
         # A check still blocked on a dead drive is abandoned on its daemon thread, never waited for
         for task in self._root_checks:
             task.cancel()
-        if self._dest_check is not None:
-            self._dest_check.cancel()
         if self._project_check is not None:
             self._project_check.cancel()
+        if self._project_list_check is not None:
+            self._project_list_check.cancel()
         # An update check still asking GitHub is ended through its cancel event (its git process with it), never
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
