@@ -2455,3 +2455,137 @@ def test_ticks_locked_until_a_project_is_picked(qtbot, make_window):
         assert button.isEnabled()
         assert button.toolTip() == "" and button.statusTip() == ""
     assert window._generate_btn.isEnabled() and window._act_generate.isEnabled()
+
+
+@pytest.mark.parametrize("kind", ["global", "plain", "several", "gone", "missing_file"])
+def test_ticks_lock_follows_the_project_box_states(qtbot, make_window, tmp_path, make_project, kind):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    text = _unusable_text(kind, make_window, tmp_path, make_project)
+    buttons = (window._select_all_btn, window._deselect_all_btn)
+
+    confirm(window, text)
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+    assert _ticks_are_locked(window)
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == TICKS_LOCKED
+    assert window._tree._fp_tree.headerItem().toolTip(0) == TICKS_LOCKED
+
+    # text typed after the answer and not confirmed is no state: the ticks are editable, as Generate is enabled
+    window._dest_combo.setEditText(text + "x")
+    assert not window._tree.ticks_locked()
+    assert all(row.flags() & Qt.ItemFlag.ItemIsUserCheckable for row in _library_rows(window))
+    for button in buttons:
+        assert button.isEnabled()
+        assert button.toolTip() == "" and button.statusTip() == ""
+
+    # confirming a project gives the ticks back
+    confirm(window, str(project))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    assert not window._tree.ticks_locked()
+    assert all(button.isEnabled() for button in buttons)
+
+
+def test_ticks_lock_while_the_folder_is_checked(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    window = make_window(ticked_scan())
+    first = make_project(tmp_path / "first", "first", remember=False)
+    gate = threading.Event()
+    real = kicad_project.resolve
+
+    def slow(text, folders):
+        gate.wait(10)
+        return real(text, folders)
+
+    monkeypatch.setattr(kicad_project, "resolve", slow)
+    confirm(window, str(first))
+
+    assert _ticks_are_locked(window)
+    for button in (window._select_all_btn, window._deselect_all_btn):
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == "Checking the folder..."
+    assert window._tree._sym_tree.headerItem().toolTip(0) == "Checking the folder..."
+
+    gate.set()
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    assert not window._tree.ticks_locked()
+    assert window._select_all_btn.isEnabled()
+    assert window._select_all_btn.toolTip() == ""
+
+
+def test_busy_reasons_win_over_the_tick_lock(qtbot, make_window):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+    buttons = (window._select_all_btn, window._deselect_all_btn)
+    assert all(button.toolTip() == TICKS_LOCKED for button in buttons)
+
+    # a running scan: the buttons have no tip of their own, the lock stays on the trees
+    window._set_scan_running(True)
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == ""
+    assert window._tree.ticks_locked()
+    window._set_scan_running(False)
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == TICKS_LOCKED
+
+    # the catalog's refresh overlay covers the trees
+    window._refreshing = True
+    window._refresh_busy_controls()
+    assert not window._tree.isEnabled()
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == ""
+    window._refreshing = False
+    window._refresh_busy_controls()
+    assert window._tree.isEnabled()
+    for button in buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == button.statusTip() == TICKS_LOCKED
+
+    # with a project in the box a scan still disables them and the end gives them back
+    window._use_destination(str(make_window.project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    window._set_scan_running(True)
+    assert not window._select_all_btn.isEnabled()
+    window._set_scan_running(False)
+    assert window._select_all_btn.isEnabled() and window._select_all_btn.toolTip() == ""
+
+
+def test_programmatic_ticks_work_while_locked(qtbot, make_window):
+    scan = ticked_scan()
+    window = make_window(scan)
+    project = make_window.project
+    before = folder_state(project)
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+    assert _ticks_are_locked(window)
+    sym_item = window._tree._sym_items[scan.symbol_libs[0].rel_path]
+    assert sym_item.checkState(0) == Qt.CheckState.Checked
+
+    # the read-back of a picked project (it holds no list, so nothing of ticked_scan is an Atomic_ library)
+    state = kicad_project.resolve(str(project), [])
+    assert state.kind == kicad_project.PROJECT
+    window._apply_project_ticks(scan, state)
+    window._populate_tree(scan)
+
+    sym_item = window._tree._sym_items[scan.symbol_libs[0].rel_path]
+    assert sym_item.checkState(0) == Qt.CheckState.Unchecked
+    assert _ticks_are_locked(window)
+
+    # a Rescan's populate keeps the lock and the ticks
+    scan.symbol_libs[0].selected = True
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    assert _ticks_are_locked(window)
+    assert window._tree._sym_items[scan.symbol_libs[0].rel_path].checkState(0) == Qt.CheckState.Checked
+
+    # nothing of it wrote or backed up a list
+    assert folder_state(project) == before
