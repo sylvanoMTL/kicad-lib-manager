@@ -20,6 +20,8 @@ _SOURCE_ROLE = Qt.ItemDataRole.UserRole + 1
 _IMPORT_COLUMN = 3
 # True on every item of the read-only KiCad add-ons group (the group, its packages and their libraries)
 _ADDON_ROLE = Qt.ItemDataRole.UserRole + 2
+# A row's own column-0 tooltip, kept here while the tick lock shows its sentence in that place (A8, A10)
+_TIP_ROLE = Qt.ItemDataRole.UserRole + 3
 
 # The last top-level group of both trees (D-41): the libraries in KiCad's add-on folder, shown and never ticked
 ADDONS_GROUP_TEXT = "KiCad add-ons"
@@ -116,6 +118,9 @@ class LibraryTableWidget(QWidget):
         self._import_source = ""
         self._import_row_btn: QToolButton | None = None
         self._import_fallback: QToolButton | None = None
+        # The tick lock (A8): while set, no tick can be changed by the user; the sentence is the tooltip of the tick column
+        self._ticks_locked = False
+        self._ticks_tip = ""
 
         self._sym_tree.itemChanged.connect(self._on_sym_item_changed)
         self._sym_tree.itemDoubleClicked.connect(self._on_sym_item_double_clicked)
@@ -180,6 +185,57 @@ class LibraryTableWidget(QWidget):
             self._sym_tree.resizeColumnToContents(_IMPORT_COLUMN)
             self._import_row_btn = button
         self._import_fallback.setVisible(group is None)
+
+    def set_ticks_locked(self, locked: bool, tip: str = "") -> None:
+        """Lock the tick boxes of both trees, or give them back (A8).
+
+        A locked group or library row loses ItemIsUserCheckable, which Qt reads for mouse clicks, the Space key and
+        double-clicks alike; the rows stay enabled, so the check marks stay drawn and the trees still scroll, expand,
+        select and keep their menu. Code still sets ticks (a read-back, Select All of the window, a rescan), and
+        neither locking nor unlocking changes a tick or runs the footprint sync. tip is the tooltip of the tick
+        column (the header and every group and library row) while locked.
+        """
+        if (locked, tip) == (self._ticks_locked, self._ticks_tip):
+            return  # the window asks on every keystroke of the project box
+        self._ticks_locked = locked
+        self._ticks_tip = tip
+        self._apply_tick_lock()
+
+    def ticks_locked(self) -> bool:
+        return self._ticks_locked
+
+    def _apply_tick_lock(self) -> None:
+        """Bring every group and library row of both trees to the stored lock state (the add-on group is never touched)."""
+        locked = self._ticks_locked
+        previous = self._updating
+        self._updating = True  # a flag or tooltip change must not run the item-changed handlers
+        try:
+            for tree in (self._sym_tree, self._fp_tree):
+                tree.headerItem().setToolTip(0, self._ticks_tip if locked else "")
+                for index in range(tree.topLevelItemCount()):
+                    group = tree.topLevelItem(index)
+                    if group.data(0, _ADDON_ROLE):
+                        continue
+                    self._lock_row(group, locked)
+                    for child_index in range(group.childCount()):
+                        child = group.child(child_index)
+                        if isinstance(child.data(0, Qt.ItemDataRole.UserRole), (SymbolLibrary, FootprintLibrary)):
+                            self._lock_row(child, locked)
+        finally:
+            self._updating = previous
+
+    def _lock_row(self, item: QTreeWidgetItem, locked: bool) -> None:
+        if locked:
+            if item.data(0, _TIP_ROLE) is None:
+                item.setData(0, _TIP_ROLE, item.toolTip(0))
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            item.setToolTip(0, self._ticks_tip)
+            return
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        kept = item.data(0, _TIP_ROLE)
+        if kept is not None:
+            item.setToolTip(0, kept)
+            item.setData(0, _TIP_ROLE, None)
 
     @staticmethod
     def _heading_font() -> QFont:
@@ -339,6 +395,9 @@ class LibraryTableWidget(QWidget):
         # Render the selected flags as given; footprint selection is never recomputed here
         self._append_addons()
         self._place_import_button()
+        # The rows above are made checkable; a scan that ends while the ticks are locked leaves them locked
+        if self._ticks_locked:
+            self._apply_tick_lock()
 
     def set_addons(self, scan: AddonScan | None):
         """Show the libraries of KiCad's add-on folder as the last group of both trees, or take the group away.

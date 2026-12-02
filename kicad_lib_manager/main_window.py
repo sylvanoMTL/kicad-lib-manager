@@ -197,6 +197,8 @@ _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 _NO_SCAN_RESULT_TEXT = "No scan result yet; rescan first."
 # The KiCad project box: its placeholder, and the tooltip of Generate Tables while no project is picked (D-06)
 _PICK_PROJECT_TEXT = "Pick a KiCad project"
+# The tooltip of the tick column, Select All and Deselect All while the box holds no usable project (A8, A10)
+_TICKS_LOCKED_TEXT = "Pick a KiCad project first: the ticks are the libraries of that project."
 # Line A and line B under the toolbar (TBL-04, TBL-06)
 _CHECKING_TEXT = "Checking the folder..."
 _MODEL_LINE_TEXT = "Library lists are written into this KiCad project."
@@ -1124,6 +1126,9 @@ class MainWindow(QMainWindow):
         self._log = LogPanel()
         layout.addWidget(self._log)
 
+        # The trees exist now: the box may start empty, so the tick lock applies at once (A8)
+        self._refresh_generate_controls()
+
     def _show_root(self):
         """Show the library folder in the title and the Library folder row."""
         self.setWindowTitle(f"{_folder_name(self._root)} - {APP_TITLE}")
@@ -1713,15 +1718,11 @@ class MainWindow(QMainWindow):
         for control in (
             self._rescan_btn, self._act_rescan, self._act_set_kicad_path,
             self._act_generate, self._generate_btn, self._act_import,
-            self._import_part_action, self._select_all_btn, self._deselect_all_btn,
-            self._act_check_atomic, self._act_setup_chooser,
+            self._import_part_action, self._act_check_atomic, self._act_setup_chooser,
         ):
             waiting = catalog and any(control is gated for gated in catalog_gated)
             control.setEnabled(not scan and not waiting)
-        # While the refreshing overlay covers the lists, nothing in them may be ticked
-        if self._refreshing:
-            self._select_all_btn.setEnabled(False)
-            self._deselect_all_btn.setEnabled(False)
+        # Select All and Deselect All are decided by _refresh_tick_lock, reached last through _refresh_generate_controls
         self._tree.setEnabled(not self._refreshing)
         self._tree.set_library_rescan_enabled(not scan and not catalog)
         for control in catalog_gated:
@@ -1756,17 +1757,8 @@ class MainWindow(QMainWindow):
         """
         if getattr(self, "_generate_btn", None) is None:
             return  # the toolbar is still being built
-        blank = not kicad_project.clean_text(self._dest_text())
         catalog = self._catalog_busy()
-        reason = ""
-        if blank:
-            reason = _PICK_PROJECT_TEXT
-        elif self._project_check is not None:
-            reason = _CHECKING_TEXT
-        elif self._project.kind not in (kicad_project.PROJECT, kicad_project.EMPTY) and (
-            kicad_project.clean_text(self._dest_text()) == kicad_project.clean_text(self._project_text)
-        ):
-            reason = kicad_project.state_line(self._project) or ""
+        reason = self._project_box_reason()
         for control, normal in ((self._act_generate, _GENERATE_TIP), (self._generate_btn, "")):
             control.setEnabled(not self._scan_running and not catalog and not reason)
             if catalog:
@@ -1774,6 +1766,44 @@ class MainWindow(QMainWindow):
             tip = reason or normal
             control.setToolTip(tip)
             control.setStatusTip(tip)
+        self._refresh_tick_lock(reason)
+
+    def _project_box_reason(self) -> str:
+        """Why the KiCad project box holds no usable project right now, or "" when it does (A2, shared with A8).
+
+        The first that applies: a blank box (Pick a KiCad project), a folder being checked (Checking the folder...),
+        a resolved folder that is no project (line A's sentence without the warning sign; only while the box still
+        holds the text it was resolved for, so text typed and not yet confirmed counts as no state).
+        """
+        if not kicad_project.clean_text(self._dest_text()):
+            return _PICK_PROJECT_TEXT
+        if self._project_check is not None:
+            return _CHECKING_TEXT
+        if self._project.kind not in (kicad_project.PROJECT, kicad_project.EMPTY) and (
+            kicad_project.clean_text(self._dest_text()) == kicad_project.clean_text(self._project_text)
+        ):
+            return kicad_project.state_line(self._project) or ""
+        return ""
+
+    def _refresh_tick_lock(self, reason: str):
+        """Lock the ticks while the box holds no usable project, and decide Select All and Deselect All (A8, A10).
+
+        The ticks are the libraries of a project, so they can be changed only once a project is picked: the same
+        reason that greys out Generate Tables locks both trees. A running scan or the catalog refresh disables the
+        two buttons with no tip of their own; the lock's tip comes back when that ends while the box still holds no
+        project. Locking or unlocking never changes a tick.
+        """
+        if getattr(self, "_select_all_btn", None) is None or getattr(self, "_tree", None) is None:
+            return  # the trees are still being built
+        locked = bool(reason)
+        tip = _CHECKING_TEXT if reason == _CHECKING_TEXT else _TICKS_LOCKED_TEXT
+        self._tree.set_ticks_locked(locked, tip if locked else "")
+        busy = self._scan_running or self._refreshing
+        shown = tip if locked and not busy else ""
+        for button in (self._select_all_btn, self._deselect_all_btn):
+            button.setEnabled(not busy and not locked)
+            button.setToolTip(shown)
+            button.setStatusTip(shown)
 
     def _refresh_migrate_action(self):
         """Enable Migrate exactly when Custom still has something to migrate (D-13).
