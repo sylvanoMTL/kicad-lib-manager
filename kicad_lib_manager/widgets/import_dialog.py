@@ -64,6 +64,7 @@ from ..kicad_files import footprint_name, parse_bytes
 from ..kicad_process import kicad_running
 from ..models import Issue, Severity
 from ..settings import load_import_dir, save_import_dir
+from . import notify
 from .atomic_check_dialog import AtomicCheckDialog
 from .commit_panel import CommitPanel
 from .conflict_row import ConflictRow
@@ -1058,6 +1059,10 @@ class ImportDialog(QDialog):
         page_layout.addWidget(banner)
         self._failure_banner, self._failure_title, self._failure_body = banner, title, body
 
+    def _notify(self, title: str, lines, level: str):
+        """One dialog over this window for a refused or failed action; the window's own area and the log keep the line (A4)."""
+        notify.show_outcome(self, title, lines, level)
+
     def _show_failure(self, issues, backup_dir: Path | None, *, title: str | None = None):
         """Show why an install failed: every ERROR text on its own line, then the closing line (D-15).
 
@@ -1077,6 +1082,7 @@ class ImportDialog(QDialog):
         self._fit_failure_body()
         self._failure_body.verticalScrollBar().setValue(0)
         QTimer.singleShot(0, self._fit_failure_body)  # once the banner has its real width
+        self._notify("Install Part", [title, *lines, closing], "error")
 
     def _fit_failure_body(self):
         """Size the reasons box to its wrapped text, at most _FAILURE_LINES lines; beyond that it scrolls."""
@@ -1686,6 +1692,9 @@ class ImportDialog(QDialog):
         self._show_page(self._start_page)
         self._fit_to_screen(self._start_size())  # the window follows the list, inside the screen
         self._browse_btn.setFocus()
+        self._notify(
+            "Import Part", [issue.text for issue in shown] or [_NOTHING_FOUND], "error" if refused else "warning"
+        )
 
     def _allowed(self) -> frozenset[str] | None:
         """The stems the open tools allow, or None for the built-in snapshot."""
@@ -3439,7 +3448,9 @@ class ImportDialog(QDialog):
             self._start_probe(reprobe=True)  # the user's message and parent choice stay
             return
         texts = [i.text for i in outcome.issues if i.severity is Severity.ERROR] or [i.text for i in outcome.issues]
-        self._commit_panel.show_switch_failed(texts[0] if texts else "git could not switch Custom to main")
+        shown = texts[0] if texts else "git could not switch Custom to main"
+        self._commit_panel.show_switch_failed(shown)
+        self._notify("Commit", [shown], "error")
 
     def _on_switch_failed(self, worker: TaskWorker, text: str):
         if self._git_worker is worker:
@@ -3449,6 +3460,7 @@ class ImportDialog(QDialog):
         issue = Issue(Severity.ERROR, "commit.step_failed", f"Commit step failed: {text}")
         self.issues_logged.emit([issue])
         self._commit_panel.show_switch_failed(issue.text)
+        self._notify("Commit", [issue.text], "error")
 
     def _on_commit_file_activated(self, rel: str):
         """An amber file was opened (D-08, D-09, WR-02).
@@ -3510,6 +3522,9 @@ class ImportDialog(QDialog):
         # the fresh probe's branch then reaches the next run_commit through _on_commit_requested
         if not self._commit_panel.committed():
             self._start_probe(reprobe=True)
+            problems = [i for i in outcome.issues if i.severity in (Severity.ERROR, Severity.WARNING)]
+            if problems:
+                self._notify("Commit", [i.text for i in problems], notify.level_for(problems))
 
     def _on_commit_failed(self, worker: TaskWorker, text: str):
         issue = Issue(Severity.ERROR, "commit.step_failed", f"Commit step failed: {text}")

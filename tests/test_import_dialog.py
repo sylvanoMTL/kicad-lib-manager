@@ -6867,7 +6867,7 @@ def test_install_worker_failure_shows_a_dialog(qtbot, make_install_dialog, dialo
     (call,) = dialogs.calls
     assert call.parent is dialog
     assert (call.title, call.level) == ("Install Part", "error")
-    assert call.lines[1] == "Import step failed: disk gone"
+    assert call.lines[1] == "Import step failed: RuntimeError: disk gone"
 
 
 def test_refused_package_shows_a_dialog(qtbot, make_start_dialog, tmp_path, dialogs):
@@ -6906,7 +6906,8 @@ def test_failed_package_read_shows_a_dialog(qtbot, make_start_dialog, dialogs):
     wait_issue_box(qtbot, dialog)
 
     (call,) = dialogs.calls
-    assert (call.title, call.level, call.lines) == ("Import Part", "error", ("Import step failed: zip unreadable",))
+    assert call.lines == ("Import step failed: RuntimeError: zip unreadable",)
+    assert (call.title, call.level) == ("Import Part", "error")
 
 
 def test_failed_commit_shows_a_dialog(qtbot, make_install_dialog, dialogs):
@@ -6926,14 +6927,15 @@ def test_failed_commit_shows_a_dialog(qtbot, make_install_dialog, dialogs):
     assert (call.title, call.level, call.lines) == ("Commit", "error", (refusal.text,))
     assert panel.outcome_lines()[0] == f"✖ {refusal.text}"  # the panel keeps its line
 
-    # a successful commit records nothing more
-    dialog2 = make_install_dialog(probe_commit=fake_ready_probe(), run_commit=lambda *a, **k: fake_committed())
-    install_ul(qtbot, dialog2)
-    (panel2,) = commit_panel_of(dialog2)
-    qtbot.waitUntil(lambda: panel2.state() == "ready", timeout=30000)
-    panel2.commit_button.click()
-    qtbot.waitUntil(lambda: panel2.state() == "done" and not dialog2.is_committing(), timeout=30000)
-    assert len(dialogs.calls) == 1
+
+def test_successful_commit_shows_no_dialog(qtbot, make_install_dialog, dialogs):
+    dialog = make_install_dialog(probe_commit=fake_ready_probe(), run_commit=lambda *a, **k: fake_committed())
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=30000)
+    panel.commit_button.click()
+    qtbot.waitUntil(lambda: panel.state() == "done" and not dialog.is_committing(), timeout=30000)
+    assert dialogs.calls == []
 
 
 def test_failed_commit_step_shows_a_dialog(qtbot, make_install_dialog, dialogs):
@@ -6948,7 +6950,8 @@ def test_failed_commit_step_shows_a_dialog(qtbot, make_install_dialog, dialogs):
     qtbot.waitUntil(lambda: bool(dialogs.calls) and not dialog.is_committing(), timeout=30000)
 
     (call,) = dialogs.calls
-    assert (call.title, call.level, call.lines) == ("Commit", "error", ("Commit step failed: git vanished",))
+    assert call.lines == ("Commit step failed: RuntimeError: git vanished",)
+    assert (call.title, call.level) == ("Commit", "error")
 
 
 def test_failed_switch_shows_a_dialog(qtbot, make_install_dialog, dialogs):
@@ -6974,17 +6977,26 @@ def test_failed_switch_shows_a_dialog(qtbot, make_install_dialog, dialogs):
     assert call.parent is dialog
     assert (call.title, call.level, call.lines) == ("Commit", "error", (reason,))
 
+
+def test_switch_worker_failure_shows_a_dialog(qtbot, make_install_dialog, dialogs):
+    def probe(cplan, **kwargs):
+        return CommitProbe(
+            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
+        )
+
     def broken(cplan, **kwargs):
         raise RuntimeError("git vanished")
 
-    dialog2 = make_install_dialog(probe_commit=probe, switch_to_main=broken)
-    install_ul(qtbot, dialog2)
-    (panel2,) = commit_panel_of(dialog2)
-    qtbot.waitUntil(lambda: panel2.state() == "offer_switch", timeout=30000)
-    panel2._switch_button.click()
-    qtbot.waitUntil(lambda: len(dialogs.calls) == 2 and not dialog2.is_committing(), timeout=30000)
-    assert dialogs.calls[-1].lines == ("Commit step failed: git vanished",)
-    assert dialogs.calls[-1].level == "error"
+    dialog = make_install_dialog(probe_commit=probe, switch_to_main=broken)
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "offer_switch", timeout=30000)
+    panel._switch_button.click()
+    qtbot.waitUntil(lambda: bool(dialogs.calls) and not dialog.is_committing(), timeout=30000)
+    (call,) = dialogs.calls
+    assert call.lines == ("Commit step failed: RuntimeError: git vanished",)
+    assert (call.parent, call.title, call.level) == (dialog, "Commit", "error")
 
 
 def test_hints_show_no_dialog(qtbot, make_install_dialog, dialogs):
