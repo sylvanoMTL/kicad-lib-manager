@@ -350,8 +350,8 @@ def test_destination_history_skips_folders_that_no_longer_exist(make_window, tmp
     w._populate_dest_combo()
 
     items = [w._dest_combo.itemText(i) for i in range(w._dest_combo.count())]
-    assert items == [f"a ({existing_a})", f"b ({existing_b})"]
-    assert w._dest_combo.currentText() == f"a ({existing_a})"
+    assert items == ["a", "b"]
+    assert w._dest_combo.currentText() == "a"
     assert settings.load_dest_history() == saved
 
 
@@ -443,7 +443,7 @@ def test_generate_with_read_only_sym_table_logs_one_error_and_finishes(
     config = json.loads(make_window.config_file.read_text(encoding="utf-8"))
     assert config["environment"]["vars"]["KICAD_LIB_GITHUB"] == str(repo).replace("\\", "/")
     assert any("Updated" in ln for ln in lines)
-    assert w._dest_combo.itemText(0) == f"proj ({repo})"
+    assert w._dest_combo.itemText(0) == "proj"
 
 
 def test_generate_declined_leaves_kicad_config_untouched(qtbot, make_window, tmp_path):

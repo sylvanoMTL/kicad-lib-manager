@@ -541,7 +541,7 @@ def test_real_result_view_changes_the_destination_end_to_end(
     assert picks[0][1] == str(tmp_path / "gone")  # it starts in the folder the box held
     # the pick is resolved off the GUI thread: the box shows the project when the answer is in
     qtbot.waitUntil(lambda: w._project_check is None, timeout=30000)
-    assert w._dest_combo.currentText() == f"proj ({picked})"
+    assert w._dest_combo.currentText() == "proj (picked)"  # two projects named proj
     qtbot.waitUntil(lambda: dialog.destination_text() == f"proj ({picked})", timeout=30000)
     assert dialog._dest_note.isHidden()
     assert dialog.windowModality() == Qt.WindowModality.WindowModal
@@ -572,7 +572,7 @@ def test_destination_changed_in_the_result_view_is_used_by_generate(qtbot, make_
     dialog.destination_changed.emit(str(new))
     # the pick is resolved off the GUI thread; the box and the recent list follow its answer
     qtbot.waitUntil(lambda: w._project_check is None, timeout=30000)
-    assert w._dest_combo.currentText() == f"proj ({new})"
+    assert w._dest_combo.currentText() == "proj (newdest)"  # two projects named proj
     assert settings.load_dest_history()[0] == str(new / "proj.kicad_pro")
     # echoed back once the main window has resolved the picked project
     qtbot.waitUntil(lambda: dialog.destinations[-1] == f"proj ({new})", timeout=30000)

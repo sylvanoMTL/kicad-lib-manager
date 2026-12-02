@@ -1326,14 +1326,16 @@ class MainWindow(QMainWindow):
     def _fill_dest_items(self, states: list[kicad_project.ProjectState]):
         """Fill the KiCad project box from project states, the first one current; no disk access.
 
-        An item reads "Name (folder)", its data is the project's .kicad_pro path and its tooltip the folder. No
-        state means an empty box.
+        An item reads the project's name (or "Name (parent folder name)" when two share a name, see
+        kicad_project.box_labels), its data is the project's .kicad_pro path and its tooltip the folder. No state
+        means an empty box.
         """
         combo = self._dest_combo
         combo.blockSignals(True)
         combo.clear()
-        for state in states:
-            combo.addItem(state.display, str(state.file))
+        labels = kicad_project.box_labels([state.file for state in states])
+        for state, label in zip(states, labels):
+            combo.addItem(label, str(state.file))
             combo.setItemData(combo.count() - 1, str(state.folder), Qt.ItemDataRole.ToolTipRole)
         combo.setCurrentIndex(0 if combo.count() else -1)
         if not combo.count():
@@ -1524,7 +1526,7 @@ class MainWindow(QMainWindow):
         self._read_ticks_for(state)
 
     def _adopt_project_item(self, text: str, state: kicad_project.ProjectState):
-        """A typed project folder confirmed in the box becomes the current item "Name (folder)" (never saved).
+        """A typed project folder confirmed in the box becomes the current item "Name" (never saved).
 
         Only while the box still holds exactly the text the answer is for. An item of that project already in the
         list is used instead of a second one.
@@ -1545,10 +1547,14 @@ class MainWindow(QMainWindow):
             combo.removeItem(index)
             combo.setCurrentIndex(same - 1 if same > index else same)
         else:
-            combo.setItemText(index, state.display)
             combo.setItemData(index, file, Qt.ItemDataRole.UserRole)
             combo.setItemData(index, str(state.folder), Qt.ItemDataRole.ToolTipRole)
-            combo.setEditText(state.display)
+            # The labels depend on the whole list: another item of the same name gets its bracketed label too
+            held = [i for i in range(combo.count()) if combo.itemData(i, Qt.ItemDataRole.UserRole)]
+            labels = kicad_project.box_labels([Path(str(combo.itemData(i, Qt.ItemDataRole.UserRole))) for i in held])
+            for i, label in zip(held, labels):
+                combo.setItemText(i, label)
+            combo.setEditText(combo.itemText(index))
         combo.blockSignals(False)
         self._project_text = self._dest_text()
         self._refresh_generate_controls()

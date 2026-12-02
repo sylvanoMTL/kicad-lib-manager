@@ -301,7 +301,7 @@ def test_project_stays_on_a_switch(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     b = other_collection(make_root_window, "b")
     window = make_root_window(a)  # the fixture makes the library folder a project and remembers it
-    shown = f"proj ({a})"
+    shown = "proj"
     assert window._dest_combo.currentText() == shown
     history = settings.load_dest_history()
     items = [window._dest_combo.itemText(i) for i in range(window._dest_combo.count())]
@@ -430,11 +430,11 @@ def test_ticks_after_a_switch_come_from_the_projects_lists(qtbot, make_root_wind
     window = make_root_window(a)
     window._use_destination(str(project))
     qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
-    assert window._dest_combo.currentText() == f"board ({project})"
+    assert window._dest_combo.currentText() == "board"
 
     switch_to(qtbot, window, b)
 
-    assert window._dest_combo.currentText() == f"board ({project})"
+    assert window._dest_combo.currentText() == "board"
     chosen = {lib.nickname: lib.selected for lib in window._scan_result.symbol_libs}
     assert chosen == {"Listed": True, "Other": False}
 

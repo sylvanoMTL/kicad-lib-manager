@@ -15,7 +15,7 @@ import json
 import os
 import socket
 import stat
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -448,6 +448,28 @@ def project_from_file(file: Path) -> ProjectState:
     file still exists is for remembered_projects to find out, off the GUI thread.
     """
     return ProjectState(PROJECT, folder=file.parent, name=file.name[: -len(PROJECT_SUFFIX)], file=file)
+
+
+def box_labels(files: Sequence[Path]) -> list[str]:
+    """The item texts of the KiCad project box for these .kicad_pro files: no disk access.
+
+    An item reads the project's name (the file name without the suffix, the rule of resolve). When two or more files
+    share a name, letter case ignored, each of them reads "Name (parent folder name)", or the whole parent folder when
+    the folder has no name (a drive root), so two projects of one name stay apart. The full folder is each item's
+    tooltip and the item's data is the file: a label is never read as a path.
+    """
+    names = [file.name[: -len(PROJECT_SUFFIX)] if file.name.lower().endswith(PROJECT_SUFFIX) else file.stem
+             for file in files]
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name.casefold()] = counts.get(name.casefold(), 0) + 1
+    labels = []
+    for name, file in zip(names, files):
+        if counts[name.casefold()] > 1:
+            labels.append(f"{name} ({file.parent.name or file.parent})")
+        else:
+            labels.append(name)
+    return labels
 
 
 def remembered_projects(entries: Collection[str], global_folders: Collection[Path]) -> list[ProjectState]:

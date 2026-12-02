@@ -1298,6 +1298,29 @@ def test_typed_project_becomes_an_item(qtbot, make_window, tmp_path, make_projec
     assert settings.load_dest_history() == history  # the recent list changes only through Browse, Generate, Install
 
 
+def test_typed_project_of_a_listed_name_relabels_both_items(qtbot, make_window, tmp_path, make_project):
+    window = make_window(ticked_scan())
+    other = make_project(tmp_path / "other", "board", remember=False)
+    assert box_items(window) == ["board"]
+
+    confirm(window, str(other))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: len(box_items(window)) == 2, timeout=10000)
+
+    combo = window._dest_combo
+    by_file = {
+        combo.itemData(i, Qt.ItemDataRole.UserRole): (combo.itemText(i), combo.itemData(i, Qt.ItemDataRole.ToolTipRole))
+        for i in range(combo.count())
+    }
+    assert by_file == {
+        str(make_window.project / "board.kicad_pro"): (f"board ({make_window.project.name})", str(make_window.project)),
+        str(other / "board.kicad_pro"): ("board (other)", str(other)),
+    }
+    assert combo.currentText() == "board (other)"
+    # the write follows the item's data, never the label
+    assert window._dest_text() == str(other / "board.kicad_pro")
+
+
 def test_project_name_shown_as_typed(qtbot, make_window, tmp_path, make_project):
     window = make_window(ticked_scan())
     odd = make_project(tmp_path / "odd", "A&B 1", remember=False)
