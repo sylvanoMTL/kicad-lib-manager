@@ -294,6 +294,7 @@ def test_generating_page_explains_project_lists():
         "before it reads its global lists", "backs up", "no longer in the collection", "names each one and says why",
         "writes no row for them", "moving an old project over", ".kicad_pro", "name (folder)", "picking a project",
         "read from the project's own library lists", "atomic_", "a grey line", "why the folder is refused",
+        "reads the ticks of the project in the box first", "never uses another project of that folder",
     ):
         assert claim in section, claim
     # the project step and the library folder page speak of the KiCad project, not the Destination box
