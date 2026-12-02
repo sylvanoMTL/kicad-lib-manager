@@ -2274,9 +2274,10 @@ def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot, make_pr
     w.show()
     qtbot.waitExposed(w)
     repo_project = str(make_window.repo / "proj.kicad_pro")
-    gone = str(make_project(tmp_path / "gone-project", "gone", remember=False) / "gone.kicad_pro")
+    gone_file = make_project(tmp_path / "gone-project", "gone", remember=False) / "gone.kicad_pro"
+    gone = str(gone_file)
     items = [repo_project, gone]
-    w._set_dest_items(items)  # an item that will be reported gone
+    w._set_dest_items(items)  # an item that will be found gone by the recent-list check
     history_before = settings.load_dest_history()
     edit = w._dest_combo.lineEdit()
     for number, (enter, how) in enumerate(((False, "button"), (True, "button"), (False, "action"), (True, "action"))):
@@ -2293,9 +2294,15 @@ def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot, make_pr
             w._act_rescan.trigger()
         qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
         assert w._dest_combo.currentText() == typed, (enter, how)
-        # a background check that reports another item of the box gone keeps the typed folder
-        w._on_dest_existence({gone: False})
-        assert w._dest_combo.currentText() == typed, (enter, how, "existence")
+        # the recent-list check that finds another item of the box gone keeps the typed folder
+        gone_file.unlink()
+        w._check_project_list(items)
+        qtbot.waitUntil(lambda: w._project_list_check is None, timeout=30000)
+        assert w._dest_combo.currentText() == typed, (enter, how, "recent-list check")
+        assert not any(
+            w._dest_combo.itemData(i, Qt.ItemDataRole.UserRole) == gone for i in range(w._dest_combo.count())
+        )
+        gone_file.write_text("{}\n", encoding="utf-8")
         w._set_dest_items(items)
     # a typed folder that begins like an item of the box is not completed to that item
     longer = str(make_project(tmp_path / "project-x-old", "x", remember=False) / "x.kicad_pro")

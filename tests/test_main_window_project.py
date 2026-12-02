@@ -736,13 +736,17 @@ def test_recent_items_show_name_and_folder(qtbot, make_window, tmp_path, make_pr
     assert log_text(window) == before  # nothing about the dropped entries
     assert settings.load_dest_history() == stored  # display only
 
-    # a typed folder that is none of the items stays the text after the existence check
+    # a typed folder that is none of the items stays the text after the recent-list check; the gone project leaves
+    (a / "a.kicad_pro").unlink()
+    window._check_project_list(settings.load_dest_history())
     typed = tmp_path / "typed"
-    window._dest_combo.setEditText(str(typed))
+    window._dest_combo.setEditText(str(typed))  # typed before the answer arrives
     window._keep_typed_destination()
-    window._on_dest_existence({str(a / "a.kicad_pro"): False})
+    qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
     assert window._dest_combo.currentText() == str(typed)
-    assert f"a ({a})" not in box_items(window)
+    assert window._dest_text() == str(typed)
+    assert box_items(window) == [f"b ({b})"]
+    assert settings.load_dest_history() == stored  # the check only reads
 
 
 def test_typed_text_reaches_the_write(qtbot, make_window, tmp_path, make_project):
@@ -994,12 +998,24 @@ def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
     boards = [text for text in box_items(window) if text.startswith("board (")]
     assert len(boards) == 2 and boards[0] != boards[1]
 
-    # one project folder deleted: absent after the existence check, the other nine stay in order
+    # one project folder deleted: absent after the recent-list check that follows the next Browse pick, the other
+    # nine stay in order; the project picked goes to the top
     gone_name, gone_folder = folders[5]
     shutil.rmtree(gone_folder)
-    window._prune_dest_items()
+    pick_name, pick_folder = folders[2]
+    pick(qtbot, window, pick_folder, pick_name)
     qtbot.waitUntil(lambda: len(box_items(window)) == 9, timeout=30000)
-    assert box_items(window) == [text for text in expected if text != f"{gone_name} ({gone_folder})"]
+    qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
+    picked_text = f"{pick_name} ({pick_folder})"
+    assert box_items(window) == [picked_text] + [
+        text for text in expected if text not in (f"{gone_name} ({gone_folder})", picked_text)
+    ]
+    assert window._dest_combo.currentText() == picked_text
+
+    # a fresh fill from the stored list drops it too
+    window._populate_dest_combo()
+    assert f"{gone_name} ({gone_folder})" not in box_items(window)
+    assert len(box_items(window)) == 9
 
     # a long item never widens the toolbar
     window.resize(900, 600)
@@ -1012,6 +1028,70 @@ def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
     assert combo.width() == width
     assert combo.sizeHint().width() < 700
     assert window._generate_btn.geometry().right() <= window.width()
+
+
+def test_box_handlers_read_no_disk_on_the_gui_thread(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    """A confirmed folder, a Browse pick and the refill after a Generate never resolve a folder on the GUI thread."""
+    import threading
+
+    window = make_window(ticked_scan())
+    typed = make_project(tmp_path / "typed", "typed", remember=False)
+    picked = make_project(tmp_path / "picked", "picked", remember=False)
+    main = threading.current_thread()
+    on_main: dict[str, int] = {"resolve": 0, "remembered_projects": 0}
+
+    def spy(name, real):
+        def wrapper(*args, **kwargs):
+            if threading.current_thread() is main:
+                on_main[name] += 1
+            return real(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(kicad_project, "resolve", spy("resolve", kicad_project.resolve))
+    monkeypatch.setattr(
+        kicad_project, "remembered_projects", spy("remembered_projects", kicad_project.remembered_projects),
+    )
+
+    confirm(window, str(typed))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
+    pick_returning(monkeypatch, str(picked / "picked.kicad_pro"))
+    window._browse_btn.click()
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
+    qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
+    assert window._project.name == "picked"
+    assert on_main == {"resolve": 0, "remembered_projects": 0}
+
+    # Generate checks the project it writes on the GUI thread (the one shared check), but the refill that follows
+    # it lists no stored project there
+    tick(window, "New", "NewFP")
+    window._on_generate()
+    settle(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
+    assert "Wrote the library lists of picked" in log_text(window)
+    assert on_main["remembered_projects"] == 0
+    assert box_items(window)[0] == f"picked ({picked})"
+
+
+def test_failed_generate_does_not_remember_the_project(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    from kicad_lib_manager.models import Issue
+    from kicad_lib_manager.table_generator import WriteResult
+
+    window = make_window(ticked_scan())
+    other = make_project(tmp_path / "other", "other", remember=False)
+    confirm(window, str(other))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
+    qtbot.waitUntil(lambda: window._ticks_for == os.path.normcase(str(other / "other.kicad_pro")), timeout=30000)
+    tick(window, "New", "NewFP")
+    history = settings.load_dest_history()
+    failed = WriteResult(issues=[Issue(Severity.ERROR, "table.write_failed", "Could not write.")], failed=True)
+    monkeypatch.setattr(main_window, "write_project_tables", lambda *args, **kwargs: failed)
+
+    issues = window._on_generate()
+
+    assert any(issue.severity is Severity.ERROR for issue in issues)
+    assert settings.load_dest_history() == history
+    assert window._project_list_check is None
 
 
 # -- Line A and line B under the toolbar (TBL-04, TBL-06, D-04, D-13.1) ------------------------------------

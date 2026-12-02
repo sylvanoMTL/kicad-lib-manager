@@ -751,3 +751,19 @@ def test_state_note(tmp_path):
     assert note(kicad_project.ProjectState(SEVERAL, folder=folder, names=("a", "b"))) == (
         "This folder holds several KiCad projects. Press Browse... and pick one."
     )
+
+
+def test_project_from_file():
+    """The PROJECT state a stored .kicad_pro path stands for, from the path alone: no disk access (WR-02)."""
+    from pathlib import Path
+
+    file = Path("/x/p/Board.KICAD_PRO")  # nothing of this exists
+
+    state = kicad_project.project_from_file(file)
+
+    assert state.kind == PROJECT
+    assert state.name == "Board"
+    assert state.folder == Path("/x/p")
+    assert state.file == file
+    assert state.display == f"Board ({Path('/x/p')})"
+    assert kicad_project.project_from_file(Path("/x/q/a.kicad_pro")).name == "a"
