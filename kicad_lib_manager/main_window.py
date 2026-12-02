@@ -117,6 +117,11 @@ _NO_DEST_CHOOSER_TEXT = (
     "No KiCad project picked, so the Atomic_ libraries were not pinned in KiCad. "
     "Press Browse... and pick a project."
 )
+# The title of every dialog of the pin step and of the path-variable step (A4)
+_PIN_TITLE = "Pin Atomic Libraries in KiCad"
+_PATH_VARS_TITLE = "KiCad Path Variables"
+# What a pin step that only warned of these is said as a done-with-a-warning dialog
+_PIN_DONE_WARNING_CODES = ("chooser.kicad_running", "chooser.no_tables")
 # Menu text, the enabled tooltip, the disabled-tooltip reason and the help topic key for
 # the migration action (D-13)
 MIGRATE_TEXT = "&Migrate to Atomic Libraries..."
@@ -579,6 +584,7 @@ class MainWindow(QMainWindow):
         # The chooser setup's KiCad-open check runs the same way (D-17): one check at a
         # time, off the GUI thread, and a close during it waits instead of blocking
         self._chooser_busy = False
+        self._chooser_folder: Path | None = None  # the project folder Pin resolved from the box at the press
         self._chooser_check: TaskWorker | None = None
         self._chooser_workers: list[TaskWorker] = []
         self._close_after_chooser = False
@@ -3017,12 +3023,18 @@ class MainWindow(QMainWindow):
 
     def _on_setup_chooser(self):
         """Offer to pin the Atomic_ libraries in KiCad: check for a running KiCad first, off the GUI thread."""
-        if self._dest_path() is None:
-            self._log.log(_NO_DEST_CHOOSER_TEXT, "warning")
-            self._set_migration_status(_NO_DEST_CHOOSER_TEXT, Severity.WARNING)
-            return
         if self._chooser_busy:
             return
+        # The box is resolved at the press (IN-04, A6): Pin needs a real KiCad project, and its Atomic_ names are
+        # read from that project's lists. One stat and one scandir, user-initiated, like the pin action's own read
+        state = kicad_project.resolve(self._dest_text(), self._global_folders())
+        if state.kind != kicad_project.PROJECT:
+            sentence = _NO_DEST_CHOOSER_TEXT if state.kind == kicad_project.EMPTY else kicad_project.state_line(state)
+            self._log.log(sentence, "warning")
+            self._set_migration_status(sentence, Severity.WARNING)
+            self._notify(_PIN_TITLE, [sentence], "warning")
+            return
+        self._chooser_folder = state.folder
         self._chooser_busy = True
         self._refresh_library_actions()
         self._start_chooser_check()
@@ -3048,7 +3060,7 @@ class MainWindow(QMainWindow):
             return
         names = list(names)
         issues = sync_kicad_chooser(
-            self._root, self._dest_path(),
+            self._root, self._chooser_folder,
             running=lambda: names,
             confirm=lambda changes: self._confirm_chooser_changes(changes, names),
         )
@@ -3058,6 +3070,7 @@ class MainWindow(QMainWindow):
             # nothing is written without a confirm. _chooser_busy stays set meanwhile.
             self._start_chooser_check()
             return
+        self._notify_issues(_PIN_TITLE, issues, _PIN_DONE_WARNING_CODES, ("chooser.retry", "chooser.declined"))
         self._chooser_busy = False
         self._refresh_library_actions()
 
@@ -3171,6 +3184,27 @@ class MainWindow(QMainWindow):
         update checks, the add-on folder read) never come here.
         """
         notify.show_outcome(self._dialog_parent(origin), title, lines, level, done=done)
+
+    def _notify_issues(self, title: str, issues, done_codes, quiet_codes, *, origin=None) -> None:
+        """One dialog for the warnings and errors of a step the user started; the user's own answers say nothing.
+
+        `quiet_codes` are the issues that are the user's own answer (Retry, No): never shown. An error makes it an
+        error dialog; when every shown issue is one of `done_codes` the step did its work and only warns, so the
+        dialog is a done-with-a-warning one. The caller has logged every issue.
+        """
+        shown = [
+            issue for issue in issues
+            if issue.severity in (Severity.WARNING, Severity.ERROR) and issue.code not in quiet_codes
+        ]
+        if not shown:
+            return
+        texts = [issue.text for issue in shown]
+        if any(issue.severity is Severity.ERROR for issue in shown):
+            self._notify(title, texts, "error", origin=origin)
+        else:
+            self._notify(
+                title, texts, "warning", done=all(issue.code in done_codes for issue in shown), origin=origin,
+            )
 
     def _on_generate(self, *, origin=None) -> list[Issue]:
         if not self._scan_result:
