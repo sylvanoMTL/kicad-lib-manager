@@ -4,17 +4,17 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
-status: executing
-stopped_at: Completed 18-18-PLAN.md
-last_updated: "2026-12-02T13:38:10.906Z"
+status: verifying
+stopped_at: Completed 18-19-PLAN.md
+last_updated: "2026-12-02T15:04:00.984Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: d1f47ca72d9e1329fd8cc6cc7cd97c041416a66a
+state_head: 5deaeb4404bcadef7deb16f5452944155801a361
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 97
+  completed_plans: 98
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
 Plan: 19 of 19
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-02 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
@@ -136,6 +136,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P16 | 35min | 3 tasks | 7 files |
 | Phase 18 P17 | 45 min | 3 tasks | 11 files |
 | Phase 18 P18 | 13 min | 3 tasks | 13 files |
+| Phase 18 P19 | owner look | 2 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -250,6 +251,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-17: an Add by URL flow keeps the title Add by URL for every step after the address check; the licence pages' plan-time refusals stay without a dialog
 - [Phase 18]: 18-18: an install into an existing library with no usable project refuses nothing and gives no Generate hint; the project check runs only before a write that adds or repoints a row (found by a dry run)
 - [Phase 18]: 18-18: the path-variable offer after Install Part follows the Install Part dialog (_PostInstall.sync_path_vars)
+- [Phase 18]: 18-19: gate green (6445 passed, 5 skipped) and the owner look passed on KiCad 10.0 with the real global lists byte-identical; layout wishes a-d and four findings recorded as follow-ups for the next gap plan
 
 ### Pending Todos
 
@@ -304,8 +306,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T13:38:09.338Z
-Stopped at: Completed 18-18-PLAN.md
+Last session: 2026-12-02T15:03:59.253Z
+Stopped at: Completed 18-19-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
