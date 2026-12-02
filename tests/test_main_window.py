@@ -2464,3 +2464,39 @@ def test_typed_destination_survives_rescan(make_window, tmp_path, qtbot, make_pr
     qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
     assert w._dest_combo.currentText() == typed, "completed"
     assert settings.load_dest_history() == history_before  # display only: the history did not change
+
+
+def test_path_variable_outcomes_show_dialogs(make_window, qtbot, monkeypatch, dialogs):
+    w = make_window([ScanResult()])
+    title = "KiCad Path Variables"
+
+    def run(*issues):
+        monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda *a, **k: list(issues))
+        del dialogs.calls[:]
+        w._sync_path_vars()
+        settle(qtbot, w)
+        return [(c.title, c.lines, c.level, c.done, c.parent is w) for c in dialogs.calls]
+
+    def issue(severity, code, text):
+        return Issue(severity, code, text)
+
+    assert run(issue(Severity.WARNING, "config.not_found", "Settings not found.")) == [
+        (title, ("Settings not found.",), "warning", False, True),
+    ]
+    assert run(issue(Severity.ERROR, "config.verify_failed", "Verify failed.")) == [
+        (title, ("Verify failed.",), "error", False, True),
+    ]
+    # KiCad open is the only warning: the step is done with a warning
+    assert run(issue(Severity.WARNING, "config.kicad_running", "KiCad is open.")) == [
+        (title, ("KiCad is open.",), "warning", True, True),
+    ]
+    # The user's own answer and a success say nothing in a dialog
+    assert run(issue(Severity.INFO, "config.declined", "Declined.")) == []
+    assert run(issue(Severity.SUCCESS, "config.var_set", "Set.")) == []
+    # A Retry looks again and shows nothing of its own: the second look is the one that answers
+    answers = [[issue(Severity.INFO, "config.retry", "Retry.")], [issue(Severity.INFO, "config.declined", "No.")]]
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda *a, **k: answers.pop(0))
+    del dialogs.calls[:]
+    w._sync_path_vars()
+    settle(qtbot, w)
+    assert answers == [] and dialogs.calls == []

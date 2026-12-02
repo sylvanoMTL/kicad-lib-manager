@@ -952,3 +952,26 @@ def test_a_failed_follow_up_step_never_leaves_the_window_finishing(harness, monk
     assert window._switch_refusal() is None  # a folder switch is no longer refused
     assert any("Library catalog step failed:" in line and "tree broke" in line for line in log_lines(window))
     assert window._rescan_btn.isEnabled()
+
+
+def test_failed_follow_up_shows_a_dialog_over_the_catalog(harness, monkeypatch, dialogs):
+    h = harness.h
+    root = make_collection(h.tmp_path / "lib")
+    acme(root)
+    window = harness(root)
+    h.scan_calls.clear()
+    del dialogs.calls[:]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("source broke")
+
+    monkeypatch.setattr(main_window, "scan_source", broken)
+    harness.run(window, outcome("add"))
+
+    # the log line stays, one error dialog over the catalog window, and the full scan still ran
+    lines = [line for line in log_lines(window) if "Library catalog step failed:" in line and "source broke" in line]
+    assert len(lines) == 1
+    assert [(c.title, c.level, c.done) for c in dialogs.calls] == [("Library Catalog", "error", False)]
+    assert dialogs.calls[0].parent is window._catalog
+    assert "source broke" in dialogs.calls[0].lines[0]
+    assert h.scan_calls == [root]
