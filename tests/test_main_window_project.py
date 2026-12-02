@@ -1793,6 +1793,51 @@ def test_restore_backup_opens_on_the_project_and_knows_the_global_folders(qtbot,
     assert make_window.global_folder in calls[0][1] and calls[1][1] == calls[0][1]
 
 
+def test_failed_restore_shows_a_dialog(qtbot, make_window, monkeypatch, dialogs):
+    from kicad_lib_manager.models import Issue
+
+    window = make_window(ticked_scan())
+    picked = make_window.project
+
+    class FakeDialog:
+        selected_backup_num = 3
+        selected_folder = picked
+
+        def __init__(self, default_folder="", parent=None, *, global_folders=()):
+            pass
+
+        def setWindowModality(self, modality):
+            pass
+
+        def exec(self):
+            return 1
+
+    monkeypatch.setattr(main_window, "BackupDialog", FakeDialog)
+    answers = []
+    monkeypatch.setattr(main_window, "restore_backup_pair", lambda folder, num: answers[0])
+
+    # an error line in the restore: one dialog holding the error lines
+    answers.append([
+        Issue(Severity.INFO, "restore.start", "Restoring backup 3"),
+        Issue(Severity.ERROR, "restore.failed", "Could not restore sym-lib-table: access denied"),
+        Issue(Severity.ERROR, "restore.failed", "Could not restore fp-lib-table: access denied"),
+    ])
+    window._on_restore_backup()
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Restore Backup", (
+            "Could not restore sym-lib-table: access denied",
+            "Could not restore fp-lib-table: access denied",
+        ), "error")
+    ]
+    assert "Could not restore sym-lib-table: access denied" in window._log._text.toPlainText()
+
+    # a restore that succeeds records nothing
+    del dialogs.calls[:]
+    answers[0] = [Issue(Severity.SUCCESS, "restore.done", "Restored backup 3")]
+    window._on_restore_backup()
+    assert dialogs.calls == []
+
+
 # -- Long names and folders stay readable (UI-SPEC long-text backstop, TBL-04) -----------------------------
 
 

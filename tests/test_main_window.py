@@ -784,6 +784,152 @@ def test_scan_error_clears_busy_state(make_window, qtbot):
     assert all(c.isEnabled() for c in _scan_controls(w))
 
 
+def _outcomes(dialogs):
+    """The recorded dialogs as (title, lines, level) triples."""
+    return [(c.title, c.lines, c.level) for c in dialogs.calls]
+
+
+def test_busy_refusals_show_information_dialogs(make_window, qtbot, dialogs):
+    gate = threading.Event()
+    w = make_window([_gated(ScanResult(), gate)], wait=False)
+    busy = "A scan is already running; request ignored."
+    try:
+        qtbot.waitUntil(lambda: len(make_window.calls) == 1, timeout=30000)
+        w._on_rescan()
+        w._open_atomic_check()
+        w._open_migration()
+        w._on_library_rescan_requested("symbol", "Custom/Symbols/A.kicad_sym")
+        w._on_set_kicad_path()
+
+        assert _outcomes(dialogs) == [
+            ("Rescan", (busy,), "info"),
+            ("Check Atomic Parts", (busy,), "info"),
+            ("Migrate to Atomic Libraries", (busy,), "info"),
+            ("Rescan", (busy,), "info"),
+            ("Set KiCad Footprint Path", (busy,), "info"),
+        ]
+        assert all(c.parent is w and c.done is False for c in dialogs.calls)
+        # the log lines stay
+        assert _log_text(w).count(busy) == 5
+    finally:
+        gate.set()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+
+
+def test_other_refusals_show_information_dialogs(make_window, dialogs):
+    w = make_window([ScanResult()])
+    assert dialogs.calls == []
+
+    # no scan result yet
+    w._scan_result = None
+    w._open_atomic_check()
+    w._on_library_rescan_requested("symbol", "Custom/Symbols/A.kicad_sym")
+    assert _outcomes(dialogs) == [
+        ("Check Atomic Parts", ("No scan result yet; rescan first.",), "info"),
+        ("Rescan", ("No scan result yet; rescan first.",), "info"),
+    ]
+
+    # nothing to migrate
+    del dialogs.calls[:]
+    w._open_migration()
+    assert _outcomes(dialogs) == [
+        ("Migrate to Atomic Libraries", (main_window._NOTHING_TO_MIGRATE,), "info")
+    ]
+
+    # the catalog works
+    del dialogs.calls[:]
+    w._catalog_busy = lambda: True
+    try:
+        w._open_import()
+        w._open_migration()
+    finally:
+        del w._catalog_busy
+    assert _outcomes(dialogs) == [
+        ("Import Part", (main_window._WAIT_FOR_CATALOG,), "info"),
+        ("Migrate to Atomic Libraries", (main_window._WAIT_FOR_CATALOG,), "info"),
+    ]
+
+    # the other window is open
+    del dialogs.calls[:]
+    w._migration_dialog = object()
+    try:
+        w._open_import()
+    finally:
+        w._migration_dialog = None
+    w._import_dialog = object()
+    try:
+        w._open_migration()
+    finally:
+        w._import_dialog = None
+    assert _outcomes(dialogs) == [
+        ("Import Part", ("Close the migration window before importing.",), "info"),
+        ("Migrate to Atomic Libraries", ("Close the import window before migrating.",), "info"),
+    ]
+
+
+def test_programmatic_scan_refusal_shows_no_dialog(make_window, qtbot, dialogs):
+    gate = threading.Event()
+    w = make_window([_gated(ScanResult(), gate)], wait=False)
+    try:
+        qtbot.waitUntil(lambda: len(make_window.calls) == 1, timeout=30000)
+        w._start_scan()
+        assert dialogs.calls == []
+        assert "A scan is already running; request ignored." in _log_text(w)
+    finally:
+        gate.set()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+
+
+def test_failed_user_scan_shows_a_dialog(make_window, qtbot, dialogs, monkeypatch):
+    # the automatic start scan fails: log only
+    w = make_window([_raising("start boom")])
+    assert "Scan error: start boom" in _log_text(w)
+    assert dialogs.calls == []
+    assert w._scan_title is None
+
+    # the scan after a migration (a follow-up scan) fails: log only
+    w._on_migrated(None)
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert _log_text(w).count("Scan error: start boom") == 2
+    assert dialogs.calls == []
+    w._pending_migration = False
+
+    # Rescan that fails: one error dialog titled Rescan
+    w._on_rescan()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (w, "Rescan", ("Scan error: start boom",), "error")
+    ]
+    assert w._scan_title is None
+
+    # Rescan this library that fails: one error dialog titled Rescan
+    del dialogs.calls[:]
+    w._scan_result = ScanResult()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(main_window, "rescan_library", boom)
+    w._on_library_rescan_requested("symbol", "Custom/Symbols/A.kicad_sym")
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert _outcomes(dialogs) == [("Rescan", ("Scan error: disk gone",), "error")]
+
+    # Set KiCad Footprint Path that fails: titled after that action
+    del dialogs.calls[:]
+    monkeypatch.setattr(
+        main_window.QFileDialog, "getExistingDirectory", lambda *a, **k: str(make_window.repo)
+    )
+    w._on_set_kicad_path()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert _outcomes(dialogs) == [("Set KiCad Footprint Path", ("Scan error: start boom",), "error")]
+
+    # a scan started later by the follow-up rules does not inherit the title
+    del dialogs.calls[:]
+    w._start_scan(show_progress=False)
+    qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+    assert dialogs.calls == []
+
+
 def test_busy_state_clears_after_empty_scan_result(make_window):
     w = make_window([ScanResult()])
 

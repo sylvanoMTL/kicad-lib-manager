@@ -972,6 +972,48 @@ def test_drop_refused_while_busy(make_window, opened, tmp_path):
     assert opened == []
 
 
+def test_ignored_drop_shows_a_dialog(make_window, opened, tmp_path, dialogs):
+    w = make_window([scan_with()])
+    one = tmp_path / "a.zip"
+    two = tmp_path / "b.zip"
+    one.write_bytes(b"PK")
+    two.write_bytes(b"PK")
+    notes = tmp_path / "notes.txt"
+    notes.write_text("x", encoding="utf-8")
+
+    # the events do not own their mime data: keep it alive
+    several, text_file, single = _mime(one, two), _mime(notes), _mime(one)
+    w.dropEvent(_drop_event(several))
+    w.dropEvent(_drop_event(text_file))
+
+    sentences = (
+        "Drop ignored: drop one .zip file or one folder at a time.",
+        "Drop ignored: 'notes.txt' is not a .zip file or a folder.",
+    )
+    assert [(c.parent, c.title, c.lines, c.level, c.done) for c in dialogs.calls] == [
+        (w, "Import Part", (sentences[0],), "warning", False),
+        (w, "Import Part", (sentences[1],), "warning", False),
+    ]
+    log = w._log._text.toPlainText()
+    assert all(sentence in log for sentence in sentences)
+
+    # an accepted drop opens the import window and shows no dialog
+    del dialogs.calls[:]
+    w.dropEvent(_drop_event(single))
+    assert opened == [one]
+    assert dialogs.calls == []
+
+    # a drag refused while a scan runs stays a status-bar message: no drop happens
+    w._worker = object()
+    try:
+        w.dragEnterEvent(_enter_event(single))
+        w.dropEvent(_drop_event(single))
+    finally:
+        w._worker = None
+    assert w.statusBar().currentMessage() == BUSY_TEXT
+    assert dialogs.calls == []
+
+
 def test_drag_enter_accepts_urls_when_idle(make_window, tmp_path):
     w = make_window([scan_with()])
     zip_path = tmp_path / "Part.zip"
