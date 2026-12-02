@@ -767,3 +767,27 @@ def test_project_from_file():
     assert state.file == file
     assert state.display == f"Board ({Path('/x/p')})"
     assert kicad_project.project_from_file(Path("/x/q/a.kicad_pro")).name == "a"
+
+
+def test_box_labels():
+    """The item texts of the project box: the name, and the parent folder's name only for a shared stem (A1)."""
+    from pathlib import Path
+
+    labels = kicad_project.box_labels
+    assert labels([Path("a/p1/alpha.kicad_pro"), Path("b/p2/beta.kicad_pro")]) == ["alpha", "beta"]
+    # letter case of the stem is ignored when comparing, and kept in the text
+    assert labels([Path("x/board.kicad_pro"), Path("y/Board.kicad_pro")]) == ["board (x)", "Board (y)"]
+    assert labels([Path("x/board.KICAD_PRO"), Path("y/other.kicad_pro")]) == ["board", "other"]
+    # three share a stem, one does not
+    assert labels(
+        [Path("a/f1/b.kicad_pro"), Path("a/f2/b.kicad_pro"), Path("a/f3/c.kicad_pro"), Path("a/f4/b.kicad_pro")]
+    ) == ["b (f1)", "b (f2)", "c", "b (f4)"]
+    assert labels([]) == []
+
+    # a project whose folder has no name (a drive root) shows the whole folder in the brackets
+    root = Path(Path("x/y").resolve().anchor)
+    shown = labels([root / "board.kicad_pro", Path("z/folder/board.kicad_pro")])
+    assert shown == [f"board ({root})", "board (folder)"]
+
+    # nothing of this exists: the function reads no disk
+    assert labels([Path("/nowhere/at/all/ghost.kicad_pro")]) == ["ghost"]

@@ -610,7 +610,7 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
     # no project in the box: the dialog starts in the home folder, never in the library folder
     assert starts == [str(Path.home())]
     combo = window._dest_combo
-    assert combo.currentText() == f"picked ({picked})"
+    assert combo.currentText() == "picked"
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(file)
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(picked)
     assert settings.load_dest_history()[0] == str(file)
@@ -627,14 +627,14 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
     again = main_window.MainWindow(tmp_path / "library")
     qtbot.addWidget(again)
     qtbot.waitUntil(lambda: again._worker is None, timeout=30000)
-    assert again._dest_combo.currentText() == f"picked ({picked})"
+    assert again._dest_combo.currentText() == "picked"
 
     # a second Browse starts in the project's folder; Cancel changes nothing
     starts = pick_returning(monkeypatch, "")
     history = settings.load_dest_history()
     window._browse_btn.click()
     assert starts == [str(picked)]
-    assert window._dest_combo.currentText() == f"picked ({picked})"
+    assert window._dest_combo.currentText() == "picked"
     assert settings.load_dest_history() == history
 
 
@@ -673,7 +673,7 @@ def test_browse_pick_resolves_off_the_gui_thread(qtbot, make_window, tmp_path, m
     qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
 
     combo = window._dest_combo
-    assert combo.currentText() == f"picked ({picked})"
+    assert combo.currentText() == "picked"
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(file)
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(picked)
     assert settings.load_dest_history()[0] == str(file)
@@ -685,7 +685,7 @@ def test_browse_pick_resolves_off_the_gui_thread(qtbot, make_window, tmp_path, m
     window._browse_btn.click()
     assert starts == [str(picked)]
     assert window._project_check is None
-    assert combo.currentText() == f"picked ({picked})"
+    assert combo.currentText() == "picked"
     assert settings.load_dest_history() == history
 
 
@@ -721,7 +721,7 @@ def test_a_browse_pick_that_is_no_project_is_not_stored(qtbot, make_window, tmp_
     again = main_window.MainWindow(tmp_path / "library")
     qtbot.addWidget(again)
     qtbot.waitUntil(lambda: again._worker is None, timeout=30000)
-    assert box_items(again) == [f"board ({make_window.project})"]
+    assert box_items(again) == ["board"]
 
 
 def test_no_existing_tables_line_on_a_box_change(qtbot, make_window, tmp_path, make_project, monkeypatch):
@@ -785,7 +785,7 @@ def test_recent_items_show_name_and_folder(qtbot, make_window, tmp_path, make_pr
 
     window._populate_dest_combo()
 
-    assert box_items(window) == [f"a ({a})", f"b ({b})"]
+    assert box_items(window) == ["a", "b"]
     combo = window._dest_combo
     assert [combo.itemData(i, Qt.ItemDataRole.UserRole) for i in range(2)] == [
         str(a / "a.kicad_pro"), str(b / "b.kicad_pro"),
@@ -803,7 +803,7 @@ def test_recent_items_show_name_and_folder(qtbot, make_window, tmp_path, make_pr
     qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
     assert window._dest_combo.currentText() == str(typed)
     assert window._dest_text() == str(typed)
-    assert box_items(window) == [f"b ({b})"]
+    assert box_items(window) == ["b"]
     assert settings.load_dest_history() == stored  # the check only reads
 
 
@@ -816,7 +816,7 @@ def test_typed_text_reaches_the_write(qtbot, make_window, tmp_path, make_project
     combo = window._dest_combo
 
     # a listed item current: the item's own file, never its display text read as a path
-    assert combo.currentText() == f"listed ({listed})"
+    assert combo.currentText() == "listed"
     assert window._dest_text() == str(listed / "listed.kicad_pro")
     assert window._dest_path() == listed
 
@@ -834,9 +834,9 @@ def test_typed_text_reaches_the_write(qtbot, make_window, tmp_path, make_project
     assert not (listed / "sym-lib-table").exists()
 
     # an edited display text is typed text, not the item's data
-    combo.setCurrentIndex(combo.findText(f"listed ({listed})"))
-    combo.setEditText(f"listed ({listed})x")
-    assert window._dest_text() == f"listed ({listed})x"
+    combo.setCurrentIndex(combo.findText("listed"))
+    combo.setEditText("listedx")
+    assert window._dest_text() == "listedx"
     window._on_generate()
     assert not (listed / "sym-lib-table").exists()
     assert not (listed / "fp-lib-table").exists()
@@ -1051,10 +1051,16 @@ def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
         folders.append((name, folder))
     window._populate_dest_combo()
 
-    expected = [f"{name} ({folder})" for name, folder in reversed(folders)]
+    def label(name, folder):
+        return f"board ({folder.name})" if name == "board" else name
+
+    expected = [label(name, folder) for name, folder in reversed(folders)]
     assert box_items(window) == expected
-    boards = [text for text in box_items(window) if text.startswith("board (")]
-    assert len(boards) == 2 and boards[0] != boards[1]
+    assert [text for text in expected if text.startswith("board")] == ["board (f6)", "board (f3)"]
+    combo = window._dest_combo
+    assert [combo.itemData(i, Qt.ItemDataRole.ToolTipRole) for i in range(combo.count())] == [
+        str(folder) for _, folder in reversed(folders)
+    ]
 
     # one project folder deleted: absent after the recent-list check that follows the next Browse pick, the other
     # nine stay in order; the project picked goes to the top
@@ -1064,15 +1070,15 @@ def test_recent_projects_backstop(qtbot, make_window, tmp_path, make_project):
     pick(qtbot, window, pick_folder, pick_name)
     qtbot.waitUntil(lambda: len(box_items(window)) == 9, timeout=30000)
     qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
-    picked_text = f"{pick_name} ({pick_folder})"
+    picked_text = label(pick_name, pick_folder)
     assert box_items(window) == [picked_text] + [
-        text for text in expected if text not in (f"{gone_name} ({gone_folder})", picked_text)
+        text for text in expected if text not in (label(gone_name, gone_folder), picked_text)
     ]
     assert window._dest_combo.currentText() == picked_text
 
     # a fresh fill from the stored list drops it too
     window._populate_dest_combo()
-    assert f"{gone_name} ({gone_folder})" not in box_items(window)
+    assert label(gone_name, gone_folder) not in box_items(window)
     assert len(box_items(window)) == 9
 
     # a long item never widens the toolbar
@@ -1128,7 +1134,7 @@ def test_box_handlers_read_no_disk_on_the_gui_thread(qtbot, make_window, tmp_pat
     qtbot.waitUntil(lambda: window._project_list_check is None, timeout=30000)
     assert "Wrote the library lists of picked" in log_text(window)
     assert on_main["remembered_projects"] == 0
-    assert box_items(window)[0] == f"picked ({picked})"
+    assert box_items(window)[0] == "picked"
 
 
 def test_failed_generate_does_not_remember_the_project(qtbot, make_window, tmp_path, make_project, monkeypatch):
@@ -1283,12 +1289,12 @@ def test_typed_project_becomes_an_item(qtbot, make_window, tmp_path, make_projec
 
     confirm(window, str(typed))
     wait_for_line(qtbot, window)
-    qtbot.waitUntil(lambda: window._dest_combo.currentText() == f"typed ({typed})", timeout=10000)
+    qtbot.waitUntil(lambda: window._dest_combo.currentText() == "typed", timeout=10000)
 
     combo = window._dest_combo
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(typed / "typed.kicad_pro")
     assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(typed)
-    assert combo.itemText(combo.currentIndex()) == f"typed ({typed})"
+    assert combo.itemText(combo.currentIndex()) == "typed"
     assert settings.load_dest_history() == history  # the recent list changes only through Browse, Generate, Install
 
 
@@ -1300,7 +1306,7 @@ def test_project_name_shown_as_typed(qtbot, make_window, tmp_path, make_project)
     wait_for_line(qtbot, window)
     qtbot.waitUntil(lambda: window._project_folder.full_text() == str(odd), timeout=10000)
 
-    assert window._dest_combo.itemText(window._dest_combo.currentIndex()).startswith("A&B 1")
+    assert window._dest_combo.itemText(window._dest_combo.currentIndex()) == "A&B 1"
     assert window._model_line.textFormat() == Qt.TextFormat.PlainText
 
 
@@ -1777,6 +1783,32 @@ def long_folder(base: Path, length: int) -> Path:
     return folder
 
 
+def test_layout_fits_at_900_by_600(qtbot, make_window, tmp_path, make_project):
+    """Backstop: at 900 x 600 every control of both boxes lies inside the window and the minimum width stays low."""
+    window = make_window(ticked_scan())
+    name = "P" + "n" * 59
+    folder = long_folder(tmp_path / "deep", 150)
+    project = make_project(folder, name, remember=False) / f"{name}.kicad_pro"
+    window.resize(900, 600)
+    window.show()
+    qtbot.waitExposed(window)
+    window._use_destination(str(project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=30000)
+    window._root_tag.setText("⚠ KiCad reads a different folder")
+    window._root_tag.show()
+    qtbot.wait(50)
+
+    for button in (window._import_btn, window._rescan_btn, window._dest_combo, window._browse_btn,
+                   window._generate_btn):
+        assert button.isVisible()
+        top_left = button.mapTo(window, button.rect().topLeft())
+        bottom_right = button.mapTo(window, button.rect().bottomRight())
+        assert top_left.x() >= 0 and top_left.y() >= 0
+        assert bottom_right.x() < window.width() and bottom_right.y() < window.height()
+    assert window._generate_btn.width() >= window._generate_btn.sizeHint().width()
+    assert window.minimumSizeHint().width() <= 900
+
+
 def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, monkeypatch):
     from PySide6.QtCore import QPoint
 
@@ -1812,7 +1844,7 @@ def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, mo
     assert button.isVisible() and left + button.width() <= window.width()
     assert button.width() >= button.sizeHint().width()
     assert window._dest_combo.width() >= window._dest_combo.minimumWidth()
-    assert window._dest_combo.itemText(window._dest_combo.currentIndex()) == f"{name} ({folder})"
+    assert window._dest_combo.itemText(window._dest_combo.currentIndex()) == name
 
     # the migration Result view of the same project: the field shows the middle-elided text at 900 x 600
     dialog = QuietMigrationDialog(tmp_path / "library", None)
@@ -1840,8 +1872,8 @@ def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, mo
     window._paint_project(state)
     assert window._project_folder.full_text() == str(tmp_path / "typed")
     assert window._project_folder.textFormat() == Qt.TextFormat.PlainText
-    window._dest_combo.addItem(state.display)
-    assert window._dest_combo.itemText(window._dest_combo.count() - 1) == f"{typed} ({tmp_path / 'typed'})"
+    window._dest_combo.addItem(kicad_project.box_labels([state.file])[0])
+    assert window._dest_combo.itemText(window._dest_combo.count() - 1) == typed
     dialog.set_destination(state.display, None, folder=str(state.folder))
     assert dialog.destination_text() == f"{typed} ({tmp_path / 'typed'})"
     dialog.close()
