@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 22/25 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 planned (second round, UI-SPEC amendment 2); executors run sequentially on main
+**Plans**: 23/25 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 planned (second round, UI-SPEC amendment 2); executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -369,7 +369,7 @@ Gap closure, second round (from the 18-VERIFICATION.md re-verification, the 18-R
 - [x] 18-20-PLAN.md — Tracer: Import Part... on the Custom row, Rescan at the Symbols heading, the Library collection box without a button row (A7)
 - [x] 18-21-PLAN.md — Ticks locked while the box holds no project, Select All and Deselect All greyed with the A10 tooltip (A8, A10)
 - [x] 18-22-PLAN.md — Path-variable question and dialog over the window the step started from, quiet until it asks (WR-02, WR-03); no modal box inside a drop (WR-01); outcome boxes deleted (IN-04)
-- [ ] 18-23-PLAN.md — Catalog: a licence page that opens with a refusal and a failed discard each show one dialog (A9b, WR-04)
+- [x] 18-23-PLAN.md — Catalog: a licence page that opens with a refusal and a failed discard each show one dialog (A9b, WR-04)
 - [ ] 18-24-PLAN.md — KiCad-open check reads the process list once more under a busy cursor (A9a); start log sentence (A9c); User Guide space (IN-01); tick source reset on a switch (IN-02); distinct box labels (IN-03)
 - [ ] 18-25-PLAN.md — Gate (full run, skip budget, scan of tree and history) and a short owner look at A7, A8 and A9a
 **UI hint**: yes
@@ -436,7 +436,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
-| 18. Project-Local Table Model | v3.0 | 22/25 | In Progress | - |
+| 18. Project-Local Table Model | v3.0 | 23/25 | In Progress | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
