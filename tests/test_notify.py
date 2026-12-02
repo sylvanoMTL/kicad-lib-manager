@@ -113,3 +113,16 @@ def test_the_recorder_stands_in(dialogs):
     assert record.lines == ("x",)
     assert record.level == "info"
     assert record.done is True
+
+
+def test_unexpected_modal_box_fails_the_test(request, _no_real_message_box):
+    box = QMessageBox()
+    box.setWindowTitle("Surprise")
+
+    with pytest.raises(AssertionError) as raised:
+        box.exec()
+
+    assert request.node.nodeid in str(raised.value)
+    assert "Surprise" in str(raised.value)
+    assert _no_real_message_box.titles == ["Surprise"]
+    _no_real_message_box.titles.clear()  # the guard's own teardown would fail this test otherwise

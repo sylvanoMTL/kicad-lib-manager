@@ -636,6 +636,34 @@ def dialogs(monkeypatch):
     return SimpleNamespace(calls=calls, real=real)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_message_box(request, monkeypatch):
+    """A real modal QMessageBox.exec fails the test at once instead of hanging until the timeout.
+
+    The box's title is also kept, and the test fails at its end when any was opened, so a box opened inside a
+    Qt slot or swallowed by a broad except still fails. A test that opens one on purpose carries the
+    `real_dialogs` marker; a test that patches QMessageBox.exec itself overrides this guard (it runs later).
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    guard = SimpleNamespace(titles=[])
+    if request.node.get_closest_marker("real_dialogs") is None:
+        nodeid = request.node.nodeid
+
+        def refuse(self, *args, **kwargs):
+            title = self.windowTitle()
+            guard.titles.append(title)
+            raise AssertionError(
+                f"{nodeid} opened a real modal message box ({title!r}): "
+                "record it through the dialogs fixture or patch the method that opens it"
+            )
+
+        monkeypatch.setattr(QMessageBox, "exec", refuse)
+    yield guard
+    if guard.titles:
+        pytest.fail(f"{request.node.nodeid} opened a real modal message box: {guard.titles!r}")
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.

@@ -2172,6 +2172,7 @@ def _run_dialog_beside_the_guide(qtbot, w, guide, open_dialog):
     return seen
 
 
+@pytest.mark.real_dialogs
 @pytest.mark.parametrize("case", ["path question", "kicad open", "restore backup", "about"])
 def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, make_window, case):
     w = make_window([ScanResult()])
@@ -2212,6 +2213,7 @@ def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, 
         assert seen["result"] == ConfirmAnswer.DECLINE  # Escape is Not now
 
 
+@pytest.mark.real_dialogs
 @pytest.mark.parametrize("how", ["dialog closed", "opener raised"])
 def test_dialog_helper_leaves_no_timer_for_a_later_dialog(qtbot, make_window, monkeypatch, how):
     """The helper's timers end with it: left pending, the safety net rejected a later test's window-modal dialog."""
