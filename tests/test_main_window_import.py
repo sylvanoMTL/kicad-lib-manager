@@ -1142,7 +1142,7 @@ def test_drag_enter_accepts_urls_when_idle(make_window, tmp_path):
 def test_busy_state_controls(qtbot, make_window):
     w = make_window([scan_with()])
     controls = (
-        w._act_import, w._import_btn, w._select_all_btn, w._deselect_all_btn,
+        w._act_import, w._import_part_action, w._tree.import_button(), w._select_all_btn, w._deselect_all_btn,
         w._rescan_btn, w._act_rescan, w._act_set_kicad_path, w._act_generate,
         w._generate_btn,
     )
@@ -1152,24 +1152,55 @@ def test_busy_state_controls(qtbot, make_window):
     assert [c.isEnabled() for c in controls] == [True] * len(controls)
 
 
-def test_import_button_in_the_collection_box(qtbot, make_window, monkeypatch):
+def test_import_part_on_the_custom_row(qtbot, make_window, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QPushButton, QToolButton, QWidget
+
     w = make_window([scan_with()])
-    # The button acts on the collection, so it sits in the Library collection box, right before Rescan
-    assert w._import_btn.parent() is w._collection_box
-    row = next(
-        item.layout() for item in map(w._collection_box.layout().itemAt, range(w._collection_box.layout().count()))
-        if item.layout() is not None
-    )
-    widgets = [row.itemAt(i).widget() for i in range(row.count()) if row.itemAt(i).widget() is not None]
-    assert widgets == [w._import_btn, w._rescan_btn]
-    assert w._import_btn.text() == "Import Part..."
-    assert w._import_btn.toolTip() == "Import a vendor package (Ctrl+I)"
-    assert w._import_btn.styleSheet() == ""
+    w.resize(1000, 700)
+    w.show()
+    qtbot.waitExposed(w)
+    tree = w._tree._sym_tree
+    # Import Part... is a small button on the Custom row of the Symbols tree
+    button = w._tree.import_button()
+    assert isinstance(button, QToolButton)
+    assert tree.isAncestorOf(button)
+    custom = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Custom")
+    row_rect = tree.visualItemRect(custom)
+    centre = button.mapTo(tree.viewport(), QPoint(button.width() // 2, button.height() // 2))
+    assert row_rect.contains(centre)
+    assert button.text() == "Import Part..."
+    assert button.toolTip() == "Import a vendor package (Ctrl+I)"
+    assert button.defaultAction() is w._import_part_action
 
     calls = []
     monkeypatch.setattr(w, "_open_import", lambda *args: calls.append(args))
-    w._import_btn.click()
+    button.click()
     assert calls == [()]
+
+    # The Library collection box holds no button of its own: only the notice's dismiss button is left in it
+    box = w._collection_box
+    assert box.findChildren(QPushButton) == []
+    assert box.findChildren(QToolButton) == [tb for tb in box.findChildren(QToolButton) if w._checkout_banner.isAncestorOf(tb)]
+    assert len(box.findChildren(QToolButton)) == 1
+    layout = box.layout()
+    assert all(layout.itemAt(i).layout() is None for i in range(layout.count()))
+    # With no source sentence, tag or notice, the folder line is the only visible child of the box
+    for hidden in (w._root_source, w._root_tag, w._checkout_banner):
+        hidden.hide()
+    assert [child for child in box.findChildren(QWidget) if child.isVisibleTo(box)] == [w._root_path]
+
+    # Rescan sits on the Symbols heading, right of Deselect All
+    assert w._rescan_btn.parent() is w._tree
+    assert w._rescan_btn.toolTip() == "Rescan repository for libraries (Ctrl+Shift+R)"
+    left = lambda widget: widget.mapTo(w._tree, QPoint(0, 0)).x()  # noqa: E731
+    assert left(w._select_all_btn) < left(w._deselect_all_btn) < left(w._rescan_btn)
+    rescans = []
+    monkeypatch.setattr(w, "_on_rescan", lambda *args: rescans.append(args))
+    w._rescan_btn.clicked.disconnect()
+    w._rescan_btn.clicked.connect(w._on_rescan)
+    w._rescan_btn.click()
+    assert len(rescans) == 1
 
 
 def test_generate_button_primary_style(make_window):

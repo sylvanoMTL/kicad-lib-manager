@@ -525,7 +525,7 @@ def pick_returning(monkeypatch, answer: str) -> list[str]:
 def test_top_of_window_layout(qtbot, make_window):
     """A1: two stacked boxes, the collection above the project, each action in the box it acts on."""
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QGroupBox, QPushButton
+    from PySide6.QtWidgets import QGroupBox, QPushButton, QWidget
 
     window = make_window(ticked_scan())
     window.resize(1100, 750)
@@ -551,16 +551,14 @@ def test_top_of_window_layout(qtbot, make_window):
     for box in (collection, project):
         assert box.width() >= window.centralWidget().width() - 40  # full width, nothing beside it
 
-    for widget in (window._root_path, window._root_source, window._root_tag, window._import_btn, window._rescan_btn,
-                   window._checkout_banner):
-        assert widget.parent() is collection or widget.parent().parent() is collection
+    # A7: the collection box holds only its lines, no button row
+    assert collection.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly) == [
+        window._root_path, window._root_source, window._root_tag, window._checkout_banner,
+    ]
+    assert not collection.findChildren(QPushButton)
     for widget in (window._dest_combo, window._browse_btn, window._generate_btn, window._project_row,
                    window._model_line):
         assert widget.parent() is project
-    assert window._import_btn.parent() is collection and window._rescan_btn.parent() is collection
-    assert left(window._import_btn) > left(window._root_path) + window._root_path.width() // 2
-    assert left(window._rescan_btn) > left(window._import_btn)
-    assert left(window._rescan_btn) + window._rescan_btn.width() >= left(collection) + collection.width() - 40
 
     # line A directly under the box, left-aligned with it, above line B
     assert top(window._project_row) >= bottom(window._dest_combo)
@@ -571,12 +569,25 @@ def test_top_of_window_layout(qtbot, make_window):
     assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
     assert not [label for label in window.findChildren(QLabel) if label.text() == "KiCad project:"]
 
-    # Select All and Deselect All sit beside the Symbols heading of the trees
+    # Select All, Deselect All and Rescan sit beside the Symbols heading of the trees, in that order
     heading = next(label for label in window._tree.findChildren(QLabel) if label.text() == "Symbols")
-    for button in (window._select_all_btn, window._deselect_all_btn):
+    heading_buttons = (window._select_all_btn, window._deselect_all_btn, window._rescan_btn)
+    for button in heading_buttons:
         assert button.parent() is window._tree
         assert abs((top(button) + button.height() // 2) - (top(heading) + heading.height() // 2)) <= 6
         assert left(button) > left(heading)
+    assert left(heading_buttons[0]) < left(heading_buttons[1]) < left(heading_buttons[2])
+
+    # Import Part... sits on the Custom row of the Symbols tree
+    sym_tree = window._tree._sym_tree
+    custom = next(
+        sym_tree.topLevelItem(i) for i in range(sym_tree.topLevelItemCount())
+        if sym_tree.topLevelItem(i).text(0) == "Custom"
+    )
+    import_button = window._tree.import_button()
+    assert sym_tree.isAncestorOf(import_button)
+    centre = import_button.mapTo(sym_tree.viewport(), QPoint(import_button.width() // 2, import_button.height() // 2))
+    assert sym_tree.visualItemRect(custom).contains(centre)
 
 
 def test_the_box_reads_kicad_project(qtbot, make_window):
@@ -1935,14 +1946,15 @@ def test_layout_fits_at_900_by_600(qtbot, make_window, tmp_path, make_project):
     window._root_tag.show()
     qtbot.wait(50)
 
-    for button in (window._import_btn, window._rescan_btn, window._dest_combo, window._browse_btn,
+    for button in (window._tree.import_button(), window._rescan_btn, window._dest_combo, window._browse_btn,
                    window._generate_btn):
         assert button.isVisible()
         top_left = button.mapTo(window, button.rect().topLeft())
         bottom_right = button.mapTo(window, button.rect().bottomRight())
         assert top_left.x() >= 0 and top_left.y() >= 0
         assert bottom_right.x() < window.width() and bottom_right.y() < window.height()
-    assert window._generate_btn.width() >= window._generate_btn.sizeHint().width()
+    for button in (window._tree.import_button(), window._rescan_btn, window._generate_btn):
+        assert button.width() >= button.sizeHint().width()
     assert window.minimumSizeHint().width() <= 900
 
 
