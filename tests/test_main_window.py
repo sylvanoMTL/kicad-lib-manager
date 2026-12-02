@@ -308,7 +308,7 @@ def test_startup_preselection_matches_by_rel_path_not_nickname(make_window, tmp_
     assert w._scan_result.footprint_libs[0].selected is True
 
 
-def test_destination_change_only_logs_and_never_on_keystrokes(make_window, tmp_path):
+def test_destination_change_logs_no_table_lines_and_never_on_keystrokes(qtbot, make_window, tmp_path):
     scan = ScanResult(
         symbol_libs=[SymbolLibrary("A", "Custom/Symbols/A.kicad_sym", "Custom", selected=True)],
         footprint_libs=[FootprintLibrary("B", "Custom/Footprints/B.pretty", "Custom")],
@@ -319,13 +319,16 @@ def test_destination_change_only_logs_and_never_on_keystrokes(make_window, tmp_p
     (other / "sym-lib-table").write_bytes(
         _managed_table("sym_lib_table", [("A", "Custom/Symbols/A.kicad_sym")])
     )
-    marker = f"Existing sym-lib-table found at {other}"
+    before = w._log._text.toPlainText()
 
     w._dest_combo.setEditText(str(other))
-    assert marker not in w._log._text.toPlainText()
+    assert w._log._text.toPlainText() == before  # nothing on keystrokes
 
     w._dest_combo.lineEdit().editingFinished.emit()
-    assert w._log._text.toPlainText().count(marker) == 1
+    qtbot.waitUntil(lambda: w._project_check is None, timeout=30000)
+    # a confirmed folder logs no line about the table files it holds (finding 6a)
+    assert "Existing sym-lib-table" not in w._log._text.toPlainText()
+    assert "Existing fp-lib-table" not in w._log._text.toPlainText()
     assert [lib.selected for lib in scan.symbol_libs] == [True]
     assert [lib.selected for lib in scan.footprint_libs] == [False]
 
@@ -393,7 +396,6 @@ def test_blank_destination_never_reads_the_working_directory(
     w._dest_combo.setEditText(blank)
     before = w._log._text.toPlainText()
 
-    w._log_existing_tables(w._dest_path())
     w._on_dest_changed()
     assert w._project.kind == kicad_project.EMPTY
     w._apply_project_ticks(scan, w._project)

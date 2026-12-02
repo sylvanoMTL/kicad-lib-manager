@@ -546,6 +546,8 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
     window._dest_combo.setEditText("")
 
     window._browse_btn.click()
+    # the pick is resolved off the GUI thread, like a typed folder
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
 
     # no project in the box: the dialog starts in the home folder, never in the library folder
     assert starts == [str(Path.home())]
@@ -557,7 +559,6 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
 
     # the pick is answered and its ticks are read; the owner ticks, then presses Generate Tables
     wait_for_line(qtbot, window)
-    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
     tick(window, "New", "NewFP")
     window._on_generate()
     settle(qtbot, window)
@@ -577,6 +578,142 @@ def test_browse_picks_a_project_file(qtbot, make_window, tmp_path, make_project,
     assert starts == [str(picked)]
     assert window._dest_combo.currentText() == f"picked ({picked})"
     assert settings.load_dest_history() == history
+
+
+def test_browse_pick_resolves_off_the_gui_thread(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    import threading
+
+    from kicad_lib_manager.widgets.theme import MUTED
+
+    window = make_window(ticked_scan())
+    picked = make_project(tmp_path / "picked", "picked", remember=False)
+    file = picked / "picked.kicad_pro"
+    starts = pick_returning(monkeypatch, str(file))
+    gate = threading.Event()
+    real = kicad_project.resolve
+
+    def held(text, folders):
+        if kicad_project.clean_text(text) == str(file):
+            gate.wait(10)
+        return real(text, folders)
+
+    monkeypatch.setattr(kicad_project, "resolve", held)
+    history = settings.load_dest_history()
+    window._dest_combo.setEditText("")
+
+    window._browse_btn.click()
+
+    # the pick waits for its answer: line A says so, nothing is stored and the window stays responsive
+    assert starts == [str(Path.home())]
+    assert window._project_state.text() == "Checking the folder..."
+    assert MUTED in window._project_state.styleSheet()
+    assert window._project_check is not None
+    assert settings.load_dest_history() == history
+    assert not window._generate_btn.isEnabled()
+
+    gate.set()
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+    combo = window._dest_combo
+    assert combo.currentText() == f"picked ({picked})"
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.UserRole) == str(file)
+    assert combo.itemData(combo.currentIndex(), Qt.ItemDataRole.ToolTipRole) == str(picked)
+    assert settings.load_dest_history()[0] == str(file)
+    assert window._project.name == "picked"
+
+    # a second Browse starts in the project's folder; Cancel changes nothing
+    starts = pick_returning(monkeypatch, "")
+    history = settings.load_dest_history()
+    window._browse_btn.click()
+    assert starts == [str(picked)]
+    assert window._project_check is None
+    assert combo.currentText() == f"picked ({picked})"
+    assert settings.load_dest_history() == history
+
+
+def test_a_browse_pick_that_is_no_project_is_not_stored(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    window = make_window(ticked_scan())
+    history = settings.load_dest_history()
+    in_global = make_window.global_folder / "stray.kicad_pro"
+    in_global.write_text("{}\n", encoding="utf-8")
+    missing = tmp_path / "nowhere" / "gone.kicad_pro"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    many = make_project(tmp_path / "many", "alpha", remember=False)
+    (many / "beta.kicad_pro").write_text("{}\n", encoding="utf-8")
+    kinds = [
+        (str(in_global), kicad_project.GLOBAL),
+        (str(missing), kicad_project.MISSING),
+        (str(plain), kicad_project.NOT_A_PROJECT),
+        (str(many), kicad_project.SEVERAL),
+    ]
+
+    for text, kind in kinds:
+        pick_returning(monkeypatch, text)
+        window._browse_btn.click()
+        qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+        assert window._project.kind == kind
+        assert settings.load_dest_history() == history  # never stored
+        assert window._dest_combo.currentText() == text  # stays as typed text
+        assert window._project_state.text().startswith("⚠ ")
+        assert window._project_state.text() == f"⚠ {kicad_project.state_line(window._project)}"
+        assert not window._generate_btn.isEnabled()
+
+    # a later start does not show any of them
+    again = main_window.MainWindow(tmp_path / "library")
+    qtbot.addWidget(again)
+    qtbot.waitUntil(lambda: again._worker is None, timeout=30000)
+    assert box_items(again) == [f"board ({make_window.project})"]
+
+
+def test_no_existing_tables_line_on_a_box_change(qtbot, make_window, tmp_path, make_project, monkeypatch):
+    """No box change logs what a folder's table files hold: the tick read-back line says it once (finding 6a)."""
+    sym_rows = {"New": "Custom/Symbols/New.kicad_sym"}
+    fp_rows = {"NewFP": "Custom/Footprints/NewFP.pretty"}
+    window = make_window(ticked_scan())
+    listed = make_project(tmp_path / "listed", "listed", remember=False)
+    write_lists(listed, sym_rows, fp_rows)
+    write_lists(make_window.project, sym_rows, fp_rows)
+    write_lists(make_window.global_folder, sym_rows, fp_rows)
+    window._log._text.clear()
+
+    def no_table_lines(where: str):
+        text = log_text(window)
+        assert "Existing sym-lib-table" not in text, where
+        assert "Existing fp-lib-table" not in text, where
+        assert "preserved on generate" not in text, where
+
+    # KiCad's global folder, confirmed and activated
+    confirm(window, str(make_window.global_folder))
+    wait_for_line(qtbot, window)
+    window._dest_combo.textActivated.emit(str(make_window.global_folder))
+    wait_for_line(qtbot, window)
+    no_table_lines("global folder")
+
+    # a project that has lists
+    confirm(window, str(listed))
+    wait_for_line(qtbot, window)
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    no_table_lines("project with lists")
+
+    # a Browse pick
+    pick_returning(monkeypatch, str(make_window.project / "board.kicad_pro"))
+    window._browse_btn.click()
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    no_table_lines("browse pick")
+
+    # a Rescan
+    window._on_rescan()
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    no_table_lines("rescan")
+
+    # the start (the remembered project holds lists)
+    again = main_window.MainWindow(tmp_path / "library")
+    qtbot.addWidget(again)
+    qtbot.waitUntil(lambda: again._worker is None, timeout=30000)
+    start_text = again._log._text.toPlainText()
+    assert "Existing sym-lib-table" not in start_text and "Existing fp-lib-table" not in start_text
 
 
 def test_recent_items_show_name_and_folder(qtbot, make_window, tmp_path, make_project):
