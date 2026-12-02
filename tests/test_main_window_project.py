@@ -1958,6 +1958,37 @@ def test_layout_fits_at_900_by_600(qtbot, make_window, tmp_path, make_project):
     assert window.minimumSizeHint().width() <= 900
 
 
+def test_heading_buttons_never_widen_the_window(qtbot, make_window):
+    """A1, A7 backstop: Rescan and the heading's Import Part... button leave the window's minimum width alone."""
+    window = make_window(ticked_scan())
+    window.show()
+    qtbot.waitExposed(window)
+    fallback = window._tree._import_fallback
+    assert fallback is not None and fallback is not window._tree.import_button()  # the Custom row has the button
+
+    def minimum_width() -> int:
+        window._tree._sym_heading.invalidate()
+        window._tree.layout().invalidate()
+        window.centralWidget().layout().activate()
+        window.layout().activate()
+        return window.minimumSizeHint().width()
+
+    # The usual case: the Custom row holds Import Part..., so the heading carries Rescan only; Rescan is no wider
+    # than the project row below it, which sets the window's minimum width
+    window._rescan_btn.hide()
+    without = minimum_width()
+    heading_without = window._tree._sym_heading.minimumSize().width()
+    window._rescan_btn.show()
+    with_rescan = minimum_width()
+    assert window._tree._sym_heading.minimumSize().width() > heading_without  # the button really is in the row
+    assert with_rescan == without
+    # The worst case: no Custom row, so the heading carries the Import Part... button as well; the window may need
+    # more width for the five buttons (the offscreen font is about twice as wide as a real one) but never above 900
+    fallback.show()
+    with_both = minimum_width()
+    assert with_both <= 900
+
+
 def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, monkeypatch):
     from PySide6.QtCore import QPoint
 
