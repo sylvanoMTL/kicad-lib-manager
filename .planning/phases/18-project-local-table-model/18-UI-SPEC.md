@@ -474,3 +474,47 @@ CR-01 (a typed or pasted project must never be written with another project's ti
 | Generate pressed while the ticks come from another project than the one in the box (CR-01): the ticks of the box's project are read back first (the existing read-back line), nothing is written | warning (dialog `Generate Tables`) | `The ticks now come from the library lists of {Name}. Check them, then press Generate Tables again.` |
 | A typed `.kicad_pro` path that does not exist (IN-05): a state of line A and a refusal, never a silent fall-back to another project in that folder | error (line A amber with `⚠`) | `The project file {file name} does not exist. Press Browse... and pick a KiCad project.` |
 | Pin Atomic Libraries in KiCad with a box that holds no usable project (IN-04) | warning (dialog `Pin Atomic Libraries in KiCad`) | the existing `_NO_DEST_CHOOSER_TEXT` sentence for an empty box; line A's sentence (without `⚠`) for an unusable folder |
+
+## Gap-closure amendment 2 (2026-12-02, owner check 18-19)
+
+Owner decisions taken during the 18-19 owner look. Where this section and the sections above (amendment 1 included) disagree, this section wins. Copy in backticks is the contract; details marked **(discretion)** are the planner's.
+
+### A7. Import Part and Rescan leave the Library collection box (replaces the button row of A1)
+
+```
+┌ Library collection ───────────────────────────────────────────────────────┐
+│ <collection folder>                       (Mono, ElideMiddle, full tooltip) │
+│ <source sentence>                          (muted, only when it says something) │
+│ ⚠ <wrong-checkout / folder warnings>        (amber, only when true)          │
+└────────────────────────────────────────────────────────────────────────────┘
+┌ KiCad project ────────────────────────────────────────────────────────────┐
+│ [ board                                   v ] [Browse...] [Generate Tables] │
+│ <project folder>  or  ⚠ <state sentence>   (line A)                         │
+│ Library lists are written into this KiCad project.        (line B, muted)  │
+└────────────────────────────────────────────────────────────────────────────┘
+Symbols  [Select All] [Deselect All] [Rescan]          Footprints
+▾ ☑ Custom                  [Import Part...]
+```
+
+- **The Library collection box has no empty row.** It holds the folder line, the source sentence (only when there is one) and the warning lines (only when true); with neither, the box is the folder line alone. No button sits in it.
+- **Import Part...** becomes a small button on the `Custom` group row of the Symbols tree (a part always goes into Custom's `Atomic_` libraries) **(discretion: an item widget in a column of that row, or a flat button at the right end of the row; it must not change the row's tick or expand behaviour)**. When the Symbols tree has no `Custom` row (no library in `Custom` yet), the button sits beside the `Symbols` heading instead. File > Import Part... (`Ctrl+I`) and drag and drop stay. Its enabled state, tooltip and busy reasons are the button's of today.
+- **Rescan** moves beside **Select All** and **Deselect All** at the `Symbols` heading (it refreshes the trees). Its shortcut (`Ctrl+Shift+R`), menu entry, enabled state and busy reasons stay.
+- The window's minimum width does not grow.
+
+### A8. The ticks are locked while the box holds no project
+
+- While Generate Tables is disabled for a project-box state (A2: empty box, `Checking the folder...`, a folder that does not exist, KiCad's global settings folder, no `.kicad_pro`, several, a typed `.kicad_pro` that does not exist), the tick boxes of both trees cannot be changed and **Select All** and **Deselect All** are disabled. The tooltip of both buttons and of the tick column reads `Pick a KiCad project first: the ticks are the libraries of that project.` (for the `Checking the folder...` state: `Checking the folder...`).
+- The trees still scroll, expand and collapse, select rows, show status and warnings, and keep the right-click menu (Expand All, Collapse All, Rescan this library). The current check marks stay visible **(discretion: greyed)**.
+- Typed text that is not yet confirmed keeps the ticks editable, as it keeps Generate enabled. Busy reasons (a running scan, the catalog refresh) keep winning as today.
+
+### A9. Findings of the 18-19 owner look
+
+- **The KiCad-open check gives up too soon.** The project-open check (D-05) read the process list right after KiCad started and counted it as unreadable (`The app could not check whether KiCad has this project open...`); a second read took 1.1 s. The process list gets a longer limit or one retry before it counts as unreadable **(discretion: which, and whether the catalog's strict check shares it)**; the GUI must stay responsive while it waits.
+- **The catalog licence page's plan-time refusals get a dialog.** Add This Library / Reinstall This Library on a library that cannot go ahead (KiCad open when the plan is made, no usable Git, not enough free space) shows its reason on the licence page and, per A4, in one dialog over the catalog window, titled after the job (`Add Library`, `Reinstall Library`).
+- **The start log line names the source with the new wording.** `Library folder: <path> (set by --library-root)` uses the old tag; it follows the A1 source sentences **(discretion: the exact log wording, as long as it no longer reads as a tag)**.
+
+### A10. Copy added by amendment 2
+
+| Event | Copy |
+|-------|------|
+| Tooltip of the tick column, Select All and Deselect All with no project | `Pick a KiCad project first: the ticks are the libraries of that project.` |
