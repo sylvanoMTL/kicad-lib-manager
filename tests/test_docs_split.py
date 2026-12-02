@@ -219,6 +219,17 @@ def test_claude_md_describes_the_library_folder():
     assert "Library Collection" not in shortcuts
 
 
+def test_claude_md_names_the_dialog_rule():
+    """Phase 18 (A4): the rule of the outcome dialogs, and the refusal line that now says one dialog too."""
+    text = _read("CLAUDE.md")
+    gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
+    assert "**Dialogs**" in gui_behavior
+    assert "A refusal is one log line at its severity and one dialog" in gui_behavior
+    dialogs = next(line for line in gui_behavior.splitlines() if line.startswith("- **Dialogs**"))
+    for token in ("log line stays", "Background messages", "one switch"):
+        assert token in dialogs, token
+
+
 def test_claude_md_names_the_catalog():
     """Phase 17 (CAT-01, CAT-10, CAT-11): the shortcut, the GUI behaviour and the folders of the library catalog."""
     text = _read("CLAUDE.md")

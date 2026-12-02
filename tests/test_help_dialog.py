@@ -883,7 +883,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert numbers["importing#conflicts"] == "4.4.7"
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
-        26 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
+        27 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
     )
     first = outline[0]
     assert (first.key, first.text, first.parent, first.page, first.anchor) == ("overview", "1 Overview", None, "overview", None)
@@ -1532,3 +1532,12 @@ def test_user_guide_describes_install_pin_and_restore_with_the_project_rules():
     assert "defaults to the destination" not in restoring
     generating = _page_text("generating").casefold()
     assert "pins nothing" in generating
+    assert "a message and the log say why" in generating
+
+
+def test_overview_explains_messages():
+    raw = HELP_PAGES["overview"]
+    assert "<h3>Messages</h3>" in raw
+    section = _page_text("overview").split("Messages", 1)[1].casefold()
+    assert "message box" in section
+    assert "only write to the log" in section

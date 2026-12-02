@@ -87,6 +87,11 @@ HELP_PAGES["overview"] = _wrap(
     "</ul>"
     "<p>No library paths are hard-coded &mdash; everything is discovered dynamically "
     "from the repository structure.</p>"
+    "<h3>Messages</h3>"
+    "<p>When an action you started is refused or fails, or is done with something important "
+    "to know, a message box over the window you used says so. The log at the bottom keeps "
+    "the same line. Checks that run by themselves, such as the scan at the start or the "
+    "check for library updates, only write to the log.</p>"
 )
 
 HELP_PAGES["requirements"] = _wrap(
@@ -401,7 +406,7 @@ HELP_PAGES["generating"] = _wrap(
     "<li>The lists are written only into the KiCad project picked in the main window, never into "
     "KiCad's own global lists. With no KiCad project picked, a folder that is not a KiCad "
     "project, a folder that holds several projects or KiCad's own settings folder, nothing "
-    "is written and the log says why</li>"
+    "is written, and a message and the log say why</li>"
     "<li>A project that is open in KiCad is refused: close it in KiCad first, then press "
     "<b>Generate Tables</b> again. A lock that KiCad left behind after a crash does not block "
     "once KiCad is closed</li>"
