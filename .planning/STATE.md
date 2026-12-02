@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-10-PLAN.md
-last_updated: "2026-12-02T11:33:07.035Z"
+stopped_at: Completed 18-11-PLAN.md
+last_updated: "2026-12-02T11:48:47.404Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: e7cf58b5727b9b4627d58c0b693215b47358f134
+state_head: 7f1ea543eed535b890e653261f4500c4cd86abaf
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 89
+  completed_plans: 90
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 18 (Project-Local Table Model) — EXECUTING
-Plan: 11 of 19
+Plan: 12 of 19
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 18 execution started
 
@@ -128,6 +128,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P08 | 12 min + owner check | 2 tasks | 1 files |
 | Phase 18 P09 | 10 min | 3 tasks | 8 files |
 | Phase 18 P10 | 16 min | 2 tasks | 5 files |
+| Phase 18 P11 | 25 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -231,6 +232,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-08: Owner check passed 12/12 steps with KiCad 10.0.7; project rows win over global rows, open project refuses Generate, stale lock does not block, real global lists byte-identical
 - [Phase 18]: 18-09: Generate Tables with ticks that never came from a project reads that project's ticks first and writes nothing (CR-01); a pending tick read is consumed in _finish_scan for any worker (WR-01); a typed .kicad_pro that is not a file is MISSING with file set (IN-05)
 - [Phase 18]: 18-10: Generate Tables and Ctrl+G are disabled by the resolved project box state (blank, checking, unusable folder), unconfirmed typed text keeps them enabled and check_write decides the press
+- [Phase 18]: 18-11: a Browse pick is resolved by the off-thread project check and remembered only after a project answer; the recent list is refilled with project_from_file (no disk) and checked off the GUI thread by the project-list-check task
+- [Phase 18]: 18-11: no Existing ... table found line is logged on any box change, start or Rescan; a Generate whose write failed remembers nothing
 
 ### Pending Todos
 
@@ -285,8 +288,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T11:33:05.253Z
-Stopped at: Completed 18-10-PLAN.md
+Last session: 2026-12-02T11:48:35.601Z
+Stopped at: Completed 18-11-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
