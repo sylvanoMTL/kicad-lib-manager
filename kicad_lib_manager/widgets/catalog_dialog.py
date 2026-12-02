@@ -2791,7 +2791,9 @@ class CatalogDialog(QDialog):
         flow = self._flow
         name = flow.name if flow is not None else ""
         if isinstance(issue, Issue):  # the leftover is cleaned up at the next start
-            self.log_line.emit(LOG_DISCARD_FAILED.format(name=name, text=issue.text), "error")
+            text = LOG_DISCARD_FAILED.format(name=name, text=issue.text)
+            self.log_line.emit(text, "error")
+            self._notify_failure(self._failure_kind(), text, Severity.ERROR)  # before _leave_pages clears the flow (WR-04)
         else:
             self.log_line.emit(LOG_DISCARDED.format(name=name), "info")
         self._staged = None
@@ -3024,7 +3026,9 @@ class CatalogDialog(QDialog):
     def _on_update_discarded(self, job: _Job, issue) -> None:
         flow = self._flow
         if isinstance(issue, Issue):  # the leftover is cleaned up at the next start
-            self.log_line.emit(LOG_DISCARD_FAILED.format(name=flow.name if flow is not None else "", text=issue.text), "error")
+            text = LOG_DISCARD_FAILED.format(name=flow.name if flow is not None else "", text=issue.text)
+            self.log_line.emit(text, "error")
+            self._notify_failure(self._failure_kind(), text, Severity.ERROR)  # before _leave_pages clears the flow (WR-04)
         self._staged = None
         self._leave_pages()
 
