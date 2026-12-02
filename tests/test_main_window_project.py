@@ -2406,6 +2406,75 @@ def test_generate_write_failure_shows_an_error_dialog(qtbot, make_window, monkey
     assert "Could not write sym-lib-table." in log_text(window)
 
 
+# -- the path-variable step after Generate Tables: its window and its quiet (WR-02, WR-03) -----------------------
+
+
+def test_generate_passes_its_window_to_the_path_variable_step(qtbot, make_window, monkeypatch, dialogs):
+    from PySide6.QtWidgets import QWidget
+
+    from kicad_lib_manager.models import Issue
+
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.project))
+    stand_in = QWidget()  # the migration window
+    qtbot.addWidget(stand_in)
+    seen = []
+
+    def question(self, title, text, buttons, default):
+        seen.append((title, getattr(self, "_question_parent", "missing")))
+        return QMessageBox.StandardButton.Yes
+
+    def asking_sync(root, *, running=None, confirm=None, **kwargs):
+        assert confirm([("KICAD_LIB_GITHUB", None, "C:/x")]) is True
+        return [Issue(Severity.WARNING, "config.kicad_running", "KiCad is open.")]
+
+    monkeypatch.setattr(main_window.MainWindow, "_question", question)
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", asking_sync)
+
+    window._on_generate(origin=stand_in)
+    settle(qtbot, window)
+
+    # the question and the dialog both open over the window Generate Tables was pressed in
+    assert seen == [("Change KiCad path variables?", stand_in)]
+    assert [(c.parent, c.title, c.level, c.done) for c in dialogs.calls] == [
+        (stand_in, "KiCad Path Variables", "warning", True),
+    ]
+    assert window._question_parent is None and window._path_var_origin is None
+
+    # from the main window the question opens over the main window (no parent of its own)
+    seen.clear()
+    dialogs.calls.clear()
+    window._on_generate()
+    settle(qtbot, window)
+    assert seen == [("Change KiCad path variables?", None)]
+    assert [(c.parent, c.title) for c in dialogs.calls] == [(window, "KiCad Path Variables")]
+
+
+def test_generate_without_kicad_settings_shows_only_its_own_dialogs(qtbot, make_window, monkeypatch, tmp_path, dialogs):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.project))
+    empty = tmp_path / "no_kicad_settings"
+    empty.mkdir()
+    real_sync = library_scanner.sync_kicad_path_vars
+
+    def sync_without_settings(root, **kwargs):
+        kwargs.setdefault("running", lambda: [])
+        return real_sync(root, **kwargs, config_base=empty, backup_root=tmp_path / "backups")
+
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", sync_without_settings)
+
+    window._on_generate()
+    settle(qtbot, window)
+    window._on_generate()
+    settle(qtbot, window)
+
+    # the tables were written (no dialog of Generate's own) and the step that could not ask stays in the log
+    assert "Wrote the library lists of board" in log_text(window) or "already up to date" in log_text(window)
+    assert "Could not find KiCad config directory" in log_text(window)
+    assert [c for c in dialogs.calls if c.title == "KiCad Path Variables"] == []
+    assert dialogs.calls == []
+
+
 # -- the ticks wait for a project (A8, A10) -----------------------------------------------------------------------
 
 TICKS_LOCKED = "Pick a KiCad project first: the ticks are the libraries of that project."

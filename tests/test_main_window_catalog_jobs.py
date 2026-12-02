@@ -508,6 +508,59 @@ def test_set_path_variables_button_runs_the_question(harness):
     assert len(h.synced) == 1
 
 
+def _ask_recorder(window, h, seen):
+    """A _question stand-in that keeps the window the question would open over (the default answer, No)."""
+
+    def question(title, text, buttons, default):
+        h.questions.append((title, text))
+        seen.append(getattr(window, "_question_parent", "missing"))
+        return default
+
+    window._question = question
+
+
+def test_set_path_variables_asks_over_the_catalog_window(harness, monkeypatch, dialogs):
+    h = harness.h
+    window = harness()
+    seen = []
+    _ask_recorder(window, h, seen)
+
+    window._catalog.path_vars_requested.emit("Acme")
+    harness.wait(lambda: not window._path_var_busy)
+
+    # the question opens over the catalog window, the window the button is in; the state is gone after the step
+    assert seen == [window._catalog]
+    assert window._question_parent is None
+    assert window._path_var_origin is None
+    assert not window._path_var_requested and not window._path_var_asked
+
+    # a step that cannot run says so in a dialog over the catalog window: the user asked for it
+    problem = Issue(Severity.WARNING, "config.not_found", "KiCad's settings were not found.")
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda *a, **k: [problem])
+    del dialogs.calls[:]
+    window._catalog.path_vars_requested.emit("Acme")
+    harness.wait(lambda: not window._path_var_busy)
+    assert [(c.title, c.lines, c.level, c.parent) for c in dialogs.calls] == [
+        ("KiCad Path Variables", ("KiCad's settings were not found.",), "warning", window._catalog),
+    ]
+
+
+def test_catalog_offer_asks_over_the_catalog_window(harness):
+    h = harness.h
+    root = make_collection(h.tmp_path / "lib")
+    acme(root)
+    record(root, ACME_3D="3dmodels")
+    window = harness(root)
+    seen = []
+    _ask_recorder(window, h, seen)
+
+    harness.run(window, outcome("add", vars={"ACME_3D": "3dmodels"}))
+
+    assert [title for title, _text in h.questions] == ["Change KiCad path variables?"]
+    assert seen == [window._catalog]
+    assert window._question_parent is None
+
+
 def test_generate_button_runs_generate(harness, monkeypatch):
     window = harness()
     seen = []
