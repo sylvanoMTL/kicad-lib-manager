@@ -682,15 +682,14 @@ def test_tables_missing_destination_logs_error(qtbot, make_window, tmp_path):
     assert w._pending_post_install is None
 
 
-@pytest.mark.parametrize("new_library", [True, False], ids=["new_library", "existing_library"])
 @pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "spaces"])
-def test_tables_blank_destination_writes_nothing(
-    qtbot, make_window, tmp_path, monkeypatch, new_library, blank
-):
+def test_tables_blank_destination_writes_nothing(qtbot, make_window, tmp_path, monkeypatch, blank):
+    # A new library needs a project to add its rows to; an install into an existing library refuses nothing (WR-04)
+    new_library = True
     repo = tmp_path / "repo"
     repo.mkdir()
     old_sym, old_fp = usb_tables(repo, shared_listed=False)
-    lib = NEW_LIB if new_library else LIB
+    lib = NEW_LIB
     w = make_window([scan_with(with_installed=False), scan_with(lib=lib)], repo=repo)
     cwd = tmp_path / "cwd"
     cwd.mkdir()
@@ -752,13 +751,15 @@ def refusal_case(name, tmp_path, make_window, make_project, monkeypatch):
     return str(repo), kicad_project.PROJECT_OPEN_TEXT, Severity.WARNING
 
 
-@pytest.mark.parametrize("new_library", [True, False], ids=["new_library", "existing_library"])
 @pytest.mark.parametrize("case", ["empty", "missing", "global", "no_project", "several", "open"])
-def test_install_refusals_fill_the_row(qtbot, make_window, make_project, tmp_path, monkeypatch, case, new_library):
+def test_install_refusals_fill_the_row(qtbot, make_window, make_project, tmp_path, monkeypatch, case, dialogs):
+    # A new library must add its rows, so it runs the shared check first; an install into an existing library
+    # checks only when a row must be repointed (WR-04, the tests below)
+    new_library = True
     repo = tmp_path / "repo"
     repo.mkdir()
     old_sym, old_fp = usb_tables(repo, shared_listed=False)
-    lib = NEW_LIB if new_library else LIB
+    lib = NEW_LIB
     w = make_window([scan_with(with_installed=False), scan_with(lib=lib)], repo=repo)
     global_folder = make_window.config_file.parent
     (global_folder / "sym-lib-table").write_bytes(b"(sym_lib_table\r\n  (version 7)\r\n)\r\n")
@@ -780,6 +781,114 @@ def test_install_refusals_fill_the_row(qtbot, make_window, make_project, tmp_pat
     assert w._pending_post_install is None
     assert len(make_window.questions) == questions_before  # no path-variable question
     assert dialog.rows["library_list"][1] is Severity.SUCCESS  # the part stays installed
+    # the one Install Part dialog says the same sentence at the refusal's level (A4); the row and the log keep it
+    shown = [call for call in dialogs.calls if call.title == "Install Part"]
+    assert [(call.lines, call.level, call.done) for call in shown] == [
+        ((sentence,), "warning" if severity is Severity.WARNING else "error", False),
+    ]
+    assert shown[0].parent is dialog
+
+
+def install_titles(dialogs) -> list:
+    """The Install Part dialogs recorded so far."""
+    return [call for call in dialogs.calls if call.title == "Install Part"]
+
+
+def open_in_kicad(make_window, monkeypatch):
+    """The library folder's project is open in KiCad: a lock of this user and host and a running KiCad."""
+    import json
+
+    (make_window.repo / "~proj.kicad_pro.lck").write_text(
+        json.dumps({"username": "me", "hostname": "PC1"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+
+
+def test_install_into_a_listed_library_needs_no_project_check(qtbot, make_window, tmp_path, monkeypatch, dialogs):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo, _managed(LIB, SYM_REL))
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    open_in_kicad(make_window, monkeypatch)
+
+    dialog, _ = run_install(qtbot, w, repo, LIB, False)
+
+    assert kicad_project.PROJECT_OPEN_TEXT not in log_text(w)
+    assert dialog.rows["tables"] == ("Not needed: existing libraries", Severity.INFO)
+    assert "generate_hint" not in dialog.rows
+    assert install_titles(dialogs) == []
+    assert (repo / "sym-lib-table").read_bytes() == old_sym
+    assert (repo / "fp-lib-table").read_bytes() == old_fp
+    assert not list(repo.glob("*_backup_*"))
+
+
+def test_install_keeps_the_generate_hint_with_the_project_open(qtbot, make_window, tmp_path, monkeypatch, dialogs):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo)  # the lists lack the installed library
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    open_in_kicad(make_window, monkeypatch)
+
+    dialog, _ = run_install(qtbot, w, repo, LIB, False)
+
+    hint = f"{LIB} is not in the library tables. Press Generate Tables to add it."
+    assert kicad_project.PROJECT_OPEN_TEXT not in log_text(w)
+    assert dialog.rows["tables"] == ("Not needed: existing libraries", Severity.INFO)
+    assert dialog.rows["generate_hint"] == (f"⚠ {hint}", Severity.WARNING)
+    assert hint in log_text(w)
+    shown = install_titles(dialogs)
+    assert [(call.lines, call.level, call.done) for call in shown] == [((hint,), "warning", True)]
+    assert (repo / "sym-lib-table").read_bytes() == old_sym
+    assert (repo / "fp-lib-table").read_bytes() == old_fp
+    assert not list(repo.glob("*_backup_*"))
+
+
+def test_install_repoint_runs_the_project_check(qtbot, make_window, tmp_path, monkeypatch, dialogs):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo, _managed(LIB, "Custom/Symbols/Gone.kicad_sym"))
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    open_in_kicad(make_window, monkeypatch)
+
+    dialog, _ = run_install(qtbot, w, repo, LIB, False)
+
+    assert dialog.rows["tables"] == (kicad_project.PROJECT_OPEN_TEXT, Severity.WARNING)
+    assert kicad_project.PROJECT_OPEN_TEXT in log_text(w)
+    shown = install_titles(dialogs)
+    assert [(call.lines, call.level, call.done) for call in shown] == [
+        ((kicad_project.PROJECT_OPEN_TEXT,), "warning", False),
+    ]
+    assert (repo / "sym-lib-table").read_bytes() == old_sym
+    assert (repo / "fp-lib-table").read_bytes() == old_fp
+    assert not list(repo.glob("*_backup_*"))
+
+
+@pytest.mark.parametrize("case", ["empty", "missing", "global", "no_project", "several"])
+def test_install_into_an_existing_library_without_a_project_refuses_nothing(
+    qtbot, make_window, make_project, tmp_path, monkeypatch, case, dialogs,
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo)  # the lists lack the installed library
+    w = make_window([scan_with(with_installed=False), scan_with()], repo=repo)
+    global_folder = make_window.config_file.parent
+    text, sentence, _severity = refusal_case(case, tmp_path, make_window, make_project, monkeypatch)
+    w._dest_combo.setCurrentText(text)
+    watched = [repo, global_folder] + ([Path(text)] if text and Path(text).is_dir() else [])
+    before = [folder_snapshot(folder) for folder in watched]
+
+    dialog, _ = run_install(qtbot, w, repo, LIB, False)
+
+    assert sentence not in log_text(w)
+    assert dialog.rows["tables"] == ("Not needed: existing libraries", Severity.INFO)
+    assert "generate_hint" not in dialog.rows  # there are no lists to read, so nothing is known about the library
+    assert install_titles(dialogs) == []
+    assert [folder_snapshot(folder) for folder in watched] == before
+    assert (repo / "sym-lib-table").read_bytes() == old_sym
+    assert (repo / "fp-lib-table").read_bytes() == old_fp
+    assert w._pending_post_install is None
 
 
 def test_install_writes_the_picked_project_lists(qtbot, make_window, make_project, tmp_path):

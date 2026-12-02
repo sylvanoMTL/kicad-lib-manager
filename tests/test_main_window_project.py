@@ -1600,8 +1600,11 @@ class RecordingDialog:
         return {row: (text, severity) for row, text, severity in self.calls}
 
 
-def run_install(qtbot, window, *, library="New", footprint="NewFP", new_library=True):
-    """Report an install of library/footprint to the window with a recording dialog; return the dialog."""
+def run_install(qtbot, window, *, library="New", footprint="NewFP", new_library=True, close_early=False):
+    """Report an install of library/footprint to the window with a recording dialog; return the dialog.
+
+    close_early closes the import window (the stand-in) right after the install is reported, before the rescan ends.
+    """
     layout = RepoLayout.for_repo(window._root)
     plan = types.SimpleNamespace(
         symbol_name="PART", library=library, new_symbol_lib=new_library, new_footprint_lib=new_library,
@@ -1616,6 +1619,8 @@ def run_install(qtbot, window, *, library="New", footprint="NewFP", new_library=
         window._on_import_installed(
             InstallResult(ok=True, library=library, new_library=new_library, touched=(), issues=()), plan,
         )
+        if close_early:
+            window._import_dialog = None
         qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
         settle(qtbot, window)
     finally:
@@ -1709,6 +1714,70 @@ def test_install_repointing_a_row_remembers_the_project(qtbot, make_window, tmp_
     assert text.endswith(f" {SHADOW_SENTENCE}")
     assert severity is Severity.WARNING
     assert settings.load_dest_history()[0] == str(project / "board.kicad_pro")
+
+
+def install_calls(dialogs) -> list:
+    return [call for call in dialogs.calls if call.title == "Install Part"]
+
+
+def test_install_dialog_over_the_import_window(qtbot, make_window, tmp_path, dialogs):
+    import json
+
+    from kicad_lib_manager import kicad_setup
+
+    window = make_window(ticked_scan())
+    project = make_window.project
+    window._dest_combo.setEditText(str(project))
+
+    # a new library and no project picked: one warning dialog with the refusal, the part stays installed
+    window._dest_combo.setEditText("")
+    dialog = run_install(qtbot, window)
+    [call] = install_calls(dialogs)
+    assert (call.parent, call.lines, call.level, call.done) == (dialog, (kicad_project.NO_PROJECT_TEXT,), "warning", False)
+    assert dialog.rows["tables"] == (kicad_project.NO_PROJECT_TEXT, Severity.WARNING)
+    dialogs.calls.clear()
+
+    # a library KiCad's global lists also hold: the shadowing line is one done-with-a-warning dialog over the import window
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    window._dest_combo.setEditText(str(project))
+    dialog = run_install(qtbot, window)
+    [call] = install_calls(dialogs)
+    assert (call.parent, call.lines, call.level, call.done) == (dialog, (SHADOW_SENTENCE,), "warning", True)
+    assert dialog.rows["tables"] == (f"{ADDED} {SHADOW_SENTENCE}", Severity.WARNING)
+    dialogs.calls.clear()
+
+    # the import window closed before the rescan ended: the same dialog opens over the main window
+    (project / "sym-lib-table").unlink()
+    (project / "fp-lib-table").unlink()
+    run_install(qtbot, window, close_early=True)
+    [call] = install_calls(dialogs)
+    assert call.parent is window
+    assert (call.lines, call.done) == ((SHADOW_SENTENCE,), True)
+    dialogs.calls.clear()
+
+    # a wrong checkout: its text is one more line of the same dialog
+    (make_window.global_folder / "kicad_common.json").write_text(
+        json.dumps({"environment": {"vars": {"KICAD_LIB_GITHUB": str(tmp_path / "elsewhere")}}}), encoding="utf-8",
+    )
+    mismatch = kicad_setup.checkout_mismatch(window._root, config_base=main_window.CHECKOUT_CONFIG_BASE)
+    assert mismatch is not None
+    checkout = kicad_setup.wrong_checkout_warning(mismatch)
+    (project / "sym-lib-table").unlink()
+    (project / "fp-lib-table").unlink()
+    dialog = run_install(qtbot, window)
+    [call] = install_calls(dialogs)
+    assert (call.parent, call.lines, call.level, call.done) == (dialog, (SHADOW_SENTENCE, checkout), "warning", True)
+    assert dialog.rows["checkout_hint"] == (f"⚠ {checkout}", Severity.WARNING)
+    assert checkout in log_text(window)
+    dialogs.calls.clear()
+
+    # a refusal and a wrong checkout together: one error or warning dialog holds both
+    window._dest_combo.setEditText("")
+    dialog = run_install(qtbot, window)
+    [call] = install_calls(dialogs)
+    assert (call.lines, call.level, call.done) == ((kicad_project.NO_PROJECT_TEXT, checkout), "warning", False)
 
 
 def atomic_scan() -> ScanResult:

@@ -501,3 +501,76 @@ def test_add_project_entries_reports_nothing_for_listed_missing_and_skipped(tmp_
     skipped = tg.add_project_entries(clash, symbol=(NICK, SYM_REL), repo_root=clash)
     assert (skipped.sym_written, skipped.fp_written) == ((), ())
     assert [i.code for i in skipped.issues if i.severity is Severity.WARNING] == ["table.external_clash"]
+
+
+# -- the dry run finds what a write would do and writes nothing (plan 18-18, WR-04) ------------------------
+
+def _folder_state(folder):
+    """Every file of the folder with its bytes and modification time, to prove nothing was written."""
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(folder.iterdir()) if p.is_file()}
+
+
+def test_dry_run_writes_nothing_and_names_the_rows(tmp_path):
+    # a stale managed row: named as to be repointed, no success line, no backup line, nothing on disk changes
+    stale = tmp_path / "stale"
+    stale.mkdir()
+    (stale / "sym-lib-table").write_bytes(_sym_table(_managed_line("Custom/Symbols/Old_Name.kicad_sym")))
+    before = _folder_state(stale)
+
+    result = tg.add_project_entries(
+        stale, symbol=(NICK, SYM_REL), repo_root=stale, add_missing=False, dry_run=True,
+    )
+
+    assert result.sym_written == (NICK,)
+    assert result.fp_written == ()
+    assert result.issues == []
+    assert _folder_state(stale) == before
+    assert not _backups(stale)
+
+    # a listed row: nothing to write, said as it is without a dry run
+    listed = tmp_path / "listed"
+    listed.mkdir()
+    (listed / "sym-lib-table").write_bytes(_sym_table(_managed_line(SYM_REL)))
+    before = _folder_state(listed)
+    result = tg.add_project_entries(
+        listed, symbol=(NICK, SYM_REL), repo_root=listed, add_missing=False, dry_run=True,
+    )
+    assert (result.sym_written, result.fp_written) == ((), ())
+    assert [i.code for i in result.issues] == ["table.already_listed"]
+    assert _folder_state(listed) == before
+
+    # a table without the row, and a table file that is not there at all: not listed, and no file is created
+    lacking = tmp_path / "lacking"
+    lacking.mkdir()
+    (lacking / "sym-lib-table").write_bytes(_sym_table(_lib_line("Ext", "C:/ext/Ext.kicad_sym")))
+    before = _folder_state(lacking)
+    result = tg.add_project_entries(
+        lacking, symbol=(NICK, SYM_REL), footprint=(NICK, FP_REL), repo_root=lacking,
+        add_missing=False, dry_run=True,
+    )
+    assert (result.sym_written, result.fp_written) == ((), ())
+    assert [i.code for i in result.issues] == ["table.not_listed", "table.not_listed"]
+    assert _folder_state(lacking) == before
+    assert not (lacking / "fp-lib-table").exists()
+
+    # a live row under the name: the clash warning is still found, nothing is written
+    clash = tmp_path / "clash"
+    other = "WurthElektronik/KiCad-Library/Symbols/IC_New_TI.kicad_sym"
+    (clash / "WurthElektronik/KiCad-Library/Symbols").mkdir(parents=True)
+    (clash / other).write_text("(kicad_symbol_lib)", encoding="utf-8")
+    (clash / "sym-lib-table").write_bytes(_sym_table(_managed_line(other)))
+    before = _folder_state(clash)
+    result = tg.add_project_entries(
+        clash, symbol=(NICK, SYM_REL), repo_root=clash, add_missing=False, dry_run=True,
+    )
+    assert [i.code for i in result.issues] == ["table.path_clash"]
+    assert result.sym_written == ()
+    assert _folder_state(clash) == before
+
+    # a row that a real call would add (add_missing true): named, but the missing file is never created
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    result = tg.add_project_entries(fresh, symbol=(NICK, SYM_REL), repo_root=fresh, dry_run=True)
+    assert result.sym_written == (NICK,)
+    assert result.issues == []
+    assert list(fresh.iterdir()) == []
