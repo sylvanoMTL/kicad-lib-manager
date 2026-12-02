@@ -667,6 +667,27 @@ def test_open_project_is_reported_in_the_result_view_in_its_severity(qtbot, make
     assert not (repo / "sym-lib-table").exists()
 
 
+def test_migration_generate_dialog_is_over_the_migration_window(qtbot, make_window, tmp_path, monkeypatch, dialogs):
+    repo = tmp_path / "repo"
+    w = make_window([_v1_result(), _atomic_result()], repo=repo)
+    w._open_migration()
+    dialog = FakeMigrationDialog.instances[0]
+    dialog.migrated.emit(object())
+    settle(qtbot, w)
+    (repo / "~proj.kicad_pro.lck").write_text('{"username": "me", "hostname": "PC1"}', encoding="utf-8")
+    monkeypatch.setattr(kicad_project, "current_user", lambda: "me")
+    monkeypatch.setattr(kicad_project, "current_hosts", lambda: frozenset({"pc1"}))
+    monkeypatch.setattr(kicad_project, "process_check", lambda: ["kicad"])
+    dialogs.calls.clear()
+
+    dialog.generate_requested.emit()
+
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (dialog, "Generate Tables", (kicad_project.PROJECT_OPEN_TEXT,), "warning"),
+    ]
+    assert dialog.statuses[-1] == (kicad_project.PROJECT_OPEN_TEXT, Severity.WARNING)
+
+
 def test_shadowing_line_is_appended_to_the_result_views_status(qtbot, make_window, tmp_path):
     repo = tmp_path / "repo"
     w = make_window([_v1_result(), _atomic_result()], repo=repo)

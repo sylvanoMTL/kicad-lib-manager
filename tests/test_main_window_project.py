@@ -2175,3 +2175,75 @@ def test_generate_ticks_warning_shows_one_dialog(qtbot, make_window, tmp_path, m
     assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
         (window, "Generate Tables", (TICKS_CHANGED.format(name="other"),), "warning"),
     ]
+
+
+# -- Generate's failed write and its done-with-a-warning dialog (A4) -------------------------------------------
+
+
+def test_generate_warnings_show_one_done_dialog(qtbot, make_window, tmp_path, dialogs):
+    scan = _split_and_removed_scan()
+    window = make_window(scan)
+    project = make_window.project
+    (project / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + _managed_row("G", "Custom/Symbols/G.kicad_sym") + ")\n", encoding="utf-8",
+    )
+    (make_window.global_folder / "sym-lib-table").write_text(
+        "(sym_lib_table\n  (version 7)\n" + SHADOW_ROW + ")\n", encoding="utf-8",
+    )
+    # KiCad reads another folder than the library folder: the wrong-checkout text is the last line
+    other = tmp_path / "other-checkout"
+    (make_window.global_folder / "kicad_common.json").write_text(
+        '{"environment": {"vars": {"KICAD_LIB_GITHUB": "' + other.as_posix() + '"}}}\n', encoding="utf-8",
+    )
+    window._dest_combo.setEditText(str(project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert len(dialogs.calls) == 1
+    call = dialogs.calls[0]
+    assert (call.parent, call.title, call.level, call.done) == (window, "Generate Tables", "warning", True)
+    gone = (
+        "Removed 1 symbol library from the library lists of board because it is no longer in your collection: G. "
+        "Parts from it stop loading in this project."
+    )
+    split = (
+        "1 footprint library is listed in board without a symbol library that uses it: SplitFP. "
+        "Symbol and footprint libraries belong on or off together."
+    )
+    shadow = "KiCad's global lists also hold 1 of these libraries; this project uses its own row: New."
+    assert list(call.lines[:3]) == [gone, split, shadow]
+    assert len(call.lines) == 4 and "KiCad reads its libraries from" in call.lines[3]
+    # the log keeps every one of those lines, in the order of the dialog
+    lines = _lines(window)
+    assert [lines.index(text) for text in call.lines[:3]] == sorted(lines.index(text) for text in call.lines[:3])
+    assert call.lines[3] in lines
+
+
+def test_generate_success_shows_no_dialog(qtbot, make_window, dialogs):
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.project))
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert "Wrote the library lists of board" in log_text(window)
+    assert dialogs.calls == []
+
+
+def test_generate_write_failure_shows_an_error_dialog(qtbot, make_window, monkeypatch, dialogs):
+    from kicad_lib_manager.models import Issue
+    from kicad_lib_manager.table_generator import WriteResult
+
+    window = make_window(ticked_scan())
+    window._dest_combo.setEditText(str(make_window.project))
+    failed = WriteResult(issues=[Issue(Severity.ERROR, "fs.write_failed", "Could not write sym-lib-table.")], failed=True)
+    monkeypatch.setattr(main_window, "write_project_tables", lambda *args, **kwargs: failed)
+
+    window._on_generate()
+    settle(qtbot, window)
+
+    assert [(c.parent, c.title, c.lines, c.level, c.done) for c in dialogs.calls] == [
+        (window, "Generate Tables", ("Could not write sym-lib-table.",), "error", False),
+    ]
+    assert "Could not write sym-lib-table." in log_text(window)

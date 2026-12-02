@@ -226,9 +226,25 @@ def test_window_signals_are_connected(harness, monkeypatch):
     dialog.log_line.emit("hello from the catalog", "warning")
     assert ("hello from the catalog", "warning") in seen
     generated = []
-    monkeypatch.setattr(window, "_on_generate", lambda: generated.append(True) or [])
+    monkeypatch.setattr(window, "_on_generate", lambda **kwargs: generated.append(kwargs) or [])
     dialog.generate_requested.emit()
-    assert generated == [True]
+    assert generated == [{"origin": dialog}]
+
+
+def test_catalog_generate_dialog_is_over_the_catalog_window(harness, dialogs):
+    window = harness()
+    window._open_catalog()
+    dialog = window._catalog
+    window._dest_combo.setEditText("")
+    dialogs.calls.clear()
+
+    dialog.generate_requested.emit()
+
+    assert len(dialogs.calls) == 1
+    call = dialogs.calls[0]
+    assert (call.parent, call.title, call.done) == (dialog, "Generate Tables", False)
+    assert len(call.lines) == 1  # the refusal of the empty box, which the log holds as well
+    assert call.lines[0] in window._log._text.toPlainText()
 
 
 # -- the startup check and the count -------------------------------------------------------------

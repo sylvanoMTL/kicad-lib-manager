@@ -511,9 +511,9 @@ def test_set_path_variables_button_runs_the_question(harness):
 def test_generate_button_runs_generate(harness, monkeypatch):
     window = harness()
     seen = []
-    monkeypatch.setattr(window, "_on_generate", lambda: seen.append(True) or [])
+    monkeypatch.setattr(window, "_on_generate", lambda **kwargs: seen.append(kwargs) or [])
     window._catalog.generate_requested.emit()
-    assert seen == [True]
+    assert seen == [{"origin": window._catalog}]
 
 
 def test_catalog_window_has_scan_and_footprint_folder(harness, monkeypatch):
