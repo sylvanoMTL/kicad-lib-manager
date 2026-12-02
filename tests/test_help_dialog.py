@@ -1475,6 +1475,14 @@ def test_help_library_folder_page():
     assert "and Rescan, which reads the library folder again" in _page_text("selecting")
 
 
+def test_selecting_page_says_the_ticks_wait_for_a_project():
+    # A8: the ticks are the libraries of a project, so they wait until one is picked
+    page = _page_text("selecting")
+    assert "the ticks are the libraries of that project" in page
+    assert "Select All and Deselect All are greyed out" in page
+    assert "Until then the ticks cannot be changed either" in _page_text("generating")
+
+
 # Every key the outline carried before the Library Folder page; Phase 19 keeps the saved last section by name
 _KEYS_BEFORE_LIBRARY_FOLDER = (
     "overview", "_getting_started", "requirements", "how_to_run", "_on_launch", "kicad_detection",
