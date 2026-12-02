@@ -944,110 +944,21 @@ def test_symbols_heading_holds_added_widgets(qtbot, widget):
     assert top_left(second).x() + second.width() < widget._fp_tree.mapTo(widget, QPoint(0, 0)).x()
 
 
-def _import_action(qtbot, parent):
-    from PySide6.QtGui import QAction
-
-    action = QAction("Import Part...", parent)
-    action.setIconText("Import Part...")
-    action.setToolTip("Import a vendor package (Ctrl+I)")
-    return action
-
-
-def test_import_button_on_the_custom_row(qtbot, scan):
+def test_the_trees_carry_no_import_button(qtbot, scan):
+    """A11: Import Part sits in the window's action bar, so the trees hold no button and no item widget."""
     from PySide6.QtWidgets import QToolButton
 
     w = LibraryTableWidget()
     qtbot.addWidget(w)
-    action = _import_action(qtbot, w)
-    w.set_import_action(action, "Custom")
-    w.populate(scan)
-    tree = w._sym_tree
-
-    groups = {tree.topLevelItem(i).text(0): tree.topLevelItem(i) for i in range(tree.topLevelItemCount())}
-    custom, wurth = groups["Custom"], groups["WurthElektronik"]
-    # the Status column, at the right end of the row
-    assert all(tree.itemWidget(wurth, column) is None for column in range(4))
-    assert all(tree.itemWidget(custom, column) is None for column in range(3))
-    container = tree.itemWidget(custom, 3)
-    assert container is not None
-    button = container.findChild(QToolButton)
-    assert button.defaultAction() is action
-    assert button.text() == "Import Part..."
-    assert w.import_button() is button
-    # the heading fallback is hidden while the row button exists
-    fallbacks = [b for b in w.findChildren(QToolButton) if b is not button and b.defaultAction() is action]
-    w.resize(900, 400)
-    w.show()
-    qtbot.waitExposed(w)
-    assert len(fallbacks) == 1 and not fallbacks[0].isVisible() and button.isVisible()
-
-    checked_before = custom.checkState(0)
-    flags_before = custom.flags()
-    expanded_before = custom.isExpanded()
-    triggered = []
-    action.triggered.connect(lambda *_: triggered.append(1))
-    button.click()
-    assert triggered == [1]
-    assert custom.checkState(0) == checked_before
-    assert custom.flags() == flags_before
-    assert custom.isExpanded() == expanded_before
-    assert Qt.ItemFlag.ItemIsUserCheckable in custom.flags()
-    assert Qt.ItemFlag.ItemIsAutoTristate in custom.flags()
-
-    # every populate builds a new live button
-    w.populate(scan)
-    again = w.import_button()
-    assert again is not None and again is not fallbacks[0]
-    custom = next(
-        tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Custom"
-    )
-    assert tree.itemWidget(custom, 3).findChild(QToolButton) is again
-    triggered.clear()
-    again.click()
-    assert triggered == [1]
-
-
-def test_import_button_beside_the_heading_without_a_custom_row(qtbot):
-    from PySide6.QtWidgets import QPushButton, QToolButton
-
-    only_wurth = ScanResult(
-        symbol_libs=[SymbolLibrary("Sym_W", SYM_W, "WurthElektronik")],
-        footprint_libs=[FootprintLibrary("FP_W", FP_W, "WurthElektronik")],
-    )
-    for result in (only_wurth, ScanResult()):
-        w = LibraryTableWidget()
-        qtbot.addWidget(w)
-        action = _import_action(qtbot, w)
-        first = QPushButton("One")
-        w.add_symbols_heading_widget(first)
-        w.set_import_action(action, "Custom")
+    for result in (scan, ScanResult()):
         w.populate(result)
-        w.resize(900, 400)
-        w.show()
-        qtbot.waitExposed(w)
-        tree = w._sym_tree
-        assert all(
-            tree.itemWidget(tree.topLevelItem(i), column) is None
-            for i in range(tree.topLevelItemCount()) for column in range(4)
-        )
-        button = w.import_button()
-        assert isinstance(button, QToolButton) and button.isVisible()
-        assert button.defaultAction() is action
-        assert button.mapTo(w, QPoint(0, 0)).x() > first.mapTo(w, QPoint(0, 0)).x()
-        assert button.mapTo(w, QPoint(0, 0)).y() + button.height() <= tree.mapTo(w, QPoint(0, 0)).y()
-        # the action is the one source of the state
-        action.setEnabled(False)
-        assert not button.isEnabled()
-        action.setToolTip("Wait for the library catalog to finish.")
-        assert button.toolTip() == "Wait for the library catalog to finish."
-        action.setEnabled(True)
-
-
-def test_import_button_is_none_before_an_action_is_set(qtbot, scan):
-    w = LibraryTableWidget()
-    qtbot.addWidget(w)
-    w.populate(scan)
-    assert w.import_button() is None
+        for tree in (w._sym_tree, w._fp_tree):
+            for index in range(tree.topLevelItemCount()):
+                item = tree.topLevelItem(index)
+                assert all(tree.itemWidget(item, column) is None for column in range(tree.columnCount()))
+        assert w.findChildren(QToolButton) == []
+    assert not hasattr(w, "set_import_action")
+    assert not hasattr(w, "import_button")
 
 
 # -- the tick lock (A8, A10): no project in the box, so no tick can be changed ----------------------------------

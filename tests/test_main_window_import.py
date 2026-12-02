@@ -6,6 +6,7 @@ config writer are replaced before the window exists.
 """
 
 import os
+import re
 import threading
 import types
 from dataclasses import replace
@@ -1212,7 +1213,7 @@ def test_drag_enter_accepts_urls_when_idle(make_window, tmp_path):
 def test_busy_state_controls(qtbot, make_window):
     w = make_window([scan_with()])
     controls = (
-        w._act_import, w._import_part_action, w._tree.import_button(), w._select_all_btn, w._deselect_all_btn,
+        w._act_import, w._import_part_action, w._import_bar_button, w._select_all_btn, w._deselect_all_btn,
         w._rescan_btn, w._act_rescan, w._act_set_kicad_path, w._act_generate,
         w._generate_btn,
     )
@@ -1222,31 +1223,53 @@ def test_busy_state_controls(qtbot, make_window):
     assert [c.isEnabled() for c in controls] == [True] * len(controls)
 
 
-def test_import_part_on_the_custom_row(qtbot, make_window, monkeypatch):
+def test_action_bar_between_the_project_box_and_the_trees(qtbot, make_window, monkeypatch):
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QPushButton, QToolButton, QWidget
+    from PySide6.QtWidgets import QAbstractButton, QGroupBox, QPushButton, QToolButton, QWidget
 
     w = make_window([scan_with()])
     w.resize(1000, 700)
     w.show()
     qtbot.waitExposed(w)
-    tree = w._tree._sym_tree
-    # Import Part... is a small button on the Custom row of the Symbols tree
-    button = w._tree.import_button()
-    assert isinstance(button, QToolButton)
-    assert tree.isAncestorOf(button)
-    custom = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Custom")
-    row_rect = tree.visualItemRect(custom)
-    centre = button.mapTo(tree.viewport(), QPoint(button.width() // 2, button.height() // 2))
-    assert row_rect.contains(centre)
-    assert button.text() == "Import Part..."
+    # A11: one slim row, no box and no title, between the KiCad project box and the trees
+    bar = w._action_bar
+    assert isinstance(bar, QWidget) and not isinstance(bar, QGroupBox)
+    top = lambda widget: widget.mapTo(w, QPoint(0, 0)).y()  # noqa: E731
+    assert top(bar) >= top(w._project_box) + w._project_box.height()
+    assert top(bar) + bar.height() <= top(w._tree)
+    button = w._import_bar_button
+    assert isinstance(button, QPushButton)
+    assert button.parent() is bar
+    assert button.text() == "+ Import Part into Custom..."
     assert button.toolTip() == "Import a vendor package (Ctrl+I)"
-    assert button.defaultAction() is w._import_part_action
+    assert w._rescan_btn.parent() is bar
+    assert w._rescan_btn.toolTip() == "Rescan repository for libraries (Ctrl+Shift+R)"
+    left = lambda widget: widget.mapTo(bar, QPoint(0, 0)).x()  # noqa: E731
+    assert left(button) < left(w._rescan_btn)
+    assert bar.width() - (left(w._rescan_btn) + w._rescan_btn.width()) <= 12
 
     calls = []
     monkeypatch.setattr(w, "_open_import", lambda *args: calls.append(args))
     button.click()
     assert calls == [()]
+    rescans = []
+    monkeypatch.setattr(w, "_on_rescan", lambda *args: rescans.append(args))
+    w._rescan_btn.clicked.disconnect()
+    w._rescan_btn.clicked.connect(w._on_rescan)
+    w._rescan_btn.click()
+    assert len(rescans) == 1
+
+    # The Symbols heading holds Select All and Deselect All and no other button; nothing in the trees offers Import Part
+    heading = [
+        b for b in w._tree.findChildren(QAbstractButton)
+        if b.isVisibleTo(w._tree) and b.mapTo(w._tree, QPoint(0, 0)).y() < w._tree._sym_tree.mapTo(w._tree, QPoint(0, 0)).y()
+    ]
+    assert sorted(b.text() for b in heading) == ["Deselect All", "Select All"]
+    assert not [b for b in w._tree.findChildren(QAbstractButton) if "Import Part" in b.text()]
+    sym = w._tree._sym_tree
+    for index in range(sym.topLevelItemCount()):
+        item = sym.topLevelItem(index)
+        assert all(sym.itemWidget(item, column) is None for column in range(sym.columnCount()))
 
     # The Library collection box holds no button of its own: only the notice's dismiss button is left in it
     box = w._collection_box
@@ -1260,17 +1283,48 @@ def test_import_part_on_the_custom_row(qtbot, make_window, monkeypatch):
         hidden.hide()
     assert [child for child in box.findChildren(QWidget) if child.isVisibleTo(box)] == [w._root_path]
 
-    # Rescan sits on the Symbols heading, right of Deselect All
-    assert w._rescan_btn.parent() is w._tree
-    assert w._rescan_btn.toolTip() == "Rescan repository for libraries (Ctrl+Shift+R)"
-    left = lambda widget: widget.mapTo(w._tree, QPoint(0, 0)).x()  # noqa: E731
-    assert left(w._select_all_btn) < left(w._deselect_all_btn) < left(w._rescan_btn)
-    rescans = []
-    monkeypatch.setattr(w, "_on_rescan", lambda *args: rescans.append(args))
-    w._rescan_btn.clicked.disconnect()
-    w._rescan_btn.clicked.connect(w._on_rescan)
-    w._rescan_btn.click()
-    assert len(rescans) == 1
+
+def test_import_bar_button_is_green_with_readable_text(make_window):
+    w = make_window([scan_with()])
+    assert w._import_bar_button.styleSheet() == theme.ACCENT_BUTTON_QSS
+    lines = theme.ACCENT_BUTTON_QSS.splitlines()
+    plain = next(line for line in lines if line.startswith("QPushButton {"))
+    hover = next(line for line in lines if line.startswith("QPushButton:hover"))
+    disabled = next(line for line in lines if line.startswith("QPushButton:disabled"))
+
+    def colour(rule: str, prop: str) -> str:
+        return re.search(rf"(?<![-\w]){prop}: (#[0-9A-Fa-f]{{6}}|white)", rule).group(1)
+
+    def luminance(value: str) -> float:
+        value = "#FFFFFF" if value == "white" else value
+        channels = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    def contrast(a: str, b: str) -> float:
+        hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    assert colour(plain, "background-color") == "#107C10" and colour(plain, "color") == "white"
+    assert colour(hover, "background-color") != colour(plain, "background-color")
+    assert contrast("white", colour(plain, "background-color")) >= 4.5
+    assert contrast("white", colour(hover, "background-color")) >= 4.5
+    assert disabled in theme.PRIMARY_BUTTON_QSS.splitlines()
+    assert "padding: 8px 16px" in plain and "min-height: 12px" in plain
+    assert colour(plain, "background-color") != "#0078D4"
+
+
+def test_import_bar_button_follows_the_action(make_window):
+    w = make_window([scan_with()])
+    button = w._import_bar_button
+    action = w._import_part_action
+    action.setEnabled(False)
+    assert not button.isEnabled()
+    action.setToolTip("x")
+    action.setStatusTip("y")
+    assert button.toolTip() == "x" and button.statusTip() == "y"
+    action.setEnabled(True)
+    assert button.isEnabled()
 
 
 def test_generate_button_primary_style(make_window):
