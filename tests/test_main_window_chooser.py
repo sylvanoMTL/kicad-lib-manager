@@ -15,7 +15,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QMessageBox
 
-from kicad_lib_manager import kicad_setup, main_window, settings
+from kicad_lib_manager import kicad_project, kicad_setup, main_window, settings
 from kicad_lib_manager.library_scanner import ConfirmAnswer
 from kicad_lib_manager.models import ScanResult
 
@@ -378,3 +378,115 @@ def test_no_destination_writes_nothing(qtbot, make_window):
     assert main_window._NO_DEST_CHOOSER_TEXT == sentence
     assert sentence in w._log._text.toPlainText()
     assert make_window.check_threads == []
+
+
+class _StatusDialog:
+    """Stands in for the open migration window: it only keeps what its status line was given."""
+
+    def __init__(self):
+        self.statuses = []
+
+    def set_result_status(self, text, severity):
+        self.statuses.append((text, severity))
+
+
+def _settings_bytes(config_base: Path) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for p in sorted(config_base.rglob("*")) if p.is_file()}
+
+
+def test_pin_refuses_a_box_without_a_usable_project(qtbot, make_window, monkeypatch, tmp_path, dialogs):
+    w = make_window(no_dest=True)
+    monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", make_window.config_base)
+    before = _settings_bytes(make_window.config_base)
+
+    # An empty box: the sentence is logged and recorded in one dialog and no check starts
+    w._act_setup_chooser.trigger()
+    assert not w._chooser_busy
+    assert make_window.check_threads == []
+    assert [(c.title, c.lines, c.level) for c in dialogs.calls] == [
+        ("Pin Atomic Libraries in KiCad", (main_window._NO_DEST_CHOOSER_TEXT,), "warning"),
+    ]
+    assert main_window._NO_DEST_CHOOSER_TEXT in w._log._text.toPlainText()
+
+    # KiCad's global settings folder, a plain folder and a folder with two projects: line A's sentence, no mark
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    two = tmp_path / "two"
+    two.mkdir()
+    (two / "a.kicad_pro").write_text("{}\n", encoding="utf-8")
+    (two / "b.kicad_pro").write_text("{}\n", encoding="utf-8")
+    for folder in (make_window.config_base / "10.0", plain, two):
+        del dialogs.calls[:]
+        w._dest_combo.setEditText(str(folder))
+        state = kicad_project.resolve(str(folder), w._global_folders())
+        sentence = kicad_project.state_line(state)
+        assert sentence and "⚠" not in sentence
+
+        w._act_setup_chooser.trigger()
+
+        assert not w._chooser_busy
+        assert [(c.title, c.lines, c.level) for c in dialogs.calls] == [
+            ("Pin Atomic Libraries in KiCad", (sentence,), "warning"),
+        ]
+        assert sentence in w._log._text.toPlainText()
+    assert make_window.check_threads == []
+    assert _settings_bytes(make_window.config_base) == before
+    assert not make_window.backup_root.exists()
+
+    # With the migration window open the dialog goes over it and its status line shows the sentence
+    migration = _StatusDialog()
+    w._migration_dialog = migration
+    del dialogs.calls[:]
+    w._act_setup_chooser.trigger()
+    w._migration_dialog = None
+    assert [c.parent for c in dialogs.calls] == [migration]
+    assert migration.statuses == [(sentence, main_window.Severity.WARNING)]
+
+
+def test_pin_reads_the_resolved_project(qtbot, make_window, make_project, tmp_path, monkeypatch):
+    w = make_window()
+    other = make_project(tmp_path / "other", remember=False)
+    seen = []
+    real = main_window.sync_kicad_chooser
+
+    def spy(repo_root, dest, **kwargs):
+        seen.append(dest)
+        return real(repo_root, dest, **kwargs)
+
+    monkeypatch.setattr(main_window, "sync_kicad_chooser", spy)
+    # Typed into the box, not confirmed: the press still resolves it
+    w._dest_combo.setEditText(str(other))
+    w._act_setup_chooser.trigger()
+    settle(qtbot, w)
+    assert [Path(d) for d in seen] == [other]
+
+
+def test_pin_outcomes_show_dialogs(qtbot, make_window, monkeypatch, dialogs):
+    title = "Pin Atomic Libraries in KiCad"
+
+    def run(*issues):
+        w = make_window()
+        monkeypatch.setattr(main_window, "sync_kicad_chooser", lambda *a, **k: list(issues))
+        del dialogs.calls[:]
+        w._act_setup_chooser.trigger()
+        settle(qtbot, w)
+        return [(c.title, c.lines, c.level, c.done) for c in dialogs.calls]
+
+    def issue(severity, code, text):
+        return main_window.Issue(severity, code, text)
+
+    S = main_window.Severity
+    assert run(issue(S.WARNING, "chooser.no_tables", "No lists.")) == [(title, ("No lists.",), "warning", True)]
+    assert run(issue(S.WARNING, "chooser.kicad_running", "KiCad is open.")) == [
+        (title, ("KiCad is open.",), "warning", True),
+    ]
+    assert run(issue(S.WARNING, "chooser.not_found", "Not found.")) == [(title, ("Not found.",), "warning", False)]
+    assert run(
+        issue(S.WARNING, "chooser.no_tables", "No lists."), issue(S.WARNING, "chooser.not_found", "Not found."),
+    ) == [(title, ("No lists.", "Not found."), "warning", False)]
+    assert run(issue(S.ERROR, "chooser.verify_failed", "Verify failed.")) == [
+        (title, ("Verify failed.",), "error", False),
+    ]
+    # The user's own answers and a success show nothing
+    assert run(issue(S.INFO, "chooser.declined", "Declined.")) == []
+    assert run(issue(S.SUCCESS, "chooser.written", "Done.")) == []
