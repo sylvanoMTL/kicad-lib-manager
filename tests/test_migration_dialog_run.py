@@ -687,3 +687,154 @@ def test_result_status_follows_severity(qtbot, make_dialog, tmp_path):
     dialog.set_destination(str(other))
     assert dialog._result_status.isHidden()
     assert dialog._result_status.text() == ""
+
+
+# -- Phase 18 plan 18-17 (A4, category D): the migration window also shows a dialog over itself ------
+
+
+def test_refused_run_shows_a_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    part_a = _part(KEY_A, "Lib", "Atomic_Connector", "P1")
+    mismatch = CheckoutMismatch("D:/Work/Libs-importer", "D:/Work/Libs")
+    core = core_with(
+        tmp_path,
+        build_plan=lambda inventory, choices, ctx: _plan_for(inventory, (part_a,)),
+        check_plan=lambda plan, inventory, kicad_fp_dir: GateOutcome((), {}),
+        checkout_mismatch=lambda repo_root: mismatch,
+    )
+    dialog = make_dialog(core)
+    qtbot.waitUntil(lambda: dialog._run_btn.isEnabled(), timeout=30000)
+    dialog._run_btn.click()
+    qtbot.waitUntil(lambda: not dialog._run_failure_banner.isHidden(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Run Migration", "error")
+    assert call.lines == (dialog._run_failure_title.text(), dialog._run_failure_body.toPlainText())
+    assert wrong_checkout_refusal(mismatch, RUN_REFUSAL_ACTION) in call.lines[1]  # the banner keeps showing it
+
+
+def test_failed_run_shows_a_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    part_a = _part(KEY_A, "Lib", "Atomic_Connector", "P1")
+    issue1 = Issue(Severity.ERROR, "migration.outside_custom", "oops1 is outside Custom; nothing was written")
+    issue2 = Issue(Severity.ERROR, "migration.outside_custom", "oops2 is outside Custom; nothing was written")
+    core = core_with(
+        tmp_path,
+        build_plan=lambda inventory, choices, ctx: _plan_for(inventory, (part_a,)),
+        check_plan=lambda plan, inventory, kicad_fp_dir: GateOutcome((), {}),
+        apply=lambda plan, **kw: MigrationResult(False, (issue1, issue2), (), (), None, plan, {}),
+    )
+    dialog = make_dialog(core)
+    qtbot.waitUntil(lambda: dialog._run_btn.isEnabled(), timeout=30000)
+    dialog._run_btn.click()
+    qtbot.waitUntil(lambda: not dialog._run_failure_banner.isHidden(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level) == ("Run Migration", "error")
+    title, body = call.lines
+    assert title == dialog._run_failure_title.text()
+    assert issue1.text in body and issue2.text in body and "Every file was restored." in body
+    assert dialog._run_failure_body.toPlainText() == body
+
+
+def test_refused_start_shows_a_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    text = "The migration cannot start: Custom has uncommitted changes. Commit or delete them first."
+    second = "A second reason of the check."
+    core = core_with(
+        tmp_path,
+        check_custom=lambda custom_dir, repo_root: Precheck(
+            False,
+            (Issue(Severity.ERROR, "migration.uncommitted", text), Issue(Severity.WARNING, "migration.other", second)),
+            None, None, "",
+        ),
+    )
+    dialog = make_dialog(core)
+    qtbot.waitUntil(lambda: dialog._stack.currentWidget() is dialog._refusal_page, timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Migrate to Atomic Libraries", "error", (text, second))
+    assert text in dialog._refusal_text.toPlainText()  # the refusal page keeps its text
+
+
+def _commit_dialog(qtbot, make_dialog, tmp_path, **changes):
+    """A dialog on its Result view with a commit plan and a ready probe; `changes` replace more core fields."""
+    cplan = CommitPlan(
+        repo_root=tmp_path, custom_dir=tmp_path / "Custom", custom_rel="Custom",
+        files=(
+            CommitFile(
+                "Symbols/Atomic_Connector.kicad_sym", "Custom/Symbols/Atomic_Connector.kicad_sym",
+                tmp_path / "Custom/Symbols/Atomic_Connector.kicad_sym", "symbol_lib", "sha", None,
+            ),
+        ),
+        library="Atomic_ libraries", new_library=False, symbol="", footprint=None, model=None,
+        vendor="Atomic_ migration", package=None, date="2026-01-01", overwrite=False, backup_dir=None,
+        issues=(), message="Migrate Custom parts to Atomic_ libraries",
+    )
+    fields = {
+        "commit_plan": lambda result, plan: cplan,
+        "probe_commit": lambda cplan, *, kicad_fp_dir=None, cancelled=None, git=None: CommitProbe(
+            state="ready", branch="feature", head="abc1234", parent_ok=False
+        ),
+        **changes,
+    }
+    dialog = _result_dialog(qtbot, make_dialog, tmp_path, **fields)
+    panel_ready = lambda: dialog._commit_panel is not None and dialog._commit_panel.state() == "ready"  # noqa: E731
+    qtbot.waitUntil(panel_ready, timeout=30000)
+    return dialog, dialog._commit_panel
+
+
+def test_failed_migration_commit_shows_a_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    refusal = Issue(Severity.ERROR, "commit.branch_changed", "Custom switched from main to feature/x; nothing was committed")
+    dialog, panel = _commit_dialog(
+        qtbot, make_dialog, tmp_path,
+        run_commit=lambda cplan, message, bump, **kw: CommitOutcome(issues=(refusal,)),
+    )
+    assert dialogs.calls == []
+    panel.commit_requested.emit("Migrate parts", False)
+    qtbot.waitUntil(lambda: bool(dialogs.calls) and not dialog.is_committing(), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Commit", "error", (refusal.text,))
+    assert panel.outcome_lines()[0] == f"✖ {refusal.text}"  # the panel keeps its line
+
+
+def test_successful_migration_commit_shows_no_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    dialog, panel = _commit_dialog(
+        qtbot, make_dialog, tmp_path,
+        run_commit=lambda cplan, message, bump, **kw: CommitOutcome(custom_commit="abc1234", custom_branch="feature"),
+    )
+    panel.commit_requested.emit("Migrate parts", False)
+    qtbot.waitUntil(lambda: panel.committed() and not dialog.is_committing(), timeout=30000)
+    assert dialogs.calls == []
+
+
+def test_failed_migration_switch_shows_a_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    from kicad_lib_manager.importer.commit_step import SwitchOutcome
+
+    reason = "git refused to switch Custom to main; nothing was committed"
+    cplan = CommitPlan(
+        repo_root=tmp_path, custom_dir=tmp_path / "Custom", custom_rel="Custom", files=(),
+        library="Atomic_ libraries", new_library=False, symbol="", footprint=None, model=None,
+        vendor="Atomic_ migration", package=None, date="2026-01-01", overwrite=False, backup_dir=None,
+        issues=(), message="Migrate",
+    )
+    dialog = _result_dialog(
+        qtbot, make_dialog, tmp_path,
+        commit_plan=lambda result, plan: cplan,
+        probe_commit=lambda cplan, *, kicad_fp_dir=None, cancelled=None, git=None: CommitProbe(
+            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
+        ),
+        switch_to_main=lambda cplan, **kw: SwitchOutcome(
+            ok=False, issues=(Issue(Severity.ERROR, "commit.switch_failed", reason),), output="error"
+        ),
+    )
+    qtbot.waitUntil(lambda: dialog._commit_panel is not None and dialog._commit_panel.state() == "offer_switch", timeout=30000)
+    dialog._commit_panel._switch_button.click()
+    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=30000)
+
+    (call,) = dialogs.calls
+    assert call.parent is dialog
+    assert (call.title, call.level, call.lines) == ("Commit", "error", (reason,))
