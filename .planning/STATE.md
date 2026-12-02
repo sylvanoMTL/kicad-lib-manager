@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-08-PLAN.md
-last_updated: "2026-12-02T11:09:33.459Z"
-last_activity: 2026-12-01
+stopped_at: Completed 18-09-PLAN.md
+last_updated: "2026-12-02T11:23:28.555Z"
+last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 3bf9a2e8392e0fc9c36cbb9c95af48b945dde8ca
+state_head: badc83721cc1868d74bcedf1f2560a0dc4f28304
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 98
-  completed_plans: 87
+  completed_plans: 88
   percent: 50
 ---
 
@@ -29,10 +29,10 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 ## Current Position
 
-Phase: 18 (Project-Local Table Model) — READY TO EXECUTE
-Plan: 8 of 8
+Phase: 18 (Project-Local Table Model) — EXECUTING
+Plan: 10 of 19
 Status: Ready to execute
-Last activity: 2026-12-01 — Phase 18 execution started
+Last activity: 2026-12-02 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
 
@@ -126,6 +126,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P06 | 40 min | 3 tasks | 11 files |
 | Phase 18 P07 | 40 min | 2 tasks | 11 files |
 | Phase 18 P08 | 12 min + owner check | 2 tasks | 1 files |
+| Phase 18 P09 | 10 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -227,6 +228,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-06: Pin keeps its _dest_path() condition (it reads the Atomic_ names from the box's lists) and only asks for a project in its sentence
 - [Phase 18]: Migration Result view follows the main window's resolved KiCad project state (state_note beside state_line); its Browse picks a .kicad_pro; while a check runs it shows the box text with no note
 - [Phase 18]: 18-08: Owner check passed 12/12 steps with KiCad 10.0.7; project rows win over global rows, open project refuses Generate, stale lock does not block, real global lists byte-identical
+- [Phase 18]: 18-09: Generate Tables with ticks that never came from a project reads that project's ticks first and writes nothing (CR-01); a pending tick read is consumed in _finish_scan for any worker (WR-01); a typed .kicad_pro that is not a file is MISSING with file set (IN-05)
 
 ### Pending Todos
 
@@ -281,8 +283,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T09:51:27.718Z
-Stopped at: Completed 18-08-PLAN.md
+Last session: 2026-12-02T11:23:26.888Z
+Stopped at: Completed 18-09-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
