@@ -1589,3 +1589,10 @@ def test_windows_with_their_own_area_also_show_a_message():
         text = _page_text(key).casefold()
         assert "also shown in a message box over this window" in text, key
         assert "the log keep" in text, key
+
+
+def test_catalog_page_names_the_refusal_and_discard_boxes():
+    # plan 18-23 (A9b, WR-04): a licence page that opens with a refusal and a failed deletion also show a message box
+    text = _page_text("catalog").casefold()
+    assert "a licence page that opens with a refusal" in text
+    assert "a downloaded copy that cannot be deleted" in text
