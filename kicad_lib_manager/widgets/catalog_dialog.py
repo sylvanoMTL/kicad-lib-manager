@@ -2392,6 +2392,19 @@ class CatalogDialog(QDialog):
         flow.plan = plan
         self._licence_page.show_plan(plan, reinstall=plan.reinstall, acknowledged_on=plan.acknowledged_on, name=flow.name)
         self._enter_page("licence")
+        self._notify_plan_refusals(plan)
+
+    def _notify_plan_refusals(self, plan) -> None:
+        """A licence page that opens with refusals also shows them in one dialog titled after the job (A9b).
+
+        The page behind the box already holds the same sentences; the git flow's KiCad-open line is advice (D-14), not a
+        refusal, and a plan without refusals shows nothing. The sentences are the page's, in the plan's order.
+        """
+        refusals = tuple(getattr(plan, "refusals", ()))
+        if not refusals:
+            return
+        severity = Severity.ERROR if any(issue.severity is Severity.ERROR for issue in refusals) else Severity.WARNING
+        self._notify_failure(self._failure_kind(), "\n\n".join(issue.text for issue in refusals), severity)
 
     # -- the KiCad way: a library of KiCad's add-on list (D-38, D-39, D-43, D-46, D-47) --
 
@@ -2443,6 +2456,7 @@ class CatalogDialog(QDialog):
             page_url=self._repository_url(row), reinstall=flow.kind == "reinstall",
         )
         self._enter_page("licence")
+        self._notify_plan_refusals(plan)
 
     def _start_kicad_download(self) -> None:
         """Download and Check of a library of KiCad's list: the package zip is fetched, checked and unpacked in staging.
