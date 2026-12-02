@@ -175,10 +175,35 @@ def test_held_notes_are_logged_first_in_order(make_root_window):
     assert lines[2].startswith("Library folder: ")
 
 
+_CLI_SENTENCE = "Opened with --library-root for this run only; your saved folder is not changed."
+_ENV_SENTENCE = "Opened with KICAD_LIBMGR_ROOT for this run only; your saved folder is not changed."
+_KICAD_SENTENCE = "This is the folder KiCad reads (KICAD_LIB_GITHUB)."
+
+
 def test_library_folder_info_line(make_root_window):
     root = make_collection(make_root_window.tmp_path / "lib")
     window = make_root_window(root, Source.CLI)
-    assert f"Library folder: {root} (set by --library-root)" in log_lines(window)
+    assert f"Library folder: {root}. {_CLI_SENTENCE}" in log_lines(window)
+
+
+@pytest.mark.parametrize(
+    "source, tail",
+    [
+        (Source.CLI, f". {_CLI_SENTENCE}"),
+        (Source.ENV, f". {_ENV_SENTENCE}"),
+        (Source.KICAD, f". {_KICAD_SENTENCE}"),
+        (Source.CHOSEN, ""),
+    ],
+)
+def test_start_log_names_the_source_with_its_sentence(make_root_window, source, tail):
+    """A9c: the start line says where the folder came from in the box's own words, never the old tag."""
+    root = make_collection(make_root_window.tmp_path / "lib")
+    window = make_root_window(root, source)
+    lines = log_lines(window)
+    assert f"Library folder: {root}{tail}" in lines
+    assert len([line for line in lines if line.startswith("Library folder: ")]) == 1
+    for old_tag in (member.value for member in Source):
+        assert not [line for line in lines if old_tag in line]
 
 
 def test_length_warning_logged_over_threshold(make_root_window, monkeypatch):
@@ -233,7 +258,7 @@ def test_switch_rescans_new_folder(qtbot, make_root_window):
     assert window._root_source.text() == "" and window._root_source.isHidden()
     assert settings.load_library_root() == b
     assert settings.load_library_recent()[0] == str(b)
-    assert f"Library folder: {b} (your choice)" in log_lines(window)
+    assert f"Library folder: {b}" in log_lines(window)
 
 
 def test_switch_blanks_the_trees_until_the_scan_ends(qtbot, make_root_window):
@@ -315,6 +340,36 @@ def test_project_stays_on_a_switch(qtbot, make_root_window):
     assert str(b) not in " ".join(history)
     # nothing is logged about the box
     assert not [line for line in log_lines(window)[before:] if "proj (" in line or "KiCad project" in line]
+
+
+def test_ticks_are_read_again_for_the_same_project_after_a_switch(qtbot, make_root_window):
+    """IN-02: a folder switch forgets which project the ticks came from, so picking it again reads its lists."""
+    import os
+
+    a = other_collection(make_root_window, "a")
+    b = other_collection(make_root_window, "b")
+    window = make_root_window(a)
+    project = a / "proj.kicad_pro"
+    key = os.path.normcase(str(project))
+
+    def read_lines():
+        return [line for line in log_lines(window) if "library lists" in line and "proj" in line and "ticks" in line.lower() or "has no library lists yet" in line]
+
+    assert window._ticks_for == key
+    first = len(read_lines())
+    assert first == 1
+
+    # the box holds no project when the new folder's scan ends
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+    switch_to(qtbot, window, b)
+    assert window._dest_combo.currentText() == ""
+    assert window._ticks_for is None
+    assert window._ticks_pending is False
+
+    window._dest_combo.setEditText(str(project))
+    qtbot.waitUntil(lambda: len(read_lines()) == first + 1, timeout=30000)
+    assert window._ticks_for == key
 
 
 def test_empty_box_stays_empty_on_a_switch(qtbot, make_root_window):
@@ -1372,7 +1427,7 @@ def test_choose_created_collection_logs_and_switches(qtbot, make_root_window, fa
 
     lines = log_lines(window)
     assert f"Created a new collection in {b}" in lines
-    assert lines.index(f"Created a new collection in {b}") < lines.index(f"Library folder: {b} (your choice)")
+    assert lines.index(f"Created a new collection in {b}") < lines.index(f"Library folder: {b}")
     assert COLORS["success"].lower() in window._log._text.toHtml().lower()
 
 
@@ -1517,7 +1572,7 @@ def test_new_collection_created_logs_and_switches(qtbot, make_root_window, fake_
 
     lines = log_lines(window)
     assert f"Created a new collection in {b}" in lines
-    assert lines.index(f"Created a new collection in {b}") < lines.index(f"Library folder: {b} (your choice)")
+    assert lines.index(f"Created a new collection in {b}") < lines.index(f"Library folder: {b}")
     assert COLORS["success"].lower() in window._log._text.toHtml().lower()
     assert window._source is Source.CHOSEN and settings.load_library_root() == b
     assert dialog.deleted and window._new_dialog is None
