@@ -1257,3 +1257,65 @@ def test_crashed_url_check_shows_one_dialog(qtbot, tmp_path, fakes, dialogs):
     (call,) = dialogs.calls
     assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add by URL", "error", (cd.CHECK_CRASHED_TEXT,))
     assert ("error", "Library catalog step failed: RuntimeError: kaput") in logs
+
+
+# -- Phase 18 plan 18-23 (A9b, WR-04): a licence page that opens with a refusal and a failed discard show one dialog ---
+
+
+def _git_missing():
+    return NetStatus(None, None, Issue(Severity.ERROR, "git.not_found", "Git was not found."), None), cd.GIT_MISSING_TIP
+
+
+def _git_too_old():
+    from kicad_lib_manager.catalog import gitnet
+
+    refusal, _ = gitnet.version_issues((2, 30, 0))
+    return NetStatus(None, (2, 30, 0), refusal, None), cd.GIT_TOO_OLD_TIP
+
+
+@pytest.mark.parametrize("make_status", [_git_missing, _git_too_old], ids=["git-missing", "git-too-old"])
+def test_no_usable_git_blocks_add_and_reinstall_before_a_plan(qtbot, tmp_path, fakes, dialogs, make_status):
+    status, tip = make_status()
+    assert tip in ("Git was not found.", "Your Git is too old for the catalog.")
+    dialog = build(qtbot, tmp_path, fakes, entries=(entry("SparkFun"),), net_status=lambda root: status)
+    # the folder of the recorded library is missing: Reinstall This Library
+    select(dialog, "SparkFun")
+    assert not dialog._reinstall_btn.isHidden()
+    assert not dialog._reinstall_btn.isEnabled() and dialog._reinstall_btn.toolTip() == tip
+    dialog._on_reinstall_clicked()  # a stale click or a shortcut
+    assert fakes.plan_calls == 0 and dialog._flow is None and dialog._page_kind is None and not dialog.is_job_running()
+    # a library not installed: Add This Library
+    select(dialog, "Third One")
+    assert not dialog._add_btn.isHidden()
+    assert not dialog._add_btn.isEnabled() and dialog._add_btn.toolTip() == tip
+    dialog._on_add_clicked()
+    assert fakes.plan_calls == 0 and dialog._flow is None and dialog._page_kind is None and not dialog.is_job_running()
+    assert dialogs.calls == []
+
+
+def test_licence_page_refusals_show_one_dialog(qtbot, tmp_path, fakes, dialogs):
+    dialog = build(qtbot, tmp_path / "space", fakes, free_space=lambda root: Usage(1024 * 1024))
+    open_licence(qtbot, dialog)
+    (space_text,) = [t[2:] for t in texts(dialog._licence_page) if t.startswith("✖ There is not enough free space on")]
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add Library", "error", (space_text,))
+
+    # a Reinstall whose folder is already there
+    dialogs.calls.clear()
+    dialog = build(qtbot, tmp_path / "again", fakes, entries=(entry("SparkFun"),))
+    select(dialog, "SparkFun")
+    make_third_party(Path(dialog._root), "SparkFun", {"a.kicad_sym": "(kicad_symbol_lib)"})  # it appears before the plan
+    dialog._reinstall_btn.click()
+    qtbot.waitUntil(lambda: bool(dialog._page_kind == "licence" and idle(dialog)), timeout=10000)
+    (refusal,) = [t[2:] for t in texts(dialog._licence_page) if t.startswith("✖ ")]
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Reinstall Library", "error", (refusal,))
+
+    # KiCad open on a git Add is the page's advice line and no refusal; a plain Add shows none
+    dialogs.calls.clear()
+    dialog = build(qtbot, tmp_path / "open", fakes, kicad_running=lambda: ["kicad.exe"])
+    open_licence(qtbot, dialog)
+    assert dialogs.calls == []
+    dialog = build(qtbot, tmp_path / "plain", fakes)
+    open_licence(qtbot, dialog)
+    assert dialogs.calls == []

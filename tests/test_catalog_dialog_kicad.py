@@ -1473,3 +1473,43 @@ def test_a_failed_read_of_kicads_list_shows_no_dialog(qtbot, tmp_path, dialogs):
     qtbot.waitUntil(lambda: bool(dialog._index_state != "reading"), timeout=10000)
     assert logs == []
     assert dialogs.calls == []
+
+
+# -- Phase 18 plan 18-23 (A9b, WR-04): a licence page that opens with a refusal and a failed discard show one dialog ---
+
+
+def test_licence_page_refusal_shows_one_dialog(qtbot, tmp_path, dialogs):
+    world = World(tmp_path / "open")
+    world.answers = [["kicad", "pcbnew"]]  # KiCad is open when the plan is made
+    dialog = build(qtbot, tmp_path / "open", world)
+    licence = open_licence(qtbot, dialog)
+    assert licence.message_area().lines() == ["✖ " + pcm_ops.KICAD_RUNNING_TEXT]  # the page keeps its line
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level) == (dialog, "Add Library", "error")
+    assert call.lines == (pcm_ops.KICAD_RUNNING_TEXT,)
+    licence.back_button().click()
+
+    # the process list cannot be read: counts as KiCad open (D-43)
+    world = World(tmp_path / "unknown")
+    world.answers = [None]
+    dialog = build(qtbot, tmp_path / "unknown", world)
+    dialogs.calls.clear()
+    open_licence(qtbot, dialog)
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add Library", "error", (pcm_ops.KICAD_UNKNOWN_TEXT,))
+
+    # too little free space
+    world = World(tmp_path / "space")
+    dialog = build(qtbot, tmp_path / "space", world, free_space=pcmfixtures.free_space(1024 * 1024))
+    dialogs.calls.clear()
+    licence = open_licence(qtbot, dialog)
+    (space_text,) = [t[2:] for t in texts(licence) if t.startswith("✖ There is not enough free space on")]
+    (call,) = dialogs.calls
+    assert (call.parent, call.title, call.level, call.lines) == (dialog, "Add Library", "error", (space_text,))
+
+    # a plan with no refusal shows no dialog
+    world = World(tmp_path / "fine")
+    dialog = build(qtbot, tmp_path / "fine", world)
+    dialogs.calls.clear()
+    open_licence(qtbot, dialog)
+    assert dialogs.calls == []
