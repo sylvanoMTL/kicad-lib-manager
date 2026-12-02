@@ -2799,7 +2799,9 @@ class MainWindow(QMainWindow):
             return default
         return box.standardButton(clicked)
 
-    # Intentional exception to the convention that QMessageBox is only used for About:
+    # QMessageBox is used for About, for the sanctioned confirms below and, through _notify
+    # (notify.show_outcome), for the outcome dialogs of actions the user started.
+    # The confirm below is an intentional exception to the convention that messages go to the log:
     # the owner requires an explicit confirmation before KiCad's global settings change
     # (PROJECT.md Safety constraint: no write without a preview first). With KiCad open the
     # same confirmation is a three-button variant (Retry, Change anyway, Not now). Both are
@@ -3097,7 +3099,7 @@ class MainWindow(QMainWindow):
         if self._scan_result is not None:
             self._select_atomic_libraries(self._scan_result)
             self._populate_tree(self._scan_result)
-        issues = self._on_generate()
+        issues = self._on_generate(origin=self._migration_dialog)
         # The write moved the Destination to the top of the history; show it first, because a
         # changed folder clears the status line
         self._mirror_destination()
@@ -3208,7 +3210,18 @@ class MainWindow(QMainWindow):
                 self._ticks_for = os.path.normcase(str(project.file))
 
         # D-26: warn, never block -- the tables above are already written
-        self._check_checkout("generate")
+        checkout = self._check_checkout("generate")
+
+        # A4: a failed write, or a write with something important to know, is also said in one dialog; it comes
+        # before the path-variable question, and the log lines above stay as they are
+        errors = [issue.text for issue in issues if issue.severity is Severity.ERROR]
+        warnings = [issue.text for issue in issues if issue.code in _DONE_WARNING_CODES]
+        if checkout is not None:
+            warnings.append(checkout)
+        if errors:
+            self._notify(_GENERATE_TITLE, errors + warnings, "error", origin=origin)
+        elif warnings:
+            self._notify(_GENERATE_TITLE, warnings, "warning", done=True, origin=origin)
 
         # Offer KiCad path variable changes (never written silently), independent of
         # how the table writes went
@@ -3304,7 +3317,7 @@ class MainWindow(QMainWindow):
             dialog.update_states_changed.connect(self._on_catalog_manual_check)
             dialog.job_finished.connect(self._on_catalog_job_finished)
             dialog.busy_changed.connect(self._on_catalog_busy_changed)
-            dialog.generate_requested.connect(lambda: self._on_generate())
+            dialog.generate_requested.connect(lambda: self._on_generate(origin=self._catalog))
             dialog.path_vars_requested.connect(lambda _id: self._sync_path_vars())
             self._catalog = dialog
             centre_window(dialog, self)
