@@ -40,7 +40,9 @@ def show_outcome(parent, title: str, lines, level: str, *, done: bool = False) -
 
     `title` is the action name, `level` is "error", "warning" or "info" (anything else counts as a
     warning), `done` marks an action that was carried out but carries a warning: those are skipped
-    while SHOW_DONE_WARNING_DIALOGS is False. Blank and repeated lines are dropped.
+    while SHOW_DONE_WARNING_DIALOGS is False. Blank and repeated lines are dropped. The box is a child of
+    `parent`, so it is deleted once exec() returns: it does not stay behind as a hidden child
+    of the window for the rest of the session.
     """
     if done and not SHOW_DONE_WARNING_DIALOGS:
         return
@@ -59,4 +61,7 @@ def show_outcome(parent, title: str, lines, level: str, *, done: bool = False) -
     box.setStandardButtons(QMessageBox.StandardButton.Ok)
     box.setDefaultButton(QMessageBox.StandardButton.Ok)
     box.setWindowModality(Qt.WindowModality.WindowModal)
-    box.exec()
+    try:
+        box.exec()
+    finally:
+        box.deleteLater()

@@ -2562,15 +2562,21 @@ class MainWindow(QMainWindow):
         path = Path(url.toLocalFile())
         if path.is_dir() or (path.is_file() and path.suffix.casefold() == ".zip"):
             event.acceptProposedAction()
-            self._open_import(path)
+            # The import window (or the information box it can show instead) comes once the drop has
+            # ended, so the drag source is never held by a modal loop inside dropEvent (WR-01)
+            QTimer.singleShot(0, self, lambda p=path: self._open_import(p))
             return
         self._drop_ignored(f"Drop ignored: '{path.name}' is not a .zip file or a folder.")
         event.ignore()
 
     def _drop_ignored(self, text: str):
-        """A drop that opens nothing: its line in the log and one Import Part dialog (A4)."""
+        """A drop that opens nothing: its line in the log at once and one Import Part dialog (A4) after the drop.
+
+        The dialog comes on the next turn of the event loop: a modal box inside dropEvent would hold the
+        drag source (Explorer) until it is closed (WR-01). The caller ignores the event right after.
+        """
         self._log.log(text, "warning")
-        self._notify(_IMPORT_TITLE, [text], "warning")
+        QTimer.singleShot(0, self, lambda: self._notify(_IMPORT_TITLE, [text], "warning"))
 
     def _open_import(self, path: Path | None = None):
         """Open the Import Part dialog, optionally with a package already chosen."""
