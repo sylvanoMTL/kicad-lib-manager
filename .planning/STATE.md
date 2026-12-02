@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: executing
-stopped_at: Completed 18-21-PLAN.md
-last_updated: "2026-12-02T16:39:00.743Z"
+stopped_at: Completed 18-22-PLAN.md
+last_updated: "2026-12-02T16:51:29.072Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 25de47f3080bc96aecd39bdaca965aec80e1c4ea
+state_head: 8cd828a2513e5b9be005a0fc6741b9987b66cdba
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 104
-  completed_plans: 100
+  completed_plans: 101
   percent: 50
 ---
 
@@ -139,6 +139,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P19 | owner look | 2 tasks | 0 files |
 | Phase 18 P20 | 17min | 3 tasks | 11 files |
 | Phase 18 P21 | 25 min | 3 tasks | 7 files |
+| Phase 18 P22 | 40 min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -256,6 +257,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-19: gate green (6445 passed, 5 skipped) and the owner look passed on KiCad 10.0 with the real global lists byte-identical; layout wishes a-d and four findings recorded as follow-ups for the next gap plan
 - [Phase 18]: A7: Import Part... on the Custom row (Status column, not Linked Footprints: that Stretch column clips the button at 900 px), Rescan at the Symbols heading, one QAction drives every Import Part... button
 - [Phase 18]: 18-21: the tick lock clears ItemIsUserCheckable on group and library rows (rows stay enabled, marks not greyed); Select All and Deselect All are decided only in _refresh_tick_lock
+- [Phase 18]: 18-22: the path-variable dialog rule keys on whether the confirm was called (_path_var_asked); a requested step (the catalog's Set Path Variables...) always shows its warnings and errors; the question and dialog open over the step's origin window through _question_parent
 
 ### Pending Todos
 
@@ -310,8 +312,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T16:38:58.833Z
-Stopped at: Completed 18-21-PLAN.md
+Last session: 2026-12-02T16:51:27.123Z
+Stopped at: Completed 18-22-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
