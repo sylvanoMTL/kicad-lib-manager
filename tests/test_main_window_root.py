@@ -530,6 +530,64 @@ def test_one_click_failure_changes_nothing(qtbot, make_root_window):
     assert make_root_window.scan_calls == [a]
 
 
+def test_busy_switch_shows_a_library_folder_dialog(qtbot, make_root_window, dialogs):
+    a = other_collection(make_root_window, "a")
+    b = other_collection(make_root_window, "b")
+    make_root_window.gate = threading.Event()
+    window = make_root_window(a, wait=False)
+    qtbot.waitUntil(lambda: len(make_root_window.scan_calls) == 1, timeout=30000)
+    text = BUSY_TEXTS["scan"]
+    try:
+        window._request_switch(b, Source.CHOSEN)
+        qtbot.wait(50)
+        assert [(c.parent, c.title, c.lines, c.level, c.done) for c in dialogs.calls] == [
+            (window, "Library Folder", (text,), "warning", False)
+        ]
+        # the log line and the status-bar message stay
+        assert [line for line in log_lines(window) if line == text] == [text]
+        assert window.statusBar().currentMessage() == text
+    finally:
+        make_root_window.gate.set()
+    settle_scan(qtbot, window)
+
+
+def test_unusable_folder_shows_an_error_dialog(qtbot, make_root_window, dialogs, monkeypatch):
+    a = other_collection(make_root_window, "a")
+    window = make_root_window(a)
+    gone = make_root_window.tmp_path / "gone"
+    text = f"Not using {gone}: This folder does not exist. Choose another folder."
+
+    window._request_switch(gone, Source.CHOSEN)
+    qtbot.waitUntil(lambda: text in log_lines(window), timeout=30000)
+
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Library Folder", (text,), "error")
+    ]
+    assert window.statusBar().currentMessage() == text
+
+    # a check that fails (raises) says so in one dialog as well
+    del dialogs.calls[:]
+
+    def broken(path, *, current=None):
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(main_window, "check_folder", broken)
+    failed = "Library folder step failed: OSError: disk went away"
+    window._request_switch(make_root_window.tmp_path / "other", Source.CHOSEN)
+    qtbot.waitUntil(lambda: failed in log_lines(window), timeout=30000)
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Library Folder", (failed,), "error")
+    ]
+
+
+def test_same_folder_shows_no_dialog(qtbot, make_root_window, dialogs):
+    a = other_collection(make_root_window, "a")
+    window = make_root_window(a)
+    window._request_switch(a, Source.CHOSEN)
+    qtbot.wait(100)
+    assert dialogs.calls == []
+
+
 def test_same_folder_only_says_so(qtbot, make_root_window):
     a = other_collection(make_root_window, "a")
     (a / "sub").mkdir()
@@ -879,6 +937,38 @@ def test_open_folder_failure_logs_warning(make_root_window, opened):
     text = f"Could not open {a} in Explorer. Check that a file manager is installed, then try again."
     assert text in log_lines(window)
     assert COLORS["warning"].lower() in window._log._text.toHtml().lower()
+
+
+def test_explorer_failures_show_dialogs(make_root_window, opened, dialogs):
+    a = other_collection(make_root_window, "a")
+    window = make_root_window(a)
+
+    # the desktop refuses to open the folder: one warning dialog
+    opened.answer[0] = False
+    window._act_open_folder.trigger()
+    text = f"Could not open {a} in Explorer. Check that a file manager is installed, then try again."
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Library Folder", (text,), "warning")
+    ]
+    assert text in log_lines(window)
+
+    # the folder was deleted: one error dialog
+    del dialogs.calls[:]
+    shutil.rmtree(a)
+    window._act_open_folder.trigger()
+    gone = f"Cannot open {a}: the folder no longer exists. Choose another library folder."
+    assert [(c.parent, c.title, c.lines, c.level) for c in dialogs.calls] == [
+        (window, "Library Folder", (gone,), "error")
+    ]
+    assert gone in log_lines(window)
+
+    # a folder that opens says nothing in a dialog
+    del dialogs.calls[:]
+    b = other_collection(make_root_window, "b")
+    window._root = b
+    opened.answer[0] = True
+    window._act_open_folder.trigger()
+    assert dialogs.calls == []
 
 
 def test_tag_amber_when_kicad_reads_another_folder(make_root_window):
