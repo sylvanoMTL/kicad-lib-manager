@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: verifying
-stopped_at: Completed 18-27-PLAN.md
-last_updated: "2026-12-02T22:45:48.422Z"
+stopped_at: Completed 18-28-PLAN.md
+last_updated: "2026-12-03T14:20:01.804Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 07831665128b27e191757cc752b4eeac88183e51
+state_head: f28db4e67bc07061360e6803371f1ce26b778d33
 progress:
   total_phases: 8
   completed_phases: 4
   total_plans: 108
-  completed_plans: 106
+  completed_plans: 107
   percent: 50
 ---
 
@@ -145,6 +145,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P25 | owner look | 1 tasks | 0 files |
 | Phase 18 P26 | 20 min | 2 tasks | 5 files |
 | Phase 18 P27 | 35min | 3 tasks | 13 files |
+| Phase 18 P28 | 30 min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -270,6 +271,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-25 G1: process names are read with the Windows Toolhelp snapshot, tasklist only as fallback, because tasklist stalls while KiCad starts
 - [Phase 18]: 18-26: on Windows the KiCad-open check reads process names with the Toolhelp snapshot first (ctypes); tasklist with its retry is only the fallback; a failed or empty listing stays unknown (None)
 - [Phase 18]: 18-27: the action bar's Import Part is a QPushButton that mirrors the one _import_part_action (changed signal); Rescan sits at the right end of the bar; the trees carry no Import Part button
+- [Phase 18]: 18-28: locked tick boxes are greyed by a column-0 delegate with two clipped paint passes (palette copy does not grey Fusion); the delegate reads the lock at paint time
 
 ### Pending Todos
 
@@ -325,8 +327,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T22:45:45.969Z
-Stopped at: Completed 18-27-PLAN.md
+Last session: 2026-12-03T14:19:49.642Z
+Stopped at: Completed 18-28-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

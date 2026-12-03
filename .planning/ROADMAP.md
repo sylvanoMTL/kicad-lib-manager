@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 27/29 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 executed (second round, UI-SPEC amendment 2), 4 gap-closure plans 18-26..18-29 planned (third round, UI-SPEC amendment 3); executors run sequentially on main
+**Plans**: 28/29 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 executed (second round, UI-SPEC amendment 2), 4 gap-closure plans 18-26..18-29 planned (third round, UI-SPEC amendment 3); executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -376,7 +376,7 @@ Gap closure, second round (from the 18-VERIFICATION.md re-verification, the 18-R
 Gap closure, third round (from the 18-VERIFICATION.md re-verification after the 18-25 owner look; UI-SPEC amendment 3, A11..A13; gap waves 1-4, one plan per wave):
 - [x] 18-26-PLAN.md — Tracer: the KiCad-open check reads the program names with the Windows Toolhelp snapshot, tasklist with its retry only as the fallback, None on a failed listing (A13)
 - [x] 18-27-PLAN.md — Action bar between the KiCad project box and the trees: green + Import Part into Custom... on the left, Rescan on the right; the Custom row, heading and empty-page buttons removed (A11)
-- [ ] 18-28-PLAN.md — Locked tick boxes drawn greyed by a tick-column delegate, names and status readable (A12)
+- [x] 18-28-PLAN.md — Locked tick boxes drawn greyed by a tick-column delegate, names and status readable (A12)
 - [ ] 18-29-PLAN.md — Gate (full run, skip budget, scan of tree and history) and a short owner look at A11, A12 and A13
 **UI hint**: yes
 
@@ -442,7 +442,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
-| 18. Project-Local Table Model | v3.0 | 27/29 | In Progress | - |
+| 18. Project-Local Table Model | v3.0 | 28/29 | In Progress | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
