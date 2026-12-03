@@ -1169,13 +1169,12 @@ def _masked(image, rects):
 
 def test_locked_ticks_are_drawn_greyed(qtbot, scan):
     w = _make_widget(qtbot, _greyed_scan(scan))
-    w.resize(900, 400)
-    w.show()
-    qtbot.waitExposed(w)
+    w.resize(900, 400)  # never shown: grab() paints a hidden widget, and the Windows themes cannot open on a shown offscreen one
     wanted = {"fusion", "windows11", "windowsvista"}
     names = [key for key in QStyleFactory.keys() if key.lower() in wanted]
     assert any(name.lower() == "fusion" for name in names)
     styles = []  # the trees do not own a style set on them
+    checked = []
     for name in names:
         style = QStyleFactory.create(name)
         styles.append(style)
@@ -1183,11 +1182,13 @@ def test_locked_ticks_are_drawn_greyed(qtbot, scan):
             tree.setStyle(style)
             tree.expandAll()
         QApplication.processEvents()
+        if any(rect.isEmpty() for tree in (w._sym_tree, w._fp_tree) for rect in _indicator_rects(tree)):
+            continue  # a style that cannot draw here (the offscreen platform has no Windows theme): no box to compare
+        checked.append(name.lower())
 
         grabs = {}
         for tree in (w._sym_tree, w._fp_tree):
             rects = _indicator_rects(tree)
-            assert rects and all(not rect.isEmpty() for rect in rects), name
             unlocked = tree.viewport().grab().toImage()
             w.set_ticks_locked(True, LOCK_TIP)
             QApplication.processEvents()
@@ -1202,6 +1203,7 @@ def test_locked_ticks_are_drawn_greyed(qtbot, scan):
                 assert unlocked.copy(rect) != locked.copy(rect), f"{name}: a tick of {tree} is not greyed"
             assert _masked(unlocked, rects) == _masked(locked, rects), f"{name}: more than the ticks changed"
             assert again == unlocked, f"{name}: unlocking did not bring the normal look back"
+    assert "fusion" in checked  # Fusion draws on every platform, so the test never passes without a comparison
 
 
 def test_greyed_ticks_follow_the_lock(qtbot, widget):

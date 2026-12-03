@@ -2,11 +2,11 @@ import html
 from collections.abc import Mapping
 
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QTreeWidget, QTreeWidgetItem,
-    QLabel, QMenu, QHeaderView,
+    QApplication, QWidget, QHBoxLayout, QVBoxLayout, QTreeWidget, QTreeWidgetItem,
+    QLabel, QMenu, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
 )
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette, QRegion
 
 from ..models import (
     STATUS_CHANGED, STATUS_NEW, AddonScan, ChangedFootprint, Finding, ScanResult, SymbolEntry,
@@ -38,6 +38,54 @@ _STATUS_TIP = {
 def _rich_tip(lines: list[str]) -> str:
     """Tooltip with one escaped line per entry, so vendor text is never read as markup."""
     return "<qt>" + "<br>".join(html.escape(line) for line in lines) + "</qt>"
+
+
+class _LockedTickDelegate(QStyledItemDelegate):
+    """Draws the tick box of a locked row greyed and the rest of the row as it is (A12).
+
+    The lock is read from the widget at paint time and the delegate keeps no per-item state, so a populate, a lock
+    or an unlock needs no bookkeeping here. Only the pixels inside the tick box differ from an unlocked tree.
+    """
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self._owner = owner
+
+    def greyed(self, index) -> bool:
+        """True for a tick box (column 0, a row with a check state, not in the add-ons group) while the ticks are locked."""
+        return bool(
+            self._owner.ticks_locked()
+            and index.column() == 0
+            and index.data(Qt.ItemDataRole.CheckStateRole) is not None
+            and not index.data(_ADDON_ROLE)
+        )
+
+    def indicator_rect(self, option: QStyleOptionViewItem, index) -> QRect:
+        """The rectangle of the tick box of this row, in the coordinates of option.rect."""
+        copy = QStyleOptionViewItem(option)
+        self.initStyleOption(copy, index)
+        widget = option.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        return style.subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, copy, widget)
+
+    def paint(self, painter, option, index):
+        if not self.greyed(index):
+            super().paint(painter, option, index)
+            return
+        rect = self.indicator_rect(option, index)
+        # Pass one: the cell as it is, except the tick box. Pass two: the cell again with the disabled look, only in the tick box.
+        # (Copying the palette alone does not grey the box in the Fusion style, so the box is painted from a disabled option.)
+        painter.save()
+        painter.setClipRegion(QRegion(option.rect).subtracted(QRegion(rect)), Qt.ClipOperation.IntersectClip)
+        super().paint(painter, option, index)
+        painter.restore()
+        painter.save()
+        painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
+        disabled = QStyleOptionViewItem(option)
+        disabled.state &= ~QStyle.StateFlag.State_Enabled
+        disabled.palette.setCurrentColorGroup(QPalette.ColorGroup.Disabled)
+        super().paint(painter, disabled, index)
+        painter.restore()
 
 
 class LibraryTableWidget(QWidget):
@@ -114,6 +162,12 @@ class LibraryTableWidget(QWidget):
         self._ticks_locked = False
         self._ticks_tip = ""
 
+        # The tick column of each tree draws its tick boxes greyed while the ticks are locked (A12)
+        self._sym_tick_delegate = _LockedTickDelegate(self, self._sym_tree)
+        self._fp_tick_delegate = _LockedTickDelegate(self, self._fp_tree)
+        self._sym_tree.setItemDelegateForColumn(0, self._sym_tick_delegate)
+        self._fp_tree.setItemDelegateForColumn(0, self._fp_tick_delegate)
+
         self._sym_tree.itemChanged.connect(self._on_sym_item_changed)
         self._sym_tree.itemDoubleClicked.connect(self._on_sym_item_double_clicked)
         self._fp_tree.itemChanged.connect(self._on_fp_item_changed)
@@ -128,8 +182,9 @@ class LibraryTableWidget(QWidget):
         """Lock the tick boxes of both trees, or give them back (A8).
 
         A locked group or library row loses ItemIsUserCheckable, which Qt reads for mouse clicks, the Space key and
-        double-clicks alike; the rows stay enabled, so the check marks stay drawn and the trees still scroll, expand,
-        select and keep their menu. Code still sets ticks (a read-back, Select All of the window, a rescan), and
+        double-clicks alike; the rows stay enabled, so the trees still scroll, expand, select and keep their menu, and
+        the tick-column delegate draws the tick boxes greyed (A12) while names, sources and status keep their
+        colours. Code still sets ticks (a read-back, Select All of the window, a rescan), and
         neither locking nor unlocking changes a tick or runs the footprint sync. tip is the tooltip of the tick
         column (the header and every group and library row) while locked.
         """
@@ -143,7 +198,10 @@ class LibraryTableWidget(QWidget):
         return self._ticks_locked
 
     def _apply_tick_lock(self) -> None:
-        """Bring every group and library row of both trees to the stored lock state (the add-on group is never touched)."""
+        """Bring every group and library row of both trees to the stored lock state (the add-on group is never touched).
+
+        Both viewports are repainted so the tick boxes turn greyed or normal at once.
+        """
         locked = self._ticks_locked
         previous = self._updating
         self._updating = True  # a flag or tooltip change must not run the item-changed handlers
@@ -159,6 +217,7 @@ class LibraryTableWidget(QWidget):
                         child = group.child(child_index)
                         if isinstance(child.data(0, Qt.ItemDataRole.UserRole), (SymbolLibrary, FootprintLibrary)):
                             self._lock_row(child, locked)
+                tree.viewport().update()  # the tick-column delegate reads the lock when it paints
         finally:
             self._updating = previous
 
