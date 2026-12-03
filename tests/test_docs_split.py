@@ -194,6 +194,13 @@ def test_claude_md_says_the_program_names_are_read_directly():
     assert "(the process list is read a second time first)" not in gui_behavior
 
 
+def test_claude_md_says_locked_ticks_look_greyed():
+    # A12: the locked tick boxes are drawn greyed while the names, sources and status keep their colours
+    gui_behavior = _section(_read("CLAUDE.md"), "### GUI Behavior", "### Menu Shortcuts")
+    assert "drawn greyed" in gui_behavior
+    assert "keep their normal colours" in gui_behavior
+
+
 def test_claude_md_describes_the_library_folder():
     text = _read("CLAUDE.md")
     gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")

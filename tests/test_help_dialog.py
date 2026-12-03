@@ -1498,6 +1498,14 @@ def test_selecting_page_says_the_ticks_wait_for_a_project():
     assert "Until then the ticks cannot be changed either" in _page_text("generating")
 
 
+def test_selecting_page_says_locked_ticks_look_greyed():
+    # A12: a locked tick box is drawn greyed, the names and the status stay as they are
+    page = _page_text("selecting")
+    assert "Meanwhile the tick boxes look greyed" in page
+    assert "the ticks are the libraries of that project" in page
+    assert "Select All and Deselect All are greyed out" in page
+
+
 def test_path_variable_section_says_when_it_stays_quiet():
     # WR-03, WR-02: an offer that cannot ask stays in the log; the catalog button says it; the question opens over its window
     page = _page_text("library_folder")
