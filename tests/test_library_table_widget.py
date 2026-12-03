@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
+from PySide6.QtWidgets import QApplication, QStyleFactory, QStyleOptionViewItem
 
 from kicad_lib_manager.models import (
     AddonPackage, AddonScan, FootprintLibrary, FootprintRef, ScanResult, SymbolLibrary,
@@ -1123,3 +1124,128 @@ def test_tick_lock_keeps_the_addon_group_and_the_menu(qtbot, widget):
     # the same call again changes nothing
     widget.set_ticks_locked(True, LOCK_TIP)
     assert widget.ticks_locked() is True
+
+
+# -- the greyed look of a locked tick (A12): only the pixels of the tick boxes change -----------------------------
+
+def _greyed_scan(scan):
+    # Two Custom symbol libraries, one ticked, so the tree holds a checked row, an unchecked row and a partly checked group
+    scan.symbol_libs.append(SymbolLibrary("Sym_C2", "Custom/Symbols/Sym_C2.kicad_sym", "Custom"))
+    scan.symbol_libs[0].selected = True
+    return scan
+
+
+def _own_rows(tree):
+    rows = []
+    for index in range(tree.topLevelItemCount()):
+        group = tree.topLevelItem(index)
+        if group.data(0, Qt.ItemDataRole.UserRole + 2):
+            continue
+        rows.append(group)
+        rows.extend(group.child(child) for child in range(group.childCount()))
+    return rows
+
+
+def _indicator_rects(tree):
+    delegate = tree.itemDelegateForColumn(0)
+    rects = []
+    for row in _own_rows(tree):
+        index = tree.indexFromItem(row, 0)
+        option = QStyleOptionViewItem()
+        tree.initViewItemOption(option)
+        option.rect = tree.visualRect(index)
+        rects.append(delegate.indicator_rect(option, index))
+    return rects
+
+
+def _masked(image, rects):
+    copy = image.copy()
+    painter = QPainter(copy)
+    for rect in rects:
+        painter.fillRect(rect, QColor(255, 0, 255))
+    painter.end()
+    return copy
+
+
+def test_locked_ticks_are_drawn_greyed(qtbot, scan):
+    w = _make_widget(qtbot, _greyed_scan(scan))
+    w.resize(900, 400)
+    w.show()
+    qtbot.waitExposed(w)
+    wanted = {"fusion", "windows11", "windowsvista"}
+    names = [key for key in QStyleFactory.keys() if key.lower() in wanted]
+    assert any(name.lower() == "fusion" for name in names)
+    styles = []  # the trees do not own a style set on them
+    for name in names:
+        style = QStyleFactory.create(name)
+        styles.append(style)
+        for tree in (w._sym_tree, w._fp_tree):
+            tree.setStyle(style)
+            tree.expandAll()
+        QApplication.processEvents()
+
+        grabs = {}
+        for tree in (w._sym_tree, w._fp_tree):
+            rects = _indicator_rects(tree)
+            assert rects and all(not rect.isEmpty() for rect in rects), name
+            unlocked = tree.viewport().grab().toImage()
+            w.set_ticks_locked(True, LOCK_TIP)
+            QApplication.processEvents()
+            locked = tree.viewport().grab().toImage()
+            w.set_ticks_locked(False, "")
+            QApplication.processEvents()
+            again = tree.viewport().grab().toImage()
+            grabs[tree] = (rects, unlocked, locked, again)
+
+        for tree, (rects, unlocked, locked, again) in grabs.items():
+            for rect in rects:
+                assert unlocked.copy(rect) != locked.copy(rect), f"{name}: a tick of {tree} is not greyed"
+            assert _masked(unlocked, rects) == _masked(locked, rects), f"{name}: more than the ticks changed"
+            assert again == unlocked, f"{name}: unlocking did not bring the normal look back"
+
+
+def test_greyed_ticks_follow_the_lock(qtbot, widget):
+    from kicad_lib_manager.widgets.library_table import _LockedTickDelegate
+
+    rows = {}
+    for tree in (widget._sym_tree, widget._fp_tree):
+        delegate = tree.itemDelegateForColumn(0)
+        assert isinstance(delegate, _LockedTickDelegate)
+        assert tree.itemDelegateForColumn(1) is None
+        assert tree.itemDelegateForColumn(2) is None
+        rows[tree] = [tree.indexFromItem(row, 0) for row in _own_rows(tree)]
+        assert rows[tree]
+        assert not any(delegate.greyed(index) for index in rows[tree])
+
+    widget.set_addons(_addon_scan())
+    before = [
+        (row.flags(), row.checkState(0), row.font(0).toString())
+        for row in _tick_rows(widget)
+    ]
+    widget.set_ticks_locked(True, LOCK_TIP)
+    for tree in (widget._sym_tree, widget._fp_tree):
+        delegate = tree.itemDelegateForColumn(0)
+        assert all(delegate.greyed(index) for index in rows[tree])
+        # the add-on group, its packages and libraries (no tick box) are never greyed
+        stack = [tree.topLevelItem(index) for index in range(tree.topLevelItemCount())]
+        seen = 0
+        while stack:
+            each = stack.pop()
+            stack.extend(each.child(child) for child in range(each.childCount()))
+            if each.data(0, Qt.ItemDataRole.UserRole + 2):
+                seen += 1
+                assert not delegate.greyed(tree.indexFromItem(each, 0))
+        assert seen
+    after = [
+        (row.flags(), row.checkState(0), row.font(0).toString())
+        for row in _tick_rows(widget)
+    ]
+    # only ItemIsUserCheckable changes, no check state and no font
+    for (flags_before, state_before, font_before), (flags_after, state_after, font_after) in zip(before, after):
+        assert flags_before & ~Qt.ItemFlag.ItemIsUserCheckable == flags_after
+        assert state_before == state_after and font_before == font_after
+
+    widget.set_ticks_locked(False, "")
+    for tree in (widget._sym_tree, widget._fp_tree):
+        delegate = tree.itemDelegateForColumn(0)
+        assert not any(delegate.greyed(index) for index in rows[tree])

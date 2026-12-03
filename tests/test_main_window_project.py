@@ -2564,6 +2564,29 @@ def test_ticks_locked_until_a_project_is_picked(qtbot, make_window):
     assert window._generate_btn.isEnabled() and window._act_generate.isEnabled()
 
 
+def test_locked_ticks_look_greyed_until_a_project_is_picked(qtbot, make_window):
+    window = make_window(ticked_scan())
+    project = make_window.project
+    trees = (window._tree._sym_tree, window._tree._fp_tree)
+
+    def first_row_greyed(tree) -> bool:
+        return tree.itemDelegateForColumn(0).greyed(tree.indexFromItem(tree.topLevelItem(0), 0))
+
+    assert not any(first_row_greyed(tree) for tree in trees)
+
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+
+    assert all(first_row_greyed(tree) is True for tree in trees)
+    assert all(tree.isEnabled() and tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsEnabled for tree in trees)
+
+    window._use_destination(str(project))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+
+    assert not any(first_row_greyed(tree) for tree in trees)
+    assert all(tree.isEnabled() and tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsEnabled for tree in trees)
+
+
 @pytest.mark.parametrize("kind", ["global", "plain", "several", "gone", "missing_file"])
 def test_ticks_lock_follows_the_project_box_states(qtbot, make_window, tmp_path, make_project, kind):
     window = make_window(ticked_scan())
