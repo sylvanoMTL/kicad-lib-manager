@@ -318,7 +318,9 @@ HELP_PAGES["selecting"] = _wrap(
     "</ul>"
     "<p>Until a KiCad project is picked in the box above, the ticks cannot be changed and "
     "<b>Select All</b> and <b>Deselect All</b> are greyed out: "
-    "the ticks are the libraries of that project. Picking a project reads its ticks and makes them editable.</p>"
+    "the ticks are the libraries of that project. "
+    "Meanwhile the tick boxes look greyed; the library names and their status stay as they are. "
+    "Picking a project reads its ticks and makes them editable.</p>"
     "<h3>Right-click menu</h3>"
     "<p>Right-click on either tree for <b>Expand All</b> / <b>Collapse All</b>.</p>"
     '<p class="hint"><b>Note:</b> Footprint checkboxes are managed automatically '
