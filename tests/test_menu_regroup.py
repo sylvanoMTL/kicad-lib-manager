@@ -494,3 +494,71 @@ def test_menus_fit_the_longest_items(make_menu_window):
         assert menu.width() >= 352
         for action in menu.actions():
             assert menu.actionGeometry(action).right() <= menu.width(), plain_text(action.text())
+
+
+# ── CLAUDE.md states the menu bar and every shortcut (D-07, roadmap criterion 3) ──────────────────────────
+
+CLAUDE_MD = Path(__file__).resolve().parent.parent / "CLAUDE.md"
+SHORTCUT_ROW = re.compile(r"^- `([^`]+)` — (.+) \(([^()]+)\)$")
+MENU_BAR_BULLET = re.compile(r"^- \*\*(File|Libraries|KiCad|Settings|Help)\*\*: (.+)$")
+
+
+def claude_md_lines(start: str, end: str) -> list[str]:
+    """The lines of CLAUDE.md between the heading `start` and the heading `end` (both exact lines)."""
+    lines = CLAUDE_MD.read_text(encoding="utf-8").splitlines()
+    assert lines.count(start) == 1, start
+    first = lines.index(start) + 1
+    return lines[first:lines.index(end, first)]
+
+
+def test_menu_shortcuts_match_claude_md(make_menu_window):
+    window = make_menu_window()
+    rows = [line for line in claude_md_lines("### Menu Shortcuts", "## Running the Tests") if line.strip()]
+    parsed = []
+    for line in rows:
+        found = SHORTCUT_ROW.match(line)
+        assert found is not None, f"not a shortcut row: {line!r}"
+        key, action, brackets = found.groups()
+        parsed.append((key, action.rstrip("."), brackets.split(";")[0].strip()))
+    assert len(parsed) == 11
+    # The keys, in the order of the list (D-07), are the eleven shortcuts of the app
+    assert [key for key, _action, _menu in parsed] == list(EXPECTED_SHORTCUTS)
+    by_key = {key: (action, menu) for key, action, menu in parsed}
+    shortcut_actions = {
+        action.shortcut().toString(QKeySequence.SequenceFormat.PortableText): (path, action)
+        for path, action in menu_actions(window).items() if not action.shortcut().isEmpty()
+    }
+    assert set(shortcut_actions) == set(by_key)
+    for key, (path, action) in shortcut_actions.items():
+        row_action, row_menu = by_key[key]
+        assert plain_text(action.text()).rstrip(".") == row_action, key
+        assert path.split(" > ")[0] == row_menu, key
+
+
+def test_claude_md_menu_bar_block_is_the_layout(make_menu_window):
+    window = make_menu_window()
+    lines = CLAUDE_MD.read_text(encoding="utf-8").splitlines()
+    assert lines.count("### Menu Bar") == 1
+    assert lines.index("### Menu Bar") < lines.index("### Menu Shortcuts")
+    block = [line for line in claude_md_lines("### Menu Bar", "### Menu Shortcuts") if line.strip()]
+    found = [MENU_BAR_BULLET.match(line) for line in block]
+    assert all(found), block
+    assert [match.group(1) for match in found] == ["File", "Libraries", "KiCad", "Settings", "Help"]
+    # What the walked menu bar holds, per menu, in order: the Library Folder entries go in brackets
+    shown = {}
+    for path in menu_layout(window):
+        parts = [plain_text(part) for part in path.split(" > ")]
+        if parts[-1] == "---":
+            continue
+        title, items = parts[0], parts[1:]
+        if items == ["Library Folder"]:
+            shown.setdefault(title, []).append("Library Folder (")
+        elif len(items) == 1:
+            shown.setdefault(title, []).append(items[0])
+        else:
+            shown[title][-1] += items[-1] if shown[title][-1].endswith("(") else ", " + items[-1]
+    for title, entries in shown.items():
+        entries[:] = [entry + ")" if entry.startswith("Library Folder (") else entry for entry in entries]
+    expected = {title: ", ".join(entries) for title, entries in shown.items()}
+    expected["Settings"] = expected["Settings"].replace(SHOW_PLAIN, "Show Library Folder in Explorer")
+    assert {match.group(1): match.group(2) for match in found} == expected
