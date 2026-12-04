@@ -14,6 +14,8 @@ PACKAGE = REPO_ROOT / "kicad_lib_manager"
 ALLOWED = {
     "models": set(),
     "sexpr": set(),
+    # the Python version check the entry runs before anything else (Phase 20); stdlib only
+    "_pyversion": set(),
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},

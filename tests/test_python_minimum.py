@@ -6,7 +6,9 @@ app is imported. The check takes the version, the platform, the stream, the box 
 parameters, so no test needs a second interpreter and none reaches the real Windows API.
 """
 
+import ast
 import runpy
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -229,3 +231,117 @@ def test_box_is_one_error_box_with_the_sentence(monkeypatch, _no_real_windows_bo
 def test_message_is_plain_ascii():
     assert _pyversion.message(OLD) == SENTENCE
     SENTENCE.encode("ascii")
+
+
+def _old_syntax_problems(source_bytes):
+    """One line per construct an old Python cannot read: non-ASCII bytes, a SyntaxError on the 3.7 grammar, newer nodes."""
+    try:
+        text = source_bytes.decode("ascii")
+    except UnicodeDecodeError as error:
+        return ["not ASCII at byte offset %d" % error.start]
+    problems = []
+    try:
+        ast.parse(text, feature_version=(3, 7))
+    except SyntaxError as error:
+        problems.append("SyntaxError on the Python 3.7 grammar: %s (line %s)" % (error.msg, error.lineno))
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, (ast.JoinedStr, ast.AnnAssign, ast.NamedExpr, ast.AsyncFunctionDef, ast.Await)):
+            problems.append("%s at line %d" % (type(node).__name__, line))
+        elif isinstance(node, ast.Match):
+            problems.append("Match at line %d" % line)
+        elif isinstance(node, ast.arg) and node.annotation is not None:
+            problems.append("annotation on argument %s at line %d" % (node.arg, line))
+        elif isinstance(node, (ast.FunctionDef, ast.Lambda)):
+            if getattr(node, "returns", None) is not None:
+                problems.append("return hint on %s at line %d" % (node.name, line))
+            if node.args.kwonlyargs or node.args.posonlyargs:
+                problems.append("keyword-only or positional-only parameter at line %d" % line)
+    return problems
+
+
+GUARD_FILES = ["kicad_lib_manager.py", "kicad_lib_manager/__init__.py", "kicad_lib_manager/_pyversion.py"]
+
+
+@pytest.mark.parametrize("name", GUARD_FILES)
+def test_guard_files_use_old_python_syntax(name):
+    assert _old_syntax_problems((REPO_ROOT / name).read_bytes()) == []
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        'name = "x"\nprint(f"{name}")\n',
+        "def f(a: int):\n    return a\n",
+        "def f(a) -> int:\n    return a\n",
+        "x: int = 1\n",
+        "if (n := 3):\n    pass\n",
+        "def f(*, key):\n    return key\n",
+        "async def f():\n    pass\n",
+        'text = "caf\u00e9"\n',
+    ],
+    ids=["f-string", "parameter-annotation", "return-hint", "variable-annotation", "walrus", "keyword-only",
+         "async", "non-ascii"],
+)
+def test_old_syntax_check_catches_new_syntax(snippet):
+    assert _old_syntax_problems(snippet.encode("utf-8")) != []
+
+
+def test_old_syntax_check_accepts_the_guards_own_style():
+    snippet = (
+        "import sys\n\n"
+        "def f(a, b=None):\n"
+        "    try:\n"
+        "        return 'x %d' % a\n"
+        "    except Exception:\n"
+        "        return None\n"
+    )
+    assert _old_syntax_problems(snippet.encode("ascii")) == []
+
+
+def _imported_modules(nodes):
+    found = []
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            found.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.append("%s:%s" % (node.module, ",".join(alias.name for alias in node.names)))
+    return found
+
+
+def test_guard_files_import_only_the_standard_library():
+    module = ast.parse((REPO_ROOT / "kicad_lib_manager" / "_pyversion.py").read_text(encoding="ascii"))
+    assert sorted(_imported_modules(ast.walk(module))) == ["ctypes", "sys"]
+
+    entry = ast.parse(LAUNCHER.read_text(encoding="ascii"))
+    assert _imported_modules(entry.body) == ["sys", "kicad_lib_manager:_pyversion"]
+    main = next(n for n in entry.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    first = main.body[0]
+    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
+    assert ast.unparse(first.value) == "_pyversion.require()"
+    assert _imported_modules(main.body) == ["kicad_lib_manager.startup:run"]
+    assert main.body.index(first) < main.body.index(
+        next(n for n in main.body if isinstance(n, ast.ImportFrom))
+    )
+
+
+_IMPORT_CODE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import kicad_lib_manager._pyversion
+for name in sorted(sys.modules):
+    if name.split(".")[0] in ("kicad_lib_manager", "PySide6", "shiboken6"):
+        print(name)
+"""
+
+
+def test_guard_import_loads_nothing_of_the_app():
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _IMPORT_CODE, str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["kicad_lib_manager", "kicad_lib_manager._pyversion"]

@@ -95,6 +95,7 @@ An action that was refused, failed or carries an important warning shows its out
 - The autouse fixture `dialogs` replaces that function with a recorder in every test: `dialogs.calls` holds one record per call (`parent`, `title`, `lines`, `level`, `done`), `dialogs.real` is the real function for a test of the box itself. Request `dialogs` by name to read the records.
 - The autouse guard `_no_real_message_box` makes a real modal `QMessageBox.exec` fail the test at once with `<nodeid> opened a real modal message box (<title>)`, instead of a hang until the 300 s timeout. A test that patches `QMessageBox.exec` or the method that opens the box itself overrides it.
 - The autouse guard `_no_real_path_vars_dialog` does the same for the KiCad path-variables dialog (`PathVarsDialog.exec`) and fails the test with `<nodeid> opened a real path-variables dialog (<title>)`; the tests of that dialog use `show()` and `open()`. `real_dialogs` turns both guards off.
+- The autouse guard `_no_real_windows_box` replaces `kicad_lib_manager._pyversion.show_box` (the Windows message box the Python version check shows on an older Python) with a refusal, so a test that reaches it fails with `<nodeid> tried to show a real Windows message box (<text>)`. `real_dialogs` does not turn it off: a test passes `box=` to `require()`, or calls `_no_real_windows_box.real` behind a fake `ctypes.windll`.
 - A test that opens a real modal box on purpose and closes it itself carries `@pytest.mark.real_dialogs`, which turns the guards off for that test.
 
 ## Shared git templates
