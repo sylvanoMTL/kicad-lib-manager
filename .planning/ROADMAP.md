@@ -48,7 +48,7 @@ The phases follow the owner's fixed order, one phase per area. Phase 14 speeds u
 - [x] **Phase 16: Repo Split** - Public tool repo and private library collection split apart, with the owner's KiCad unchanged (interactive phase, not autonomous) (completed 2026-11-26)
 - [x] **Phase 17: Library Catalog** - Add, update and remove third-party KiCad libraries from GitHub, from a curated list or by URL; WurthElektronik becomes a catalog entry (completed 2026-12-01)
 - [x] **Phase 18: Project-Local Table Model** - Generate Tables writes project-local tables into the chosen KiCad project, never KiCad's global tables (completed 2026-12-04)
-- [ ] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged
+- [x] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged (completed 2026-12-04)
 - [ ] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python
 - [ ] **Phase 21: Windows Installer and Release** - Per-user NSIS installer with a Git check, built by one local command and on `v*` tags, attached to GitHub releases
 
@@ -396,7 +396,7 @@ Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, a
   4. The User Guide and CLAUDE.md name the new menu paths, and the User Guide still reopens on the section last chosen.
 **Research flags**: Standard. Keep the User Guide section keys stable (the saved last section is keyed by name); PITFALLS.md 32.
 **Notes**: Former backlog 999.1 (Phase 13 UAT Test 4). Layout with separators as decided: Libraries = Rescan Libraries (Ctrl+Shift+R), Select All / Deselect All, separator, Check Atomic Parts (Ctrl+Shift+A), Migrate to Atomic Libraries (Ctrl+Shift+M); KiCad = Generate Tables (Ctrl+G), Restore Backup (Ctrl+R), separator, Pin Atomic Libraries in KiCad (Ctrl+Shift+K), Set KiCad Footprint Path (Ctrl+K). The menu is named Libraries because Rescan and Select All also cover Würth; Pin lives under KiCad because it edits KiCad config. Phases 15 and 17 add their actions to the existing menus; this phase moves the existing QAction objects. ROOT-03 and ROOT-11 already put Choose library folder... and the recent folders under File; the place of Open in Explorer and Library Catalog is confirmed at discuss time.
-**Plans**: 10/10 plans executed
+**Plans**: 10/10 plans complete
 
 Plans:
 **Wave 1**
@@ -472,7 +472,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
-| 19. Menu Regroup | v3.0 | 10/10 | In Progress | - |
+| 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
 
