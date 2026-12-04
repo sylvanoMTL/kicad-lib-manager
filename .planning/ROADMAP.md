@@ -386,13 +386,13 @@ Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, a
 
 ### Phase 19: Menu Regroup
 
-**Goal**: The menus are grouped by what they act on, File / Libraries / KiCad / Help, with every v3.0 action in its agreed place and every shortcut unchanged
+**Goal**: The menus are grouped by what they act on, File / Libraries / KiCad / Settings / Help, with every v3.0 action in its agreed place and every shortcut unchanged
 **Depends on**: Phase 15, Phase 17, Phase 18 (every new action exists, so each is placed once)
 **Requirements**: MENU-01, MENU-02, MENU-03
 **Success Criteria** (what must be TRUE):
-  1. The menu bar reads File / Libraries / KiCad / Help with the layout decided on 2026-11-13: File = Import Part, Exit; Libraries = Rescan Libraries, Select All / Deselect All, Check Atomic Parts, Migrate to Atomic Libraries; KiCad = Generate Tables, Restore Backup, Pin Atomic Libraries in KiCad, Set KiCad Footprint Path; Help unchanged.
-  2. Choose library folder..., the recent library folders, Open in Explorer and Library Catalog sit in the menus agreed for them.
-  3. Every shortcut works as before (Ctrl+I, Ctrl+G, Ctrl+R, Ctrl+K, Ctrl+Shift+M, Ctrl+Shift+K, Ctrl+Shift+A, Ctrl+Shift+R, Ctrl+Q, F1), checked by a test that enumerates the menu actions against the CLAUDE.md shortcut table.
+  1. The menu bar reads File / Libraries / KiCad / Settings / Help (layout of 2026-11-13, amended by the owner's Settings menu of 2026-12-02 and the 2026-12-04 answers, 19-CONTEXT D-01..D-06): File = Import Part, Exit; Libraries = Rescan Libraries, Select All / Deselect All, Check Atomic Parts, Migrate to Atomic Libraries, Library Catalog; KiCad = Generate Tables, Restore Backup; Settings = the Library Folder submenu, Set KiCad Footprint Path, KiCad Path Variables..., Pin Atomic Libraries in KiCad (a tick when every Atomic_ library is pinned, a click on the ticked item unpins, D-12); Help unchanged.
+  2. Open / New Library Collection..., Use KiCad's Folder, Recent Library Collections and Show Library Folder in Explorer sit in Settings > Library Folder, and Library Catalog in Libraries.
+  3. Every shortcut works as before (Ctrl+I, Ctrl+G, Ctrl+R, Ctrl+K, Ctrl+Shift+M, Ctrl+Shift+K, Ctrl+Shift+A, Ctrl+Shift+R, Ctrl+Shift+L, Ctrl+Q, F1), checked by a test that enumerates the menu actions against the CLAUDE.md shortcut table.
   4. The User Guide and CLAUDE.md name the new menu paths, and the User Guide still reopens on the section last chosen.
 **Research flags**: Standard. Keep the User Guide section keys stable (the saved last section is keyed by name); PITFALLS.md 32.
 **Notes**: Former backlog 999.1 (Phase 13 UAT Test 4). Layout with separators as decided: Libraries = Rescan Libraries (Ctrl+Shift+R), Select All / Deselect All, separator, Check Atomic Parts (Ctrl+Shift+A), Migrate to Atomic Libraries (Ctrl+Shift+M); KiCad = Generate Tables (Ctrl+G), Restore Backup (Ctrl+R), separator, Pin Atomic Libraries in KiCad (Ctrl+Shift+K), Set KiCad Footprint Path (Ctrl+K). The menu is named Libraries because Rescan and Select All also cover Würth; Pin lives under KiCad because it edits KiCad config. Phases 15 and 17 add their actions to the existing menus; this phase moves the existing QAction objects. ROOT-03 and ROOT-11 already put Choose library folder... and the recent folders under File; the place of Open in Explorer and Library Catalog is confirmed at discuss time.

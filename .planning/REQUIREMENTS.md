@@ -68,8 +68,8 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 ### Menus (MENU)
 
-- [x] **MENU-01**: Menus are regrouped into File / Libraries / KiCad / Help with the layout decided on 2026-11-13 (former backlog 999.1)
-- [x] **MENU-02**: The new actions (Choose library folder, Recent folders, Open in Explorer, Library Catalog) sit in the agreed menus
+- [x] **MENU-01**: Menus are regrouped into File / Libraries / KiCad / Settings / Help with the layout decided on 2026-11-13 and amended by the owner on 2026-12-02 and 2026-12-04 (former backlog 999.1)
+- [x] **MENU-02**: The new actions sit in the agreed menus: Open / New Library Collection..., Use KiCad's Folder, Recent Library Collections and Show Library Folder in Explorer in Settings > Library Folder; Library Catalog in Libraries; the new KiCad Path Variables... in Settings
 - [x] **MENU-03**: Every shortcut is unchanged; the User Guide and CLAUDE.md menu paths are updated
 
 ### Python 3.14 (PY)
