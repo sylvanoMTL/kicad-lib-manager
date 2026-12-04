@@ -9,10 +9,13 @@ settings are read and written under it, never in your real folders: for rehearsa
 
 import sys
 
-from kicad_lib_manager.startup import run
+from kicad_lib_manager import _pyversion
 
 
 def main():
+    _pyversion.require()  # before anything of the app is imported
+    from kicad_lib_manager.startup import run
+
     sys.exit(run(sys.argv))
 
 

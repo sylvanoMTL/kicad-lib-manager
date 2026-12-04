@@ -693,6 +693,33 @@ def _no_real_path_vars_dialog(request, monkeypatch):
         pytest.fail(f"{request.node.nodeid} opened a real KiCad path-variables dialog: {guard.titles!r}")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_windows_box(request, monkeypatch):
+    """A real Windows message box of the Python version check fails the test at once instead of blocking the run (Phase 20, T-20-02).
+
+    The box is shown through ctypes, so the Qt guards above do not see it. The text is kept, and the test fails at
+    its end when any was shown, so a box reached inside a swallowed exception still fails. No marker turns this
+    guard off (`real_dialogs` does not apply: a test never shows a real Windows box); a test passes `box=` to
+    `require()`, or calls `guard.real` behind a fake `ctypes.windll`.
+    """
+    from kicad_lib_manager import _pyversion
+
+    guard = SimpleNamespace(texts=[], real=_pyversion.show_box)
+    nodeid = request.node.nodeid
+
+    def refuse(text):
+        guard.texts.append(text)
+        raise AssertionError(
+            f"{nodeid} tried to show a real Windows message box ({text!r}): "
+            "pass box= to require() or patch _pyversion.show_box"
+        )
+
+    monkeypatch.setattr(_pyversion, "show_box", refuse)
+    yield guard
+    if guard.texts:
+        pytest.fail(f"{request.node.nodeid} tried to show a real Windows message box: {guard.texts!r}")
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.
