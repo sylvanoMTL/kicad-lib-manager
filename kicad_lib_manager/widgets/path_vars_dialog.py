@@ -2,8 +2,8 @@
 
 It takes plain data (the rows, the library folder, the path of KiCad's settings file and the catalog libraries by
 variable) and imports nothing from the main window's module. It is window-modal over the window the step started
-from (the caller uses open()). `changed()` is True only after a click on Change Variables: Enter, Esc, Ctrl+Return
-and the close box all answer No.
+from (the caller uses open()). `changed()` is True only after a click on Change Variables: Enter, Esc and the close box
+answer No; Ctrl+Return does nothing.
 """
 
 from collections.abc import Mapping, Sequence
