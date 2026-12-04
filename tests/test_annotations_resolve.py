@@ -10,10 +10,13 @@ eval_str stays False on purpose: a module with `from __future__ import annotatio
 as strings on every version, so a deliberate string hint is not this bug class.
 """
 
+import annotationlib
 import ast
 import importlib
 import inspect
 import pkgutil
+import sys
+from annotationlib import Format
 from pathlib import Path
 
 import kicad_lib_manager
@@ -57,23 +60,118 @@ def _members(owner) -> list:
 
 
 def _read_annotations(module, failures: list[str]) -> int:
-    """Read the annotations of everything the module defines; append one line per NameError; return the count examined."""
+    """Read the annotations of the module and everything it defines with the VALUE format, which raises on a name
+    that is never bound (NameError, or AttributeError for module.Missing); append one line per failure; return the
+    count examined."""
     seen: set[int] = set()
     examined = 0
-    pending = [obj for obj in vars(module).values() if inspect.isfunction(obj) or inspect.isclass(obj)]
+    pending = [module] + [obj for obj in vars(module).values() if inspect.isfunction(obj) or inspect.isclass(obj)]
     while pending:
         obj = pending.pop()
-        if id(obj) in seen or getattr(obj, "__module__", None) != module.__name__:
+        if id(obj) in seen or (not inspect.ismodule(obj) and getattr(obj, "__module__", None) != module.__name__):
             continue
         seen.add(id(obj))
         examined += 1
         try:
-            inspect.get_annotations(obj)
-        except NameError as exc:
-            failures.append(f"{module.__name__}.{getattr(obj, '__qualname__', obj)}: {exc}")
+            annotationlib.get_annotations(obj, format=Format.VALUE)
+        except Exception as exc:  # NameError for a missing name, AttributeError for module.Missing, anything else is a failure too
+            label = "<module>" if inspect.ismodule(obj) else getattr(obj, "__qualname__", obj)
+            failures.append(f"{module.__name__}.{label}: {type(exc).__name__}: {exc}")
         if inspect.isclass(obj):
             pending.extend(_members(obj))
     return examined
+
+
+def _load(tmp_path, monkeypatch, name: str, source: str):
+    """Write a throwaway module into tmp_path and import it; the module object stays valid after it leaves sys.modules."""
+    (tmp_path / f"{name}.py").write_text(source, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    try:
+        return importlib.import_module(name)  # imports fine on 3.14: that is exactly the hidden bug
+    finally:
+        sys.modules.pop(name, None)
+
+
+# One unbound name per object, in every kind of object a package holds. It imports without error on 3.14.
+BAD_SOURCE = '''
+import os
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import PurePath
+
+
+class Holder:
+    attr: MissingF = None
+
+    def method_a(self, x: MissingA):
+        return x
+
+    def method_b(self) -> MissingB:
+        return None
+
+    @property
+    def prop(self) -> MissingC:
+        return None
+
+    @staticmethod
+    def static(x: MissingD):
+        return x
+
+    @classmethod
+    def klass(cls, x: MissingE):
+        return x
+
+    class Inner:
+        def inner_method(self, x: MissingG):
+            return x
+
+    def only_under_type_checking(self, p: PurePath):
+        return p
+
+    def attribute_error(self, t: os.NoSuchThing):
+        return t
+
+
+@dataclass
+class Data:
+    field: MissingH
+
+
+def function(x: MissingI):
+    return x
+
+
+modvar: MissingJ = 1
+'''
+
+
+def test_gate_catches_unbound_names(tmp_path, monkeypatch):
+    module = _load(tmp_path, monkeypatch, "p20_bad_annotations", BAD_SOURCE)
+    failures: list[str] = []
+    _read_annotations(module, failures)
+    text = "\n".join(failures)
+    for token in (
+        "MissingA",
+        "MissingB",
+        "MissingC",
+        "MissingD",
+        "MissingE",
+        "MissingF",
+        "MissingG",
+        "MissingH",
+        "MissingI",
+        "MissingJ",
+        "PurePath",
+        "NoSuchThing",
+    ):
+        assert token in text, f"{token} not reported:\n{text}"
+    attribute_lines = [line for line in failures if "NoSuchThing" in line]
+    assert attribute_lines and all("AttributeError" in line for line in attribute_lines), text
+    module_lines = [line for line in failures if "MissingJ" in line]
+    assert module_lines and all("p20_bad_annotations.<module>" in line for line in module_lines), text
 
 
 def test_every_module_imports():
@@ -85,7 +183,7 @@ def test_every_annotation_resolves():
     modules, _ = _import_all()
     failures: list[str] = []
     examined = sum(_read_annotations(module, failures) for module in modules)
-    assert failures == [], "annotations naming an unbound name (a NameError at import on Python 3.10-3.13):\n" + "\n".join(
+    assert failures == [], "annotations naming a name that is never bound (they fail when read):\n" + "\n".join(
         failures
     )
     assert examined >= MIN_OBJECTS, f"only {examined} annotated objects examined; the module walk is broken"
