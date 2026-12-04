@@ -213,7 +213,7 @@ def test_copy_for_catalog_variables():
     )
     assert len(five.consequences) == 4
 
-    long_folder = "D:/Lib/ThirdParty/" + "a" * 51
+    long_folder = "D:/Lib/ThirdParty/" + "a" * 52
     elided = path_vars_copy(pvd.QUESTION, [("V0", None, "x")], LIB, {"V0": ("Long", long_folder)})
     text, tip = elided.consequences[0]
     shown = text.split(" libraries in ")[1][:-1]

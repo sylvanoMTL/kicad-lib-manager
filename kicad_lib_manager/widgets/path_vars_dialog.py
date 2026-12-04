@@ -80,11 +80,39 @@ def path_vars_copy(
     libraries: Mapping[str, tuple[str, str]],
 ) -> PathVarsCopy:
     """The lead, folder line and consequence lines the rules of the UI-SPEC give for these rows; no Qt."""
-    if variant == QUESTION:
+    if variant == ALREADY_RIGHT:
         return PathVarsCopy(
-            QUESTION_TITLE, COLLECTION_LEAD, folder, ((COLLECTION_CONSEQUENCE, ""),), True
+            ALREADY_RIGHT_TITLE, ALREADY_RIGHT_LEAD, folder, ((ALREADY_RIGHT_TEXT, ""),), False
         )
-    raise ValueError(f"unknown path-variables variant: {variant!r}")
+    if variant != QUESTION:
+        raise ValueError(f"unknown path-variables variant: {variant!r}")
+
+    collection = any(name in COLLECTION_VARS for name, _now, _after in rows)
+    # The catalog libraries in table order: one (name, folder) per library, however many variables it has
+    catalog: list[tuple[str, str]] = []
+    for name, _now, after in rows:
+        if name in COLLECTION_VARS:
+            continue
+        library = libraries.get(name, (name, after))
+        if library not in catalog:
+            catalog.append(library)
+
+    consequences: list[tuple[str, str]] = []
+    if collection or not catalog:
+        lead, shown_folder = COLLECTION_LEAD, folder
+        consequences.append((COLLECTION_CONSEQUENCE, ""))
+    elif len(catalog) == 1:
+        lead, shown_folder = ONE_LIBRARY_LEAD.format(name=catalog[0][0]), catalog[0][1]
+    else:
+        lead, shown_folder = SEVERAL_LIBRARIES_LEAD, ""
+    for name, library_folder in catalog[:MAX_CATALOG_LINES]:
+        text = CATALOG_CONSEQUENCE.format(name=name, folder=elide_middle(library_folder, FOLDER_CHARS))
+        consequences.append((text, library_folder))
+    more = len(catalog) - MAX_CATALOG_LINES
+    if more > 0:
+        libraries_word = "library" if more == 1 else "libraries"
+        consequences.append((MORE_LIBRARIES_CONSEQUENCE.format(n=more, libraries=libraries_word), ""))
+    return PathVarsCopy(QUESTION_TITLE, lead, shown_folder, tuple(consequences), True)
 
 
 class PathVarsDialog(QDialog):
