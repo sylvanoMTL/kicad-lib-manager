@@ -762,38 +762,6 @@ def test_unterminated_string_is_reported_before_the_node_ceiling():
     assert (info.value.code, info.value.line, info.value.col) == ("sexpr.too_many_nodes", 1, 4)
 
 
-def _regex_opcodes(pattern: re.Pattern) -> set[str]:
-    """Return the names of every opcode in a compiled pattern's parse tree, nested groups included."""
-    try:
-        from re import _parser as sre_parse
-    except ImportError:  # Python < 3.11 keeps the parser in sre_parse
-        import sre_parse
-    found: set[str] = set()
-
-    def visit(obj) -> None:
-        if isinstance(obj, sre_parse.SubPattern):
-            for op, av in obj:
-                found.add(str(op))
-                visit(av)
-        elif isinstance(obj, (list, tuple)):
-            for item in obj:
-                visit(item)
-
-    visit(sre_parse.parse(pattern.pattern, pattern.flags))
-    return found
-
-
-def test_sexpr_patterns_have_no_python_3_11_syntax():
-    patterns = {name: obj for name, obj in vars(sexpr_module).items() if isinstance(obj, re.Pattern)}
-    assert {"_TOKEN", "_STRING_BODY", "_ESCAPE_RE"} <= set(patterns)
-    # Possessive repeats and atomic groups are Python 3.11+ syntax: re.error at import on the 3.10 floor
-    assert "MAX_REPEAT" in _regex_opcodes(patterns["_STRING_BODY"])  # proves the walker descends
-    for name, pattern in patterns.items():
-        opcodes = _regex_opcodes(pattern)
-        assert "POSSESSIVE_REPEAT" not in opcodes, name
-        assert "ATOMIC_GROUP" not in opcodes, name
-
-
 @pytest.mark.parametrize(
     "text",
     ["(a " + "x" * _KIB_512 + ")", "(a" + " " * _KIB_512 + "b)"],

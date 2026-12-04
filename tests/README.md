@@ -201,7 +201,6 @@ These skip only on a machine that lacks something. None of them skip on the work
 - Git not on PATH: `git is not on PATH` (`tests/gitfixtures.py`, `tests/test_fixtures.py`, `tests/test_package_zip.py`).
 - Windows PowerShell missing: `Windows PowerShell not found (the paste-safety test runs the generated command in it)` (`tests/test_commit_step.py`).
   It runs on the workstation.
-- A zipfile feature missing: `this Python's zipfile has no <name>` (`tests/test_package_zip.py`).
 - Installed KiCad is not version 10: `installed KiCad is not version 10` (`tests/test_stems.py`, `tests/test_siblings.py`).
   `tests/test_real_vendor_samples.py` prints `no KiCad 10 install with a stock symbols folder` for the same two conditions together.
   Without any KiCad these tests are deselected through `needs_kicad`, so the skip only shows when an older KiCad is installed.

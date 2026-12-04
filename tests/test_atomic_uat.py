@@ -11,7 +11,6 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -61,10 +60,7 @@ def _remove_tree(folder: Path) -> None:
         os.chmod(name, stat.S_IWRITE)
         function(name)
 
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=clear)
-    else:
-        shutil.rmtree(folder, onerror=clear)
+    shutil.rmtree(folder, onexc=clear)
 
 
 def _isolated_env(dest: Path) -> dict:

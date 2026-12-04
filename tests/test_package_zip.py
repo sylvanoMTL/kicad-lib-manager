@@ -495,10 +495,7 @@ _CODEC_NAMES = ["ZIP_STORED", "ZIP_DEFLATED", "ZIP_BZIP2", "ZIP_LZMA", "ZIP_ZSTA
 
 
 def _codec(name: str) -> int:
-    method = getattr(zipfile, name, None)
-    if method is None:
-        pytest.skip(f"this Python's zipfile has no {name}")
-    return method
+    return getattr(zipfile, name)
 
 
 def _corrupt_part_zip(path: Path, method: int) -> Path:

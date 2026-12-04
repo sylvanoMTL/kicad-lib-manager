@@ -186,10 +186,7 @@ def _force_remove(func, path, _exc):
 
 def remove_tree(folder: Path) -> None:
     """Delete a folder holding a git repository, read-only object files included (shutil.rmtree alone fails on Windows)."""
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=_force_remove)
-    else:
-        shutil.rmtree(folder, onerror=_force_remove)
+    shutil.rmtree(folder, onexc=_force_remove)
 
 
 def _template(autocrlf: bool) -> Path:
