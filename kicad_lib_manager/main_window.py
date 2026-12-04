@@ -3095,6 +3095,16 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
+    def _exec_path_var_dialog(self, dialog) -> bool:
+        """Run the path-variables dialog over its parent and say whether Change Variables was clicked.
+
+        The one seam the tests replace (tests/path_var_seam.py): window-modal, so only the window it opened
+        over waits and the User Guide stays usable. True only after a click on Change Variables.
+        """
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.exec()
+        return dialog.changed()
+
     def _kicad_open_box(
         self, changes, names, *, intro: str | None = None, lines: list[str] | None = None,
         outro: str | None = None,

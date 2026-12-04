@@ -17,6 +17,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
 
+import path_var_seam
 from kicad_lib_manager import kicad_project, library_scanner, main_window, settings
 from kicad_lib_manager.library_scanner import ConfirmAnswer
 from kicad_lib_manager.widgets.log_panel import COLORS
@@ -119,6 +120,8 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
     make.answer = QMessageBox.StandardButton.Yes
     make.questions = []
+    # The path-variable question is the Now / After dialog (D-09): it records into the same list
+    path_var_seam.install(monkeypatch, make.questions, lambda: make.answer)
 
     # The KiCad-open check runs on a worker thread: record where it ran and what it found.
     # make.running is the answer; make.running_queue (if not empty) gives one answer per check.
@@ -489,11 +492,13 @@ def test_generate_confirmed_shows_old_and_new_values(qtbot, make_window):
     w._on_generate()
     settle(qtbot, w)
 
-    (args,) = make_window.questions
-    assert args[0] is w
-    assert f"KICAD_LIB_GITHUB: (not set) -> {repo_str}" in args[2]
-    assert f"CUSTOM_3DMODEL_DIR: (not set) -> {repo_str}/Custom/3DModels" in args[2]
-    assert args[4] == QMessageBox.StandardButton.No
+    (call,) = make_window.questions
+    assert call.window is w
+    assert call.parent is w
+    assert call.title == "Change KiCad path variables?"
+    assert call.folder == repo_str
+    assert ("KICAD_LIB_GITHUB", "not set", repo_str) in call.rows
+    assert ("CUSTOM_3DMODEL_DIR", "not set", f"{repo_str}/Custom/3DModels") in call.rows
     config = json.loads(make_window.config_file.read_text(encoding="utf-8"))
     assert config["environment"]["vars"]["KICAD_LIB_GITHUB"] == repo_str
 
@@ -670,22 +675,34 @@ def test_kicad_open_box_texts_and_buttons(make_window):
     assert box.windowModality() == Qt.WindowModality.WindowModal
 
 
-def test_path_var_question_names_the_settings_file(make_window):
+def test_path_var_dialog_names_the_settings_file(make_window):
     w = make_window([_new_lib_scan()])
     make_window.questions.clear()
     make_window.answer = QMessageBox.StandardButton.No
 
     assert w._confirm_path_var_changes([("KICAD_LIB_GITHUB", None, "C:/repo")]) is False
 
-    _window, title, text, buttons, default = make_window.questions[-1]
-    assert title == "Change KiCad path variables?"
-    assert buttons == QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-    assert default == QMessageBox.StandardButton.No
-    assert text.startswith(SEPARATE_SENTENCE)
-    assert "These KiCad path variables in KiCad's settings file would change:" in text
-    assert "KICAD_LIB_GITHUB: (not set) -> C:/repo" in text
-    assert f"all your KiCad projects will then use the libraries in {w._root}" in text
-    assert "kicad_common" not in text
+    call = make_window.questions[-1]
+    assert call.title == "Change KiCad path variables?"
+    assert call.rows == [("KICAD_LIB_GITHUB", "not set", "C:/repo")]
+    assert call.settings_file == str(make_window.config_file)
+    assert "Point KiCad at this library folder?" in call.text
+    assert f"KiCad settings file: {make_window.config_file}" in call.text
+    assert "After KiCad restarts, all your KiCad projects use the libraries in this folder." in call.text
+    assert "Not needed for Install Part or Generate Tables" in call.text
+    assert call.keep_is_default
+
+
+def test_path_var_dialog_is_built_on_the_main_window_without_an_origin(make_window):
+    w = make_window([_new_lib_scan()])
+    make_window.questions.clear()
+
+    w._confirm_path_var_changes([("KICAD_LIB_GITHUB", None, "C:/repo")])
+
+    call = make_window.questions[-1]
+    assert call.parent is w
+    assert call.variant == "question"
+    assert w._question_parent is None
 
 
 # ── Scan funnel and busy guard (HARD-05) ──────────────────────────────────
@@ -2557,11 +2574,11 @@ def test_deleted_origin_sends_the_question_to_the_main_window(qtbot, make_window
     w = make_window([ScanResult()])
     parents = []
 
-    def recorder(self, title, text, buttons, default):
-        parents.append(self._question_parent)
-        return QMessageBox.StandardButton.Yes
+    def recorder(self, dialog):
+        parents.append(dialog.parentWidget())
+        return True
 
-    monkeypatch.setattr(main_window.MainWindow, "_question", recorder)
+    monkeypatch.setattr(main_window.MainWindow, "_exec_path_var_dialog", recorder)
     sync_calls = []
     _asking_sync(monkeypatch, [Issue(Severity.WARNING, "config.kicad_running", "KiCad is open.")], sync_calls)
     origin = QDialog()
@@ -2569,7 +2586,7 @@ def test_deleted_origin_sends_the_question_to_the_main_window(qtbot, make_window
     shiboken6.delete(origin)
     assert not shiboken6.isValid(origin)
     qtbot.waitUntil(lambda: not w._path_var_busy, timeout=5000)
-    assert parents == [None]
+    assert parents == [w]
     assert [(c.title, c.parent is w) for c in dialogs.calls] == [("KiCad Path Variables", True)]
     assert w._dialog_parent(origin) is w
     assert w._path_var_origin is None and w._question_parent is None
@@ -2609,10 +2626,10 @@ def test_path_variable_step_ends_when_its_question_raises(qtbot, make_window, mo
     """WR-01: a box that cannot open must not leave the step busy for the rest of the session."""
     w = make_window([ScanResult()])
 
-    def failing(self, title, text, buttons, default):
+    def failing(self, dialog):
         raise RuntimeError("box failed")
 
-    monkeypatch.setattr(main_window.MainWindow, "_question", failing)
+    monkeypatch.setattr(main_window.MainWindow, "_exec_path_var_dialog", failing)
     _asking_sync(monkeypatch, [], [])
     w._offer_from_switch = True
     w._catalog_finish_after_vars = True
