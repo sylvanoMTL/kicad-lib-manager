@@ -614,6 +614,39 @@ def test_action_bar_follows_the_busy_rules(harness, monkeypatch):
         assert button.isEnabled(), name
 
 
+def test_import_actions_stay_in_step(harness, monkeypatch):
+    """IN-04: the File menu's Import Part, the bar's action and the green button share one gating list."""
+    window = harness()
+    trio = (window._act_import, window._import_part_action, window._import_bar_button)
+
+    def same_state() -> bool:
+        states = {control.isEnabled() for control in trio}
+        assert len(states) == 1, [control.isEnabled() for control in trio]
+        return states.pop()
+
+    import_tip = "Import a vendor package (.zip or folder) into Custom/"
+    bar_tip = "Import a vendor package (Ctrl+I)"
+    assert same_state()
+    assert window._act_import.toolTip() == import_tip and window._act_import.statusTip() == import_tip
+    assert window._import_bar_button.toolTip() == bar_tip and window._import_bar_button.statusTip() == ""
+    # a scan
+    window._set_scan_running(True)
+    assert not same_state()
+    window._set_scan_running(False)
+    assert same_state()
+    # a catalog job: all three tips read the wait text
+    set_job(window, monkeypatch, True)
+    assert not same_state()
+    assert [control.toolTip() for control in trio] == [WAIT_FOR_CATALOG] * 3
+    set_job(window, monkeypatch, False)
+    assert same_state()
+    # the catalog's finishing state
+    window._catalog_window().set_finishing(True)
+    assert not same_state()
+    window._catalog.set_finishing(False)
+    assert same_state()
+
+
 def test_finishing_also_disables_the_main_actions(harness):
     window = harness()
     window._catalog_window().set_finishing(True)

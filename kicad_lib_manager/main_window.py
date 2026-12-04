@@ -1093,8 +1093,10 @@ class MainWindow(QMainWindow):
         # The action bar (A11, A14): one slim row between the KiCad project box and the trees, always shown (also above
         # the empty page): the green Import Part button with Rescan right after it at the same height, then empty
         # space. The action is the one source of Import Part's state; the bar button only mirrors it.
+        # Two Import Part actions exist on purpose: the File menu's _act_import (menu text, Ctrl+I, the long tooltip
+        # and status tip) and this one (the short tooltip and no status tip, which the bar button mirrors) carry
+        # different tips. _refresh_busy_controls gates both from its one list, so they never disagree.
         self._import_part_action = QAction("Import Part...", self)
-        self._import_part_action.setIconText("Import Part...")
         self._import_part_action.setToolTip("Import a vendor package (Ctrl+I)")
         self._import_part_action.triggered.connect(lambda: self._open_import())
         self._import_bar_button = QPushButton(_IMPORT_BAR_TEXT)

@@ -2400,7 +2400,7 @@ class CatalogDialog(QDialog):
         The page behind the box already holds the same sentences; the git flow's KiCad-open line is advice (D-14), not a
         refusal, and a plan without refusals shows nothing. The sentences are the page's, in the plan's order.
         """
-        refusals = tuple(getattr(plan, "refusals", ()))
+        refusals = plan.refusals
         if not refusals:
             return
         severity = Severity.ERROR if any(issue.severity is Severity.ERROR for issue in refusals) else Severity.WARNING

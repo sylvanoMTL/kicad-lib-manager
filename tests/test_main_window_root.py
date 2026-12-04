@@ -186,6 +186,10 @@ def test_library_folder_info_line(make_root_window):
     assert f"Library folder: {root}. {_CLI_SENTENCE}" in log_lines(window)
 
 
+# The tags the start log showed before 18-24 (A9c): the log must never show them again
+_OLD_SOURCE_TAGS = ("set by --library-root", "set by KICAD_LIBMGR_ROOT", "your choice", "KiCad's folder")
+
+
 @pytest.mark.parametrize(
     "source, tail",
     [
@@ -202,7 +206,7 @@ def test_start_log_names_the_source_with_its_sentence(make_root_window, source, 
     lines = log_lines(window)
     assert f"Library folder: {root}{tail}" in lines
     assert len([line for line in lines if line.startswith("Library folder: ")]) == 1
-    for old_tag in (member.value for member in Source):
+    for old_tag in _OLD_SOURCE_TAGS:
         assert not [line for line in lines if old_tag in line]
 
 

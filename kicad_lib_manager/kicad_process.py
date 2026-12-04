@@ -1,8 +1,10 @@
 """Detect running KiCad editors so a config write can warn about them (D-15).
 
-Stdlib only. No shell is used and a failure to list processes is silent, and never means "KiCad closed". On
-Windows the program names are read with the Toolhelp snapshot (A13); the tasklist / ps read, made once more when
-the first read fails (A9a), is the fallback.
+Stdlib only, no shell is used. `kicad_running_strict` never maps a failed listing to "KiCad closed": it returns
+None (unknown), and the callers that write into KiCad's folders refuse on it (D-43). `kicad_running` returns an
+empty list for a failed listing, for the warn-only callers (the path-variable step and the import hint, D-15).
+On Windows the program names are read with the Toolhelp snapshot (A13); the tasklist / ps read, made once more
+when the first read fails (A9a), is the fallback.
 """
 
 import csv

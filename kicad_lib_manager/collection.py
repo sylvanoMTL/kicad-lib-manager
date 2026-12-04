@@ -6,7 +6,7 @@ import stat
 import sys
 import tempfile
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, auto
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -93,14 +93,14 @@ def source_of(rel_path: str) -> str:
 
 
 class Source(Enum):
-    """Where the library folder came from; the values are internal names.
+    """Where the library folder came from; the members are identities only.
 
-    The main window shows the sentences of its _SOURCE_SENTENCES, never these values.
+    The main window shows the sentences of its _SOURCE_SENTENCES, never a value of this enum.
     """
-    CLI = "set by --library-root"
-    ENV = "set by KICAD_LIBMGR_ROOT"
-    CHOSEN = "your choice"
-    KICAD = "KiCad's folder"
+    CLI = auto()
+    ENV = auto()
+    CHOSEN = auto()
+    KICAD = auto()
 
 
 # ── The folder check ────────────────────────────────────────────────────────
