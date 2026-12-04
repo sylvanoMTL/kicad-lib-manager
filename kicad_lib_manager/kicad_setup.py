@@ -30,6 +30,9 @@ PIN_ACTION_TEXT = "Pin Atomic Libraries in KiCad"
 PIN_REFUSAL_TEXT = "Not pinning the Atomic_ libraries in KiCad"
 # What the Pin step says it did not do when KiCad's settings file cannot be used (passed to _read_config)
 PIN_CONSEQUENCE = "the Atomic libraries were not pinned in KiCad"
+# The same two for the reverse step (D-12): a click on the ticked Pin item unpins the Atomic_ libraries
+UNPIN_REFUSAL_TEXT = "Not unpinning the Atomic_ libraries in KiCad"
+UNPIN_CONSEQUENCE = "the Atomic libraries were not unpinned in KiCad"
 
 EESCHEMA_FILE = "eeschema.json"
 COMMON_FILE = "kicad_common.json"
@@ -124,6 +127,53 @@ def plan_pins(
     old_fp = session.get("pinned_fp_libs")
     old_fp = old_fp if isinstance(old_fp, list) else []
     return _plan(old_sym, symbol_libs), _plan(old_fp, fp_libs)
+
+
+def plan_unpins(session: dict) -> tuple[list[str], list[str]]:
+    """New (pinned_symbol_libs, pinned_fp_libs) for Unpin: every Atomic_ pin removed, every
+    other entry kept where it was."""
+
+    def _plan(existing: object) -> list:
+        entries = existing if isinstance(existing, list) else []
+        return [
+            name for name in entries
+            if not (isinstance(name, str) and name.startswith("Atomic_"))
+        ]
+
+    return _plan(session.get("pinned_symbol_libs")), _plan(session.get("pinned_fp_libs"))
+
+
+def atomic_libraries_pinned(dest_tables: Path, *, config_base: Path | None = None) -> bool:
+    """True when every Atomic_ library the tables in dest_tables name (the names Pin would pin)
+    is already in pinned_symbol_libs / pinned_fp_libs of the newest kicad_common.json.
+
+    The tick of the Pin menu item (D-12). Only reads: it writes, backs up and logs nothing and
+    never applies the worktree or other-checkout gates of the step. No Atomic_ library named,
+    unreadable or missing settings, or any OSError is False.
+    """
+    try:
+        config_dir = find_kicad_config_dir(config_base)
+        if not config_dir:
+            return False
+        common_path = config_dir / COMMON_FILE
+        if not common_path.exists():
+            return False
+        read = _read_config(common_path, consequence=UNPIN_CONSEQUENCE)
+        if isinstance(read, Issue):
+            return False
+        _src, common_config, _vars = read
+        sym_names, fp_names, _issues = chooser_tables(dest_tables)
+    except OSError:
+        return False
+    if not sym_names and not fp_names:
+        return False
+    session = common_config.get("session")
+    session = session if isinstance(session, dict) else {}
+    pinned_sym = session.get("pinned_symbol_libs")
+    pinned_fp = session.get("pinned_fp_libs")
+    pinned_sym = pinned_sym if isinstance(pinned_sym, list) else []
+    pinned_fp = pinned_fp if isinstance(pinned_fp, list) else []
+    return all(n in pinned_sym for n in sym_names) and all(n in pinned_fp for n in fp_names)
 
 
 def plan_columns(lib_tree: dict) -> tuple[list[str], dict[str, int]]:
@@ -371,6 +421,45 @@ def _plan_pins_from_common(
     return old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins
 
 
+def _plan_unpins_from_common(common_config: dict) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins) for Unpin from a parsed kicad_common.json."""
+    session = common_config.get("session")
+    session = session if isinstance(session, dict) else {}
+    new_sym_pins, new_fp_pins = plan_unpins(session)
+    old_sym_pins = session.get("pinned_symbol_libs")
+    old_sym_pins = old_sym_pins if isinstance(old_sym_pins, list) else []
+    old_fp_pins = session.get("pinned_fp_libs")
+    old_fp_pins = old_fp_pins if isinstance(old_fp_pins, list) else []
+    return old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins
+
+
+@dataclass(frozen=True)
+class _StepWords:
+    """The texts and codes that differ between the Pin step and its reverse."""
+
+    consequence: str
+    ok_code: str
+    ok_text: str
+    declined_code: str
+    declined_text: str
+
+
+_PIN_WORDS = _StepWords(
+    consequence=PIN_CONSEQUENCE,
+    ok_code="chooser.ok",
+    ok_text="The Atomic_ libraries are already pinned in KiCad; nothing to change",
+    declined_code="chooser.declined",
+    declined_text="The Atomic_ libraries were not pinned in KiCad (change declined)",
+)
+_UNPIN_WORDS = _StepWords(
+    consequence=UNPIN_CONSEQUENCE,
+    ok_code="chooser.unpin_ok",
+    ok_text="The Atomic_ libraries are not pinned in KiCad; nothing to change",
+    declined_code="chooser.unpin_declined",
+    declined_text="The Atomic_ libraries were not unpinned in KiCad (change declined)",
+)
+
+
 def _read_eeschema(eeschema_path: Path) -> "tuple[object, dict, dict, list[str] | None, dict[str, int] | None] | Issue":
     """Read and parse eeschema.json, planning the new columns/widths.
 
@@ -418,9 +507,15 @@ def sync_kicad_chooser(
     backup_root: Path | None = None,
     running: Callable[[], list[str]] | None = None,
     confirm: Callable[[list[ChooserChange]], bool | ConfirmAnswer] | None = None,
+    unpin: bool = False,
 ) -> list[Issue]:
     """Pin every Atomic_ library from dest_tables and set the MPN/Manufacturer columns
     in the newest kicad_common.json and eeschema.json.
+
+    With unpin=True the same step runs in reverse (D-12): every Atomic_ pin leaves the pinned
+    lists of kicad_common.json, hand pins stay in order, and dest_tables, eeschema.json and the
+    columns are not touched. Every gate, the confirm protocol, the backup, the write and the
+    re-read are the same code.
 
     Nothing is written unless confirm(changes) answers True or ConfirmAnswer.WRITE.
     changes lists every old -> new line for both files. A missing confirm writes
@@ -446,28 +541,38 @@ def sync_kicad_chooser(
             f"(start and close KiCad {config_dir.name} once, then try again)",
         )]
 
-    read = _read_config(common_path, consequence=PIN_CONSEQUENCE)
+    words = _UNPIN_WORDS if unpin else _PIN_WORDS
+    read = _read_config(common_path, consequence=words.consequence)
     if isinstance(read, Issue):
         return [read]
     common_src, common_config, old_vars = read
 
     issues: list[Issue] = []
-    sym_names, fp_names, table_issues = chooser_tables(dest_tables)
-    issues.extend(table_issues)
+    sym_names: list[str] = []
+    fp_names: list[str] = []
+    if not unpin:
+        sym_names, fp_names, table_issues = chooser_tables(dest_tables)
+        issues.extend(table_issues)
 
-    old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins = _plan_pins_from_common(
-        common_config, sym_names, fp_names
-    )
+    def _plan_pin_lists(config: dict) -> tuple[list[str], list[str], list[str], list[str]]:
+        if unpin:
+            return _plan_unpins_from_common(config)
+        return _plan_pins_from_common(config, sym_names, fp_names)
+
+    old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins = _plan_pin_lists(common_config)
 
     eeschema_path = config_dir / EESCHEMA_FILE
-    eeschema_missing = not eeschema_path.exists()
+    # Unpin never looks at eeschema.json: the columns stay
+    eeschema_missing = unpin or not eeschema_path.exists()
     eeschema_src = None
     eeschema_config: dict | None = None
     lib_tree: dict | None = None
     new_columns: list[str] | None = None
     new_widths: dict[str, int] | None = None
 
-    if eeschema_missing:
+    if unpin:
+        pass
+    elif eeschema_missing:
         issues.append(Issue(
             Severity.WARNING,
             "chooser.not_found",
@@ -485,11 +590,7 @@ def sync_kicad_chooser(
         lib_tree, new_columns, new_widths,
     )
     if not changes:
-        return issues + [Issue(
-            Severity.INFO,
-            "chooser.ok",
-            "The Atomic_ libraries are already pinned in KiCad; nothing to change",
-        )]
+        return issues + [Issue(Severity.INFO, words.ok_code, words.ok_text)]
 
     repo_str = str(repo_root).replace("\\", "/")
     refusal = _chooser_refusal(repo_root, repo_str, old_vars)
@@ -513,16 +614,12 @@ def sync_kicad_chooser(
                 "Checking again whether KiCad is still open...",
             )]
         if answer is not ConfirmAnswer.WRITE:
-            return issues + [Issue(
-                Severity.INFO,
-                "chooser.declined",
-                "The Atomic_ libraries were not pinned in KiCad (change declined)",
-            )]
+            return issues + [Issue(Severity.INFO, words.declined_code, words.declined_text)]
 
         # KiCad may have saved while the owner read the dialog: the write starts
         # from the files as they are now, never from the copy read before the
         # question (D-11)
-        read = _read_config(common_path, consequence=PIN_CONSEQUENCE)
+        read = _read_config(common_path, consequence=words.consequence)
         if isinstance(read, Issue):
             return [read]
         common_src, common_config, old_vars = read
@@ -533,11 +630,9 @@ def sync_kicad_chooser(
                 return [read_eeschema]
             eeschema_src, eeschema_config, lib_tree, new_columns, new_widths = read_eeschema
 
-        old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins = _plan_pins_from_common(
-            common_config, sym_names, fp_names
-        )
+        old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins = _plan_pin_lists(common_config)
 
-        fresh_changes = _plan_chooser_changes(
+        fresh_changes =_plan_chooser_changes(
             old_sym_pins, new_sym_pins, old_fp_pins, new_fp_pins,
             lib_tree, new_columns, new_widths,
         )
@@ -548,11 +643,7 @@ def sync_kicad_chooser(
             return issues + [refusal]
 
         if not fresh_changes:
-            return issues + [Issue(
-                Severity.INFO,
-                "chooser.ok",
-                "The Atomic_ libraries are already pinned in KiCad; nothing to change",
-            )]
+            return issues + [Issue(Severity.INFO, words.ok_code, words.ok_text)]
         if fresh_changes == changes:
             break
         changes = fresh_changes

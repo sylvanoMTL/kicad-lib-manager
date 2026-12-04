@@ -32,7 +32,7 @@ from .importer.layout import RepoLayout
 from .importer.migration.inventory import migration_reason
 from .kicad_process import kicad_running
 from .kicad_setup import (
-    CHECKOUT_MISMATCH, PIN_ACTION_TEXT, checkout_mismatch, configured_library_folder,
+    CHECKOUT_MISMATCH, PIN_ACTION_TEXT, atomic_libraries_pinned, checkout_mismatch, configured_library_folder,
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
@@ -124,6 +124,8 @@ _NO_DEST_CHOOSER_TEXT = (
 )
 # The title of every dialog of the pin step and of the path-variable step (A4)
 _PIN_TITLE = "Pin Atomic Libraries in KiCad"
+# The title of every dialog of the reverse step, a click on the ticked Pin item (D-12)
+_UNPIN_TITLE = "Unpin Atomic Libraries in KiCad"
 _PATH_VARS_TITLE = "KiCad Path Variables"
 # What a pin step that only warned of these is said as a done-with-a-warning dialog
 _PIN_DONE_WARNING_CODES = ("chooser.kicad_running", "chooser.no_tables")
@@ -618,6 +620,7 @@ class MainWindow(QMainWindow):
         # time, off the GUI thread, and a close during it waits instead of blocking
         self._chooser_busy = False
         self._chooser_folder: Path | None = None  # the project folder Pin resolved from the box at the press
+        self._chooser_unpin = False  # the press decided Unpin (every Atomic_ pin was set) for the running step
         self._chooser_check: TaskWorker | None = None
         self._chooser_workers: list[TaskWorker] = []
         self._close_after_chooser = False
@@ -864,11 +867,15 @@ class MainWindow(QMainWindow):
         )
         self._act_setup_chooser.setToolTip(pin_tip)
         self._act_setup_chooser.setStatusTip(pin_tip)
-        self._act_setup_chooser.triggered.connect(self._on_setup_chooser)
+        # Checkable (D-12): ticked when every Atomic_ library of the picked project is pinned, and a click on
+        # the ticked item unpins them. The press decides from a fresh read (_on_pin_item)
+        self._act_setup_chooser.setCheckable(True)
+        self._act_setup_chooser.triggered.connect(self._on_pin_item)
         settings_menu.addAction(self._act_setup_chooser)
 
         # The Library Folder submenu and the Settings menu refresh the library folder actions when they open
         settings_menu.aboutToShow.connect(self._refresh_library_actions)
+        settings_menu.aboutToShow.connect(self._refresh_pin_tick)
         # Last, once every action _refresh_library_actions sets exists
         self._rebuild_recent_menu()
 
@@ -3339,7 +3346,7 @@ class MainWindow(QMainWindow):
     def _chooser_lines(changes) -> list[str]:
         return [f"{c.label}: {c.old} -> {c.new}" for c in changes]
 
-    def _ask_chooser_kicad_open(self, lines, names) -> ConfirmAnswer:
+    def _ask_chooser_kicad_open(self, lines, names, *, unpin=False) -> ConfirmAnswer:
         """Chooser-specific KiCad-open dialog (Retry / Change anyway / Not now)."""
         box, answers = self._kicad_open_box(
             None, names,
@@ -3351,25 +3358,68 @@ class MainWindow(QMainWindow):
         return answers.get(box.clickedButton(), ConfirmAnswer.DECLINE)
 
     # Sanctioned exception, same as _confirm_path_var_changes above (D-17).
-    def _confirm_chooser_changes(self, changes, names=()):
+    def _confirm_chooser_changes(self, changes, names=(), unpin=False):
         lines = self._chooser_lines(changes)
         if names:
+            if unpin:
+                return self._ask_chooser_kicad_open(lines, names, unpin=True)
             return self._ask_chooser_kicad_open(lines, names)
-        text = (
-            "These KiCad settings would change to pin the Atomic_ libraries:\n\n"
-            + "\n".join(lines)
-            + "\n\nKiCad shows them after a restart. Change them?"
-        )
+        if unpin:
+            title = "Unpin Atomic libraries in KiCad?"
+            text = (
+                "These KiCad settings would change to unpin the Atomic_ libraries:\n\n"
+                + "\n".join(lines)
+                + "\n\nKiCad shows them after a restart. Change them?"
+            )
+        else:
+            title = "Pin Atomic libraries in KiCad?"
+            text = (
+                "These KiCad settings would change to pin the Atomic_ libraries:\n\n"
+                + "\n".join(lines)
+                + "\n\nKiCad shows them after a restart. Change them?"
+            )
         answer = self._question(
-            "Pin Atomic libraries in KiCad?",
+            title,
             text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
 
+    def _pins_all_atomic(self) -> bool:
+        """True when every Atomic_ library the picked project's lists name is pinned in KiCad (the tick).
+
+        Runs on the GUI thread (one stat, one scandir and two small files, like the press's own read);
+        reads only: no write, no backup, no log line, no dialog.
+        """
+        state = kicad_project.resolve(self._dest_text(), self._global_folders())
+        if state.kind != kicad_project.PROJECT:
+            return False
+        return atomic_libraries_pinned(state.folder)
+
+    def _refresh_pin_tick(self):
+        """Show the real state on the Pin item; never while the step runs (D-12)."""
+        if self._chooser_busy:
+            return
+        self._act_setup_chooser.setChecked(self._pins_all_atomic())
+
+    def _on_pin_item(self, checked=False):
+        """A press on the Pin item: Unpin when every Atomic_ library is pinned (a fresh read), else Pin."""
+        if self._chooser_busy:
+            # Qt flipped the mark; put back what it showed. No read while the step runs
+            self._act_setup_chooser.setChecked(not checked)
+            return
+        unpin = self._pins_all_atomic()
+        # Undo Qt's automatic toggle: the step's end shows the real state
+        self._act_setup_chooser.setChecked(unpin)
+        self._start_pin_step(unpin=unpin)
+
     def _on_setup_chooser(self):
-        """Offer to pin the Atomic_ libraries in KiCad: check for a running KiCad first, off the GUI thread."""
+        """The migration window's Pin button: it only pins, never the tick's Pin-or-Unpin decision."""
+        self._start_pin_step(unpin=False)
+
+    def _start_pin_step(self, *, unpin: bool):
+        """Offer to pin (or unpin) the Atomic_ libraries in KiCad: check for a running KiCad first, off the GUI thread."""
         if self._chooser_busy:
             return
         # The box is resolved at the press (IN-04, A6): Pin needs a real KiCad project, and its Atomic_ names are
@@ -3380,8 +3430,10 @@ class MainWindow(QMainWindow):
             self._log.log(sentence, "warning")
             self._set_migration_status(sentence, Severity.WARNING)
             self._notify(_PIN_TITLE, [sentence], "warning")
+            self._refresh_pin_tick()
             return
         self._chooser_folder = state.folder
+        self._chooser_unpin = unpin
         self._chooser_busy = True
         self._refresh_library_actions()
         self._start_chooser_check()
@@ -3406,20 +3458,33 @@ class MainWindow(QMainWindow):
             self._chooser_busy = False
             return
         names = list(names)
-        issues = sync_kicad_chooser(
-            self._root, self._chooser_folder,
-            running=lambda: names,
-            confirm=lambda changes: self._confirm_chooser_changes(changes, names),
-        )
+        unpin = self._chooser_unpin
+        if unpin:
+            issues = sync_kicad_chooser(
+                self._root, self._chooser_folder,
+                running=lambda: names,
+                confirm=lambda changes: self._confirm_chooser_changes(changes, names, unpin=True),
+                unpin=True,
+            )
+        else:
+            issues = sync_kicad_chooser(
+                self._root, self._chooser_folder,
+                running=lambda: names,
+                confirm=lambda changes: self._confirm_chooser_changes(changes, names),
+            )
         self._log_issues(issues)
         if any(issue.code == "chooser.retry" for issue in issues):
             # Retry: look again; with KiCad closed the normal Yes/No question follows, so
             # nothing is written without a confirm. _chooser_busy stays set meanwhile.
             self._start_chooser_check()
             return
-        self._notify_issues(_PIN_TITLE, issues, _PIN_DONE_WARNING_CODES, ("chooser.retry", "chooser.declined"))
+        self._notify_issues(
+            _UNPIN_TITLE if unpin else _PIN_TITLE, issues, _PIN_DONE_WARNING_CODES,
+            ("chooser.retry", "chooser.declined", "chooser.unpin_declined"),
+        )
         self._chooser_busy = False
         self._refresh_library_actions()
+        self._refresh_pin_tick()
 
     def _on_chooser_check_finished(self, worker):
         # QThread.finished arrives just before the thread ends, so this only joins a thread
