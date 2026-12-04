@@ -15,7 +15,7 @@ from menu_helpers import menu_actions, menu_layout, plain_text, top_menus
 from collectionfixtures import make_collection
 from PySide6.QtGui import QKeySequence
 
-from kicad_lib_manager import main_window
+from kicad_lib_manager import main_window, settings
 from kicad_lib_manager.collection import Source
 from kicad_lib_manager.models import ScanResult
 
@@ -216,3 +216,281 @@ def test_mnemonics_are_unique_per_menu_and_across_the_bar(make_menu_window):
     assert found == MNEMONICS
     for title, letters in found.items():
         assert len(set(letters)) == len(letters), title
+
+
+# -- Task 2: the enabled states ---------------------------------------------------------------------------------
+
+LOCK_TIP = "Pick a KiCad project first: the ticks are the libraries of that project."
+CHECKING_TIP = "Checking the folder..."
+SELECT_TIP = "Tick every symbol library and the footprint libraries they link to"
+DESELECT_TIP = "Untick every symbol and footprint library"
+WAIT_TIP = "Wait for the library catalog to finish."
+PATH_VARS_TIP = "Show the KiCad path variables for this library folder, and change them if KiCad points elsewhere"
+SCAN_RUNNING = "A scan is already running; request ignored."
+
+# The UI-SPEC state table for a running scan: what is disabled and what stays enabled; the Library Folder entry of
+# Settings is the submenu itself and never disabled
+DISABLED_DURING_SCAN = {
+    "File > Import Part...",
+    "Libraries > Rescan Libraries",
+    "Libraries > Select All",
+    "Libraries > Deselect All",
+    "Libraries > Check Atomic Parts...",
+    "Libraries > Migrate to Atomic Libraries...",
+    "KiCad > Generate Tables",
+    "Settings > Library Folder > Open Library Collection...",
+    "Settings > Library Folder > New Library Collection...",
+    "Settings > Library Folder > Recent Library Collections",
+    "Settings > Library Folder > Use KiCad's Folder",
+    "Settings > Set KiCad Footprint Path...",
+    "Settings > KiCad Path Variables...",
+    "Settings > Pin Atomic Libraries in KiCad...",
+}
+ENABLED_DURING_SCAN = {
+    "File > Exit",
+    "KiCad > Restore Backup...",
+    "Libraries > Library Catalog...",
+    f"Settings > Library Folder > {SHOW_PLAIN}",
+    "Help > User Guide",
+    "Help > About",
+    "Settings > Library Folder",
+}
+
+
+def own_tooltip(action) -> str:
+    """The tooltip an action carries of its own: Qt answers its plain text (without ...) when none is set."""
+    text = action.toolTip()
+    return "" if text == plain_text(action.text()).replace("...", "") else text
+
+
+def log_lines(window) -> list[str]:
+    return [line.split("] ", 1)[-1] for line in window._log._text.toPlainText().splitlines()]
+
+
+def assert_select_state(window, *, enabled: bool, tip: str, status: str | None = None):
+    """The two buttons and the two menu items agree, and carry the tips of this state."""
+    for button, action, own in (
+        (window._select_all_btn, window._act_select_all, SELECT_TIP),
+        (window._deselect_all_btn, window._act_deselect_all, DESELECT_TIP),
+    ):
+        assert action.isEnabled() is button.isEnabled() is enabled
+        assert own_tooltip(action) == tip == button.toolTip()
+        assert action.statusTip() == (status if status is not None else tip or own)
+
+
+def test_select_actions_follow_the_buttons_in_every_state(qtbot, make_menu_window):
+    window = make_menu_window()
+    root = window._root
+    # A usable project is in the box: enabled, a status tip only
+    assert_select_state(window, enabled=True, tip="", status=None)
+    assert window._act_select_all.statusTip() == SELECT_TIP
+    assert window._act_deselect_all.statusTip() == DESELECT_TIP
+
+    # An empty box: locked, the buttons' lock text as tooltip and status tip
+    window._dest_combo.setEditText("")
+    window._resolve_project()
+    assert_select_state(window, enabled=False, tip=LOCK_TIP)
+
+    # Back to a usable project
+    window._use_destination(str(root))
+    qtbot.waitUntil(lambda: window._project_check is None, timeout=10000)
+    assert_select_state(window, enabled=True, tip="")
+
+    # The folder is being checked: the box holds text and a check is pending
+    window._project_check = object()
+    try:
+        window._refresh_generate_controls()
+        assert_select_state(window, enabled=False, tip=CHECKING_TIP)
+    finally:
+        window._project_check = None
+    window._refresh_generate_controls()
+    assert_select_state(window, enabled=True, tip="")
+
+    # The catalog's refresh covers the trees: disabled, no tip at all
+    window._refreshing = True
+    try:
+        window._refresh_busy_controls()
+        assert_select_state(window, enabled=False, tip="", status="")
+    finally:
+        window._refreshing = False
+    window._refresh_busy_controls()
+    assert_select_state(window, enabled=True, tip="")
+
+
+def test_select_actions_are_disabled_while_a_scan_runs(make_menu_window):
+    window = make_menu_window(hold_scan=True)
+    try:
+        assert window._worker is not None
+        assert_select_state(window, enabled=False, tip="", status="")
+    finally:
+        make_menu_window.release(window)
+    assert_select_state(window, enabled=True, tip="")
+
+
+def test_scan_running_disables_exactly_the_ui_spec_set(make_menu_window):
+    window = make_menu_window(hold_scan=True)
+    try:
+        assert window._worker is not None
+        actions = menu_actions(window)
+        assert set(actions) == DISABLED_DURING_SCAN | ENABLED_DURING_SCAN
+        assert {path for path, action in actions.items() if not action.isEnabled()} == DISABLED_DURING_SCAN
+        assert {path for path, action in actions.items() if action.isEnabled()} == ENABLED_DURING_SCAN
+    finally:
+        make_menu_window.release(window)
+    # Idle again: everything but the rows that need more than an idle window is enabled
+    actions = menu_actions(window)
+    for path in ("File > Import Part...", "Libraries > Rescan Libraries", "KiCad > Generate Tables",
+                 "Settings > Set KiCad Footprint Path...", "Settings > KiCad Path Variables...",
+                 "Settings > Pin Atomic Libraries in KiCad...", "Libraries > Check Atomic Parts..."):
+        assert actions[path].isEnabled(), path
+
+
+def test_every_top_level_menu_keeps_an_enabled_item_during_a_scan(make_menu_window):
+    window = make_menu_window(hold_scan=True)
+    try:
+        actions = menu_actions(window)
+        for title in ("File", "Libraries", "KiCad", "Settings", "Help"):
+            enabled = [
+                path for path, action in actions.items()
+                if path.startswith(f"{title} > ") and action.isEnabled() and action.menu() is None
+            ]
+            assert enabled, title
+    finally:
+        make_menu_window.release(window)
+
+
+def test_catalog_work_keeps_the_wait_tips(monkeypatch, make_menu_window):
+    window = make_menu_window()
+    actions = menu_actions(window)
+    waiting = ("File > Import Part...", "Libraries > Rescan Libraries", "KiCad > Generate Tables")
+    before = {path: (actions[path].toolTip(), actions[path].statusTip()) for path in waiting}
+    monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+    window._refresh_busy_controls()
+    for path in (*waiting, "Libraries > Migrate to Atomic Libraries..."):
+        assert not actions[path].isEnabled(), path
+        assert actions[path].toolTip() == actions[path].statusTip() == WAIT_TIP, path
+    for path, tip in (
+        ("Libraries > Library Catalog...", "Add, update or remove third-party KiCad libraries from GitHub"),
+        ("KiCad > Restore Backup...", "Restore a previous sym-lib-table / fp-lib-table backup pair"),
+        ("File > Exit", "Close the application"),
+    ):
+        assert actions[path].isEnabled(), path
+        assert actions[path].toolTip() == actions[path].statusTip() == tip, path
+    # The wait ends: the tips they had come back
+    monkeypatch.setattr(window, "_catalog_busy", lambda: False)
+    window._refresh_busy_controls()
+    for path in waiting:
+        assert actions[path].isEnabled(), path
+        assert (actions[path].toolTip(), actions[path].statusTip()) == before[path], path
+
+
+class _BusyCatalog:
+    """A stand-in for the catalog window while a job runs."""
+
+    def is_job_running(self) -> bool:
+        return True
+
+    def is_finishing(self) -> bool:
+        return False
+
+    def holds_download(self) -> bool:
+        return False
+
+
+def test_path_variables_item_follows_the_library_folder_items(make_menu_window):
+    window = make_menu_window()
+    assert window._act_path_vars.isEnabled() and window._act_choose_folder.isEnabled()
+    states = (
+        ("_catalog", _BusyCatalog(), None),
+        ("_path_var_busy", True, False),
+        ("_import_dialog", object(), None),
+        ("_migration_dialog", object(), None),
+    )
+    for attribute, busy, idle in states:
+        setattr(window, attribute, busy)
+        try:
+            window._refresh_library_actions()
+            assert not window._act_path_vars.isEnabled(), attribute
+            assert not window._act_choose_folder.isEnabled(), attribute
+        finally:
+            setattr(window, attribute, idle)
+        window._refresh_library_actions()
+        assert window._act_path_vars.isEnabled() and window._act_choose_folder.isEnabled(), attribute
+
+
+def test_path_variables_item_refuses_while_a_scan_runs(make_menu_window, dialogs):
+    window = make_menu_window(hold_scan=True)
+    try:
+        assert window._worker is not None and not window._act_path_vars.isEnabled()
+        window._on_path_vars_requested()
+        assert log_lines(window).count(SCAN_RUNNING) == 1
+        (call,) = dialogs.calls
+        assert (call.title, call.lines, call.level) == ("KiCad Path Variables", (SCAN_RUNNING,), "info")
+        assert call.parent is window
+        # The disabled item does nothing when triggered
+        window._act_path_vars.trigger()
+        assert log_lines(window).count(SCAN_RUNNING) == 1 and len(dialogs.calls) == 1
+    finally:
+        make_menu_window.release(window)
+
+
+def test_path_variables_item_is_silent_in_another_busy_state(make_menu_window, dialogs, monkeypatch):
+    window = make_menu_window()
+    steps = []
+    monkeypatch.setattr(window, "_sync_path_vars", lambda *args, **kwargs: steps.append((args, kwargs)))
+    window._import_dialog = object()
+    try:
+        before = log_lines(window)
+        window._on_path_vars_requested()
+        assert steps == [] and dialogs.calls == [] and log_lines(window) == before
+    finally:
+        window._import_dialog = None
+
+
+def test_path_variables_item_runs_the_requested_step(make_menu_window, monkeypatch):
+    window = make_menu_window()
+    calls = []
+    monkeypatch.setattr(window, "_sync_path_vars", lambda *args, **kwargs: calls.append((args, kwargs)))
+    assert window._act_path_vars.isEnabled()
+    window._act_path_vars.trigger()
+    assert calls == [((), {"requested": True})]
+    assert window._act_path_vars.toolTip() == window._act_path_vars.statusTip() == PATH_VARS_TIP
+
+
+def test_recent_submenu_without_entries_is_disabled(qtbot, make_menu_window):
+    window = make_menu_window()
+    recent = next(a for a in window._library_folder_menu.actions() if a.menu() is window._recent_menu)
+    assert recent is window._recent_menu.menuAction()
+    assert not recent.isEnabled()
+    assert window._recent_menu.actions() == []
+
+    added = make_collection(make_menu_window.tmp_path / "added")
+    settings.add_library_recent(added)
+    window._library_folder_menu.aboutToShow.emit()
+    assert [x.data() for x in window._recent_menu.actions()] == [str(added)]
+    assert recent.isEnabled()
+    qtbot.waitUntil(lambda: window._recent_check is None or window._recent_check.is_done(), timeout=30000)
+
+
+def test_catalog_count_survives_the_move(make_menu_window):
+    window = make_menu_window()
+    window._addon_update_names = ["A", "B"]
+    window._refresh_catalog_action()
+    assert window._act_catalog.text() == "Library &Catalog... (2 updates)"
+    assert window._libraries_menu.actions()[-1] is window._act_catalog
+    window._addon_update_names = ["A"]
+    window._refresh_catalog_action()
+    assert window._act_catalog.text() == "Library &Catalog... (1 update)"
+
+
+def test_menus_fit_the_longest_items(make_menu_window):
+    window = make_menu_window()
+    window._addon_update_names = ["A", "B"]
+    window._refresh_catalog_action()
+    for menu in (window._libraries_menu, window._settings_menu):
+        assert menu.minimumWidth() == 352
+        menu.ensurePolished()
+        menu.resize(menu.sizeHint())
+        assert menu.width() >= 352
+        for action in menu.actions():
+            assert menu.actionGeometry(action).right() <= menu.width(), plain_text(action.text())
