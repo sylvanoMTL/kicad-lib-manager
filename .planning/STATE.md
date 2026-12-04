@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 19
 current_phase_name: Menu Regroup
 status: executing
-stopped_at: Phase 19 UI-SPEC approved
-last_updated: "2026-12-04T13:31:17.990Z"
+stopped_at: Completed 19-01-PLAN.md
+last_updated: "2026-12-04T13:39:47.592Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: 66db2df22afc0e987c0473b6352e995f10e52dc1
+state_head: 2ef09f978adc1c9dfde323fd31f8cacf5a0913cc
 progress:
   total_phases: 8
   completed_phases: 5
   total_plans: 118
-  completed_plans: 110
+  completed_plans: 111
   percent: 63
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 19 (Menu Regroup) — READY TO EXECUTE
-Plan: Not started
+Plan: 2 of 8
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 18 complete, transitioned to Phase 19
 
@@ -150,6 +150,7 @@ Progress: [██████░░░░] 63%
 | Phase 18 P29 | 30min | 2 tasks | 0 files |
 | Phase 18 P30 | 8 min | 3 tasks | 13 files |
 | Phase 18 P31 | 45 min | 3 tasks | 0 files |
+| Phase 19 P01 | 9 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -279,6 +280,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-29: the third gap round closes green (full run 6519 passed, 5 skipped) and the owner confirmed A11, A12 and A13 on the real KiCad 10 with KiCad's real global lists unchanged
 - [Phase 18]: 18-29 A14 (owner request, layout only, for a fourth gap round): Rescan moves to the left of the action bar right after the green Import button, same height, nothing on the right
 - [Phase 18]: 18-30: A14 puts Rescan right after the green Import Part button at the same height (minimum height from the green button's size hint, native look, no widget at the right end); WR-01: a deleted origin window never parents a path-variable box (shiboken6.isValid) and the step always ends (except BaseException: end the step and re-raise)
+- [Phase 19]: 19-01: refusal sentences of the path-variable step take their consequence clause from the caller; the Pin step passes PIN_CONSEQUENCE so it never names path variables
+- [Phase 19]: 19-01: path_var_rows is read-only and never applies the worktree check; the worktree refusal runs only when something would change
 
 ### Pending Todos
 
@@ -334,9 +337,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T12:29:22.579Z
-Stopped at: Phase 19 UI-SPEC approved
-Resume file: .planning/phases/19-menu-regroup/19-UI-SPEC.md
+Last session: 2026-12-04T13:39:45.460Z
+Stopped at: Completed 19-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 

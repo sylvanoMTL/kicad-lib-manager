@@ -396,11 +396,11 @@ Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, a
   4. The User Guide and CLAUDE.md name the new menu paths, and the User Guide still reopens on the section last chosen.
 **Research flags**: Standard. Keep the User Guide section keys stable (the saved last section is keyed by name); PITFALLS.md 32.
 **Notes**: Former backlog 999.1 (Phase 13 UAT Test 4). Layout with separators as decided: Libraries = Rescan Libraries (Ctrl+Shift+R), Select All / Deselect All, separator, Check Atomic Parts (Ctrl+Shift+A), Migrate to Atomic Libraries (Ctrl+Shift+M); KiCad = Generate Tables (Ctrl+G), Restore Backup (Ctrl+R), separator, Pin Atomic Libraries in KiCad (Ctrl+Shift+K), Set KiCad Footprint Path (Ctrl+K). The menu is named Libraries because Rescan and Select All also cover Würth; Pin lives under KiCad because it edits KiCad config. Phases 15 and 17 add their actions to the existing menus; this phase moves the existing QAction objects. ROOT-03 and ROOT-11 already put Choose library folder... and the recent folders under File; the place of Open in Explorer and Library Catalog is confirmed at discuss time.
-**Plans**: 8 plans
+**Plans**: 1/8 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 19-01-PLAN.md — Tracer: plain refusal sentences of the path-variable step (Pin keeps its own), the read-only rows helper, the catalog-name helper
+- [x] 19-01-PLAN.md — Tracer: plain refusal sentences of the path-variable step (Pin keeps its own), the read-only rows helper, the catalog-name helper
 - [ ] 19-02-PLAN.md — Tracer: the Now / After PathVarsDialog (Question and Already-right variants) and the conftest guard on its exec
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -468,7 +468,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
-| 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
+| 19. Menu Regroup | v3.0 | 1/8 | In Progress | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
 
