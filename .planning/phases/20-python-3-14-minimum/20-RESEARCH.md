@@ -436,7 +436,9 @@ def test_old_python_gets_one_plain_line_and_exit_one():
 | A4 | A build of 3.14 without `_zstd` exists | Row 10 | If wrong the guard is merely redundant; keeping it is harmless |
 | A5 | The `[project]` `version` value | pyproject | Planner/owner choice; no version exists today |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+*Resolved by the orchestrator at planning (planner brief, orchestrator decisions 1 and 2): Q1 `version = "3.0.0"`; Q2 delete `_regex_opcodes` and its test. Plans 20-04 and 20-03 apply them.*
 
 1. **What `version` goes in `[project]`?** No `__version__` or app version exists (grep). Recommendation: pick one string now (the milestone is v3.0); Phase 21 (installer) will need a real one and can change it. Not covered by any test beyond presence.
 2. **Delete `_regex_opcodes` + its test, or keep as a general regex-feature guard?** Recommendation: delete (D-04: constraint gone, also removes the private `re._parser` use).

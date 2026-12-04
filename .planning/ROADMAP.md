@@ -436,7 +436,23 @@ Plans:
   4. Starting the app on an older Python shows a clear message naming the required version, not a traceback.
 **Research flags**: Standard. The undefined-name check can be ruff F821 or `tests/test_annotations_resolve.py` rewritten with `annotationlib`.
 **Notes**: Research suggests deleting the main checkout's old `env-py311` venv and noting it. The version guard sits in the app's entry point. PITFALLS.md 31.
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+**Wave 1**
+- [ ] 20-01-PLAN.md — Tracer: the old-Python guard (`_pyversion.py`, called first in the entry's `main()`): one plain line, a Windows box, exit code 1; old-syntax and import-isolation tests; the conftest guard against a real box
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 20-02-PLAN.md — Tracer: the undefined-name gate rewritten with annotationlib's VALUE format, a throwaway-module meta-test, the 3.10 grammar check gone
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 20-03-PLAN.md — Tracer: the 3.10-3.13 branches go (rmtree onexc only, Severity as StrEnum byte-for-byte, the 3.11-syntax regex test and the dead codec skip)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 20-04-PLAN.md — Tracer: pyproject `[project]` with `requires-python >=3.14` and `[dependency-groups] dev`; README, CLAUDE.md, PROJECT.md and the User Guide say 3.14; agreement tests
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 20-05-PLAN.md — Tracer: full gate, the guard on a real older CPython without a box, then the owner's one-step look at the line and the box (blocking checkpoint)
 **UI hint**: no
 
 ### Phase 21: Windows Installer and Release
