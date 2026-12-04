@@ -396,7 +396,7 @@ Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, a
   4. The User Guide and CLAUDE.md name the new menu paths, and the User Guide still reopens on the section last chosen.
 **Research flags**: Standard. Keep the User Guide section keys stable (the saved last section is keyed by name); PITFALLS.md 32.
 **Notes**: Former backlog 999.1 (Phase 13 UAT Test 4). Layout with separators as decided: Libraries = Rescan Libraries (Ctrl+Shift+R), Select All / Deselect All, separator, Check Atomic Parts (Ctrl+Shift+A), Migrate to Atomic Libraries (Ctrl+Shift+M); KiCad = Generate Tables (Ctrl+G), Restore Backup (Ctrl+R), separator, Pin Atomic Libraries in KiCad (Ctrl+Shift+K), Set KiCad Footprint Path (Ctrl+K). The menu is named Libraries because Rescan and Select All also cover Würth; Pin lives under KiCad because it edits KiCad config. Phases 15 and 17 add their actions to the existing menus; this phase moves the existing QAction objects. ROOT-03 and ROOT-11 already put Choose library folder... and the recent folders under File; the place of Open in Explorer and Library Catalog is confirmed at discuss time.
-**Plans**: 9/10 plans executed
+**Plans**: 10/10 plans executed
 
 Plans:
 **Wave 1**
@@ -421,7 +421,7 @@ Plans:
 
 **Gap closure G-01** *(owner picture check of 19-08, D-12, UI-SPEC Amendment 2; gap waves)*
 - [x] 19-09-PLAN.md — Tracer: Pin Atomic Libraries in KiCad... carries a tick; a click on the ticked item unpins only the Atomic_ pins through the Pin step's gates, question, backup and write; CLAUDE.md and the User Guide say so (gap wave 1)
-- [ ] 19-10-PLAN.md — Tracer: full gate, then the owner's look at two pictures: the ticked item and the Unpin question (blocking checkpoint; gap wave 2)
+- [x] 19-10-PLAN.md — Tracer: full gate, then the owner's look at two pictures: the ticked item and the Unpin question (blocking checkpoint; gap wave 2)
 **UI hint**: yes
 
 ### Phase 20: Python 3.14 Minimum
@@ -472,7 +472,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
-| 19. Menu Regroup | v3.0 | 9/10 | In Progress | - |
+| 19. Menu Regroup | v3.0 | 10/10 | In Progress | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
 
