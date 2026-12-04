@@ -496,3 +496,10 @@ Not applicable. This is a PySide6 desktop app: no component registry, no `npx sh
 - [x] Dimension 7 Inventory Provenance: PASS
 
 **Approval:** approved 2026-12-04 (gsd-ui-checker, after 3 revision rounds; one non-blocking copy flag on internal guide-edit wording)
+
+## Amendment 1 (2026-12-04, plan check)
+
+Orchestrator decisions taken at planning, after research found two traps. This section wins over the Error variant section above where they differ.
+
+- **Two more rewritten lines.** When `_read_config` returns `fs.read_failed` or `fs.bad_encoding` for KiCad's settings file, those two lines are also rewritten plainly, with no file name or path, and the dialog repeats them character for character. This makes the "Log lines rewritten" list seven rows, not five. The exact words are the plan's (19-01), in the style of the table above, for example `KiCad's settings file could not be read, so the path variables were not changed. Close any program that has it open, then try again.` Other `fs.*` callers (other files) are unchanged.
+- **Consequence supplied by the caller.** The Pin Atomic Libraries in KiCad step reads the same file through `_read_config`. Each refusal sentence therefore ends with a consequence the caller supplies: `so the path variables were not changed` in the path-variable step, `so the Atomic libraries were not pinned in KiCad` in the Pin step. The Pin dialog keeps its title `Pin Atomic Libraries in KiCad`.

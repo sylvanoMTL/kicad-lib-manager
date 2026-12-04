@@ -396,7 +396,28 @@ Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, a
   4. The User Guide and CLAUDE.md name the new menu paths, and the User Guide still reopens on the section last chosen.
 **Research flags**: Standard. Keep the User Guide section keys stable (the saved last section is keyed by name); PITFALLS.md 32.
 **Notes**: Former backlog 999.1 (Phase 13 UAT Test 4). Layout with separators as decided: Libraries = Rescan Libraries (Ctrl+Shift+R), Select All / Deselect All, separator, Check Atomic Parts (Ctrl+Shift+A), Migrate to Atomic Libraries (Ctrl+Shift+M); KiCad = Generate Tables (Ctrl+G), Restore Backup (Ctrl+R), separator, Pin Atomic Libraries in KiCad (Ctrl+Shift+K), Set KiCad Footprint Path (Ctrl+K). The menu is named Libraries because Rescan and Select All also cover Würth; Pin lives under KiCad because it edits KiCad config. Phases 15 and 17 add their actions to the existing menus; this phase moves the existing QAction objects. ROOT-03 and ROOT-11 already put Choose library folder... and the recent folders under File; the place of Open in Explorer and Library Catalog is confirmed at discuss time.
-**Plans**: TBD
+**Plans**: 8 plans
+
+Plans:
+**Wave 1**
+- [ ] 19-01-PLAN.md — Tracer: plain refusal sentences of the path-variable step (Pin keeps its own), the read-only rows helper, the catalog-name helper
+- [ ] 19-02-PLAN.md — Tracer: the Now / After PathVarsDialog (Question and Already-right variants) and the conftest guard on its exec
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 19-03-PLAN.md — Tracer: File / Libraries / KiCad / Settings / Help with the moved QActions, Select All / Deselect All, KiCad Path Variables..., the Library Folder submenu and the menu-walking tests
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 19-04-PLAN.md — Tracer: every path-variable caller shows the dialog through one seam; the test fixtures move to the shared seam helper
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 19-05-PLAN.md — Tracer: the on-demand item's Already-right and plain Error variants, every caller reaches the same dialog, the real dialog leaves the guide usable
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 19-06-PLAN.md — Tracer: the User Guide names the new menu paths and the dialog, section keys pinned first
+- [ ] 19-07-PLAN.md — Tracer: CLAUDE.md Menu Bar and Menu Shortcuts checked against the app; README, in-app sentences and templates
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 19-08-PLAN.md — Tracer: full gate, then the owner's look at pictures of the menus and the dialog (blocking checkpoint)
 **UI hint**: yes
 
 ### Phase 20: Python 3.14 Minimum
