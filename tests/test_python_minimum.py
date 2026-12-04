@@ -386,3 +386,60 @@ def test_pyproject_pins_match_requirements():
     assert sorted(data["dependency-groups"]["dev"]) == sorted(dev_lines)
     for entry in data["project"]["dependencies"] + data["dependency-groups"]["dev"]:
         assert re.fullmatch(r"[A-Za-z0-9_.\-]+==[0-9][0-9A-Za-z.]*", entry), entry
+
+
+def _text(name):
+    return (REPO_ROOT / name).read_text(encoding="utf-8")
+
+
+def _between(text, start, stop):
+    first = text.index(start)
+    return text[first : text.index(stop, first)]
+
+
+def _tech_stack_line():
+    lines = [line for line in _text(".planning/PROJECT.md").splitlines() if line.startswith("- **Tech stack:**")]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_docs_name_the_minimum():
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    major, minor = _minimum_from_pyproject()
+    short = "%d.%d" % (major, minor)
+    sentence = "Python %s is the minimum" % short
+    venv = "py -%s -m venv env" % short
+
+    readme = _text("README.md")
+    assert "CPython %s" % short in readme
+    assert venv in readme
+    assert sentence in readme
+
+    claude = _text("CLAUDE.md")
+    environment = _between(claude, "## Python Environment", "## Running the GUI")
+    assert sentence in environment
+    assert venv in environment
+    assert "_pyversion.py" in _between(claude, "## Repository Structure", "## Importing Parts")
+
+    assert sentence in _tech_stack_line()
+
+    page = HELP_PAGES["requirements"]
+    assert "<b>Python %s</b> or newer" % short in page
+    assert venv in page
+
+    assert 'python-version: "%s"' % short in _text(".github/workflows/ci.yml")
+
+
+def test_docs_drop_the_old_minimum():
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    texts = {
+        "README.md": _text("README.md"),
+        "CLAUDE.md": _text("CLAUDE.md"),
+        "PROJECT.md Tech stack line": _tech_stack_line(),
+        "User Guide Requirements page": HELP_PAGES["requirements"],
+    }
+    for name, text in texts.items():
+        for old in ("3.10+", "3.10 or newer", "Python 3.10"):
+            assert old not in text, "%s still says %r" % (name, old)

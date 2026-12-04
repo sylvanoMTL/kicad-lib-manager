@@ -5,7 +5,7 @@ It works on a collection folder you choose and ships no libraries.
 
 ## Install
 
-Windows 11 is the main platform. You need standard CPython 3.14 from python.org (not the MSYS2 Python, because PySide6 does not run on it).
+Windows 11 is the main platform. You need standard CPython 3.14 from python.org (not the MSYS2 Python, because PySide6 does not run on it). Python 3.14 is the minimum (`requires-python` in `pyproject.toml`): on an older Python the app stops at start with one line that names the version it needs.
 
 ```powershell
 git clone https://github.com/sylvanoMTL/kicad-lib-manager.git

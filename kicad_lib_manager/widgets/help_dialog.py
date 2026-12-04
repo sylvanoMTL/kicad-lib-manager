@@ -97,13 +97,13 @@ HELP_PAGES["overview"] = _wrap(
 HELP_PAGES["requirements"] = _wrap(
     "<h2>Requirements</h2>"
     "<ul>"
-    "<li><b>Python 3.10</b> or newer</li>"
-    "<li><b>PySide6</b> &mdash; install with: <code>pip install PySide6</code></li>"
+    "<li><b>Python 3.14</b> or newer (an older Python stops at start with one line that names the version it needs)</li>"
+    "<li><b>PySide6</b> &mdash; install with: <code>pip install -r requirements.txt</code></li>"
     "</ul>"
     '<p class="hint"><b>Tip:</b> Use a virtual environment to keep dependencies '
     "isolated:<br>"
-    "<code>python -m venv env &amp;&amp; env\\Scripts\\activate &amp;&amp; "
-    "pip install PySide6</code></p>"
+    "<code>py -3.14 -m venv env &amp;&amp; env\\Scripts\\activate &amp;&amp; "
+    "pip install -r requirements.txt</code></p>"
 )
 
 HELP_PAGES["how_to_run"] = _wrap(

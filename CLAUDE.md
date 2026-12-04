@@ -8,6 +8,7 @@ Library conventions the app enforces: own symbol libraries are named `Atomic_<of
 ## Repository Structure
 - `kicad_lib_manager.py` — PySide6 GUI entry point
 - `kicad_lib_manager/` — the app package:
+  - `_pyversion.py` — the Python version check the entry point runs before anything else of the app (stdlib only, kept readable by old Pythons)
   - `main_window.py` — MainWindow, ScanWorker (QThread), KiCad detection
   - `startup.py`, `collection.py` — the library-folder choice at start and the collection checks
   - `library_scanner.py` — scan the library folder, parse symbol/footprint links, cross-reference with KiCad defaults
@@ -31,6 +32,7 @@ and rewrites names and paths to the atomic scheme before any write. The manual r
 for when the importer can't be used is in the collection's `CLAUDE.md`.
 
 ## Python Environment
+- Python 3.14 is the minimum: `requires-python = ">=3.14"` in `pyproject.toml`, beside the PySide6 pin and the dev group of pytest pins, which match `requirements.txt` and `requirements-dev.txt` (a test checks it); started on an older Python, `kicad_lib_manager.py` prints one line that names the version it needs, shows it in a Windows message box and exits with code 1
 - Use `py -3.14 -m venv env` (Windows CPython from python.org, NOT MSYS2 Python) — PySide6 requires standard Windows Python
 - Activate: `.\env\Scripts\activate` (PowerShell)
 - Dependencies: `pip install -r requirements.txt` (PySide6)
@@ -132,7 +134,7 @@ The folder must exist and be writable. The app's settings (`settings/`: the ini,
 - A test that creates a real git repository must carry `@pytest.mark.slow`, otherwise it fails with `<nodeid> builds a real git repository: mark it @pytest.mark.slow` or `<nodeid> creates a real git repository (<command>): mark it @pytest.mark.slow`
 - Every test has a 300 s timeout (thread method); under workers it reads `TIMEOUT <nodeid> after <N> s` above xdist's worker-crash line
 - Every test gets its own empty user folders, QSettings ini and KiCad config folder; no test reads your real KiCad config unless `KICAD_TEST_REAL_CONFIG=1`
-- Every test records the outcome dialogs through the autouse fixture `dialogs` (`dialogs.calls`), and a real modal message box fails the test unless it is marked `real_dialogs`
+- Every test records the outcome dialogs through the autouse fixture `dialogs` (`dialogs.calls`), and a real modal message box fails the test unless it is marked `real_dialogs`; the Windows message box of the Python version check fails any test that reaches it (`_no_real_windows_box`, no marker turns it off)
 - Run-level guards fail the run when it changed the real app state; a change to KiCad's own config only warns. Rerun after using the app or KiCad during a run
 - Markers, timeouts, isolation and guards are explained in `tests/README.md`
 
