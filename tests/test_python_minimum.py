@@ -113,3 +113,119 @@ def test_a_real_windows_box_fails_the_test(_no_real_windows_box):
     # the guard's teardown fails a test that left a text behind: this test provoked it on purpose
     _no_real_windows_box.texts.clear()
     assert codes == []
+
+
+@pytest.mark.parametrize("version", [(3, 14, 0), (3, 14, 4), (3, 15, 0), (4, 0, 0)])
+def test_python_3_14_and_newer_pass_through(version):
+    stream, shown, codes = Stream(), [], []
+    result = _pyversion.require(
+        version + ("final", 0), platform="win32", stderr=stream, box=shown.append, exit_with=codes.append
+    )
+    assert result is None
+    assert stream.written == [] and shown == [] and codes == []
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        (3, 13, 0),
+        (3, 13, 9),
+        (3, 12, 4),
+        (3, 10, 0),
+        pytest.param((3, 9, 1), id="3.9-sorts-after-3.14-as-text"),
+        (2, 7, 18),
+    ],
+)
+def test_older_pythons_are_refused(version):
+    stream, codes = Stream(), []
+    _pyversion.require(version + ("final", 0), platform="linux", stderr=stream, exit_with=codes.append)
+    assert codes == [1]
+    assert len(stream.written) == 1
+    line = stream.written[0]
+    assert "needs Python 3.14 or newer" in line
+    assert "This is Python %d.%d.%d." % version in line
+
+
+def test_minimum_is_a_tuple_of_numbers():
+    assert _pyversion.MINIMUM == (3, 14)
+    assert all(isinstance(part, int) for part in _pyversion.MINIMUM)
+
+
+def test_pythonw_without_a_console_still_shows_the_box(monkeypatch):
+    monkeypatch.setattr(sys, "stderr", None)
+    shown, codes = [], []
+    _pyversion.require(OLD, platform="win32", box=shown.append, exit_with=codes.append)
+    assert shown == [SENTENCE]
+    assert codes == [1]
+
+
+class BrokenStream:
+    def __init__(self, error):
+        self._error = error
+
+    def write(self, text):
+        raise self._error
+
+    def flush(self):
+        pass
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OSError("console gone"), UnicodeEncodeError("charmap", "x", 0, 1, "cannot encode")],
+    ids=["oserror", "unicode"],
+)
+def test_a_console_that_cannot_be_written_is_ignored(error):
+    shown, codes = [], []
+    _pyversion.require(
+        OLD, platform="win32", stderr=BrokenStream(error), box=shown.append, exit_with=codes.append
+    )
+    assert shown == [SENTENCE]
+    assert codes == [1]
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_no_box_on_other_systems(platform):
+    stream, shown, codes = Stream(), [], []
+    _pyversion.require(OLD, platform=platform, stderr=stream, box=shown.append, exit_with=codes.append)
+    assert stream.written == [SENTENCE + "\n"]
+    assert shown == []
+    assert codes == [1]
+
+
+def _boom(*args):
+    raise OSError("no window station")
+
+
+@pytest.mark.parametrize(
+    "windll",
+    [
+        pytest.param(SimpleNamespace(), id="no_user32"),
+        pytest.param(SimpleNamespace(user32=SimpleNamespace(MessageBoxW=_boom)), id="oserror"),
+        pytest.param(SimpleNamespace(user32=SimpleNamespace(MessageBoxW=lambda *args: 0)), id="zero_return"),
+        pytest.param(None, id="no_ctypes"),
+    ],
+)
+def test_box_failures_are_ignored(monkeypatch, _no_real_windows_box, windll):
+    if windll is None:
+        monkeypatch.setitem(sys.modules, "ctypes", None)  # the import itself fails
+    else:
+        import ctypes
+
+        monkeypatch.setattr(ctypes, "windll", windll, raising=False)
+    assert _no_real_windows_box.real(SENTENCE) is None
+
+
+def test_box_is_one_error_box_with_the_sentence(monkeypatch, _no_real_windows_box):
+    import ctypes
+
+    calls = []
+    user32 = SimpleNamespace(MessageBoxW=lambda *args: calls.append(args) or 1)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    assert _no_real_windows_box.real(SENTENCE) is None
+    assert calls == [(None, SENTENCE, "KiCad Library Manager", 0x10 | 0x10000)]
+
+
+def test_message_is_plain_ascii():
+    assert _pyversion.message(OLD) == SENTENCE
+    SENTENCE.encode("ascii")
