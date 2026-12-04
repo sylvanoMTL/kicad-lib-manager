@@ -131,13 +131,13 @@ MIGRATE_TEXT = "&Migrate to Atomic Libraries..."
 _MIGRATE_TOOLTIP = "Move every Custom part into Atomic_ libraries, previewed first"
 _NOTHING_TO_MIGRATE = "Nothing to migrate: every library in Custom already uses the Atomic_ names"
 _MIGRATION_TOPIC = "migrating"
-# File > Library Catalog... (D-17, D-19): its text and tip, plain and with the number of libraries that have an update
+# Libraries > Library Catalog... (D-17, D-19): its text and tip, plain and with the number of libraries that have an update
 CATALOG_TEXT = "Library &Catalog..."
 _CATALOG_TIP = "Add, update or remove third-party KiCad libraries from GitHub"
 _CATALOG_UPDATE_TIP_ONE = "1 catalog library has an update. Open the catalog to see it."
 _CATALOG_UPDATE_TIP_MANY = "{count} catalog libraries have updates. Open the catalog to see them."
-# File menu items that create, open or switch the library collection (Phase 15, ROOT-03, ROOT-04, ROOT-11, ROOT-12;
-# the New / Open wording is the owner's, 2026-11-23)
+# Settings > Library Folder items that create, open or switch the library collection (Phase 15, ROOT-03, ROOT-04,
+# ROOT-11, ROOT-12; the New / Open wording is the owner's, 2026-11-23; moved from File in Phase 19, D-05)
 NEW_COLLECTION_TEXT = "&New Library Collection..."
 _NEW_TIP = "Create a new, empty library collection and switch to it"
 OPEN_COLLECTION_TEXT = "&Open Library Collection..."
@@ -149,6 +149,14 @@ SHOW_FOLDER_TEXT = (
     "S&how Library Folder in Explorer" if sys.platform == "win32"
     else "S&how Library Folder in File Manager"
 )
+# The tip of the Library Folder submenu's own menu entry (Phase 19, D-05)
+_LIBRARY_FOLDER_TIP = "Open, create or switch the library collection the app works on"
+# Libraries > Select All and Deselect All, enabled: a status tip only (the two buttons at the Symbols heading carry none);
+# locked, they show the buttons' lock text from _refresh_tick_lock (Phase 19, D-03)
+_SELECT_ALL_TIP = "Tick every symbol library and the footprint libraries they link to"
+_DESELECT_ALL_TIP = "Untick every symbol and footprint library"
+# Settings > KiCad Path Variables... (Phase 19, D-05, D-10): tooltip and status tip
+_PATH_VARS_TIP = "Show the KiCad path variables for this library folder, and change them if KiCad points elsewhere"
 _RECENT_LIMIT = 10
 _RECENT_TEXT_CHARS = 64
 _SAME_FOLDER_TEXT = "You are already using this library folder."
@@ -716,12 +724,35 @@ class MainWindow(QMainWindow):
             )
 
     def _build_menu(self):
+        """The menu bar: File / Libraries / KiCad / Settings / Help (Phase 19, D-01 to D-08).
+
+        Every action is created once and added to the menu it lives in; its tips, shortcut, connection and the
+        enabled rules of _refresh_busy_controls and _refresh_library_actions go with the object.
+        """
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu("&File")
         self._file_menu = file_menu
-        self._add_library_menu_items(file_menu)
+        libraries_menu = menubar.addMenu("&Libraries")
+        self._libraries_menu = libraries_menu
+        kicad_menu = menubar.addMenu("&KiCad")
+        self._kicad_menu = kicad_menu
+        settings_menu = menubar.addMenu("&Settings")
+        self._settings_menu = settings_menu
+        help_menu = menubar.addMenu("&Help")
+        self._help_menu = help_menu
+        for menu, name in (
+            (file_menu, "menuFile"), (libraries_menu, "menuLibraries"), (kicad_menu, "menuKiCad"),
+            (settings_menu, "menuSettings"), (help_menu, "menuHelp"),
+        ):
+            menu.setObjectName(name)
+            menu.setToolTipsVisible(True)
+        # Wide enough that Migrate to Atomic Libraries..., Library Catalog... (2 updates) and Pin Atomic Libraries in
+        # KiCad... never clip beside their shortcuts; File, KiCad and Help keep Qt's natural width
+        libraries_menu.setMinimumWidth(352)
+        settings_menu.setMinimumWidth(352)
 
+        # File (D-02): Import Part..., a separator, Exit
         # Kept as attributes: _set_scan_running toggles them while a scan runs
         self._act_import = QAction("&Import Part...", self)
         self._act_import.setShortcut(QKeySequence("Ctrl+I"))
@@ -729,36 +760,35 @@ class MainWindow(QMainWindow):
         self._act_import.setStatusTip("Import a vendor package (.zip or folder) into Custom/")
         self._act_import.triggered.connect(lambda: self._open_import())
         file_menu.addAction(self._act_import)
-
-        # Always enabled: the window can be opened to browse while a scan runs (its actions wait, D-17)
-        self._act_catalog = QAction(CATALOG_TEXT, self)
-        self._act_catalog.setShortcut(QKeySequence("Ctrl+Shift+L"))
-        self._act_catalog.setToolTip(_CATALOG_TIP)
-        self._act_catalog.setStatusTip(_CATALOG_TIP)
-        self._act_catalog.triggered.connect(lambda: self._open_catalog())
-        file_menu.addAction(self._act_catalog)
         file_menu.addSeparator()
 
-        self._act_generate = QAction("&Generate Tables", self)
-        self._act_generate.setShortcut(QKeySequence("Ctrl+G"))
-        self._act_generate.setToolTip(_GENERATE_TIP)
-        self._act_generate.setStatusTip(_GENERATE_TIP)
-        self._act_generate.triggered.connect(lambda: self._on_generate())
-        file_menu.addAction(self._act_generate)
+        exit_action = QAction("E&xit", self)
+        exit_action.setShortcut(QKeySequence("Ctrl+Q"))
+        exit_action.setToolTip("Close the application")
+        exit_action.setStatusTip("Close the application")
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
 
-        self._act_restore = QAction("&Restore Backup...", self)
-        self._act_restore.setShortcut(QKeySequence("Ctrl+R"))
-        self._act_restore.setToolTip("Restore a previous sym-lib-table / fp-lib-table backup pair")
-        self._act_restore.setStatusTip("Restore a previous sym-lib-table / fp-lib-table backup pair")
-        self._act_restore.triggered.connect(self._on_restore_backup)
-        file_menu.addAction(self._act_restore)
-
-        self._act_rescan = QAction("Re&scan Libraries", self)
+        # Libraries (D-03): Rescan Libraries, Select All, Deselect All, Check Atomic Parts..., Migrate..., the catalog
+        self._act_rescan = QAction("&Rescan Libraries", self)
         self._act_rescan.setShortcut(QKeySequence("Ctrl+Shift+R"))
         self._act_rescan.setToolTip("Rescan the repository for symbol and footprint libraries")
         self._act_rescan.setStatusTip("Rescan the repository for symbol and footprint libraries")
         self._act_rescan.triggered.connect(self._on_rescan)
-        file_menu.addAction(self._act_rescan)
+        libraries_menu.addAction(self._act_rescan)
+
+        # No shortcut (D-07; never Ctrl+A, which text widgets use). Enabled and tipped by _refresh_tick_lock together
+        # with the two buttons at the Symbols heading, so the menu and the buttons cannot disagree (D-03)
+        self._act_select_all = QAction("&Select All", self)
+        self._act_select_all.setStatusTip(_SELECT_ALL_TIP)
+        self._act_select_all.triggered.connect(self._on_select_all)
+        libraries_menu.addAction(self._act_select_all)
+
+        self._act_deselect_all = QAction("&Deselect All", self)
+        self._act_deselect_all.setStatusTip(_DESELECT_ALL_TIP)
+        self._act_deselect_all.triggered.connect(self._on_deselect_all)
+        libraries_menu.addAction(self._act_deselect_all)
+        libraries_menu.addSeparator()
 
         self._act_check_atomic = QAction("Check &Atomic Parts...", self)
         self._act_check_atomic.setShortcut(QKeySequence("Ctrl+Shift+A"))
@@ -769,14 +799,56 @@ class MainWindow(QMainWindow):
             "List the atomic rule problems found by the last scan and fix the safe ones"
         )
         self._act_check_atomic.triggered.connect(lambda: self._open_atomic_check())
-        file_menu.addAction(self._act_check_atomic)
+        libraries_menu.addAction(self._act_check_atomic)
 
         self._act_migrate = QAction(MIGRATE_TEXT, self)
         self._act_migrate.setShortcut(QKeySequence("Ctrl+Shift+M"))
         self._act_migrate.setToolTip(_MIGRATE_TOOLTIP)
         self._act_migrate.setStatusTip(_MIGRATE_TOOLTIP)
         self._act_migrate.triggered.connect(self._open_migration)
-        file_menu.addAction(self._act_migrate)
+        libraries_menu.addAction(self._act_migrate)
+        libraries_menu.addSeparator()
+
+        # Always enabled: the window can be opened to browse while a scan runs (its actions wait, D-17)
+        self._act_catalog = QAction(CATALOG_TEXT, self)
+        self._act_catalog.setShortcut(QKeySequence("Ctrl+Shift+L"))
+        self._act_catalog.setToolTip(_CATALOG_TIP)
+        self._act_catalog.setStatusTip(_CATALOG_TIP)
+        self._act_catalog.triggered.connect(lambda: self._open_catalog())
+        libraries_menu.addAction(self._act_catalog)
+
+        # KiCad (D-04): Generate Tables, Restore Backup...
+        self._act_generate = QAction("&Generate Tables", self)
+        self._act_generate.setShortcut(QKeySequence("Ctrl+G"))
+        self._act_generate.setToolTip(_GENERATE_TIP)
+        self._act_generate.setStatusTip(_GENERATE_TIP)
+        self._act_generate.triggered.connect(lambda: self._on_generate())
+        kicad_menu.addAction(self._act_generate)
+
+        self._act_restore = QAction("&Restore Backup...", self)
+        self._act_restore.setShortcut(QKeySequence("Ctrl+R"))
+        self._act_restore.setToolTip("Restore a previous sym-lib-table / fp-lib-table backup pair")
+        self._act_restore.setStatusTip("Restore a previous sym-lib-table / fp-lib-table backup pair")
+        self._act_restore.triggered.connect(self._on_restore_backup)
+        kicad_menu.addAction(self._act_restore)
+
+        # Settings (D-05): the Library Folder submenu, a separator, then the three KiCad items
+        settings_menu.addMenu(self._build_library_folder_menu())
+        settings_menu.addSeparator()
+
+        self._act_set_kicad_path = QAction("Set KiCad &Footprint Path...", self)
+        self._act_set_kicad_path.setShortcut(QKeySequence("Ctrl+K"))
+        self._act_set_kicad_path.setToolTip("Set KiCad default footprint library folder for cross-referencing")
+        self._act_set_kicad_path.setStatusTip("Set KiCad default footprint library folder for cross-referencing")
+        self._act_set_kicad_path.triggered.connect(self._on_set_kicad_path)
+        settings_menu.addAction(self._act_set_kicad_path)
+
+        # No shortcut (D-07). Enabled from _library_actions_busy like Open Library Collection... (D-05, D-10)
+        self._act_path_vars = QAction("KiCad Path &Variables...", self)
+        self._act_path_vars.setToolTip(_PATH_VARS_TIP)
+        self._act_path_vars.setStatusTip(_PATH_VARS_TIP)
+        self._act_path_vars.triggered.connect(lambda: self._on_path_vars_requested())
+        settings_menu.addAction(self._act_path_vars)
 
         self._act_setup_chooser = QAction(SETUP_CHOOSER_TEXT, self)
         self._act_setup_chooser.setShortcut(QKeySequence("Ctrl+Shift+K"))
@@ -787,29 +859,12 @@ class MainWindow(QMainWindow):
         self._act_setup_chooser.setToolTip(pin_tip)
         self._act_setup_chooser.setStatusTip(pin_tip)
         self._act_setup_chooser.triggered.connect(self._on_setup_chooser)
-        file_menu.addAction(self._act_setup_chooser)
+        settings_menu.addAction(self._act_setup_chooser)
 
-        self._act_set_kicad_path = QAction("Set KiCad &Footprint Path...", self)
-        self._act_set_kicad_path.setShortcut(QKeySequence("Ctrl+K"))
-        self._act_set_kicad_path.setToolTip("Set KiCad default footprint library folder for cross-referencing")
-        self._act_set_kicad_path.setStatusTip("Set KiCad default footprint library folder for cross-referencing")
-        self._act_set_kicad_path.triggered.connect(self._on_set_kicad_path)
-        file_menu.addAction(self._act_set_kicad_path)
-
-        file_menu.addSeparator()
-
-        exit_action = QAction("E&xit", self)
-        exit_action.setShortcut(QKeySequence("Ctrl+Q"))
-        exit_action.setToolTip("Close the application")
-        exit_action.setStatusTip("Close the application")
-        exit_action.triggered.connect(self.close)
-        file_menu.addAction(exit_action)
-
-        # Ensure menu is wide enough and shows tooltips
-        file_menu.setMinimumWidth(350)
-        file_menu.setToolTipsVisible(True)
-
-        help_menu = menubar.addMenu("&Help")
+        # The Library Folder submenu and the Settings menu refresh the library folder actions when they open
+        settings_menu.aboutToShow.connect(self._refresh_library_actions)
+        # Last, once every action _refresh_library_actions sets exists
+        self._rebuild_recent_menu()
 
         help_action = QAction("&User Guide", self)
         help_action.setShortcut(QKeySequence("F1"))
@@ -826,49 +881,57 @@ class MainWindow(QMainWindow):
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
 
-    def _add_library_menu_items(self, file_menu: QMenu):
-        """The collection items at the top of File: New, Open, Use KiCad's Folder, Recent, Show, then a separator."""
+    def _build_library_folder_menu(self) -> QMenu:
+        """Settings > Library Folder: Open, New, Use KiCad's Folder, Recent, a separator, Show (D-05)."""
+        self._library_folder_menu = QMenu("&Library Folder", self)
+        self._library_folder_menu.setObjectName("menuLibraryFolder")
+        self._library_folder_menu.setToolTipsVisible(True)
+        folder_action = self._library_folder_menu.menuAction()
+        folder_action.setToolTip(_LIBRARY_FOLDER_TIP)
+        folder_action.setStatusTip(_LIBRARY_FOLDER_TIP)
+
         # No shortcuts: the CLAUDE.md shortcut table stays as it is. The tips are set by
         # _refresh_library_actions, which knows the folders.
-        self._act_new_collection = QAction(NEW_COLLECTION_TEXT, self)
-        self._act_new_collection.setToolTip(_NEW_TIP)
-        self._act_new_collection.setStatusTip(_NEW_TIP)
-        self._act_new_collection.triggered.connect(self._open_new_collection)
-        file_menu.addAction(self._act_new_collection)
-
         self._act_choose_folder = QAction(OPEN_COLLECTION_TEXT, self)
         self._act_choose_folder.setToolTip(_OPEN_TIP)
         self._act_choose_folder.setStatusTip(_OPEN_TIP)
         self._act_choose_folder.triggered.connect(self._open_choose_folder)
-        file_menu.addAction(self._act_choose_folder)
+        self._library_folder_menu.addAction(self._act_choose_folder)
+
+        self._act_new_collection = QAction(NEW_COLLECTION_TEXT, self)
+        self._act_new_collection.setToolTip(_NEW_TIP)
+        self._act_new_collection.setStatusTip(_NEW_TIP)
+        self._act_new_collection.triggered.connect(self._open_new_collection)
+        self._library_folder_menu.addAction(self._act_new_collection)
 
         self._act_use_kicad = QAction(USE_KICAD_FOLDER_TEXT, self)
         self._act_use_kicad.triggered.connect(self._on_use_kicad_folder)
-        file_menu.addAction(self._act_use_kicad)
+        self._library_folder_menu.addAction(self._act_use_kicad)
 
         self._recent_menu = QMenu(RECENT_COLLECTIONS_TEXT, self)
+        self._recent_menu.setObjectName("menuRecentCollections")
         self._recent_menu.setToolTipsVisible(True)
-        file_menu.addMenu(self._recent_menu)
+        self._library_folder_menu.addMenu(self._recent_menu)
         recent_action = self._recent_menu.menuAction()
         recent_action.setToolTip(_RECENT_TIP)
         recent_action.setStatusTip(_RECENT_TIP)
+        self._library_folder_menu.addSeparator()
 
         # Read-only, so _set_scan_running leaves it enabled
         self._act_open_folder = QAction(SHOW_FOLDER_TEXT, self)
         self._act_open_folder.triggered.connect(self._open_library_folder)
-        file_menu.addAction(self._act_open_folder)
-        file_menu.addSeparator()
-        # Rebuilt from the saved settings every time File opens, so a folder another window added,
+        self._library_folder_menu.addAction(self._act_open_folder)
+        # Rebuilt from the saved settings every time Library Folder opens, so a folder another window added,
         # or one deleted since, appears or disappears without a restart (ROOT-11)
-        file_menu.aboutToShow.connect(self._rebuild_recent_menu)
-        file_menu.aboutToShow.connect(self._refresh_library_actions)
-        self._rebuild_recent_menu()
+        self._library_folder_menu.aboutToShow.connect(self._rebuild_recent_menu)
+        self._library_folder_menu.aboutToShow.connect(self._refresh_library_actions)
+        return self._library_folder_menu
 
     def _recent_folders(self) -> list[str]:
         """The saved recent folders not known to be gone, newest first, at most _RECENT_LIMIT; the saved list is not touched.
 
         No disk access here: existence is checked on a worker (_refresh_recent_existence) because a
-        folder on a disconnected drive would freeze the window every time File opens.
+        folder on a disconnected drive would freeze the window every time Library Folder opens.
         """
         found = self._recent_exists
         return [entry for entry in load_library_recent() if found.get(entry, True)][:_RECENT_LIMIT]
@@ -956,7 +1019,7 @@ class MainWindow(QMainWindow):
         self._act_open_folder.setStatusTip(open_tip)
 
     def _on_use_kicad_folder(self):
-        """File > Use KiCad's Folder: switch to the folder KICAD_LIB_GITHUB names (no path-variable offer)."""
+        """Settings > Library Folder > Use KiCad's Folder: switch to the folder KICAD_LIB_GITHUB names (no path-variable offer)."""
         configured = configured_library_folder(config_base=CHECKOUT_CONFIG_BASE)
         if configured is None:
             self._refresh_library_actions()
@@ -964,7 +1027,7 @@ class MainWindow(QMainWindow):
         self._request_switch(Path(configured), Source.KICAD)
 
     def _open_library_folder(self):
-        """File > Show Library Folder in Explorer: hand the existing folder to the desktop, nothing else."""
+        """Settings > Library Folder > Show Library Folder in Explorer: hand the existing folder to the desktop, nothing else."""
         if not self._root.is_dir():
             text = f"Cannot open {self._root}: the folder no longer exists. Choose another library folder."
             self._log.log(text, "error")
@@ -1312,7 +1375,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _open_choose_folder(self):
-        """File > Open Library Collection...: open the Open window over this one."""
+        """Settings > Library Folder > Open Library Collection...: open the Open window over this one."""
         refusal = self._switch_refusal()
         if refusal is not None:
             self._refuse_switch(refusal)
@@ -1329,7 +1392,7 @@ class MainWindow(QMainWindow):
         dialog.open()
 
     def _open_new_collection(self):
-        """File > New Library Collection...: open the New Collection window directly over this one."""
+        """Settings > Library Folder > New Library Collection...: open the New Collection window directly over this one."""
         refusal = self._switch_refusal()
         if refusal is not None:
             self._refuse_switch(refusal)
@@ -3548,6 +3611,21 @@ class MainWindow(QMainWindow):
             self._scan_title = _KICAD_PATH_TITLE
             self._start_scan()
 
+    def _on_path_vars_requested(self):
+        """Settings > KiCad Path Variables...: run the path-variable step on demand over this window (D-05, D-10).
+
+        The item is disabled in every state of _library_actions_busy, so a trigger that still arrives (a test, a
+        stale shortcut) is refused: while a scan runs it says so, as Set KiCad Footprint Path... does; in any
+        other busy state it does nothing.
+        """
+        if self._worker is not None:
+            self._log.log(_SCAN_RUNNING_TEXT, "info")
+            self._notify(_PATH_VARS_TITLE, [_SCAN_RUNNING_TEXT], "info")
+            return
+        if self._library_actions_busy():
+            return
+        self._sync_path_vars(requested=True)
+
     def _on_browse_dest(self):
         """Browse...: pick a .kicad_pro file, starting in the current project's folder, else the home folder (D-03)."""
         folder = self._dest_path()
@@ -3609,7 +3687,7 @@ class MainWindow(QMainWindow):
         return self._catalog
 
     def _open_catalog(self):
-        """File > Library Catalog...: show the one window, or raise and focus it when it is already open (D-17)."""
+        """Libraries > Library Catalog...: show the one window, or raise and focus it when it is already open (D-17)."""
         self._close_after_catalog = False  # the owner is using the catalog again
         first = self._catalog is None
         dialog = self._catalog_window()
