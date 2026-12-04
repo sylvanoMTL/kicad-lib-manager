@@ -286,3 +286,15 @@ def test_long_paths_elide_in_the_middle_without_a_horizontal_scroll_bar(qtbot):
     assert table.wordWrap() is False
     assert not table.horizontalScrollBar().isVisible()
     assert dialog.width() == 640
+
+
+def test_unexpected_path_vars_dialog_fails_the_test(qtbot, request, _no_real_path_vars_dialog):
+    dialog = make_dialog(qtbot, ROWS[:1])
+
+    with pytest.raises(AssertionError) as raised:
+        dialog.exec()
+
+    assert request.node.nodeid in str(raised.value)
+    assert "Change KiCad path variables?" in str(raised.value)
+    assert _no_real_path_vars_dialog.titles == ["Change KiCad path variables?"]
+    _no_real_path_vars_dialog.titles.clear()  # the guard's own teardown would fail this test otherwise
