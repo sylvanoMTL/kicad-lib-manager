@@ -7,9 +7,11 @@ parameters, so no test needs a second interpreter and none reaches the real Wind
 """
 
 import ast
+import re
 import runpy
 import subprocess
 import sys
+import tomllib
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -345,3 +347,42 @@ def test_guard_import_loads_nothing_of_the_app():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["kicad_lib_manager", "kicad_lib_manager._pyversion"]
+
+
+def _pyproject():
+    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+def _requirement_lines(name):
+    lines = (REPO_ROOT / name).read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+
+
+def _minimum_from_pyproject():
+    """The (major, minor) tuple of requires-python, which must read exactly `>=M.m`."""
+    spec = _pyproject()["project"]["requires-python"]
+    found = re.fullmatch(r">=(\d+)\.(\d+)", spec)
+    assert found, "requires-python must be exactly >=M.m, not %r" % spec
+    return int(found.group(1)), int(found.group(2))
+
+
+def test_pyproject_declares_the_minimum():
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    data = tomllib.loads(text)
+    project = data["project"]
+    assert project["requires-python"] == ">=3.14"
+    assert _minimum_from_pyproject() == _pyversion.MINIMUM
+    assert project["name"] == "kicad-lib-manager"
+    assert project["version"] == "3.0.0"
+    assert project["description"].strip() and "\n" not in project["description"]
+    assert "build-system" not in data
+    assert "@" not in text
+
+
+def test_pyproject_pins_match_requirements():
+    data = _pyproject()
+    dev_lines = [line for line in _requirement_lines("requirements-dev.txt") if line != "-r requirements.txt"]
+    assert sorted(data["project"]["dependencies"]) == sorted(_requirement_lines("requirements.txt"))
+    assert sorted(data["dependency-groups"]["dev"]) == sorted(dev_lines)
+    for entry in data["project"]["dependencies"] + data["dependency-groups"]["dev"]:
+        assert re.fullmatch(r"[A-Za-z0-9_.\-]+==[0-9][0-9A-Za-z.]*", entry), entry

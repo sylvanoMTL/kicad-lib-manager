@@ -1,3 +1,18 @@
+[project]
+name = "kicad-lib-manager"
+version = "3.0.0"
+description = "KiCad library manager: imports vendor parts, generates KiCad library tables, checks the atomic rule and pins libraries in KiCad."
+requires-python = ">=3.14"
+dependencies = ["PySide6==6.12.0"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "pytest-qt==4.5.0",
+    "pytest-xdist==3.8.0",
+    "pytest-timeout==2.4.0",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

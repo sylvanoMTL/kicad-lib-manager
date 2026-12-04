@@ -1,7 +1,6 @@
+import tomllib
 from importlib.metadata import version
 from pathlib import Path
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,11 +32,9 @@ def test_installed_versions_match_pins():
     assert version("pytest-timeout") == "2.4.0"
 
 
-def test_pyproject_is_pytest_config_only():
-    # tomllib is 3.11+; the production floor is 3.10
-    tomllib = pytest.importorskip("tomllib")
+def test_pyproject_keeps_the_pytest_config():
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert set(data) == {"tool"}
+    assert set(data) == {"project", "dependency-groups", "tool"}
     assert set(data["tool"]) == {"pytest"}
     ini = data["tool"]["pytest"]["ini_options"]
     assert "." in ini["pythonpath"]

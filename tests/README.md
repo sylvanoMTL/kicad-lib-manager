@@ -204,7 +204,6 @@ These skip only on a machine that lacks something. None of them skip on the work
 - Installed KiCad is not version 10: `installed KiCad is not version 10` (`tests/test_stems.py`, `tests/test_siblings.py`).
   `tests/test_real_vendor_samples.py` prints `no KiCad 10 install with a stock symbols folder` for the same two conditions together.
   Without any KiCad these tests are deselected through `needs_kicad`, so the skip only shows when an older KiCad is installed.
-- `tomllib` missing on Python 3.10: `tests/test_manifests.py` skips through `importorskip`.
 - Windows-only behaviour on another platform:
   `held-open handles block os.replace only on win32`, `case is only ignored on Windows`,
   `replacing a case twin leaves one entry only on NTFS (research spike S7)`.
