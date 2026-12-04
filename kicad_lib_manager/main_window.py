@@ -3348,12 +3348,11 @@ class MainWindow(QMainWindow):
 
     def _ask_chooser_kicad_open(self, lines, names, *, unpin=False) -> ConfirmAnswer:
         """Chooser-specific KiCad-open dialog (Retry / Change anyway / Not now)."""
-        box, answers = self._kicad_open_box(
-            None, names,
-            intro="These KiCad settings would change to pin the Atomic_ libraries:",
-            lines=lines,
-            outro=_KICAD_MAY_UNDO,
-        )
+        if unpin:
+            intro = "These KiCad settings would change to unpin the Atomic_ libraries:"
+        else:
+            intro = "These KiCad settings would change to pin the Atomic_ libraries:"
+        box, answers = self._kicad_open_box(None, names, intro=intro, lines=lines, outro=_KICAD_MAY_UNDO)
         box.exec()
         return answers.get(box.clickedButton(), ConfirmAnswer.DECLINE)
 

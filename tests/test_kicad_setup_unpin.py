@@ -228,3 +228,236 @@ def test_unpin_declined_or_nothing_to_unpin_writes_nothing(repo, cfg, backups, d
     assert confirm.calls == []
     assert common_path.read_bytes() == before
     assert not backups.exists()
+
+
+# -- Task 2: every gate of the Pin step, in Unpin's words --------------------------
+
+
+def _snapshot(*roots):
+    seen = {}
+    for root in roots:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                seen[str(path)] = path.read_bytes()
+    return seen
+
+
+def test_tick_read_is_false_when_settings_cannot_be_used(repo, cfg, dest):
+    _write_tables(dest, ["Atomic_Connector"], ["Atomic_Footprints"])
+    pinned = _common(repo, ["Atomic_Connector"], ["Atomic_Footprints"])
+
+    # no version folder under the config base
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is False
+    # no kicad_common.json in the version folder
+    (cfg / "10.0").mkdir()
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is False
+    # invalid JSON, a JSON list, a session that is no object
+    (cfg / "10.0" / "kicad_common.json").write_text("{ not json", encoding="utf-8")
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is False
+    (cfg / "10.0" / "kicad_common.json").write_text("[1, 2]\n", encoding="utf-8")
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is False
+    _write_common(cfg, "10.0", {**pinned, "session": "text"})
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is False
+    # a project folder that is not there
+    _write_common(cfg, "10.0", pinned)
+    assert kicad_setup.atomic_libraries_pinned(dest / "missing", config_base=cfg) is False
+    # PD-1: the write gates never apply to a read
+    (repo / ".git").write_text("gitdir: elsewhere\n")
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is True
+
+
+def test_tick_read_writes_nothing(repo, cfg, backups, dest):
+    _write_tables(dest, ["Atomic_Connector"], ["Atomic_Footprints"])
+    _write_common(cfg, "10.0", _common(repo, ["Atomic_Connector"], ["Atomic_Footprints"]))
+    _write_eeschema(cfg, "10.0", {"lib_tree": _owner_lib_tree()})
+    before = _snapshot(cfg, dest.parent)
+
+    assert kicad_setup.atomic_libraries_pinned(dest, config_base=cfg) is True
+
+    assert _snapshot(cfg, dest.parent) == before
+    assert not backups.exists()
+
+
+def test_unpin_refusals_say_not_unpinned(repo, cfg, backups, dest, tmp_path):
+    _write_tables(dest, ["Atomic_Connector"], ["Atomic_Footprints"])
+    pinned = _common(repo, ["power", "Atomic_Connector"], ["Atomic_Footprints"])
+
+    def run(confirm):
+        return kicad_setup.sync_kicad_chooser(
+            repo, dest, config_base=cfg, backup_root=backups,
+            running=lambda: [], confirm=confirm, unpin=True,
+        )
+
+    # no version folder under the config base
+    (issue,) = run(_recorder())
+    assert issue.code == "chooser.dir_not_found" and issue.severity is Severity.WARNING
+    assert issue.text == (
+        "KiCad's settings were not found, so the Atomic libraries were not unpinned in KiCad. "
+        "Start KiCad once, close it, then try again."
+    )
+
+    # a version folder without kicad_common.json
+    (cfg / "10.0").mkdir()
+    (issue,) = run(_recorder())
+    assert issue.code == "chooser.not_found" and issue.severity is Severity.WARNING
+    assert issue.text == (
+        "KiCad's settings file was not found, so the Atomic libraries were not unpinned in KiCad. "
+        "Start KiCad 10.0 once, close it, then try again."
+    )
+
+    # invalid JSON and a JSON list
+    for content in ("{ not json", "[1, 2]\n"):
+        (cfg / "10.0" / "kicad_common.json").write_text(content, encoding="utf-8")
+        (issue,) = run(_recorder())
+        assert issue.severity is Severity.ERROR
+        assert issue.text.endswith(", so the Atomic libraries were not unpinned in KiCad.")
+        assert "were not pinned" not in issue.text and "path variables" not in issue.text
+
+    # a git worktree and another checkout: refused before asking, nothing written
+    common_path = _write_common(cfg, "10.0", pinned)
+    before = common_path.read_bytes()
+    (repo / ".git").write_text("gitdir: elsewhere\n")
+    confirm = _recorder()
+    (issue,) = _by_code(run(confirm), "chooser.worktree_refused")
+    assert issue.severity is Severity.WARNING
+    assert issue.text.startswith("Not unpinning the Atomic_ libraries in KiCad: the library folder")
+    assert confirm.calls == [] and common_path.read_bytes() == before
+    (repo / ".git").unlink()
+
+    other = str(tmp_path / "other checkout").replace("\\", "/")
+    common_path = _write_common(cfg, "10.0", {
+        **pinned, "environment": {"vars": {"KICAD_LIB_GITHUB": other}},
+    })
+    before = common_path.read_bytes()
+    confirm = _recorder()
+    (issue,) = _by_code(run(confirm), "chooser.other_checkout_refused")
+    assert issue.severity is Severity.WARNING
+    assert issue.text.startswith("Not unpinning the Atomic_ libraries in KiCad: this app is working on")
+    assert confirm.calls == [] and common_path.read_bytes() == before
+
+    # no confirmation step
+    _write_common(cfg, "10.0", pinned)
+    (issue,) = _by_code(run(None), "chooser.confirm_required")
+    assert issue.severity is Severity.WARNING
+    assert issue.text == "Not unpinning the Atomic_ libraries in KiCad: no confirmation step was provided"
+    assert not backups.exists()
+
+
+def test_unpin_retry_running_and_reread(repo, cfg, backups, dest):
+    _write_tables(dest, ["Atomic_Connector"], ["Atomic_Footprints"])
+    base = _common(repo, ["power", "Atomic_Connector"], ["Atomic_Footprints"])
+    common_path = _write_common(cfg, "10.0", base)
+    before = common_path.read_bytes()
+
+    def run(confirm, running=lambda: []):
+        return kicad_setup.sync_kicad_chooser(
+            repo, dest, config_base=cfg, backup_root=backups,
+            running=running, confirm=confirm, unpin=True,
+        )
+
+    # Retry writes nothing
+    issues = run(lambda changes: ConfirmAnswer.RETRY)
+    (retry,) = _by_code(issues, "chooser.retry")
+    assert retry.severity is Severity.INFO
+    assert common_path.read_bytes() == before and not backups.exists()
+
+    # KiCad open, Change anyway
+    issues = run(lambda changes: ConfirmAnswer.WRITE, running=lambda: ["kicad"])
+    (warn,) = _by_code(issues, "chooser.kicad_running")
+    assert warn.severity is Severity.WARNING
+    assert warn.text == (
+        "KiCad is open (kicad); it may pin them again when it exits. "
+        "If it does, close KiCad and unpin the Atomic_ libraries again."
+    )
+    assert json.loads(common_path.read_text(encoding="utf-8"))["session"]["pinned_symbol_libs"] == ["power"]
+
+    # a hand pin added while the question was open stays, after a second question
+    common_path = _write_common(cfg, "10.0", base)
+    asked = []
+
+    def add_hand_pin(changes):
+        asked.append(len(asked))
+        if len(asked) == 1:
+            data = json.loads(common_path.read_text(encoding="utf-8"))
+            data["session"]["pinned_symbol_libs"].append("Logic")
+            common_path.write_text(_dump(data), encoding="utf-8")
+        return True
+
+    run(add_hand_pin)
+    assert len(asked) == 2
+    data = json.loads(common_path.read_text(encoding="utf-8"))
+    assert data["session"]["pinned_symbol_libs"] == ["power", "Logic"]
+
+    # a file that changes at every question stops after three of them, with nothing written
+    common_path = _write_common(cfg, "10.0", base)
+    import shutil
+    shutil.rmtree(backups)
+    calls = []
+
+    def keep_changing(changes):
+        calls.append(1)
+        data = json.loads(common_path.read_text(encoding="utf-8"))
+        data["session"]["pinned_symbol_libs"].append(f"Hand{len(calls)}")
+        common_path.write_text(_dump(data), encoding="utf-8")
+        return True
+
+    issues = run(keep_changing)
+    assert len(calls) == 3
+    (stuck,) = _by_code(issues, "chooser.keeps_changing")
+    assert stuck.severity is Severity.WARNING
+    assert not backups.exists()
+
+    # a worktree created while the question was open refuses after the re-read
+    common_path = _write_common(cfg, "10.0", base)
+
+    def make_worktree(changes):
+        (repo / ".git").write_text("gitdir: elsewhere\n")
+        return True
+
+    before = common_path.read_bytes()
+    issues = run(make_worktree)
+    (refused,) = _by_code(issues, "chooser.worktree_refused")
+    assert refused.text.startswith("Not unpinning the Atomic_ libraries in KiCad: the library folder")
+    assert common_path.read_bytes() == before and not backups.exists()
+
+
+def test_pin_texts_are_unchanged(repo, cfg, backups, dest):
+    _write_tables(dest, ["Atomic_Connector"], ["Atomic_Footprints"])
+
+    def run(confirm, running=lambda: []):
+        return kicad_setup.sync_kicad_chooser(
+            repo, dest, config_base=cfg, backup_root=backups, running=running, confirm=confirm,
+        )
+
+    (issue,) = run(_recorder())
+    assert issue.code == "chooser.dir_not_found"
+    assert issue.text == (
+        "Could not find KiCad config directory; the Atomic_ libraries were not pinned in KiCad"
+    )
+
+    (cfg / "10.0").mkdir()
+    (issue,) = run(_recorder())
+    assert issue.code == "chooser.not_found"
+    assert issue.text == (
+        "KiCad's settings file was not found (start and close KiCad 10.0 once, then try again)"
+    )
+
+    _write_common(cfg, "10.0", _common(repo))
+    _write_eeschema(cfg, "10.0", {"lib_tree": _owner_lib_tree()})
+    (declined,) = _by_code(run(_recorder(False)), "chooser.declined")
+    assert declined.text == "The Atomic_ libraries were not pinned in KiCad (change declined)"
+
+    issues = run(_recorder(True), running=lambda: ["kicad"])
+    (warn,) = _by_code(issues, "chooser.kicad_running")
+    assert warn.text == (
+        "KiCad is open (kicad); it may undo the pins and columns when it exits. "
+        "If it does, close KiCad and pin the Atomic_ libraries again."
+    )
+
+    (ok,) = _by_code(run(_recorder(True)), "chooser.ok")
+    assert ok.text == "The Atomic_ libraries are already pinned in KiCad; nothing to change"
+
+    (repo / ".git").write_text("gitdir: elsewhere\n")
+    _write_common(cfg, "10.0", _common(repo))
+    (refused,) = _by_code(run(_recorder()), "chooser.worktree_refused")
+    assert refused.text.startswith("Not pinning the Atomic_ libraries in KiCad: the library folder")

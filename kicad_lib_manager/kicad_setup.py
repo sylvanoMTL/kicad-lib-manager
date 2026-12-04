@@ -368,13 +368,15 @@ def configured_library_folder(*, config_base: Path | None = None) -> str | None:
     return None
 
 
-def _chooser_refusal(repo_root: Path, repo_str: str, old_vars: dict) -> Issue | None:
+def _chooser_refusal(
+    repo_root: Path, repo_str: str, old_vars: dict, refusal_text: str = PIN_REFUSAL_TEXT
+) -> Issue | None:
     """A WARNING when the chooser setup must not run here, else None (D-17, D-26)."""
     if (repo_root / ".git").is_file():
         return Issue(
             Severity.WARNING,
             "chooser.worktree_refused",
-            f"{PIN_REFUSAL_TEXT}: the library folder {repo_str} is a git worktree. "
+            f"{refusal_text}: the library folder {repo_str} is a git worktree. "
             f"Choose the library checkout itself as the library folder.",
         )
     mismatch = wrong_checkout(repo_root, old_vars.get("KICAD_LIB_GITHUB"))
@@ -382,7 +384,7 @@ def _chooser_refusal(repo_root: Path, repo_str: str, old_vars: dict) -> Issue | 
         return Issue(
             Severity.WARNING,
             "chooser.other_checkout_refused",
-            wrong_checkout_refusal(mismatch, PIN_REFUSAL_TEXT),
+            wrong_checkout_refusal(mismatch, refusal_text),
         )
     return None
 
@@ -438,6 +440,10 @@ class _StepWords:
     """The texts and codes that differ between the Pin step and its reverse."""
 
     consequence: str
+    refusal_text: str
+    dir_not_found: str
+    not_found: str  # takes {version}
+    running: str  # takes {names}
     ok_code: str
     ok_text: str
     declined_code: str
@@ -446,6 +452,13 @@ class _StepWords:
 
 _PIN_WORDS = _StepWords(
     consequence=PIN_CONSEQUENCE,
+    refusal_text=PIN_REFUSAL_TEXT,
+    dir_not_found="Could not find KiCad config directory; the Atomic_ libraries were not pinned in KiCad",
+    not_found="KiCad's settings file was not found (start and close KiCad {version} once, then try again)",
+    running=(
+        "KiCad is open ({names}); it may undo the pins and columns when it exits. "
+        "If it does, close KiCad and pin the Atomic_ libraries again."
+    ),
     ok_code="chooser.ok",
     ok_text="The Atomic_ libraries are already pinned in KiCad; nothing to change",
     declined_code="chooser.declined",
@@ -453,6 +466,19 @@ _PIN_WORDS = _StepWords(
 )
 _UNPIN_WORDS = _StepWords(
     consequence=UNPIN_CONSEQUENCE,
+    refusal_text=UNPIN_REFUSAL_TEXT,
+    dir_not_found=(
+        f"KiCad's settings were not found, so {UNPIN_CONSEQUENCE}. "
+        "Start KiCad once, close it, then try again."
+    ),
+    not_found=(
+        f"KiCad's settings file was not found, so {UNPIN_CONSEQUENCE}. "
+        "Start KiCad {version} once, close it, then try again."
+    ),
+    running=(
+        "KiCad is open ({names}); it may pin them again when it exits. "
+        "If it does, close KiCad and unpin the Atomic_ libraries again."
+    ),
     ok_code="chooser.unpin_ok",
     ok_text="The Atomic_ libraries are not pinned in KiCad; nothing to change",
     declined_code="chooser.unpin_declined",
@@ -524,25 +550,18 @@ def sync_kicad_chooser(
     WRITE both files are re-read and the change recomputed on their current content
     (up to _PATH_VAR_PASSES times); the new texts are built from that fresh content.
     """
+    words = _UNPIN_WORDS if unpin else _PIN_WORDS
     config_dir = find_kicad_config_dir(config_base)
     if not config_dir:
-        return [Issue(
-            Severity.WARNING,
-            "chooser.dir_not_found",
-            "Could not find KiCad config directory; the Atomic_ libraries were not pinned in KiCad",
-        )]
+        return [Issue(Severity.WARNING, "chooser.dir_not_found", words.dir_not_found)]
 
     common_path = config_dir / COMMON_FILE
     if not common_path.exists():
         return [Issue(
-            Severity.WARNING,
-            "chooser.not_found",
-            f"KiCad's settings file was not found "
-            f"(start and close KiCad {config_dir.name} once, then try again)",
+            Severity.WARNING, "chooser.not_found", words.not_found.format(version=config_dir.name),
         )]
 
-    words = _UNPIN_WORDS if unpin else _PIN_WORDS
-    read = _read_config(common_path, consequence=words.consequence)
+    read =_read_config(common_path, consequence=words.consequence)
     if isinstance(read, Issue):
         return [read]
     common_src, common_config, old_vars = read
@@ -593,7 +612,7 @@ def sync_kicad_chooser(
         return issues + [Issue(Severity.INFO, words.ok_code, words.ok_text)]
 
     repo_str = str(repo_root).replace("\\", "/")
-    refusal = _chooser_refusal(repo_root, repo_str, old_vars)
+    refusal = _chooser_refusal(repo_root, repo_str, old_vars, words.refusal_text)
     if refusal is not None:
         return issues + [refusal]
 
@@ -601,7 +620,7 @@ def sync_kicad_chooser(
         return issues + [Issue(
             Severity.WARNING,
             "chooser.confirm_required",
-            f"{PIN_REFUSAL_TEXT}: no confirmation step was provided",
+            f"{words.refusal_text}: no confirmation step was provided",
         )]
 
     names = (running or kicad_running)()
@@ -638,7 +657,7 @@ def sync_kicad_chooser(
         )
 
         repo_str = str(repo_root).replace("\\", "/")
-        refusal = _chooser_refusal(repo_root, repo_str, old_vars)
+        refusal = _chooser_refusal(repo_root, repo_str, old_vars, words.refusal_text)
         if refusal is not None:
             return issues + [refusal]
 
@@ -657,10 +676,7 @@ def sync_kicad_chooser(
 
     if names:
         issues.append(Issue(
-            Severity.WARNING,
-            "chooser.kicad_running",
-            f"KiCad is open ({', '.join(names)}); it may undo the pins and columns "
-            f"when it exits. If it does, close KiCad and pin the Atomic_ libraries again.",
+            Severity.WARNING, "chooser.kicad_running", words.running.format(names=", ".join(names)),
         ))
 
     common_changed = any(c.file == "common" for c in changes)
