@@ -36,7 +36,8 @@ from .kicad_setup import (
     sync_kicad_chooser, wrong_checkout_warning,
 )
 from .library_scanner import (
-    AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_footprint_dir, get_kicad_default_fp_nicknames,
+    AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_config_dir, find_kicad_footprint_dir,
+    get_kicad_default_fp_nicknames,
     kicad_global_folders, remove_source,
     rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
@@ -67,6 +68,7 @@ from .widgets.help_dialog import HelpDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
+from .widgets.path_vars_dialog import ALREADY_RIGHT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
 from .widgets.theme import (
@@ -3059,14 +3061,15 @@ class MainWindow(QMainWindow):
     # (notify.show_outcome), for the outcome dialogs of actions the user started.
     # The confirm below is an intentional exception to the convention that messages go to the log:
     # the owner requires an explicit confirmation before KiCad's global settings change
-    # (PROJECT.md Safety constraint: no write without a preview first). With KiCad open the
-    # same confirmation is a three-button variant (Retry, Change anyway, Not now). Both are
-    # window-modal, so only the main window waits and the User Guide stays usable (G-12-22).
+    # (PROJECT.md Safety constraint: no write without a preview first). With KiCad closed it is the
+    # Now / After dialog (PathVarsDialog, D-09); with KiCad open it is a three-button box (Retry, Change
+    # anyway, Not now). Both are window-modal, so only the window they open over waits and the User
+    # Guide stays usable (G-12-22).
     # The chooser setup's confirm (_confirm_chooser_changes, below) is the same sanctioned
     # exception for the pinned libraries and columns in KiCad's settings (D-17).
     def _confirm_path_var_changes(self, changes, names=()):
         # The step asks: a warning or an error after the answer is said in a dialog (WR-03). The question opens
-        # over the window the step started from; its signature stays (many tests replace _question)
+        # over the window the step started from; its signature stays (the tests replace _exec_path_var_dialog)
         self._path_var_asked = True
         self._question_parent = self._live_origin()
         try:
@@ -3077,23 +3080,36 @@ class MainWindow(QMainWindow):
     def _ask_path_var_changes(self, changes, names):
         if names:
             return self._ask_kicad_open(changes, names)
-        lines = [
-            f"{var}: {old if old else '(not set)'} -> {new}" for var, old, new in changes
-        ]
-        effect = _PATH_VAR_EFFECT.format(folder=self._root)
-        text = (
-            f"{_PATH_VAR_SEPARATE}\n\n{_PATH_VAR_WOULD_CHANGE}\n\n"
-            + "\n".join(lines)
-            + f"\n\nYes changes them, and {effect} (after KiCad restarts). "
-            "No leaves KiCad's settings as they are."
+        # KiCad is closed: the Now / After dialog (D-09), over the window the step started from. `changes` holds
+        # only the rows that would change
+        dialog = PathVarsDialog(
+            changes,
+            variant=QUESTION,
+            folder=self._root_posix(),
+            settings_file=self._kicad_settings_file_text(),
+            libraries=self._catalog_var_owners(),
+            parent=self._question_parent or self,
         )
-        answer = self._question(
-            "Change KiCad path variables?",
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return answer == QMessageBox.StandardButton.Yes
+        try:
+            return self._exec_path_var_dialog(dialog)
+        finally:
+            dialog.deleteLater()
+
+    def _root_posix(self) -> str:
+        """The library folder with forward slashes, the form of the table's After values."""
+        return str(self._root).replace("\\", "/")
+
+    def _kicad_settings_file_text(self) -> str:
+        """The kicad_common.json the step would write (the newest KiCad settings folder), or '' when none is found."""
+        config_dir = find_kicad_config_dir(CHECKOUT_CONFIG_BASE)
+        return str(config_dir / "kicad_common.json") if config_dir else ""
+
+    def _catalog_var_owners(self) -> dict[str, tuple[str, str]]:
+        """Each catalog path variable mapped to (its library's catalog name, that library's folder)."""
+        record = catalog_manifest.load(self._root)
+        if isinstance(record, Issue):
+            return {}
+        return catalog_names.path_var_owners(self._root, record)
 
     def _exec_path_var_dialog(self, dialog) -> bool:
         """Run the path-variables dialog over its parent and say whether Change Variables was clicked.
