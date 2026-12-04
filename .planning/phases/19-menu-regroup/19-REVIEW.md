@@ -128,6 +128,15 @@ A non-text value is then shown as `not set` (it would be overwritten anyway); ad
 
 ---
 
+## Dispositions (code fixer, 2026-12-04)
+
+- WR-01 to WR-06, IN-01: fixed (one commit each, `fix(19): <id> ...`).
+- IN-04: partly fixed. Unpin keeps the Pin gates (UI-SPEC Amendment 2); its wrong-checkout refusal no longer advises Generate Tables, and its worktree refusal uses the plain words.
+- IN-02: accepted, owner-approved spec (the item's tooltip stays as it is).
+- IN-03: accepted, owner-approved spec (the tick follows the pins only).
+
+---
+
 _Also noted, not counted (style): `kicad_setup.py:564` and `:654` read `read =_read_config(` and `fresh_changes =_plan_chooser_changes(` (missing space after `=`); `_confirm_chooser_changes` (`main_window.py:3360-3386`) and the two `sync_kicad_chooser` calls in `_on_chooser_check` (`:3461-3473`) repeat whole branches that differ only by a verb and `unpin=True`; passing `unpin=unpin` once would remove the duplication._
 
 _Reviewed: 2026-12-04_
