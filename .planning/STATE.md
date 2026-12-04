@@ -4,17 +4,17 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 19
 current_phase_name: Menu Regroup
-status: executing
-stopped_at: Completed 19-07-PLAN.md
-last_updated: "2026-12-04T14:43:20.400Z"
+status: verifying
+stopped_at: Completed 19-08-PLAN.md
+last_updated: "2026-12-04T16:09:11.418Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: 0ffc20ce4aa5b31d4bb748da0b0547ced66d4668
+state_head: d4c15bd75862eef845fac2ca45a28155efe30e7a
 progress:
   total_phases: 8
   completed_phases: 5
   total_plans: 118
-  completed_plans: 117
+  completed_plans: 118
   percent: 63
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 19 (Menu Regroup) — READY TO EXECUTE
 Plan: 8 of 8
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-04 — Phase 18 complete, transitioned to Phase 19
 
 Progress: [██████░░░░] 63%
@@ -157,6 +157,7 @@ Progress: [██████░░░░] 63%
 | Phase 19 P05 | 35 min | 2 tasks | 3 files |
 | Phase 19 P06 | 25 min | 2 tasks | 2 files |
 | Phase 19 P07 | 30min | 3 tasks | 11 files |
+| Phase 19 P08 | 84min | 3 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -294,6 +295,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-05: the on-demand Already-right short cut runs only for requested=True steps; the KiCad-check status-bar line restores the message it replaced
 - [Phase 19]: 19-06: the User Guide's 44 section keys and 19 page keys are pinned by a test; only paragraph, list and table text changed for the new menu paths and the Now / After dialog
 - [Phase 19]: 19-07: CLAUDE.md describes the Now / After dialog once (Open Library Collection... bullet) with the default-button rule repeated in the Library folder bullet; the Dialogs bullet's own answers are Retry and Keep Current Variables
+- [Phase 19]: 19-08: owner passed the menu and path-variables dialog pictures; G-01 (Pin Atomic Libraries tick that unpins, only Atomic_ pins, tick only when all pinned) goes to a 19-09 gap plan
 
 ### Pending Todos
 
@@ -349,8 +351,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T14:43:10.471Z
-Stopped at: Completed 19-07-PLAN.md
+Last session: 2026-12-04T16:09:08.894Z
+Stopped at: Completed 19-08-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

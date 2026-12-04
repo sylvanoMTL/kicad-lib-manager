@@ -68,9 +68,9 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 ### Menus (MENU)
 
-- [ ] **MENU-01**: Menus are regrouped into File / Libraries / KiCad / Help with the layout decided on 2026-11-13 (former backlog 999.1)
-- [ ] **MENU-02**: The new actions (Choose library folder, Recent folders, Open in Explorer, Library Catalog) sit in the agreed menus
-- [ ] **MENU-03**: Every shortcut is unchanged; the User Guide and CLAUDE.md menu paths are updated
+- [x] **MENU-01**: Menus are regrouped into File / Libraries / KiCad / Help with the layout decided on 2026-11-13 (former backlog 999.1)
+- [x] **MENU-02**: The new actions (Choose library folder, Recent folders, Open in Explorer, Library Catalog) sit in the agreed menus
+- [x] **MENU-03**: Every shortcut is unchanged; the User Guide and CLAUDE.md menu paths are updated
 
 ### Python 3.14 (PY)
 
@@ -160,9 +160,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | TBL-05 | Phase 18 | Complete |
 | TBL-06 | Phase 18 | Complete |
 | TBL-07 | Phase 18 | Complete |
-| MENU-01 | Phase 19 | Pending |
-| MENU-02 | Phase 19 | Pending |
-| MENU-03 | Phase 19 | Pending |
+| MENU-01 | Phase 19 | Complete |
+| MENU-02 | Phase 19 | Complete |
+| MENU-03 | Phase 19 | Complete |
 | PY-01 | Phase 20 | Pending |
 | PY-02 | Phase 20 | Pending |
 | PY-03 | Phase 20 | Pending |
