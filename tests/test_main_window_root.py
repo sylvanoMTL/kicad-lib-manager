@@ -241,8 +241,8 @@ def settle_checks(qtbot, window):
     qtbot.wait(30)
 
 
-def file_menu(window):
-    return window.menuBar().actions()[0].menu()
+def library_folder_menu(window):
+    return window._library_folder_menu
 
 
 def test_switch_rescans_new_folder(qtbot, make_root_window):
@@ -777,13 +777,13 @@ def test_recent_menu_rebuilt_on_show(qtbot, make_root_window):
     added = other_collection(make_root_window, "added")
     settings.add_library_recent(added)
 
-    file_menu(window).aboutToShow.emit()
+    library_folder_menu(window).aboutToShow.emit()
     assert [x.data() for x in window._recent_menu.actions()] == [str(added)]
 
     qtbot.waitUntil(lambda: window._recent_check.is_done(), timeout=30000)
     qtbot.wait(30)
     shutil.rmtree(added)
-    file_menu(window).aboutToShow.emit()
+    library_folder_menu(window).aboutToShow.emit()
     qtbot.waitUntil(lambda: window._recent_menu.actions() == [], timeout=30000)
 
 
@@ -795,7 +795,7 @@ def test_recent_menu_disabled_when_empty_or_busy(qtbot, make_root_window):
 
     b = other_collection(make_root_window, "b")
     settings.add_library_recent(b)
-    file_menu(window).aboutToShow.emit()
+    library_folder_menu(window).aboutToShow.emit()
     assert window._recent_menu.menuAction().isEnabled() is True
 
     make_root_window.gate = threading.Event()
@@ -1086,19 +1086,21 @@ def test_start_logs_the_wrong_folder_warning_once(make_root_window):
 
 def test_menu_order(make_root_window):
     window = make_root_window(other_collection(make_root_window, "a"))
-    actions = file_menu(window).actions()
+    actions = library_folder_menu(window).actions()
 
-    assert actions[0] is window._act_new_collection
-    assert actions[1] is window._act_choose_folder
+    # Open before New (D-05), then Use KiCad's Folder, Recent, a separator and Show; Settings > Library Folder
+    assert actions[0] is window._act_choose_folder
+    assert actions[1] is window._act_new_collection
     assert actions[2] is window._act_use_kicad
     assert actions[3] is window._recent_menu.menuAction()
-    assert actions[4] is window._act_open_folder
-    assert actions[5].isSeparator()
-    assert actions[6] is window._act_import
-    for action in actions[:5]:
-        assert action.shortcut().isEmpty()
-    mnemonics = [a.text().split("&", 1)[1][0] for a in actions[:5]]
-    assert mnemonics == ["N", "O", "K", "L", "h"]
+    assert actions[4].isSeparator()
+    assert actions[5] is window._act_open_folder
+    assert len(actions) == 6
+    for action in actions:
+        if not action.isSeparator():
+            assert action.shortcut().isEmpty()
+    mnemonics = [a.text().split("&", 1)[1][0] for a in actions if not a.isSeparator()]
+    assert mnemonics == ["O", "N", "K", "L", "h"]
 
 
 # -- Plan 15-07 Task 3: the KiCad path-variable offer after a switch -------------------------------------
@@ -1361,10 +1363,12 @@ def one_library(root):
     return ScanResult(symbol_libs=[SymbolLibrary("X", "Custom/Symbols/X.kicad_sym", "Custom")])
 
 
-def test_new_and_open_actions_head_the_file_menu(make_root_window):
+def test_new_and_open_actions_head_the_library_folder_menu(make_root_window):
     window = make_root_window()
-    actions = file_menu(window).actions()[:5]
-    new, opened, use_kicad, recent, show = actions
+    items = library_folder_menu(window).actions()
+    opened, new, use_kicad, recent = items[:4]
+    show = items[5]
+    actions = [opened, new, use_kicad, recent, show]
     assert new is window._act_new_collection and opened is window._act_choose_folder
     assert use_kicad is window._act_use_kicad and recent is window._recent_menu.menuAction()
     assert show is window._act_open_folder
@@ -1379,14 +1383,14 @@ def test_new_and_open_actions_head_the_file_menu(make_root_window):
     assert opened.toolTip() == opened.statusTip() == OPEN_TIP
     for action in actions:
         assert action.shortcut().isEmpty()
-    assert [a.text().split("&", 1)[1][0] for a in actions] == ["N", "O", "K", "L", "h"]
-    assert file_menu(window).actions()[5].isSeparator()
+    assert [a.text().split("&", 1)[1][0] for a in actions] == ["O", "N", "K", "L", "h"]
+    assert items[4].isSeparator()
 
 
 def test_collection_box_has_no_change_folder_button(make_root_window):
     window = make_root_window()
     assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
-    # switching stays in the File menu
+    # switching is in Settings > Library Folder
     assert window._act_choose_folder.text() == "&Open Library Collection..."
 
 
@@ -2028,7 +2032,7 @@ def test_recent_menu_checks_existence_off_the_gui_thread(qtbot, make_root_window
     seen.clear()
     try:
         started = time.monotonic()
-        file_menu(window).aboutToShow.emit()
+        library_folder_menu(window).aboutToShow.emit()
         assert time.monotonic() - started < 2.0
         # Last known list at once: nothing is known to be gone yet, the check is still blocked
         assert [x.data() for x in window._recent_menu.actions()][:1] == [str(hung)]

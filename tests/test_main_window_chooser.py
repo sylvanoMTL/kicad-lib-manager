@@ -200,8 +200,7 @@ def test_setup_chooser_confirmed_writes_both_files(qtbot, make_window):
 def test_setup_chooser_menu_entry(qtbot, make_window):
     w = make_window()
 
-    file_menu = w.menuBar().actions()[0].menu()
-    assert w._act_setup_chooser in file_menu.actions()
+    assert w._act_setup_chooser in w._settings_menu.actions()
     assert w._act_setup_chooser.text() == "&Pin Atomic Libraries in KiCad..."
     assert w._act_setup_chooser.shortcut() == QKeySequence("Ctrl+Shift+K")
     assert w._act_setup_chooser.toolTip() == (

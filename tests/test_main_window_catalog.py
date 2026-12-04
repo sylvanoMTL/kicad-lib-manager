@@ -156,11 +156,10 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
 
 def test_menu_entry_text_shortcut_place(harness):
     window = harness()
-    file_menu = window._file_menu
-    actions = file_menu.actions()
-    at = actions.index(window._act_import)
-    assert actions[at + 1] is window._act_catalog
-    assert actions[at + 2].isSeparator()
+    # Phase 19 (D-03): the last item of Libraries, after a separator
+    actions = window._libraries_menu.actions()
+    assert actions[-1] is window._act_catalog
+    assert actions[-2].isSeparator()
     act = window._act_catalog
     assert act.text() == PLAIN_TEXT
     assert act.shortcut() == QKeySequence("Ctrl+Shift+L")
@@ -472,11 +471,11 @@ def test_menu_fits_twelve_updates(harness):
     harness.settle(window)
     window._catalog_states = {e.id: state(e.id, Check.AVAILABLE, NEWER) for e in entries}
     window._refresh_catalog_action()
-    menu = window._file_menu
-    assert menu.minimumWidth() == 350
+    menu = window._libraries_menu
+    assert menu.minimumWidth() == 352
     menu.ensurePolished()
     menu.resize(menu.sizeHint())
-    assert menu.width() >= 350
+    assert menu.width() >= 352
     geometry = menu.actionGeometry(window._act_catalog)
     assert geometry.width() <= menu.width()
     assert geometry.right() <= menu.width()

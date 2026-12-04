@@ -240,20 +240,21 @@ def selected(result: ScanResult, rel_path: str) -> bool:
     return next(lib for lib in libs if lib.rel_path == rel_path).selected
 
 
-def test_import_action_first_in_file_menu(make_window):
+def test_import_action_heads_the_file_menu(make_window):
     w = make_window([scan_with()])
-    file_menu = w.menuBar().actions()[0].menu()
-    # The library folder items (Phase 15) now come first, then a separator, then Import Part...
+    # Phase 19 (D-02): File holds Import Part..., a separator and Exit, nothing else
+    assert w.menuBar().actions()[0].text() == "&File"
+    file_menu = w._file_menu
+    assert file_menu is w.menuBar().actions()[0].menu()
     actions = file_menu.actions()
-    start = next(i for i, action in enumerate(actions) if action.isSeparator()) + 1
-    first, second, third = actions[start:start + 3]
+    first, second, third = actions
     assert first.text() == "&Import Part..."
     assert first.shortcut() == QKeySequence("Ctrl+I")
     assert first.statusTip() == "Import a vendor package (.zip or folder) into Custom/"
     assert first is w._act_import
-    # Library Catalog... (Phase 17, D-17) sits directly under Import Part..., above the separator
-    assert second is w._act_catalog
-    assert third.isSeparator()
+    assert second.isSeparator()
+    assert third.text() == "E&xit"
+    assert w._act_catalog not in actions
 
 
 def test_import_action_disabled_during_scan(qtbot, make_window):
