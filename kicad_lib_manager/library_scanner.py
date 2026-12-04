@@ -321,6 +321,41 @@ def would_change_path_vars(repo_root: Path, *, config_base: Path | None = None,
     return bool(_plan_changes(old_vars, _desired_path_vars(repo_root, extra_vars))[0])
 
 
+@dataclass(frozen=True)
+class PathVarRows:
+    """The settings file and every path variable the step covers: (variable, current value or None, wanted value)."""
+
+    config_file: Path
+    rows: tuple[tuple[str, str | None, str], ...]
+
+    @property
+    def changes(self) -> list[tuple[str, str | None, str]]:
+        """The rows whose current value differs from the wanted one, in row order (the shape confirm receives)."""
+        return [row for row in self.rows if row[1] != row[2]]
+
+
+def path_var_rows(repo_root: Path, *, config_base: Path | None = None,
+                  extra_vars: Mapping[str, str] | None = None) -> PathVarRows | Issue:
+    """Every covered variable with its current and wanted value, or the Issue that blocks reading the file.
+
+    Read-only: nothing is written, backed up, logged or asked. The Settings item shows its Already-right
+    variant from this (D-10). The refusals are the very Issues sync_kicad_path_vars returns for the same
+    file. The worktree check is not applied: reading is never refused.
+    """
+    config_dir = find_kicad_config_dir(config_base)
+    if not config_dir:
+        return _dir_not_found_issue()
+    config_file = config_dir / "kicad_common.json"
+    if not config_file.exists():
+        return _config_not_found_issue(config_dir)
+    read = _read_config(config_file)
+    if isinstance(read, Issue):
+        return read
+    old_vars = read[2]
+    desired = _desired_path_vars(repo_root, extra_vars)
+    return PathVarRows(config_file, tuple((name, old_vars.get(name), value) for name, value in desired.items()))
+
+
 def sync_kicad_path_vars(
     repo_root: Path,
     *,
