@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 19
 current_phase_name: Menu Regroup
 status: verifying
-stopped_at: Completed 19-08-PLAN.md
-last_updated: "2026-12-04T16:09:11.418Z"
+stopped_at: Completed 19-09-PLAN.md
+last_updated: "2026-12-04T16:41:27.837Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: d4c15bd75862eef845fac2ca45a28155efe30e7a
+state_head: 959e8796eeea50d4f649a4306402e821467c462c
 progress:
   total_phases: 8
   completed_phases: 5
-  total_plans: 118
-  completed_plans: 118
+  total_plans: 120
+  completed_plans: 119
   percent: 63
 ---
 
@@ -158,6 +158,7 @@ Progress: [██████░░░░] 63%
 | Phase 19 P06 | 25 min | 2 tasks | 2 files |
 | Phase 19 P07 | 30min | 3 tasks | 11 files |
 | Phase 19 P08 | 84min | 3 tasks | 0 files |
+| Phase 19 P09 | 10 min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -296,6 +297,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-06: the User Guide's 44 section keys and 19 page keys are pinned by a test; only paragraph, list and table text changed for the new menu paths and the Now / After dialog
 - [Phase 19]: 19-07: CLAUDE.md describes the Now / After dialog once (Open Library Collection... bullet) with the default-button rule repeated in the Library folder bullet; the Dialogs bullet's own answers are Retry and Keep Current Variables
 - [Phase 19]: 19-08: owner passed the menu and path-variables dialog pictures; G-01 (Pin Atomic Libraries tick that unpins, only Atomic_ pins, tick only when all pinned) goes to a 19-09 gap plan
+- [Phase 19]: 19-09 PD-1: the Pin item's tick read never applies the write gates (worktree, other checkout); a ticked item in a worktree reaches Unpin's own refusal — Reading is never refused; only the reading refusals (no project, settings unusable, no Atomic_ name) give no tick
+- [Phase 19]: 19-09 PD-3/PD-5: Unpin is the unpin=True mode of sync_kicad_chooser with one _StepWords table; only chooser.unpin_declined and chooser.unpin_ok are new codes; it removes every Atomic_ pin and never reads eeschema.json or the project's lists — One step cannot drift from Pin; hand pins and the MPN / Manufacturer columns stay
+- [Phase 19]: 19-09 PD-6: the migration Result view's Pin button keeps calling _on_setup_chooser, which only pins; the tick's Pin-or-Unpin decision lives in _on_pin_item — A button named Pin must not unpin
 
 ### Pending Todos
 
@@ -351,8 +355,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T16:09:08.894Z
-Stopped at: Completed 19-08-PLAN.md
+Last session: 2026-12-04T16:41:25.304Z
+Stopped at: Completed 19-09-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
