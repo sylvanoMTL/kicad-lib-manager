@@ -551,3 +551,23 @@ While the ticks are locked (A8), the check boxes of both trees are drawn greyed 
 ### A13. The KiCad-open check reads the program names directly (replaces the A9a mechanism)
 
 The 18-25 owner look showed the one retry is not enough: `tasklist` stalls for more than 5 s while KiCad starts (a probe saw one read time out right at KiCad's start, the next take 2.2 s; normal reads take 1.1-1.5 s), so both reads can fall inside the stall. On Windows the process names are read with the Toolhelp snapshot (`CreateToolhelp32Snapshot` with `Process32FirstW` / `Process32NextW` through `ctypes`, names only, no subprocess, no per-process query); `tasklist` with its retry stays only as the fallback when the snapshot cannot be taken. The strict check keeps its meaning: an empty or failed listing is unknown (None), never "KiCad closed". The busy cursor of A9 stays.
+
+## Gap-closure amendment 4 (2026-12-04, owner look 18-29)
+
+Owner decision from the 18-29 owner look. Where this section and the sections above disagree, this section wins.
+
+### A14. Rescan sits beside the Import button (replaces the right-end Rescan of A11)
+
+```
+┌ KiCad project ────────────────────────────────────────────────────────────┐
+│ [ board                                   v ] [Browse...] [Generate Tables] │
+│ <project folder>  or  ⚠ <state sentence>   (line A)                         │
+│ Library lists are written into this KiCad project.        (line B, muted)  │
+└────────────────────────────────────────────────────────────────────────────┘
+[ + Import Part into Custom... ] [Rescan]
+Symbols  [Select All] [Deselect All]                        Footprints
+```
+
+- In the action bar, `Rescan` follows the green `+ Import Part into Custom...` button directly, on the left, at the same height as the green button; the rest of the row is empty (no button at the right end). The owner found Rescan isolated at the right end.
+- Layout only: the tooltips, shortcuts, enabled states, busy reasons and actions of both buttons stay as A11 says, and the window's minimum size does not grow. The owner check is one picture of the window (no button is pressed).
+- Rescan stays out of the Library collection box and out of the KiCad project box: it reads the collection again, not the project (owner choice, 18-29).
