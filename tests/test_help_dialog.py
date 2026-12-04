@@ -1467,9 +1467,9 @@ def test_help_library_folder_page():
         "New Library Collection...", "Open Library Collection...", "Use KiCad's Folder",
         "Recent Library Collections", "Show Library Folder in Explorer", "Library collection",
         "--library-root", "KICAD_LIBMGR_ROOT", "branch main", "Nothing is committed", "stay uncommitted",
-        "No is the default", "separate from Install Part and Generate Tables",
+        "Keep Current Variables is the default", "separate from Install Part and Generate Tables",
         "all your KiCad projects use the libraries in that folder",
-        "with a message box",
+        "A switch is refused, with a message box", "Now", "After", "Change Variables",
     ):
         assert text in page, text
     for old in ("Choose Library Folder", "Recent Library Folders", "Open Library Folder in", "Choose Folder...",
@@ -1623,3 +1623,93 @@ def test_catalog_page_names_the_refusal_and_discard_boxes():
     text = _page_text("catalog").casefold()
     assert "a licence page that opens with a refusal" in text
     assert "a downloaded copy that cannot be deleted" in text
+
+
+# -- Phase 19 menu regroup (plan 19-06): the guide names the new menus, its section keys do not move ----------
+
+# The (page, h3 anchor) pairs and the page and group keys of help_outline() before the menu regroup (66db2df).
+# A saved last section is one of these keys, so a renamed heading would lose the owner's place (PITFALLS 32).
+PINNED_SECTIONS = [
+    ("overview", "messages"),
+    ("library_folder", "which-folder-is-used-at-start"), ("library_folder", "changing-the-library-folder"),
+    ("library_folder", "the-setup-window"), ("library_folder", "new-library-collection"),
+    ("library_folder", "kicad-path-variables-after-a-switch"), ("library_folder", "for-development-and-testing"),
+    ("kicad_detection", "why-it-matters"), ("kicad_detection", "auto-detection"),
+    ("kicad_detection", "manual-selection"),
+    ("library_tree", "columns"), ("library_tree", "atomic-parts"),
+    ("selecting", "right-click-menu"),
+    ("generating", "project-library-lists"), ("generating", "what-happens"),
+    ("generating", "pin-atomic-libraries-in-kicad"),
+    ("importing", "start"), ("importing", "items"), ("importing", "target-library"), ("importing", "footprint"),
+    ("importing", "fields"), ("importing", "atomic-check"), ("importing", "conflicts"),
+    ("importing", "install-and-result"), ("importing", "commit"), ("importing", "library-tables"),
+    ("catalog", "what-the-catalog-is"), ("catalog", "adding-a-library"), ("catalog", "adding-by-web-address"),
+    ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
+    ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
+    ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
+    ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
+    ("migrating", "afterwards"),
+    ("restoring", "restore-process"),
+    ("filter", "how-it-works"), ("filter", "per-source-scoping"),
+]
+PINNED_KEYS = [
+    "overview", "_getting_started", "requirements", "how_to_run", "_on_launch", "library_folder",
+    "kicad_detection", "repo_scan", "_how_to_use", "library_tree", "selecting", "generating", "importing",
+    "catalog", "migrating", "restoring", "filter", "shortcuts", "roadmap",
+]
+
+
+def test_section_keys_are_unchanged_by_the_menu_regroup():
+    outline = help_dialog.help_outline()
+    assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
+    assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
+    assert len(PINNED_SECTIONS) == 44 and len(PINNED_KEYS) == 19
+
+
+def test_guide_without_a_saved_place_opens_on_its_first_page(qtbot):
+    settings.get_settings().remove("help/last_topic")
+    assert settings.load_help_topic() is None
+    dialog = HelpDialog()
+    qtbot.addWidget(dialog)
+    assert _current_key(dialog) == "overview"
+
+
+def test_library_folder_page_names_the_settings_menu_and_the_dialog():
+    page = _page_text("library_folder")
+    path = "Settings → Library Folder → "
+    items = (
+        "Open Library Collection...", "New Library Collection...", "Use KiCad's Folder",
+        "Recent Library Collections", "Show Library Folder in Explorer",
+    )
+    positions = []
+    for item in items:
+        assert path + item in page, item
+        positions.append(page.index(path + item))
+    assert positions == sorted(positions), "Open is listed before New, as in the menu"
+    assert "File →" not in page
+    section = _section_text("library_folder", "KiCad path variables after a switch")
+    for claim in (
+        "Variable", "Now", "After", "Keep Current Variables is the default", "Change Variables",
+        "KiCad settings file", "Settings → KiCad Path Variables...", "KiCad already uses these folders.",
+        "Close", "separate from Install Part and Generate Tables",
+        "all your KiCad projects use the libraries in that folder", "asks nothing and only the log says so",
+        "The question opens over the window you used.",
+    ):
+        assert claim in section, claim
+    assert "message box" not in section
+    assert "No is the default" not in page
+
+
+def test_kicad_detection_page_names_the_settings_item():
+    page = _page_text("kicad_detection")
+    assert "Settings → Set KiCad Footprint Path..." in page
+    assert "Ctrl+K" in page
+
+
+def _section_text(page_key: str, heading: str) -> str:
+    """The text of one h3 section of a page: from its heading to the next heading."""
+    html = HELP_PAGES[page_key]
+    start = html.index(f"<h3>{heading}</h3>")
+    end = html.find("<h3>", start + 1)
+    text = html_module.unescape(re.sub(r"<[^>]+>", "", html[start:end if end > 0 else None]))
+    return re.sub(r"\s+", " ", text)
