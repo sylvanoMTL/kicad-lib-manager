@@ -10,6 +10,7 @@ import shutil
 import types
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox
@@ -64,11 +65,7 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         monkeypatch.setattr(main_window, "kicad_running", lambda: [])
         make.questions = []
 
-        def fake_question(self, *args):
-            make.questions.append(args)
-            return QMessageBox.StandardButton.No
-
-        monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
+        path_var_seam.install(monkeypatch, make.questions, lambda: QMessageBox.StandardButton.No)
         declared_sym = {lib.rel_path for lib in scan.symbol_libs if lib.selected}
         declared_fp = {lib.rel_path for lib in scan.footprint_libs if lib.selected}
         window = main_window.MainWindow(library)
@@ -2470,34 +2467,30 @@ def test_generate_passes_its_window_to_the_path_variable_step(qtbot, make_window
     stand_in = QWidget()  # the migration window
     qtbot.addWidget(stand_in)
     seen = []
-
-    def question(self, title, text, buttons, default):
-        seen.append((title, getattr(self, "_question_parent", "missing")))
-        return QMessageBox.StandardButton.Yes
+    path_var_seam.install(monkeypatch, seen, lambda: QMessageBox.StandardButton.Yes)
 
     def asking_sync(root, *, running=None, confirm=None, **kwargs):
         assert confirm([("KICAD_LIB_GITHUB", None, "C:/x")]) is True
         return [Issue(Severity.WARNING, "config.kicad_running", "KiCad is open.")]
 
-    monkeypatch.setattr(main_window.MainWindow, "_question", question)
     monkeypatch.setattr(main_window, "sync_kicad_path_vars", asking_sync)
 
     window._on_generate(origin=stand_in)
     settle(qtbot, window)
 
     # the question and the dialog both open over the window Generate Tables was pressed in
-    assert seen == [("Change KiCad path variables?", stand_in)]
+    assert [(c.title, c.parent) for c in seen] == [("Change KiCad path variables?", stand_in)]
     assert [(c.parent, c.title, c.level, c.done) for c in dialogs.calls] == [
         (stand_in, "KiCad Path Variables", "warning", True),
     ]
     assert window._question_parent is None and window._path_var_origin is None
 
-    # from the main window the question opens over the main window (no parent of its own)
+    # from the main window the question opens over the main window (no origin of its own)
     seen.clear()
     dialogs.calls.clear()
     window._on_generate()
     settle(qtbot, window)
-    assert seen == [("Change KiCad path variables?", None)]
+    assert [(c.title, c.parent) for c in seen] == [("Change KiCad path variables?", window)]
     assert [(c.parent, c.title) for c in dialogs.calls] == [(window, "KiCad Path Variables")]
 
 

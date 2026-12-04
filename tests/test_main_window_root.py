@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from collectionfixtures import make_collection, recording_git
 from tablefixtures import write_tables_issues
@@ -64,12 +65,8 @@ def make_root_window(qtbot, monkeypatch, tmp_path, make_project):
             repo_root, **kwargs, config_base=config_base, backup_root=tmp_path / "backups"
         )
 
-    questions = []  # (title, text) of every "Change KiCad path variables?" question
+    questions = []  # a PathVarCall for every "Change KiCad path variables?" dialog
     kicad_open = []  # (changes, names) of every KiCad-open question
-
-    def fake_question(self, title, text, buttons, default):
-        questions.append((title, text))
-        return make.answer
 
     def fake_ask_kicad_open(self, changes, names):
         kicad_open.append((list(changes), list(names)))
@@ -77,7 +74,7 @@ def make_root_window(qtbot, monkeypatch, tmp_path, make_project):
 
     monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
     monkeypatch.setattr(main_window, "kicad_running", lambda: list(make.running))
-    monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
+    path_var_seam.install(monkeypatch, questions, lambda: make.answer)
     monkeypatch.setattr(main_window.MainWindow, "_ask_kicad_open", fake_ask_kicad_open)
 
     def make(root=None, source=Source.CHOSEN, notes=(), wait=True, switched=False):
@@ -1137,10 +1134,14 @@ def test_offer_after_switch_when_values_differ(qtbot, make_root_window):
     qtbot.waitUntil(lambda: len(make_root_window.questions) == 1, timeout=30000)
     settle_offer(qtbot, window)
 
-    (title, text), = make_root_window.questions
-    assert title == "Change KiCad path variables?"
-    assert f"KICAD_LIB_GITHUB: (not set) -> {str(b).replace(chr(92), '/')}" in text
-    assert "CUSTOM_3DMODEL_DIR: (not set) -> " in text
+    (call,) = make_root_window.questions
+    b_posix = str(b).replace(chr(92), "/")
+    assert call.title == "Change KiCad path variables?"
+    assert call.parent is window
+    assert call.folder == b_posix
+    assert ("KICAD_LIB_GITHUB", "not set", b_posix) in call.rows
+    assert ("CUSTOM_3DMODEL_DIR", "not set", f"{b_posix}/Custom/3DModels") in call.rows
+    assert f"KICAD_LIB_GITHUB: not set -> {b_posix}" in call.text
     assert path.read_bytes() == before
     assert DECLINED_UNSET in log_lines(window)
     assert not [line for line in log_lines(window) if "(not set)" in line and "still points" in line]
@@ -1768,13 +1769,13 @@ def test_focus_follows_a_switch(qtbot, make_root_window):
 def test_focus_waits_for_the_path_variable_question(qtbot, make_root_window, monkeypatch):
     seen = []
 
-    def question(self, title, text, buttons, default):
+    def question(self, dialog):
         seen.append((self._focus_after_scan, self.focusWidget()))
-        return QMessageBox.StandardButton.No
+        return False
 
     write_kicad_common(make_root_window.config_base, github=None)
     make_root_window.result_for = one_library
-    monkeypatch.setattr(main_window.MainWindow, "_question", question)
+    monkeypatch.setattr(main_window.MainWindow, "_exec_path_var_dialog", question)
     window = make_root_window(switched=True)
     settle_offer(qtbot, window)
     qtbot.waitUntil(lambda: window._focus_after_scan is False, timeout=30000)

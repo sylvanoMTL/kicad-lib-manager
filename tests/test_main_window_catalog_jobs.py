@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import path_var_seam
 import pytest
 from catalogfixtures import FOOTPRINT_TEXT, SYMBOL_TEXT, make_third_party
 from PySide6.QtCore import Qt
@@ -101,7 +102,7 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
     h.source_calls = []  # (function name, thread id) of every scan_source / remove_source call
     h.source_gate = None  # scan_source and remove_source wait on this event while it is set
     h.synced = []  # extra_vars of every sync_kicad_path_vars call
-    h.questions = []  # (title, text) of every question that would have opened
+    h.questions = []  # a PathVarCall for every path-variables dialog that would have opened
     h.would_change = True
     h.sync_issues = None
 
@@ -147,6 +148,8 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(main_window, "kicad_running", lambda: [])
     monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
     monkeypatch.setattr(main_window, "would_change_path_vars", lambda repo, **kw: h.would_change)
+    # D-09: the path-variable question is the Now / After dialog; the default answer is No
+    path_var_seam.install(monkeypatch, h.questions, lambda: False)
     monkeypatch.setattr(catalog_ops, "net_status", lambda root, **kw: NET_OK)
     monkeypatch.setattr(catalog_status, "check_updates", lambda *a, **kw: {})
     services = replace(
@@ -172,10 +175,6 @@ def harness(qtbot, monkeypatch, tmp_path, make_project):
                 lib.selected = lib.rel_path in h.declared
             window._populate_tree(window._scan_result)
         window._open_catalog()
-        monkeypatch.setattr(
-            window, "_question",
-            lambda title, text, buttons, default: h.questions.append((title, text)) or default,
-        )
         return window
 
     def finish(window):
@@ -350,9 +349,17 @@ def test_path_variable_question_after_add(harness):
 
     harness.run(window, outcome("add", vars={"ACME_3D": "3dmodels"}))
 
-    # the existing question, with the catalog variables as extra_vars; No writes nothing
-    assert [title for title, _text in h.questions] == ["Change KiCad path variables?"]
-    assert "ACME_3D" in h.questions[0][1]
+    # the Now / After dialog, with the catalog variables as extra_vars; No writes nothing
+    assert [call.title for call in h.questions] == ["Change KiCad path variables?"]
+    (call,) = h.questions
+    folder = f"{str(root).replace(chr(92), '/')}/ThirdParty/Acme"
+    assert call.rows == [("ACME_3D", "not set", f"{folder}/3dmodels")]
+    # the question names the library and its own folder, never "this folder" (the folded todo)
+    assert "Point KiCad at the acme/acme libraries?" in call.text
+    assert "all your KiCad projects find the acme/acme libraries in " in call.text
+    assert "ThirdParty/Acme" in call.text
+    assert "this folder" not in call.text
+    assert call.folder == folder
     assert len(h.synced) == 1 and set(h.synced[0]) == {"ACME_3D"}
     assert any(line.startswith("KiCad") and "will offer the change again" in line for line in log_lines(window))
     assert not window._path_var_busy
@@ -390,12 +397,12 @@ def test_finishing_state_spans_rescan_and_question(harness, monkeypatch):
     monkeypatch.setattr(dialog, "set_finishing", lambda on: seen.append(bool(on)) or real(on))
     during = {}
 
-    def question(title, text, buttons, default):
+    def question(path_var_dialog):
         during["finishing"] = dialog.is_finishing()
         during["refusal"] = window._switch_refusal()
-        return default
+        return False
 
-    monkeypatch.setattr(window, "_question", question)
+    monkeypatch.setattr(window, "_exec_path_var_dialog", question)
     h.source_gate = threading.Event()
 
     dialog.job_finished.emit(outcome("add", vars={"ACME_3D": "3dmodels"}))
@@ -509,14 +516,14 @@ def test_set_path_variables_button_runs_the_question(harness):
 
 
 def _ask_recorder(window, h, seen):
-    """A _question stand-in that keeps the window the question would open over (the default answer, No)."""
+    """An _exec_path_var_dialog stand-in that keeps the window the dialog opens over (the default answer, No)."""
 
-    def question(title, text, buttons, default):
-        h.questions.append((title, text))
-        seen.append(getattr(window, "_question_parent", "missing"))
-        return default
+    def question(dialog):
+        h.questions.append(SimpleNamespace(title=dialog.windowTitle()))
+        seen.append(dialog.parentWidget())
+        return False
 
-    window._question = question
+    window._exec_path_var_dialog = question
 
 
 def test_set_path_variables_asks_over_the_catalog_window(harness, monkeypatch, dialogs):
@@ -556,7 +563,7 @@ def test_catalog_offer_asks_over_the_catalog_window(harness):
 
     harness.run(window, outcome("add", vars={"ACME_3D": "3dmodels"}))
 
-    assert [title for title, _text in h.questions] == ["Change KiCad path variables?"]
+    assert [call.title for call in h.questions] == ["Change KiCad path variables?"]
     assert seen == [window._catalog]
     assert window._question_parent is None
 
