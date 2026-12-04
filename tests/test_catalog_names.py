@@ -250,3 +250,29 @@ def test_remove_from_the_files_on_disk_names_prefixed_libraries(tmp_path):
     assert plan.name == RECORDED
     assert plan.nicknames == ("PCM_A", "PCM_B")
     assert (plan.symbol_nicknames, plan.footprint_nicknames) == (("PCM_A",), ("PCM_B",))
+
+
+# -- the owner of a path variable (the path-variables dialog, D-11) --------------------------------
+
+
+def test_path_var_owners_names_each_variable_with_its_library_and_folder(tmp_path):
+    root = tmp_path / "my collection"
+    curated_entry = entry("SparkFun", url="https://github.com/sparkfun/SparkFun-KiCad-Libraries.git",
+                          vars={"SPARKFUN_3DMODEL_DIR": "3dmodels"})
+    added = entry(vars={"FOURMS_3DMODEL_DIR": "3d", "FOURMS_LIB_DIR": "", "KICAD_LIB_GITHUB": "x", "NOT_A_VAR": "y"})
+    mf = Manifest((curated_entry, added))
+
+    owners = names.path_var_owners(root, mf)
+
+    base = str(root).replace("\\", "/")
+    assert set(owners) == set(manifest.path_vars(root, mf.libraries))
+    assert set(owners) == {"SPARKFUN_3DMODEL_DIR", "FOURMS_3DMODEL_DIR", "FOURMS_LIB_DIR"}
+    assert owners["SPARKFUN_3DMODEL_DIR"] == (names.display_name("SparkFun", curated_entry), f"{base}/ThirdParty/SparkFun")
+    for var in ("FOURMS_3DMODEL_DIR", "FOURMS_LIB_DIR"):
+        assert owners[var] == (names.display_name(FOURMS_ID, added), f"{base}/ThirdParty/{FOURMS_ID}")
+    assert owners["FOURMS_3DMODEL_DIR"][0] == FOURMS_NAME
+    assert "KICAD_LIB_GITHUB" not in owners and "NOT_A_VAR" not in owners
+
+
+def test_path_var_owners_of_an_empty_record_is_empty(tmp_path):
+    assert names.path_var_owners(tmp_path, Manifest()) == {}
