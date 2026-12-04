@@ -121,8 +121,14 @@ def test_help_shortcuts_complete():
 def test_help_generating_page_explains_pinning():
     page = _page_text("generating")
     assert "Pin Atomic libraries in KiCad" in page
-    for word in ("pins", "MPN", "Manufacturer", "Retry", "worktree"):
+    for word in ("pins", "MPN", "Manufacturer", "Retry", "second working copy of the library"):
         assert word in page, word
+
+
+def test_help_never_says_git_worktree_to_the_user():
+    # one plain wording for the condition, the one the log and the dialogs use (review WR-01)
+    for key in HELP_PAGES:
+        assert "worktree" not in _page_text(key).lower(), key
 
 
 def test_pin_section_says_it_needs_a_project():

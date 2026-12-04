@@ -304,13 +304,19 @@ def wrong_checkout(repo_root: Path, configured: object) -> "CheckoutMismatch | N
     )
 
 
-def wrong_checkout_refusal(m: CheckoutMismatch, action: str) -> str:
-    """The plain-language refusal naming both folders (D-26)."""
+def wrong_checkout_refusal(m: CheckoutMismatch, action: str, *, generate_advice: bool = True) -> str:
+    """The plain-language refusal naming both folders (D-26). generate_advice=False drops the
+    Generate Tables remedy, which only fits an action that writes into the library folder."""
+    remedy = (
+        "Settings > Library Folder > Use KiCad's Folder, or press Generate Tables to "
+        "point KiCad at this folder"
+        if generate_advice
+        else "Settings > Library Folder > Use KiCad's Folder"
+    )
     return (
         f"{action}: this app is working on {m.library_folder}, but KiCad reads its "
         f"libraries from {m.kicad_folder} (KICAD_LIB_GITHUB). Switch with "
-        f"Settings > Library Folder > Use KiCad's Folder, or press Generate Tables to "
-        f"point KiCad at this folder, then try again."
+        f"{remedy}, then try again."
     )
 
 
@@ -369,22 +375,24 @@ def configured_library_folder(*, config_base: Path | None = None) -> str | None:
 
 
 def _chooser_refusal(
-    repo_root: Path, repo_str: str, old_vars: dict, refusal_text: str = PIN_REFUSAL_TEXT
+    repo_root: Path, repo_str: str, old_vars: dict, refusal_text: str = PIN_REFUSAL_TEXT,
+    *, generate_advice: bool = True,
 ) -> Issue | None:
     """A WARNING when the chooser setup must not run here, else None (D-17, D-26)."""
     if (repo_root / ".git").is_file():
         return Issue(
             Severity.WARNING,
             "chooser.worktree_refused",
-            f"{refusal_text}: the library folder {repo_str} is a git worktree. "
-            f"Choose the library checkout itself as the library folder.",
+            f"{refusal_text}: the library folder {repo_str} is a second working copy of the "
+            f"library. Open the main copy of the library instead "
+            f"(Settings > Library Folder > Open Library Collection...).",
         )
     mismatch = wrong_checkout(repo_root, old_vars.get("KICAD_LIB_GITHUB"))
     if mismatch is not None:
         return Issue(
             Severity.WARNING,
             "chooser.other_checkout_refused",
-            wrong_checkout_refusal(mismatch, refusal_text),
+            wrong_checkout_refusal(mismatch, refusal_text, generate_advice=generate_advice),
         )
     return None
 
@@ -448,6 +456,8 @@ class _StepWords:
     ok_text: str
     declined_code: str
     declined_text: str
+    retry_hint: str  # the menu text to press again
+    generate_advice: bool  # whether a wrong-checkout refusal may advise Generate Tables
 
 
 _PIN_WORDS = _StepWords(
@@ -463,6 +473,8 @@ _PIN_WORDS = _StepWords(
     ok_text="The Atomic_ libraries are already pinned in KiCad; nothing to change",
     declined_code="chooser.declined",
     declined_text="The Atomic_ libraries were not pinned in KiCad (change declined)",
+    retry_hint=PIN_ACTION_TEXT,
+    generate_advice=True,
 )
 _UNPIN_WORDS = _StepWords(
     consequence=UNPIN_CONSEQUENCE,
@@ -483,6 +495,8 @@ _UNPIN_WORDS = _StepWords(
     ok_text="The Atomic_ libraries are not pinned in KiCad; nothing to change",
     declined_code="chooser.unpin_declined",
     declined_text="The Atomic_ libraries were not unpinned in KiCad (change declined)",
+    retry_hint="Unpin Atomic Libraries in KiCad",
+    generate_advice=False,
 )
 
 
@@ -612,7 +626,9 @@ def sync_kicad_chooser(
         return issues + [Issue(Severity.INFO, words.ok_code, words.ok_text)]
 
     repo_str = str(repo_root).replace("\\", "/")
-    refusal = _chooser_refusal(repo_root, repo_str, old_vars, words.refusal_text)
+    refusal = _chooser_refusal(
+        repo_root, repo_str, old_vars, words.refusal_text, generate_advice=words.generate_advice,
+    )
     if refusal is not None:
         return issues + [refusal]
 
@@ -657,7 +673,9 @@ def sync_kicad_chooser(
         )
 
         repo_str = str(repo_root).replace("\\", "/")
-        refusal = _chooser_refusal(repo_root, repo_str, old_vars, words.refusal_text)
+        refusal = _chooser_refusal(
+            repo_root, repo_str, old_vars, words.refusal_text, generate_advice=words.generate_advice,
+        )
         if refusal is not None:
             return issues + [refusal]
 
@@ -671,7 +689,7 @@ def sync_kicad_chooser(
             Severity.WARNING,
             "chooser.keeps_changing",
             "KiCad's settings kept changing while you were asked; nothing "
-            f"was written. Try {PIN_ACTION_TEXT} again.",
+            f"was written. Try {words.retry_hint} again.",
         )]
 
     if names:
