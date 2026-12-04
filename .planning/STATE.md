@@ -4,17 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 20
 current_phase_name: Python 3.14 Minimum
+current_plan: 3
 status: executing
-stopped_at: Completed 20-01-PLAN.md
-last_updated: "2026-12-04T20:31:21.071Z"
+stopped_at: Completed 20-02-PLAN.md
+last_updated: "2026-12-04T20:37:02.351Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: 7e8bdf5e286f4bdfda1d1cb05a8610bdc500559e
+state_head: f8584a0c190f9264ba813bebf0635937d2df2f48
 progress:
   total_phases: 8
   completed_phases: 6
   total_plans: 125
-  completed_plans: 121
+  completed_plans: 122
   percent: 75
 ---
 
@@ -30,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 20 (Python 3.14 Minimum) — EXECUTING
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 5
 Status: Ready to execute plan 20-02
 Last activity: 2026-12-04 — Completed 20-01 (Python version guard)
@@ -163,6 +164,7 @@ Progress: [████████░░] 75%
 | Phase 19 P09 | 10 min | 3 tasks | 8 files |
 | Phase 19 P10 | 45min | 3 tasks | 0 files |
 | Phase 20 P01 | 8 min | 3 tasks | 6 files |
+| Phase 20 P02 | 15 min | 2 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -306,6 +308,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-09 PD-6: the migration Result view's Pin button keeps calling _on_setup_chooser, which only pins; the tick's Pin-or-Unpin decision lives in _on_pin_item — A button named Pin must not unpin
 - [Phase 19]: 19-10: owner accepts the ticked Pin item and the Unpin question as shown; gap G-01 closed
 - [Phase 20]: 20-01: Python version guard lives in kicad_lib_manager/_pyversion.py (ASCII, old syntax); entry main() calls require() before importing startup; autouse _no_real_windows_box refuses a real Windows box in every test
+- [Phase 20]: 20-02: annotation gate reads with annotationlib Format.VALUE (never FORWARDREF/STRING), eval_str stays False so symbols.py keeps its future import; 3.10 grammar test removed
 
 ### Pending Todos
 
@@ -361,8 +364,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T20:31:18.800Z
-Stopped at: Completed 20-01-PLAN.md
+Last session: 2026-12-04T20:37:00.090Z
+Stopped at: Completed 20-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
