@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 19
 current_phase_name: Menu Regroup
 status: executing
-stopped_at: Completed 19-04-PLAN.md
-last_updated: "2026-12-04T14:15:21.977Z"
+stopped_at: Completed 19-05-PLAN.md
+last_updated: "2026-12-04T14:25:10.519Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: cd999c4fcbf0589d7dcac6ba665c6e6e5d641d75
+state_head: 464e2a5994bd1da3e5b5dc0d8209f75ac3769a77
 progress:
   total_phases: 8
   completed_phases: 5
   total_plans: 118
-  completed_plans: 114
+  completed_plans: 115
   percent: 63
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 19 (Menu Regroup) — READY TO EXECUTE
-Plan: 5 of 8
+Plan: 6 of 8
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 18 complete, transitioned to Phase 19
 
@@ -154,6 +154,7 @@ Progress: [██████░░░░] 63%
 | Phase 19 P02 | 15min | 3 tasks | 5 files |
 | Phase 19 P03 | 35 min | 2 tasks | 7 files |
 | Phase 19 P04 | 25 min | 3 tasks | 12 files |
+| Phase 19 P05 | 35 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -288,6 +289,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-02: catalog libraries in the path-variables dialog are grouped by (name, folder) in table order; a variable missing from the mapping uses its own name and After value
 - [Phase 19]: 19-03: the menu bar is File / Libraries / KiCad / Settings / Help; every moved action keeps its QAction object; Select All and Deselect All share the buttons' one enabled list; KiCad Path Variables... follows _library_actions_busy and calls _sync_path_vars(requested=True)
 - [Phase 19]: 19-04: the path-variable question with KiCad closed is the PathVarsDialog Now / After dialog behind the one seam MainWindow._exec_path_var_dialog; tests use tests/path_var_seam.py
+- [Phase 19]: 19-05: the on-demand Already-right short cut runs only for requested=True steps; the KiCad-check status-bar line restores the message it replaced
 
 ### Pending Todos
 
@@ -343,8 +345,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T14:15:19.433Z
-Stopped at: Completed 19-04-PLAN.md
+Last session: 2026-12-04T14:25:07.931Z
+Stopped at: Completed 19-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
