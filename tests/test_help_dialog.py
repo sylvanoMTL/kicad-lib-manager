@@ -1515,6 +1515,7 @@ def test_path_variable_section_says_when_it_stays_quiet():
     assert "asks nothing and only the log says so" in page
     assert "Set Path Variables..." in page
     assert "The question opens over the window you used." in page
+    assert "If you close that window before it shows, it opens over the main window." in page
 
 
 # Every key the outline carried before the Library Folder page; Phase 19 keeps the saved last section by name

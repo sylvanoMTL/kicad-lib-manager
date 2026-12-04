@@ -2536,3 +2536,91 @@ def test_path_variable_dialogs_follow_the_asked_rule(make_window, qtbot, monkeyp
         (title, ("KiCad is open.",), "warning", True, True),
     ]
     assert asked == [True, True]
+
+
+def _asking_sync(monkeypatch, issues, calls):
+    """A stand-in for the path-variable sync that asks its question once, then answers with `issues`."""
+
+    def fake_sync(root, *, running=None, confirm=None, **kwargs):
+        calls.append(True)
+        confirm([("KICAD_LIB_GITHUB", None, "C:/x")])
+        return list(issues)
+
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
+
+
+def test_deleted_origin_sends_the_question_to_the_main_window(qtbot, make_window, monkeypatch, dialogs):
+    """WR-01: an origin window deleted before the question shows is treated like none: the main window is used."""
+    import shiboken6
+    from PySide6.QtWidgets import QDialog
+
+    w = make_window([ScanResult()])
+    parents = []
+
+    def recorder(self, title, text, buttons, default):
+        parents.append(self._question_parent)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(main_window.MainWindow, "_question", recorder)
+    sync_calls = []
+    _asking_sync(monkeypatch, [Issue(Severity.WARNING, "config.kicad_running", "KiCad is open.")], sync_calls)
+    origin = QDialog()
+    w._sync_path_vars(origin=origin)
+    shiboken6.delete(origin)
+    assert not shiboken6.isValid(origin)
+    qtbot.waitUntil(lambda: not w._path_var_busy, timeout=5000)
+    assert parents == [None]
+    assert [(c.title, c.parent is w) for c in dialogs.calls] == [("KiCad Path Variables", True)]
+    assert w._dialog_parent(origin) is w
+    assert w._path_var_origin is None and w._question_parent is None
+    assert w._switch_refusal() is None
+    # a later offer runs to its end
+    w._sync_path_vars()
+    qtbot.waitUntil(lambda: not w._path_var_busy, timeout=5000)
+    assert len(sync_calls) == 2
+
+
+def test_deleted_origin_builds_the_kicad_open_box_on_the_main_window(qtbot, make_window, monkeypatch):
+    """WR-01: the KiCad-open box is built on the main window when the origin window is gone; the step ends."""
+    import shiboken6
+    from PySide6.QtWidgets import QDialog
+
+    w = make_window([ScanResult()])
+    make_window.running = ["kicad"]
+    kept = []
+
+    def ask(self, changes, names):
+        box, answers = self._kicad_open_box(changes, names)
+        kept.append(box.parent())
+        box.deleteLater()
+        return ConfirmAnswer.DECLINE
+
+    monkeypatch.setattr(main_window.MainWindow, "_ask_kicad_open", ask)
+    origin = QDialog()
+    w._sync_path_vars(origin=origin)
+    shiboken6.delete(origin)
+    qtbot.waitUntil(lambda: not w._path_var_busy, timeout=5000)
+    assert len(kept) == 1 and kept[0] is w
+    assert not w._path_var_busy
+    assert w._switch_refusal() is None
+
+
+def test_path_variable_step_ends_when_its_question_raises(qtbot, make_window, monkeypatch):
+    """WR-01: a box that cannot open must not leave the step busy for the rest of the session."""
+    w = make_window([ScanResult()])
+
+    def failing(self, title, text, buttons, default):
+        raise RuntimeError("box failed")
+
+    monkeypatch.setattr(main_window.MainWindow, "_question", failing)
+    _asking_sync(monkeypatch, [], [])
+    w._offer_from_switch = True
+    w._catalog_finish_after_vars = True
+    with qtbot.capture_exceptions() as captured:
+        w._sync_path_vars()
+        qtbot.waitUntil(lambda: not w._path_var_busy, timeout=5000)
+    assert len(captured) == 1 and captured[0][0] is RuntimeError
+    assert not w._path_var_busy
+    assert w._path_var_origin is None and w._question_parent is None
+    assert not w._offer_from_switch and not w._catalog_finish_after_vars
+    assert w._switch_refusal() is None

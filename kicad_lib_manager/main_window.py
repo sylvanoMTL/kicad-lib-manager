@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont, QFontMetrics, QKeySequence
+import shiboken6
 
 from . import kicad_project, scan_cache
 from .atomic_check import is_atomic
@@ -2987,7 +2988,7 @@ class MainWindow(QMainWindow):
         # The step asks: a warning or an error after the answer is said in a dialog (WR-03). The question opens
         # over the window the step started from; its signature stays (many tests replace _question)
         self._path_var_asked = True
-        self._question_parent = self._path_var_origin
+        self._question_parent = self._live_origin()
         try:
             return self._ask_path_var_changes(changes, names)
         finally:
@@ -3075,6 +3076,17 @@ class MainWindow(QMainWindow):
         self._refresh_library_actions()
         self._start_path_var_check()
 
+    def _live_origin(self):
+        """The window the step started from while its Qt object still exists, else None.
+
+        Qt is never handed a deleted window as a parent (WR-01): the migration or catalog window can be closed
+        while the step's check runs, and a box built on it would raise inside the slot.
+        """
+        origin = self._path_var_origin
+        if origin is not None and shiboken6.isValid(origin):
+            return origin
+        return None
+
     def _start_path_var_check(self):
         # kicad_running is looked up at call time so tests can replace the module attribute
         worker = TaskWorker(lambda progress: kicad_running(), parent=self)
@@ -3096,48 +3108,58 @@ class MainWindow(QMainWindow):
             if self._catalog_finish_after_vars:
                 self._end_catalog_finishing()
             return
-        names = list(names)
-        issues = sync_kicad_path_vars(
-            self._root,
-            running=lambda: names,
-            confirm=lambda changes: self._confirm_path_var_changes(changes, names),
-            extra_vars=self._catalog_vars(),
-        )
-        self._log_issues(issues)
-        if any(issue.code == "config.retry" for issue in issues):
-            # Retry: look again; with KiCad closed the normal Yes/No question follows, so
-            # nothing is written without a confirm. _path_var_busy stays set meanwhile.
-            self._start_path_var_check()
-            return
-        # A4: a warning or an error of the step is also said in one dialog (the log lines above stay); the user's
-        # own answers (Retry, No) say nothing, and KiCad being open is the only warning of a step that is done.
-        # WR-03: an offer that came by itself and never asked anything stays in the log (a machine without
-        # KiCad settings would otherwise get a second box after every Generate Tables); only a step the user
-        # asked for, or one that asked its question, says its warnings and errors
-        if self._path_var_requested or self._path_var_asked:
-            self._notify_issues(
-                _PATH_VARS_TITLE, issues, ("config.kicad_running",), ("config.retry", "config.declined"),
-                origin=self._path_var_origin,
+        try:
+            names = list(names)
+            issues = sync_kicad_path_vars(
+                self._root,
+                running=lambda: names,
+                confirm=lambda changes: self._confirm_path_var_changes(changes, names),
+                extra_vars=self._catalog_vars(),
             )
-        if self._offer_from_switch:
-            self._offer_from_switch = False
-            if any(issue.code == "config.declined" for issue in issues):
-                kicad_folder = configured_library_folder(config_base=CHECKOUT_CONFIG_BASE)
-                where = (f"KiCad still points at {kicad_folder}." if kicad_folder
-                         else "KiCad's KICAD_LIB_GITHUB is not set.")
-                self._log.log(
-                    f"{where} Generate Tables and Install Part will offer the change again.",
-                    "info",
+            self._log_issues(issues)
+            if any(issue.code == "config.retry" for issue in issues):
+                # Retry: look again; with KiCad closed the normal Yes/No question follows, so
+                # nothing is written without a confirm. _path_var_busy stays set meanwhile.
+                self._start_path_var_check()
+                return
+            # A4: a warning or an error of the step is also said in one dialog (the log lines above stay); the
+            # user's own answers (Retry, No) say nothing, and KiCad being open is the only warning of a step that
+            # is done. WR-03: an offer that came by itself and never asked anything stays in the log (a machine
+            # without KiCad settings would otherwise get a second box after every Generate Tables); only a step
+            # the user asked for, or one that asked its question, says its warnings and errors
+            if self._path_var_requested or self._path_var_asked:
+                self._notify_issues(
+                    _PATH_VARS_TITLE, issues, ("config.kicad_running",), ("config.retry", "config.declined"),
+                    origin=self._live_origin(),
                 )
-        self._end_path_var_step()
-        # KiCad's settings may have changed: the amber note and Use KiCad's Folder follow them
-        self._refresh_root_tag()
-        self._refresh_library_actions()
-        if self._catalog_finish_after_vars:
-            self._end_catalog_finishing()
-        if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
-            self._focus_after_scan = False
-            self._apply_focus()
+            if self._offer_from_switch:
+                self._offer_from_switch = False
+                if any(issue.code == "config.declined" for issue in issues):
+                    kicad_folder = configured_library_folder(config_base=CHECKOUT_CONFIG_BASE)
+                    where = (f"KiCad still points at {kicad_folder}." if kicad_folder
+                             else "KiCad's KICAD_LIB_GITHUB is not set.")
+                    self._log.log(
+                        f"{where} Generate Tables and Install Part will offer the change again.",
+                        "info",
+                    )
+            self._end_path_var_step()
+            # KiCad's settings may have changed: the amber note and Use KiCad's Folder follow them
+            self._refresh_root_tag()
+            self._refresh_library_actions()
+            if self._catalog_finish_after_vars:
+                self._end_catalog_finishing()
+            if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
+                self._focus_after_scan = False
+                self._apply_focus()
+        except BaseException:
+            # WR-01: a box that cannot open (or any other failure of the step) must not leave the step busy for
+            # the rest of the session: every folder switch would be refused and every later offer skipped
+            self._offer_from_switch = False
+            self._end_path_var_step()
+            self._refresh_library_actions()
+            if self._catalog_finish_after_vars:
+                self._end_catalog_finishing()
+            raise
 
     def _end_path_var_step(self):
         """The step is over: another can start, and nothing of this one's window or answers carries on."""
@@ -3333,11 +3355,11 @@ class MainWindow(QMainWindow):
     def _dialog_parent(self, origin=None):
         """The window an outcome dialog opens over: the window the action started from.
 
-        `origin` when given; else the open migration window, else the open import window (both are
+        `origin` when given and its Qt object still exists (a deleted window counts as none); else the open migration window, else the open import window (both are
         window-modal, so an action of the main window that runs while one is open came from it); else
         the main window.
         """
-        if origin is not None:
+        if origin is not None and shiboken6.isValid(origin):
             return origin
         if self._migration_dialog is not None:
             return self._migration_dialog
