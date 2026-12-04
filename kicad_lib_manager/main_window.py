@@ -996,6 +996,9 @@ class MainWindow(QMainWindow):
         busy = self._library_actions_busy(running)
         self._act_new_collection.setEnabled(not busy)
         self._act_choose_folder.setEnabled(not busy)
+        # The dialog must not open while the folder or the catalog's variables can change under it;
+        # _library_actions_busy already counts the path-variable step itself
+        self._act_path_vars.setEnabled(not busy)
         self._recent_menu.menuAction().setEnabled(bool(self._recent_menu.actions()) and not busy)
 
         configured = configured_library_folder(config_base=CHECKOUT_CONFIG_BASE)
@@ -1894,6 +1897,9 @@ class MainWindow(QMainWindow):
     def _refresh_tick_lock(self, reason: str):
         """Lock the ticks while the box holds no usable project, and decide Select All and Deselect All (A8, A10).
 
+        The two buttons at the Symbols heading and the two Libraries menu items are set here together, from the one
+        list below, so they cannot disagree (Phase 19, D-03).
+
         The ticks are the libraries of a project, so they can be changed only once a project is picked: the same
         reason that greys out Generate Tables locks both trees. A running scan or the catalog refresh disables the
         two buttons with no tip of their own; the lock's tip comes back when that ends while the box still holds no
@@ -1906,10 +1912,19 @@ class MainWindow(QMainWindow):
         self._tree.set_ticks_locked(locked, tip if locked else "")
         busy = self._scan_running or self._refreshing
         shown = tip if locked and not busy else ""
-        for button in (self._select_all_btn, self._deselect_all_btn):
-            button.setEnabled(not busy and not locked)
+        for button, action, enabled_tip in (
+            (self._select_all_btn, self._act_select_all, _SELECT_ALL_TIP),
+            (self._deselect_all_btn, self._act_deselect_all, _DESELECT_ALL_TIP),
+        ):
+            enabled = not busy and not locked
+            button.setEnabled(enabled)
             button.setToolTip(shown)
             button.setStatusTip(shown)
+            # The menu item follows the same list (D-03): the lock text as tooltip and status tip while locked, only
+            # its status tip while enabled, nothing while a scan or the refresh covers the trees
+            action.setEnabled(enabled)
+            action.setToolTip(shown)
+            action.setStatusTip(shown or (enabled_tip if enabled else ""))
 
     def _refresh_migrate_action(self):
         """Enable Migrate exactly when Custom still has something to migrate (D-13).
