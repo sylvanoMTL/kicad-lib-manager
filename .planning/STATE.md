@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 18
 current_phase_name: Project-Local Table Model
 status: verifying
-stopped_at: Completed 18-29-PLAN.md
-last_updated: "2026-12-04T10:03:26.908Z"
+stopped_at: Completed 18-30-PLAN.md
+last_updated: "2026-12-04T10:45:54.331Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 18 execution started
-state_head: 1952ca9e888bf9a984574d796912f7a72abb58de
+state_head: eb43f6bef2ed9648dbc6ccf22a9c5508cccacf26
 progress:
   total_phases: 8
   completed_phases: 4
-  total_plans: 108
-  completed_plans: 108
+  total_plans: 110
+  completed_plans: 109
   percent: 50
 ---
 
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 ## Current Position
 
-Phase: 18 (Project-Local Table Model) — READY FOR VERIFICATION
-Plan: 29 of 29 executed
-Status: All 29 plans executed; the third gap round (18-26..18-29) closed the 18-25 gaps G1 to G3 (gate green, owner confirmed A11, A12, A13 on KiCad 10); open follow-up A14 (Rescan beside the Import button, layout only) for a fourth gap round
+Phase: 18 (Project-Local Table Model) — FOURTH GAP ROUND IN PROGRESS
+Plan: 30 of 31 executed
+Status: 18-30 executed (A14 Rescan beside the Import button, WR-01 path-variable step with a deleted origin window, IN-01..IN-04); next is 18-31 (gate and the owner's one-picture look at A14)
 Last activity: 2026-12-02 — Phase 18 execution started
 
 Progress: [█████░░░░░] 50%
@@ -147,6 +147,7 @@ Progress: [█████░░░░░] 50%
 | Phase 18 P27 | 35min | 3 tasks | 13 files |
 | Phase 18 P28 | 30 min | 2 tasks | 7 files |
 | Phase 18 P29 | 30min | 2 tasks | 0 files |
+| Phase 18 P30 | 8 min | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -275,6 +276,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 18]: 18-28: locked tick boxes are greyed by a column-0 delegate with two clipped paint passes (palette copy does not grey Fusion); the delegate reads the lock at paint time
 - [Phase 18]: 18-29: the third gap round closes green (full run 6519 passed, 5 skipped) and the owner confirmed A11, A12 and A13 on the real KiCad 10 with KiCad's real global lists unchanged
 - [Phase 18]: 18-29 A14 (owner request, layout only, for a fourth gap round): Rescan moves to the left of the action bar right after the green Import button, same height, nothing on the right
+- [Phase 18]: 18-30: A14 puts Rescan right after the green Import Part button at the same height (minimum height from the green button's size hint, native look, no widget at the right end); WR-01: a deleted origin window never parents a path-variable box (shiboken6.isValid) and the step always ends (except BaseException: end the step and re-raise)
 
 ### Pending Todos
 
@@ -330,8 +332,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T10:03:24.617Z
-Stopped at: Completed 18-29-PLAN.md
+Last session: 2026-12-04T10:45:52.294Z
+Stopped at: Completed 18-30-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

@@ -322,7 +322,7 @@ Plans:
   4. Generate states the table model (project-local, never global) and the User Guide explains it; when KiCad's global tables also list a managed library, the app warns that the project table shadows it.
 **Research flags**: D5 was decided by the owner on 2026-11-22: project-local tables only. Research had recommended a global default, so its deliverables built on global tables (such as a Destination defaulting to KiCad's config folder) no longer apply. Verify on KiCad 10 that a project table takes precedence over the global one and how `.lck` files behave (MEDIUM confidence).
 **Notes**: A `table_generator.remove_library_entries(dest, rel_prefix)` style removal covers TBL-05. Open for discuss-phase: what happens to the managed entries already in the owner's global tables (Generate never writes there; TBL-07 warns about them). PITFALLS.md 23, 24 (project tables shadow global ones by nickname).
-**Plans**: 29/31 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 executed (second round, UI-SPEC amendment 2), 4 gap-closure plans 18-26..18-29 executed (third round, UI-SPEC amendment 3), 2 gap-closure plans 18-30..18-31 planned (fourth round: UI-SPEC amendment 4 A14 and the third code review's WR-01, IN-01..IN-04); executors run sequentially on main
+**Plans**: 30/31 plans executed: 18-01..18-08 executed (7 code plans, then the gate and the owner check on a scratch KiCad project), 11 gap-closure plans 18-09..18-19 executed, 6 gap-closure plans 18-20..18-25 executed (second round, UI-SPEC amendment 2), 4 gap-closure plans 18-26..18-29 executed (third round, UI-SPEC amendment 3), 2 gap-closure plans 18-30..18-31 planned (fourth round: UI-SPEC amendment 4 A14 and the third code review's WR-01, IN-01..IN-04); executors run sequentially on main
 
 Plans:
 **Wave 1**
@@ -380,7 +380,7 @@ Gap closure, third round (from the 18-VERIFICATION.md re-verification after the 
 - [x] 18-29-PLAN.md — Gate (full run, skip budget, scan of tree and history) and a short owner look at A11, A12 and A13
 
 Gap closure, fourth round (from the 18-29 owner look, UI-SPEC amendment 4 A14, and the third code review 18-REVIEW.md WR-01, IN-01..IN-04; gap waves 1-2, one plan per wave):
-- [ ] 18-30-PLAN.md — Tracer: Rescan right after the green Import button at the same height, nothing at the right end of the bar (A14); the path-variable step never parents a box on a deleted window and always ends (WR-01); plan.refusals read directly, Source values, kicad_process docstring, the two Import Part actions (IN-01..IN-04)
+- [x] 18-30-PLAN.md — Tracer: Rescan right after the green Import button at the same height, nothing at the right end of the bar (A14); the path-variable step never parents a box on a deleted window and always ends (WR-01); plan.refusals read directly, Source values, kicad_process docstring, the two Import Part actions (IN-01..IN-04)
 - [ ] 18-31-PLAN.md — Gate (full run, skip budget, scan of tree and history) and the owner's one-picture look at A14
 **UI hint**: yes
 
@@ -446,7 +446,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 15. Choose Library Folder and New Collection | v3.0 | 16/16 | Complete    | 2026-11-23 |
 | 16. Repo Split | v3.0 | 18/18 | Complete    | 2026-11-26 |
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
-| 18. Project-Local Table Model | v3.0 | 29/31 | In Progress | - |
+| 18. Project-Local Table Model | v3.0 | 30/31 | In Progress | - |
 | 19. Menu Regroup | v3.0 | 0/TBD | Not started | - |
 | 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
