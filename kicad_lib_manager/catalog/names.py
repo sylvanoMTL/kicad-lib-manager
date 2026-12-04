@@ -7,12 +7,13 @@ from here. Qt-free.
 """
 
 from collections.abc import Collection
+from pathlib import Path
 
 from ..models import Issue
 from . import urls
 from . import curated as curated_list
 from .curated import CuratedEntry
-from .manifest import CatalogEntry, Manifest
+from .manifest import THIRD_PARTY_DIR, CatalogEntry, Manifest, path_vars
 
 
 def display_name(
@@ -54,3 +55,23 @@ def source_names(mf: Manifest, *, curated: Collection[CuratedEntry] | None = Non
     for entry in mf.libraries:
         mapping[entry.id] = display_name(entry.id, entry, curated=curated)
     return mapping
+
+
+def path_var_owners(
+    root: Path, mf: Manifest, *, curated: Collection[CuratedEntry] | None = None
+) -> dict[str, tuple[str, str]]:
+    """Every path variable the catalog gives to KiCad mapped to (the catalog name of its library, that library's folder).
+
+    The keys are exactly the variables manifest.path_vars gives for the record: it is called per entry, so a
+    name or folder its rules refuse is left out, and a variable two libraries both set belongs to the one
+    path_vars lets win (entries in id order). The folder is root/ThirdParty/<id> with forward slashes. The
+    path-variables dialog reads the name and the folder from here; nothing is read from disk. Qt-free.
+    """
+    base = str(root).replace("\\", "/")
+    owners: dict[str, tuple[str, str]] = {}
+    for entry in sorted(mf.libraries, key=lambda e: e.id.casefold()):
+        label = display_name(entry.id, entry, curated=curated)
+        folder = f"{base}/{THIRD_PARTY_DIR}/{entry.id}"
+        for name in path_vars(root, [entry]):
+            owners[name] = (label, folder)
+    return owners
