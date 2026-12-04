@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 20
 current_phase_name: Python 3.14 Minimum
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 20-02-PLAN.md
-last_updated: "2026-12-04T20:37:02.351Z"
+stopped_at: Completed 20-03-PLAN.md
+last_updated: "2026-12-04T20:45:41.308Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: f8584a0c190f9264ba813bebf0635937d2df2f48
+state_head: 292110b321a7b396c0bd50ccca49ffc7b92d7a35
 progress:
   total_phases: 8
   completed_phases: 6
   total_plans: 125
-  completed_plans: 122
+  completed_plans: 123
   percent: 75
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 20 (Python 3.14 Minimum) — EXECUTING
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 5
 Status: Ready to execute plan 20-02
 Last activity: 2026-12-04 — Completed 20-01 (Python version guard)
@@ -165,6 +165,7 @@ Progress: [████████░░] 75%
 | Phase 19 P10 | 45min | 3 tasks | 0 files |
 | Phase 20 P01 | 8 min | 3 tasks | 6 files |
 | Phase 20 P02 | 15 min | 2 tasks | 1 files |
+| Phase 20 P03 | 8min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -309,6 +310,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-10: owner accepts the ticked Pin item and the Unpin question as shown; gap G-01 closed
 - [Phase 20]: 20-01: Python version guard lives in kicad_lib_manager/_pyversion.py (ASCII, old syntax); entry main() calls require() before importing startup; autouse _no_real_windows_box refuses a real Windows box in every test
 - [Phase 20]: 20-02: annotation gate reads with annotationlib Format.VALUE (never FORWARDREF/STRING), eval_str stays False so symbols.py keeps its future import; 3.10 grammar test removed
+- [Phase 20]: 20-03: Severity is a StrEnum pinned by a characterization test; zstd ImportError guard kept (comment reworded); regex opcode test deleted
 
 ### Pending Todos
 
@@ -364,8 +366,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T20:37:00.090Z
-Stopped at: Completed 20-02-PLAN.md
+Last session: 2026-12-04T20:45:38.603Z
+Stopped at: Completed 20-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
