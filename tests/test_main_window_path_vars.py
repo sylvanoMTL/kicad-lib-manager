@@ -197,6 +197,23 @@ def test_the_check_line_gives_the_status_bar_back(qtbot, make_path_window):
     assert window.statusBar().currentMessage() == "Installed part X into Atomic_Y"
 
 
+def test_the_given_back_status_message_is_timed_not_permanent(qtbot, make_path_window, monkeypatch):
+    # IN-01: a timed message (Installed X into Y, 5 s) must not turn permanent after the check line replaced it
+    monkeypatch.setattr(main_window, "_STATUS_GIVEBACK_MS", 50)
+    window = make_path_window()
+    write_common(make_path_window.config_base, {})
+    window.statusBar().showMessage("Installed part X into Atomic_Y", 5000)
+    make_path_window.gate = threading.Event()
+
+    window._act_path_vars.trigger()
+    assert window.statusBar().currentMessage() == CHECKING
+    make_path_window.gate.set()
+    settle(qtbot, window)
+    assert window.statusBar().currentMessage() == "Installed part X into Atomic_Y"
+
+    qtbot.waitUntil(lambda: window.statusBar().currentMessage() == "", timeout=5000)
+
+
 def test_catalog_button_shows_already_right_over_its_window(qtbot, make_path_window, dialogs):
     window, _ = matching_window(make_path_window)
     stand_in = QWidget()

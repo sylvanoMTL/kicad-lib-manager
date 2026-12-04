@@ -218,6 +218,8 @@ _TICKS_LOCKED_TEXT = "Pick a KiCad project first: the ticks are the libraries of
 _CHECKING_TEXT = "Checking the folder..."
 # The status bar while a path-variable step asks whether KiCad is open (D-10)
 _CHECKING_KICAD_TEXT = "Checking whether KiCad is open..."
+# How long the status-bar message the check line replaced is shown again (it was most likely timed itself)
+_STATUS_GIVEBACK_MS = 3000
 _MODEL_LINE_TEXT = "Library lists are written into this KiCad project."
 _MODEL_LINE_TIP = (
     "KiCad reads a project's own library lists before its global lists, so each project can use a different "
@@ -3263,7 +3265,7 @@ class MainWindow(QMainWindow):
         # message set meanwhile stays
         if self.statusBar().currentMessage() == _CHECKING_KICAD_TEXT:
             if self._status_before_check:
-                self.statusBar().showMessage(self._status_before_check)
+                self.statusBar().showMessage(self._status_before_check, _STATUS_GIVEBACK_MS)
             else:
                 self.statusBar().clearMessage()
             self._status_before_check = ""
