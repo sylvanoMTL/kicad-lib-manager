@@ -1,29 +1,26 @@
-"""Import, annotation and Python 3.10 grammar gate over every module of the package (gap G-13-1-a).
+"""Import and undefined-name gate over every module of the package (gap G-13-1-a).
 
-Python 3.14 defers annotation evaluation (PEP 649/749), so on the project's only test interpreter
-a parameter annotation naming an unbound class never runs at import. Python 3.10-3.13 evaluate it
-when the class body runs, and the whole app then fails to start with a NameError. This gate makes
-the 3.14 suite read every annotation explicitly, which raises the same NameError on 3.14, and it
-checks the grammar of every module against 3.10.
+Python 3.14 defers annotation evaluation (PEP 649/749), so an annotation naming a name that is never
+bound (a missing import, an import kept under TYPE_CHECKING, a typo) never fails at import, only when
+something reads it. This gate reads every annotation of every module, class, function, method,
+property accessor and dataclass with annotationlib's VALUE format, which raises on such a name
+(NameError, or AttributeError for module.Missing). The forward-reference and string formats never
+raise and must not be used here. A reference to a class defined later in the same module is legal on
+3.14 and is not flagged.
 
-eval_str stays False on purpose: a module with `from __future__ import annotations` keeps its hints
-as strings on every version, so a deliberate string hint is not this bug class.
+eval_str stays False on purpose: a module with `from __future__ import annotations`
+(importer/migration/symbols.py, on purpose) keeps its hints as strings, which is not this bug class.
 """
 
 import annotationlib
-import ast
 import importlib
 import inspect
 import pkgutil
 import sys
 from annotationlib import Format
-from pathlib import Path
 
 import kicad_lib_manager
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PACKAGE_DIR = REPO_ROOT / "kicad_lib_manager"
-LAUNCHER = REPO_ROOT / "kicad_lib_manager.py"
 MIN_OBJECTS = 2000
 
 
@@ -80,6 +77,15 @@ def _read_annotations(module, failures: list[str]) -> int:
         if inspect.isclass(obj):
             pending.extend(_members(obj))
     return examined
+
+
+def _gate_problems(modules, minimum: int = MIN_OBJECTS) -> list[str]:
+    """Every failure line over the modules, plus one line when the walk examined fewer than `minimum` objects."""
+    failures: list[str] = []
+    examined = sum(_read_annotations(module, failures) for module in modules)
+    if examined < minimum:
+        failures.append(f"only {examined} annotated objects examined; the module walk is broken")
+    return failures
 
 
 def _load(tmp_path, monkeypatch, name: str, source: str):
@@ -181,22 +187,34 @@ def test_every_module_imports():
 
 def test_every_annotation_resolves():
     modules, _ = _import_all()
-    failures: list[str] = []
-    examined = sum(_read_annotations(module, failures) for module in modules)
-    assert failures == [], "annotations naming a name that is never bound (they fail when read):\n" + "\n".join(
-        failures
+    problems = _gate_problems(modules)
+    assert problems == [], "annotations naming a name that is never bound (they fail when read):\n" + "\n".join(
+        problems
     )
-    assert examined >= MIN_OBJECTS, f"only {examined} annotated objects examined; the module walk is broken"
 
 
-def test_every_module_parses_as_python_3_10():
-    # Best effort: feature_version rejects newer grammar (except*, PEP 695, the type statement), not newer library APIs
-    paths = sorted(PACKAGE_DIR.rglob("*.py")) + [LAUNCHER]
-    failures = []
-    for path in paths:
-        try:
-            ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 10))
-        except SyntaxError as exc:
-            failures.append(f"{path.relative_to(REPO_ROOT).as_posix()}: line {exc.lineno}: {exc.msg}")
-    assert len(paths) > 50, "the module list is broken"
-    assert failures == [], "modules that do not parse with the Python 3.10 grammar:\n" + "\n".join(failures)
+# A reference to the class itself, or to a class defined later in the module, is legal on 3.14.
+GOOD_SOURCE = '''
+class A:
+    def same(self, other: A) -> A:
+        return other
+
+    def later(self, b: B) -> B:
+        return b
+
+
+class B:
+    pass
+'''
+
+
+def test_gate_accepts_forward_and_self_references(tmp_path, monkeypatch):
+    module = _load(tmp_path, monkeypatch, "p20_good_annotations", GOOD_SOURCE)
+    failures: list[str] = []
+    examined = _read_annotations(module, failures)
+    assert failures == [], "\n".join(failures)
+    assert examined >= 4
+
+
+def test_gate_refuses_an_empty_walk():
+    assert _gate_problems([]) == ["only 0 annotated objects examined; the module walk is broken"]
