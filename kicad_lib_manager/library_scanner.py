@@ -130,32 +130,70 @@ def _only_vars_changed(before: dict, after: dict, desired: dict[str, str]) -> bo
 _prune_backups = fsutil.prune_backups
 
 
-def _path_var_refusal(repo_root: Path, repo_str: str, old_vars: dict) -> Issue | None:
+def _path_var_refusal(repo_root: Path, repo_str: str) -> Issue | None:
     """A WARNING when the library folder is a git worktree, else None.
 
     Another folder than KiCad's KICAD_LIB_GITHUB is no longer refused: the change is
     offered through the confirm like any other (owner decision 2026-11-23).
     """
     if (repo_root / ".git").is_file():
-        configured = old_vars.get("KICAD_LIB_GITHUB")
-        shown = configured if isinstance(configured, str) and configured.strip() else "(not set)"
         return Issue(
             Severity.WARNING,
             "config.worktree_refused",
-            f"Not changing KiCad path variables: the library folder {repo_str} is a git "
-            f"worktree. KICAD_LIB_GITHUB stays {shown}. Choose the library checkout "
-            f"itself as the library folder to update them.",
+            f"This library folder ({repo_str}) is a second working copy of the library, "
+            f"so the path variables were not changed. Open the main copy of the library "
+            f"instead (Settings > Library Folder > Open Library Collection...).",
         )
     return None
 
 
 _PATH_VAR_PASSES = 3  # how often the confirm may be asked again when the file keeps changing
 
+# What the path-variable step says it did not do; the Pin step passes its own to _read_config
+PATH_VARS_CONSEQUENCE = "the path variables were not changed"
 
-def _read_config(config_file: Path) -> tuple[fsutil.SourceText, dict, dict] | Issue:
-    """Read kicad_common.json: (source, parsed config, environment.vars) or the reason it cannot be used."""
+
+def _dir_not_found_issue() -> Issue:
+    """The refusal when KiCad's settings folder is missing (one definition for every caller)."""
+    return Issue(
+        Severity.WARNING,
+        "config.dir_not_found",
+        f"KiCad's settings were not found, so {PATH_VARS_CONSEQUENCE}. "
+        f"Start KiCad once, close it, then try again.",
+    )
+
+
+def _config_not_found_issue(config_dir: Path) -> Issue:
+    """The refusal when the newest KiCad settings folder holds no settings file."""
+    return Issue(
+        Severity.WARNING,
+        "config.not_found",
+        f"KiCad's settings file was not found, so {PATH_VARS_CONSEQUENCE}. "
+        f"Start KiCad {config_dir.name} once, close it, then try again.",
+    )
+
+
+def _read_config(config_file: Path, consequence: str = PATH_VARS_CONSEQUENCE) -> tuple[fsutil.SourceText, dict, dict] | Issue:
+    """Read kicad_common.json: (source, parsed config, environment.vars) or the reason it cannot be used.
+
+    Every refusal sentence ends with the consequence its caller supplies: the path-variable step says
+    the path variables were not changed, the Pin step that the Atomic libraries were not pinned.
+    """
     src = fsutil.read_source(config_file)
     if isinstance(src, Issue):
+        if src.code == "fs.read_failed":
+            return Issue(
+                src.severity,
+                src.code,
+                f"KiCad's settings file could not be read, so {consequence}. "
+                f"Close any program that has it open, then try again.",
+            )
+        if src.code == "fs.bad_encoding":
+            return Issue(
+                src.severity,
+                src.code,
+                f"KiCad's settings file is not plain text (it may be damaged), so {consequence}.",
+            )
         return src
     try:
         config = json.loads(src.text)
@@ -163,8 +201,8 @@ def _read_config(config_file: Path) -> tuple[fsutil.SourceText, dict, dict] | Is
         return Issue(
             Severity.ERROR,
             "config.bad_json",
-            f"Could not read KiCad's settings file: invalid JSON at line {e.lineno}, "
-            f"col {e.colno}; nothing was written",
+            f"KiCad's settings file cannot be read (it may be damaged near line {e.lineno}), "
+            f"so {consequence}.",
         )
 
     # KiCad 7 and 8 write "vars": null, so None counts as an empty object
@@ -179,8 +217,7 @@ def _read_config(config_file: Path) -> tuple[fsutil.SourceText, dict, dict] | Is
         return Issue(
             Severity.ERROR,
             "config.bad_shape",
-            "KiCad's settings file has an unexpected structure "
-            "(its path variables section cannot be read); nothing was written",
+            f"KiCad's settings file has an unexpected layout, so {consequence}.",
         )
     return src, config, old_vars
 
@@ -311,20 +348,11 @@ def sync_kicad_path_vars(
     """
     config_dir = find_kicad_config_dir(config_base)
     if not config_dir:
-        return [Issue(
-            Severity.WARNING,
-            "config.dir_not_found",
-            "Could not find KiCad config directory; path variables were not set",
-        )]
+        return [_dir_not_found_issue()]
 
     config_file = config_dir / "kicad_common.json"
     if not config_file.exists():
-        return [Issue(
-            Severity.WARNING,
-            "config.not_found",
-            f"KiCad config not found: {config_file} "
-            f"(start and close KiCad {config_dir.name} once, then Generate again)",
-        )]
+        return [_config_not_found_issue(config_dir)]
 
     read = _read_config(config_file)
     if isinstance(read, Issue):
@@ -338,7 +366,7 @@ def sync_kicad_path_vars(
     if not set_issues:
         return issues
 
-    refusal = _path_var_refusal(repo_root, repo_str, old_vars)
+    refusal = _path_var_refusal(repo_root, repo_str)
     if refusal is not None:
         return issues + [refusal]
     if confirm is None:
@@ -371,7 +399,7 @@ def sync_kicad_path_vars(
         fresh_changes, issues, set_issues = _plan_changes(old_vars, desired)
         if not fresh_changes:
             return issues
-        refusal = _path_var_refusal(repo_root, repo_str, old_vars)
+        refusal = _path_var_refusal(repo_root, repo_str)
         if refusal is not None:
             return issues + [refusal]
         if fresh_changes == changes:

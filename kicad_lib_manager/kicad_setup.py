@@ -28,6 +28,8 @@ from .models import Issue, Severity
 # gap G-13-1-c): menu, Result view button, guide and log lines all read from these.
 PIN_ACTION_TEXT = "Pin Atomic Libraries in KiCad"
 PIN_REFUSAL_TEXT = "Not pinning the Atomic_ libraries in KiCad"
+# What the Pin step says it did not do when KiCad's settings file cannot be used (passed to _read_config)
+PIN_CONSEQUENCE = "the Atomic libraries were not pinned in KiCad"
 
 EESCHEMA_FILE = "eeschema.json"
 COMMON_FILE = "kicad_common.json"
@@ -443,7 +445,7 @@ def sync_kicad_chooser(
             f"(start and close KiCad {config_dir.name} once, then try again)",
         )]
 
-    read = _read_config(common_path)
+    read = _read_config(common_path, consequence=PIN_CONSEQUENCE)
     if isinstance(read, Issue):
         return [read]
     common_src, common_config, old_vars = read
@@ -519,7 +521,7 @@ def sync_kicad_chooser(
         # KiCad may have saved while the owner read the dialog: the write starts
         # from the files as they are now, never from the copy read before the
         # question (D-11)
-        read = _read_config(common_path)
+        read = _read_config(common_path, consequence=PIN_CONSEQUENCE)
         if isinstance(read, Issue):
             return [read]
         common_src, common_config, old_vars = read
