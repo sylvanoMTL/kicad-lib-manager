@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 20
 current_phase_name: Python 3.14 Minimum
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 20-03-PLAN.md
-last_updated: "2026-12-04T20:45:41.308Z"
+stopped_at: Completed 20-04-PLAN.md
+last_updated: "2026-12-04T20:51:50.198Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: 292110b321a7b396c0bd50ccca49ffc7b92d7a35
+state_head: 97030f516726baf62982f6b01c3ef773c4c71dcb
 progress:
   total_phases: 8
   completed_phases: 6
   total_plans: 125
-  completed_plans: 123
+  completed_plans: 124
   percent: 75
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 20 (Python 3.14 Minimum) — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 5
 Status: Ready to execute plan 20-02
 Last activity: 2026-12-04 — Completed 20-01 (Python version guard)
@@ -166,6 +166,7 @@ Progress: [████████░░] 75%
 | Phase 20 P01 | 8 min | 3 tasks | 6 files |
 | Phase 20 P02 | 15 min | 2 tasks | 1 files |
 | Phase 20 P03 | 8min | 3 tasks | 14 files |
+| Phase 20 P04 | 25 min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -311,6 +312,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 20]: 20-01: Python version guard lives in kicad_lib_manager/_pyversion.py (ASCII, old syntax); entry main() calls require() before importing startup; autouse _no_real_windows_box refuses a real Windows box in every test
 - [Phase 20]: 20-02: annotation gate reads with annotationlib Format.VALUE (never FORWARDREF/STRING), eval_str stays False so symbols.py keeps its future import; 3.10 grammar test removed
 - [Phase 20]: 20-03: Severity is a StrEnum pinned by a characterization test; zstd ImportError guard kept (comment reworded); regex opcode test deleted
+- [Phase 20]: 20-04: pyproject has no build-system table; requirements*.txt stay the install route; requires-python exactly >=3.14 pinned equal to _pyversion.MINIMUM by test
 
 ### Pending Todos
 
@@ -366,8 +368,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T20:45:38.603Z
-Stopped at: Completed 20-03-PLAN.md
+Last session: 2026-12-04T20:51:47.109Z
+Stopped at: Completed 20-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
