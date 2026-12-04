@@ -96,6 +96,26 @@ def test_help_shortcuts_complete():
     ):
         assert shortcut in page, shortcut
         assert action in page, action
+    # plan 19-06: every row names the menu the action is in, and the paragraph above the table names the five menus
+    assert "<th>Menu</th>" in page
+    rows = {
+        shortcut: menu for shortcut, menu in re.findall(
+            r"<tr><td><code>([^<]+)</code></td><td>.*?</td><td>([A-Za-z]+)</td></tr>", page,
+        )
+    }
+    assert rows == {
+        "Ctrl+I": "File", "Ctrl+Q": "File",
+        "Ctrl+Shift+R": "Libraries", "Ctrl+Shift+A": "Libraries", "Ctrl+Shift+M": "Libraries",
+        "Ctrl+Shift+L": "Libraries",
+        "Ctrl+G": "KiCad", "Ctrl+R": "KiCad",
+        "Ctrl+K": "Settings", "Ctrl+Shift+K": "Settings",
+        "F1": "Help",
+    }
+    text = _page_text("shortcuts")
+    before_table = text[:text.index("ShortcutActionMenu")]
+    for menu in ("File", "Libraries", "KiCad", "Settings", "Help"):
+        assert menu in before_table, menu
+    assert "<code>Ctrl+K</code></td><td>Set KiCad Footprint Path</td><td>Settings</td>" in page
 
 
 def test_help_generating_page_explains_pinning():
@@ -667,8 +687,9 @@ def test_catalog_page_opens_from_the_catalog_topic(qtbot):
 
 def test_catalog_page_names_the_window_and_the_buttons():
     page = _page_text("catalog")
+    assert "Libraries → Library Catalog..." in page
     for text in (
-        "File", "Library Catalog...", "Ctrl+Shift+L", "(2 updates)", "Search libraries", "Check for Updates",
+        "Libraries", "Library Catalog...", "Ctrl+Shift+L", "(2 updates)", "Search libraries", "Check for Updates",
         "Add This Library", "Download and Check", "Cancel Adding", "Add Library", "Discard Download",
         "Add by URL...", "Check Repository", "Update This Library", "Update Library", "Keep Current Version",
         "Cancel Updating", "Remove This Library", "Remove Library", "Keep Library", "Reinstall This Library",
@@ -732,8 +753,12 @@ def test_catalog_page_problems_and_path_variables():
     ):
         assert claim in problems, claim
     variables = _catalog_section("Path variables")
-    for claim in ("Change KiCad path variables?", "No is the default", "Set Path Variables...", "restart KiCad"):
+    for claim in (
+        "Change KiCad path variables?", "Keep Current Variables", "Set Path Variables...", "restart KiCad",
+        "Settings → KiCad Path Variables...", "Change Variables",
+    ):
         assert claim.casefold() in variables.casefold(), claim
+    assert "No is the default" not in variables
     # D-39: KiCad finds the 3D models of its add-ons itself
     assert "KiCad's add-on list need no path variable" in variables
     by_url = _catalog_section("Adding by web address")
@@ -1704,6 +1729,28 @@ def test_kicad_detection_page_names_the_settings_item():
     page = _page_text("kicad_detection")
     assert "Settings → Set KiCad Footprint Path..." in page
     assert "Ctrl+K" in page
+
+
+def test_guide_names_no_old_file_menu_path():
+    for key in HELP_PAGES:
+        text = _page_text(key)
+        assert "in the File menu" not in text, key
+        for path in re.findall(r"File → [A-Za-z' ]+(?:\.\.\.)?", text):
+            assert path.startswith("File → Import Part..."), (key, path)
+    selecting = _page_text("selecting")
+    for claim in ("Libraries → Select All", "Deselect All", "Libraries → Rescan Libraries", "Ctrl+Shift+R"):
+        assert claim in selecting, claim
+    assert "Libraries → Check Atomic Parts..." in _page_text("library_tree")
+    generating = _page_text("generating")
+    for claim in ("KiCad → Generate Tables", "Ctrl+G", "Settings → Pin Atomic Libraries in KiCad..."):
+        assert claim in generating, claim
+    assert "Libraries → Migrate to Atomic Libraries..." in _page_text("migrating")
+    assert "KiCad → Restore Backup..." in _page_text("restoring")
+    for key in ("generating", "importing"):
+        assert "Settings → Library Folder → Use KiCad's Folder" in _page_text(key), key
+    importing = _page_text("importing")
+    assert "File → Import Part..." in importing
+    assert "Set KiCad Footprint Path... in the Settings menu" in importing
 
 
 def _section_text(page_key: str, heading: str) -> str:
