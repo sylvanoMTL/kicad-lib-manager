@@ -611,6 +611,45 @@ def test_busy_press_keeps_the_tick_and_starts_nothing(qtbot, make_window, monkey
     assert w._act_setup_chooser.isChecked() is True
 
 
+@pytest.mark.parametrize("pinned", [True, False])
+def test_step_ends_cleanly_when_its_question_raises(qtbot, make_window, monkeypatch, pinned):
+    # WR-04: a failure inside the step must not leave it busy for the session, and the error is not swallowed
+    w = _all_pinned(make_window) if pinned else make_window()
+    assert _tick(w) is pinned
+
+    fake_question = main_window.MainWindow._question
+    failures = []
+
+    def boom(self, *args):
+        if not failures:
+            failures.append(1)
+            raise RuntimeError("the question could not open")
+        return fake_question(self, *args)
+
+    monkeypatch.setattr(main_window.MainWindow, "_question", boom)
+    refreshes = []
+    real_refresh = main_window.MainWindow._refresh_library_actions
+    monkeypatch.setattr(
+        main_window.MainWindow, "_refresh_library_actions",
+        lambda self: (refreshes.append(self._chooser_busy), real_refresh(self))[1],
+    )
+    with qtbot.capture_exceptions() as caught:
+        w._act_setup_chooser.trigger()
+        qtbot.waitUntil(lambda: not w._chooser_busy, timeout=30000)
+
+    assert w._chooser_busy is False
+    assert refreshes[-1] is False  # the actions were refreshed after the step ended
+    assert w._act_setup_chooser.isChecked() is pinned  # the tick shows the real state again
+    assert [type(error[1]) for error in caught] == [RuntimeError]
+    assert w._switch_refusal() is None  # nothing keeps a folder switch refused
+
+    # the next press works
+    make_window.answer = NO
+    w._act_setup_chooser.trigger()
+    settle(qtbot, w)
+    assert make_window.questions
+
+
 def test_migration_pin_button_never_unpins(qtbot, make_window):
     w = make_window(pinned_sym=("power", "Atomic_Connector"), pinned_fp=("Atomic_Footprints",))
     make_window.answer = YES

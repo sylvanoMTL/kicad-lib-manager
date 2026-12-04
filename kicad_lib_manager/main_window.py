@@ -3468,34 +3468,42 @@ class MainWindow(QMainWindow):
         if self._close_after_chooser:
             self._chooser_busy = False
             return
-        names = list(names)
-        unpin = self._chooser_unpin
-        if unpin:
-            issues = sync_kicad_chooser(
-                self._root, self._chooser_folder,
-                running=lambda: names,
-                confirm=lambda changes: self._confirm_chooser_changes(changes, names, unpin=True),
-                unpin=True,
+        retry = False
+        try:
+            names = list(names)
+            unpin = self._chooser_unpin
+            if unpin:
+                issues = sync_kicad_chooser(
+                    self._root, self._chooser_folder,
+                    running=lambda: names,
+                    confirm=lambda changes: self._confirm_chooser_changes(changes, names, unpin=True),
+                    unpin=True,
+                )
+            else:
+                issues = sync_kicad_chooser(
+                    self._root, self._chooser_folder,
+                    running=lambda: names,
+                    confirm=lambda changes: self._confirm_chooser_changes(changes, names),
+                )
+            self._log_issues(issues)
+            if any(issue.code == "chooser.retry" for issue in issues):
+                # Retry: look again; with KiCad closed the normal Yes/No question follows, so
+                # nothing is written without a confirm. _chooser_busy stays set meanwhile.
+                self._start_chooser_check()
+                retry = True
+                return
+            self._notify_issues(
+                _UNPIN_TITLE if unpin else _PIN_TITLE, issues, _PIN_DONE_WARNING_CODES,
+                ("chooser.retry", "chooser.declined", "chooser.unpin_declined"),
             )
-        else:
-            issues = sync_kicad_chooser(
-                self._root, self._chooser_folder,
-                running=lambda: names,
-                confirm=lambda changes: self._confirm_chooser_changes(changes, names),
-            )
-        self._log_issues(issues)
-        if any(issue.code == "chooser.retry" for issue in issues):
-            # Retry: look again; with KiCad closed the normal Yes/No question follows, so
-            # nothing is written without a confirm. _chooser_busy stays set meanwhile.
-            self._start_chooser_check()
-            return
-        self._notify_issues(
-            _UNPIN_TITLE if unpin else _PIN_TITLE, issues, _PIN_DONE_WARNING_CODES,
-            ("chooser.retry", "chooser.declined", "chooser.unpin_declined"),
-        )
-        self._chooser_busy = False
-        self._refresh_library_actions()
-        self._refresh_pin_tick()
+        finally:
+            # WR-04: whatever happened (a box that cannot open, a write that raised), the step ends: it
+            # must not stay busy for the rest of the session (every folder switch refused, the Pin item
+            # dead). The error itself is not swallowed. Only a Retry keeps the step going
+            if not retry:
+                self._chooser_busy = False
+                self._refresh_library_actions()
+                self._refresh_pin_tick()
 
     def _on_chooser_check_finished(self, worker):
         # QThread.finished arrives just before the thread ends, so this only joins a thread
