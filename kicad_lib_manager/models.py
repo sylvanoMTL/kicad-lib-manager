@@ -1,18 +1,14 @@
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     # Values equal the LogPanel.COLORS keys
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
     SUCCESS = "success"
-
-    def __str__(self) -> str:
-        # Python 3.10 has no StrEnum; on 3.12+ f-string formatting goes through __str__
-        return self.value
 
 
 @dataclass(frozen=True)

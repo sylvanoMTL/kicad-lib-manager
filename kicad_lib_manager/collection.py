@@ -3,7 +3,6 @@
 import os
 import shutil
 import stat
-import sys
 import tempfile
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -500,10 +499,7 @@ def _force_remove(func, path, _exc):
 
 def _remove_tree(folder: Path) -> None:
     """Delete a folder with everything in it, read-only files included (a plain rmtree fails on .git)."""
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=_force_remove)
-    else:
-        shutil.rmtree(folder, onerror=_force_remove)
+    shutil.rmtree(folder, onexc=_force_remove)
 
 
 def _write_new(path: Path, data: bytes) -> None:

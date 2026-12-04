@@ -56,7 +56,7 @@ try:  # lzma is optional in some Linux builds; zipfile then raises RuntimeError,
 except ImportError:
     _LZMA_ERRORS = ()
 
-try:  # Zstandard members are readable from Python 3.14; a damaged one raises ZstdError, which is not an OSError
+try:  # Zstandard members need the optional compression.zstd module (a Python built without libzstd lacks it, and zipfile guards the same import); a damaged member raises ZstdError, which is not an OSError
     from compression.zstd import ZstdError
 
     _ZSTD_ERRORS: tuple[type[Exception], ...] = (ZstdError,)

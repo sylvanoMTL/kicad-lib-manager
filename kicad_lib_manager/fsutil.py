@@ -328,10 +328,7 @@ def remove_tree(
         if not folder.exists() and not _is_link(folder):
             return None
         try:
-            if sys.version_info >= (3, 12):
-                shutil.rmtree(folder, onexc=_clear_read_only)
-            else:
-                shutil.rmtree(folder, onerror=_clear_read_only)
+            shutil.rmtree(folder, onexc=_clear_read_only)
             return None
         except FileNotFoundError:
             return None

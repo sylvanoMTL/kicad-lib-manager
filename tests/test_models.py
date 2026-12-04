@@ -1,4 +1,6 @@
 import dataclasses
+import json
+import pickle
 
 import pytest
 
@@ -16,6 +18,27 @@ def test_severity_values_equal_log_panel_color_keys():
 def test_severity_is_constructible_from_its_value():
     assert Severity("error") is Severity.ERROR
     assert Severity("success") is Severity.SUCCESS
+
+
+@pytest.mark.parametrize("severity", list(Severity))
+def test_severity_text_is_its_value_everywhere(severity):
+    value = severity.value
+    assert str(severity) == value
+    assert format(severity) == value
+    assert f"{severity}" == value
+    assert "%s" % severity == value
+    assert "{}".format(severity) == value
+    assert f"{severity:>10}" == f"{value:>10}"
+    assert json.dumps(severity) == json.dumps(value)
+    assert json.dumps({"k": severity}) == json.dumps({"k": value})
+    assert repr(severity) == "<Severity.%s: '%s'>" % (severity.name, value)
+    assert isinstance(severity, str)
+    assert severity == value
+    assert hash(severity) == hash(value)
+    assert Severity(value) is severity
+    assert pickle.loads(pickle.dumps(severity)) is severity
+    assert ",".join([severity, severity]) == value + "," + value
+    assert severity.upper() == value.upper()
 
 
 def test_issue_has_the_contract_fields_in_order():
