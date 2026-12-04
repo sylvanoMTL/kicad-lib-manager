@@ -607,11 +607,12 @@ def test_top_of_window_layout(qtbot, make_window):
     assert not [b for b in window.findChildren(QPushButton) if b.text() == "Change Folder..."]
     assert not [label for label in window.findChildren(QLabel) if label.text() == "KiCad project:"]
 
-    # A11: the action bar sits between the KiCad project box and the trees, Import Part on its left, Rescan on its right
+    # A11, A14: the action bar sits between the KiCad project box and the trees, Import Part on its left, Rescan right after it
     bar = window._action_bar
     assert bottom(project) <= top(bar) and bottom(bar) <= top(window._tree)
     assert window._import_bar_button.parent() is bar and window._rescan_btn.parent() is bar
     assert left(window._import_bar_button) < left(window._rescan_btn)
+    assert 0 <= left(window._rescan_btn) - (left(window._import_bar_button) + window._import_bar_button.width()) <= 12
 
     # Select All and Deselect All sit beside the Symbols heading of the trees, in that order; no Rescan or Import Part
     # button is on that row or on the Custom row
@@ -2025,6 +2026,18 @@ def test_action_bar_never_widens_the_window(qtbot, make_window):
     # the bar is narrower than the project box, which sets the window's minimum width
     assert window._action_bar.minimumSizeHint().width() < window._project_box.minimumSizeHint().width()
     assert with_bar <= 900
+
+    # A14: Rescan, as tall as the green button, changes neither the minimum width nor the minimum height
+    def minimum_size():
+        minimum_width()
+        return window.minimumSizeHint().width(), window.minimumSizeHint().height()
+
+    window._rescan_btn.hide()
+    without_rescan = minimum_size()
+    window._rescan_btn.show()
+    with_rescan = minimum_size()
+    assert with_rescan == without_rescan
+    assert window._action_bar.minimumSizeHint().height() <= window._import_bar_button.sizeHint().height()
 
 
 def test_long_project_names_elide(qtbot, make_window, tmp_path, make_project, monkeypatch):

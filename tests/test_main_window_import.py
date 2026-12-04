@@ -1246,7 +1246,6 @@ def test_action_bar_between_the_project_box_and_the_trees(qtbot, make_window, mo
     assert w._rescan_btn.toolTip() == "Rescan repository for libraries (Ctrl+Shift+R)"
     left = lambda widget: widget.mapTo(bar, QPoint(0, 0)).x()  # noqa: E731
     assert left(button) < left(w._rescan_btn)
-    assert bar.width() - (left(w._rescan_btn) + w._rescan_btn.width()) <= 12
 
     calls = []
     monkeypatch.setattr(w, "_open_import", lambda *args: calls.append(args))
@@ -1282,6 +1281,53 @@ def test_action_bar_between_the_project_box_and_the_trees(qtbot, make_window, mo
     for hidden in (w._root_source, w._root_tag, w._checkout_banner):
         hidden.hide()
     assert [child for child in box.findChildren(QWidget) if child.isVisibleTo(box)] == [w._root_path]
+
+
+def test_rescan_follows_the_import_button(qtbot, make_window, monkeypatch):
+    """A14: Rescan sits right after the green Import button at the same height; nothing is at the right end."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QSpacerItem, QWidget
+
+    w = make_window([scan_with()])
+    w.resize(1000, 700)
+    w.show()
+    qtbot.waitExposed(w)
+    bar = w._action_bar
+    layout = bar.layout()
+    # the layout order is the green button, Rescan and the stretch
+    assert layout.count() == 3
+    assert layout.itemAt(0).widget() is w._import_bar_button
+    assert layout.itemAt(1).widget() is w._rescan_btn
+    assert isinstance(layout.itemAt(2), QSpacerItem)
+    assert [c for c in bar.findChildren(QWidget) if c.isVisibleTo(bar)] == [w._import_bar_button, w._rescan_btn]
+    green, rescan = w._import_bar_button, w._rescan_btn
+    pos = lambda widget: widget.mapTo(bar, QPoint(0, 0))  # noqa: E731
+    gap = pos(rescan).x() - (pos(green).x() + green.width())
+    assert 0 <= gap <= 12
+    # same top and same height; Rescan's minimum height follows the green button's size hint
+    assert rescan.minimumHeight() == green.sizeHint().height()
+    assert pos(rescan).y() == pos(green).y()
+    assert rescan.height() == green.height()
+    # the rest of the row is empty
+    assert bar.width() - (pos(rescan).x() + rescan.width()) > bar.width() / 3
+    # Rescan keeps the normal look; the green button keeps the accent look
+    assert rescan.styleSheet() == ""
+    assert green.styleSheet() == theme.ACCENT_BUTTON_QSS
+    assert green.toolTip() == "Import a vendor package (Ctrl+I)"
+    assert rescan.toolTip() == "Rescan repository for libraries (Ctrl+Shift+R)"
+    assert w._act_import.shortcut() == QKeySequence("Ctrl+I")
+    assert w._act_rescan.shortcut() == QKeySequence("Ctrl+Shift+R")
+    # both buttons still act
+    calls = []
+    monkeypatch.setattr(w, "_open_import", lambda *args: calls.append(args))
+    green.click()
+    assert calls == [()]
+    rescans = []
+    monkeypatch.setattr(w, "_on_rescan", lambda *args: rescans.append(args))
+    rescan.clicked.disconnect()
+    rescan.clicked.connect(w._on_rescan)
+    rescan.click()
+    assert len(rescans) == 1
 
 
 def test_import_bar_button_is_green_with_readable_text(make_window):

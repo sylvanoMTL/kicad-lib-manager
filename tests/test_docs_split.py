@@ -224,6 +224,9 @@ def test_claude_md_describes_the_library_folder():
     assert "and, right-aligned, **Import Part...**" not in text
     assert "**Action bar**" in gui_behavior
     assert "**+ Import Part into Custom...**" in gui_behavior
+    # A14: Rescan follows the green button, nothing at the right end of the bar
+    assert "right after it **Rescan**" in gui_behavior
+    assert "on the right **Rescan**" not in gui_behavior
     assert "**Select All / Deselect All**:" in gui_behavior
     assert "**Select All / Deselect All / Rescan**" not in gui_behavior
     assert "is a small button on the" not in gui_behavior

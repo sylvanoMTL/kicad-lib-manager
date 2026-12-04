@@ -1478,16 +1478,19 @@ def test_help_library_folder_page():
     importing = _page_text("importing")
     assert "no parent option is shown" in importing
     assert "visible without scrolling" in importing
-    # A11: the action bar holds Import Part and Rescan; neither is in the Library collection box
-    assert "+ Import Part into Custom... button on the left and Rescan on the right" in page
+    # A11, A14: the action bar holds Import Part and Rescan right after it; neither is in the Library collection box
+    assert "+ Import Part into Custom... button and Rescan right after it" in page
+    assert "Rescan on the right" not in page
     assert "Rescan sits beside Select All and Deselect All" not in page
     assert "are in the same box, because they act" not in page
     assert "Custom row" not in page and "Custom row" not in importing
     assert "+ Import Part into Custom... button in the bar above the library lists" in importing
     assert "button in the Library collection box" not in importing
-    assert "Rescan, at the right end of the bar above the lists, reads the library folder again" in (
-        _page_text("selecting")
-    )
+    assert (
+        "Rescan, right after the green + Import Part into Custom... button in the bar above the lists, "
+        "reads the library folder again"
+    ) in _page_text("selecting")
+    assert "at the right end of the bar" not in _page_text("selecting")
 
 
 def test_selecting_page_says_the_ticks_wait_for_a_project():

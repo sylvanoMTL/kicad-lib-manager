@@ -1089,9 +1089,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._project_box)
         self._show_project(self._project)
 
-        # The action bar (A11): one slim row between the KiCad project box and the trees, always shown (also above the
-        # empty page): the green Import Part button on the left and Rescan on the right. The action is the one source
-        # of Import Part's state; the bar button only mirrors it.
+        # The action bar (A11, A14): one slim row between the KiCad project box and the trees, always shown (also above
+        # the empty page): the green Import Part button with Rescan right after it at the same height, then empty
+        # space. The action is the one source of Import Part's state; the bar button only mirrors it.
         self._import_part_action = QAction("Import Part...", self)
         self._import_part_action.setIconText("Import Part...")
         self._import_part_action.setToolTip("Import a vendor package (Ctrl+I)")
@@ -1105,12 +1105,14 @@ class MainWindow(QMainWindow):
         self._rescan_btn = QPushButton("Rescan")
         self._rescan_btn.setToolTip("Rescan repository for libraries (Ctrl+Shift+R)")
         self._rescan_btn.clicked.connect(self._on_rescan)
+        # Rescan as tall as the green button (A14); no style sheet, so its look stays the native one
+        self._rescan_btn.setMinimumHeight(self._import_bar_button.sizeHint().height())
         self._action_bar = QWidget()
         action_bar_layout = QHBoxLayout(self._action_bar)
         action_bar_layout.setContentsMargins(0, 0, 0, 0)
         action_bar_layout.addWidget(self._import_bar_button)
-        action_bar_layout.addStretch(1)
         action_bar_layout.addWidget(self._rescan_btn)
+        action_bar_layout.addStretch(1)
         layout.addWidget(self._action_bar)
 
         # Library tree, with Select All and Deselect All beside the Symbols heading (A11)
