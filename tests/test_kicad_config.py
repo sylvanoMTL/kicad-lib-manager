@@ -263,8 +263,10 @@ def test_invalid_json_is_an_error_and_writes_nothing(repo, cfg, backups):
     issues = _sync(repo, cfg, backups)
     (bad,) = issues
     assert bad.code == "config.bad_json" and bad.severity is Severity.ERROR
-    assert bad.text.startswith("Could not read KiCad's settings file")
-    assert "kicad_common.json" not in bad.text
+    assert bad.text == (
+        "KiCad's settings file cannot be read (it may be damaged near line 1), "
+        "so the path variables were not changed."
+    )
     _assert_untouched(path, b'{"environment": ', backups)
 
 
@@ -278,9 +280,9 @@ def test_wrong_shape_is_an_error_and_writes_nothing(repo, cfg, backups, obj):
     issues = _sync(repo, cfg, backups)
     (bad,) = issues
     assert bad.code == "config.bad_shape" and bad.severity is Severity.ERROR
-    assert bad.text.startswith("KiCad's settings file has an unexpected structure")
-    assert "kicad_common.json" not in bad.text
-    assert "environment.vars" not in bad.text
+    assert bad.text == (
+        "KiCad's settings file has an unexpected layout, so the path variables were not changed."
+    )
     _assert_untouched(path, before, backups)
 
 
@@ -291,7 +293,10 @@ def test_newest_dir_without_config_warns_and_leaves_older_version_alone(repo, cf
     issues = _sync(repo, cfg, backups)
     (warn,) = issues
     assert warn.code == "config.not_found" and warn.severity is Severity.WARNING
-    assert "10.0" in warn.text
+    assert warn.text == (
+        "KiCad's settings file was not found, so the path variables were not changed. "
+        "Start KiCad 10.0 once, close it, then try again."
+    )
     _assert_untouched(older, before, backups)
 
 
@@ -308,7 +313,10 @@ def test_no_config_directory_at_all_warns(repo, cfg, backups):
     issues = _sync(repo, cfg, backups)
     (warn,) = issues
     assert warn.code == "config.dir_not_found" and warn.severity is Severity.WARNING
-    assert warn.text.startswith("Could not find KiCad config directory")
+    assert warn.text == (
+        "KiCad's settings were not found, so the path variables were not changed. "
+        "Start KiCad once, close it, then try again."
+    )
 
 
 def test_invalid_utf8_gives_bad_encoding_and_no_write(repo, cfg, backups):
@@ -318,7 +326,77 @@ def test_invalid_utf8_gives_bad_encoding_and_no_write(repo, cfg, backups):
     issues = _sync(repo, cfg, backups)
     (bad,) = issues
     assert bad.code == "fs.bad_encoding"
+    assert bad.severity is Severity.ERROR
+    assert bad.text == (
+        "KiCad's settings file is not plain text (it may be damaged), "
+        "so the path variables were not changed."
+    )
     _assert_untouched(path, b'{"a": "\xff\xfe"}', backups)
+
+
+def test_unreadable_settings_file_is_said_plainly(repo, cfg, backups, monkeypatch):
+    path = _write_config(cfg, "10.0", _null_vars_config())
+    before = path.read_bytes()
+    monkeypatch.setattr(
+        fsutil, "read_source",
+        lambda p: library_scanner.Issue(
+            Severity.ERROR, "fs.read_failed", "Could not read kicad_common.json: Permission denied"
+        ),
+    )
+    issues = _sync(repo, cfg, backups)
+    (bad,) = issues
+    assert bad.code == "fs.read_failed" and bad.severity is Severity.ERROR
+    assert bad.text == (
+        "KiCad's settings file could not be read, so the path variables were not changed. "
+        "Close any program that has it open, then try again."
+    )
+    _assert_untouched(path, before, backups)
+
+
+def _refusal_texts(repo, cfg, backups, tmp_path, monkeypatch):
+    """The seven sentences of the path-variable step's refusals, one per case."""
+    texts = []
+
+    def run(prepare):
+        base = tmp_path / f"case{len(texts)}"
+        base.mkdir()
+        prepare(base)
+        (issue,) = library_scanner.sync_kicad_path_vars(
+            repo, config_base=base, backup_root=backups, running=lambda: [], confirm=lambda c: True
+        )
+        texts.append(issue.text)
+
+    run(lambda base: None)
+    run(lambda base: (base / "10.0").mkdir())
+    run(lambda base: (base / "10.0").mkdir() or (base / "10.0" / "kicad_common.json").write_bytes(b"{"))
+    run(lambda base: _write_config(base, "10.0", ["not", "an", "object"]))
+    run(lambda base: (base / "10.0").mkdir() or (base / "10.0" / "kicad_common.json").write_bytes(b'{"a": "\xff"}'))
+    with monkeypatch.context() as m:
+        m.setattr(
+            fsutil, "read_source",
+            lambda p: library_scanner.Issue(Severity.ERROR, "fs.read_failed", "Could not read x"),
+        )
+        run(lambda base: _write_config(base, "10.0", _null_vars_config()))
+    wt = tmp_path / "worktree"
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: elsewhere\n")
+    base = tmp_path / "case_wt"
+    base.mkdir()
+    _write_config(base, "10.0", {"environment": {"vars": None}})
+    (issue,) = library_scanner.sync_kicad_path_vars(
+        wt, config_base=base, backup_root=backups, running=lambda: [], confirm=lambda c: True
+    )
+    assert issue.code == "config.worktree_refused"
+    texts.append(issue.text.replace(str(wt).replace("\\", "/"), "{folder}"))
+    return texts
+
+
+def test_refusal_sentences_name_no_file_or_variable(repo, cfg, backups, tmp_path, monkeypatch):
+    texts = _refusal_texts(repo, cfg, backups, tmp_path, monkeypatch)
+    assert len(texts) == 7
+    for text in texts:
+        for word in ("kicad_common", "environment.vars", "KICAD_LIB_GITHUB", "config", "Generate again"):
+            assert word not in text, (word, text)
 
 
 def test_verification_failure_aborts_before_backup_and_write(repo, cfg, backups, monkeypatch):
@@ -506,9 +584,11 @@ def test_worktree_refuses_without_asking_or_writing(repo, cfg, backups, tmp_path
 
     (refused,) = _by_code(issues, "config.worktree_refused")
     assert refused.severity is Severity.WARNING
-    assert _desired(repo)["KICAD_LIB_GITHUB"] in refused.text
-    assert "the library folder" in refused.text and "is a git worktree" in refused.text
-    assert (_other_checkout(tmp_path) if configured else "(not set)") in refused.text
+    assert refused.text == (
+        f"This library folder ({_desired(repo)['KICAD_LIB_GITHUB']}) is a second working copy of the library, "
+        "so the path variables were not changed. Open the main copy of the library instead "
+        "(Settings > Library Folder > Open Library Collection...)."
+    )
     assert confirm.calls == []
     _assert_untouched(path, before, backups)
 

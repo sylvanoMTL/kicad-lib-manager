@@ -478,7 +478,7 @@ def test_generate_from_worktree_refuses_without_asking(qtbot, make_window, tmp_p
     assert (repo / "sym-lib-table").exists()
     assert (repo / "fp-lib-table").exists()
     html = w._log._text.toHtml()
-    line = next(ln for ln in html.splitlines() if "git worktree" in ln)
+    line = next(ln for ln in html.splitlines() if "second working copy" in ln)
     assert COLORS["warning"].lower() in line.lower()
 
 
@@ -506,9 +506,9 @@ def test_generate_without_kicad_config_warns_and_still_writes_both_tables(qtbot,
     settle(qtbot, w)
 
     text = w._log._text.toPlainText()
-    assert text.count("Could not find KiCad config directory") == 1
+    assert text.count("KiCad's settings were not found, so the path variables were not changed.") == 1
     html = w._log._text.toHtml()
-    line = next(ln for ln in html.splitlines() if "Could not find KiCad config directory" in ln)
+    line = next(ln for ln in html.splitlines() if "KiCad's settings were not found" in ln)
     assert COLORS["warning"].lower() in line.lower()
     assert (repo / "sym-lib-table").exists()
     assert (repo / "fp-lib-table").exists()

@@ -2521,7 +2521,7 @@ def test_generate_without_kicad_settings_shows_only_its_own_dialogs(qtbot, make_
 
     # the tables were written (no dialog of Generate's own) and the step that could not ask stays in the log
     assert "Wrote the library lists of board" in log_text(window) or "already up to date" in log_text(window)
-    assert "Could not find KiCad config directory" in log_text(window)
+    assert "KiCad's settings were not found, so the path variables were not changed." in log_text(window)
     assert [c for c in dialogs.calls if c.title == "KiCad Path Variables"] == []
     assert dialogs.calls == []
 

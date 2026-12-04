@@ -618,6 +618,8 @@ def test_bad_json_and_bad_shape_write_nothing(repo, cfg, backups, dest):
     )
     (bad,) = _by_code(issues, "config.bad_json")
     assert bad.severity is Severity.ERROR
+    assert bad.text.endswith("so the Atomic libraries were not pinned in KiCad.")
+    assert "path variables" not in bad.text
     assert not backups.exists()
 
     _write_common(cfg, "10.0", {"environment": "not a dict"})
@@ -627,6 +629,8 @@ def test_bad_json_and_bad_shape_write_nothing(repo, cfg, backups, dest):
     )
     (bad,) = _by_code(issues, "config.bad_shape")
     assert bad.severity is Severity.ERROR
+    assert bad.text.endswith("so the Atomic libraries were not pinned in KiCad.")
+    assert "path variables" not in bad.text
 
     _write_common(cfg, "10.0", {
         "session": _owner_session(),
