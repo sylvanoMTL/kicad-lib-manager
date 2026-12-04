@@ -109,6 +109,29 @@ def test_rows_show_not_set_and_full_text_tooltips(qtbot):
                 assert item.toolTip() == item.text()
 
 
+@pytest.mark.parametrize("value, shown", [
+    (5, "5"), (True, "True"), (["a", "b"], "['a', 'b']"), ({"k": 1}, "{'k': 1}"),
+])
+def test_a_non_text_current_value_shows_as_text_and_never_raises(qtbot, value, shown):
+    # a hand-edited kicad_common.json can hold any JSON value for a variable (review WR-06)
+    dialog = make_dialog(qtbot, rows=[("KICAD_LIB_GITHUB", value, "D:/Lib")])
+
+    item = dialog.table().item(0, 1)
+    assert item.text() == shown
+    assert item.toolTip() == shown
+    assert dialog.rows() == [("KICAD_LIB_GITHUB", shown, "D:/Lib")]
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_an_empty_or_missing_current_value_reads_not_set(qtbot, value):
+    dialog = make_dialog(qtbot, rows=[("KICAD_LIB_GITHUB", value, "D:/Lib")])
+
+    item = dialog.table().item(0, 1)
+    assert item.text() == "not set"
+    assert item.toolTip() == "KiCad has no value for this variable yet."
+    assert dialog.rows() == [("KICAD_LIB_GITHUB", "not set", "D:/Lib")]
+
+
 def test_question_lines_for_collection_rows(qtbot):
     dialog = make_dialog(qtbot)
 

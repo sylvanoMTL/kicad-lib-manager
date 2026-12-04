@@ -75,7 +75,7 @@ class PathVarsCopy:
 
 def path_vars_copy(
     variant: str,
-    rows: Sequence[tuple[str, str | None, str]],
+    rows: Sequence[tuple[str, object, str]],
     folder: str,
     libraries: Mapping[str, tuple[str, str]],
 ) -> PathVarsCopy:
@@ -118,7 +118,7 @@ def path_vars_copy(
 class PathVarsDialog(QDialog):
     def __init__(
         self,
-        rows: Sequence[tuple[str, str | None, str]],
+        rows: Sequence[tuple[str, object, str]],
         *,
         variant: str = QUESTION,
         folder: str,
@@ -267,7 +267,7 @@ class PathVarsDialog(QDialog):
     def _mono_font() -> QFont:
         return QFont(theme.MONO_FAMILY, theme.MONO_PT)
 
-    def _build_table(self, rows: Sequence[tuple[str, str | None, str]]) -> QTableWidget:
+    def _build_table(self, rows: Sequence[tuple[str, object, str]]) -> QTableWidget:
         table = QTableWidget(len(rows), 3)
         table.setHorizontalHeaderLabels(["Variable", "Now", "After"])
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -290,10 +290,20 @@ class PathVarsDialog(QDialog):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for row, (name, now, after) in enumerate(rows):
             table.setItem(row, 0, self._cell(name))
-            table.setItem(row, 1, self._cell(now) if now is not None else self._unset_cell())
+            shown = self._now_text(now)
+            table.setItem(row, 1, self._cell(shown) if shown is not None else self._unset_cell())
             table.setItem(row, 2, self._cell(after))
         table.setFixedHeight(ROW_PX + min(len(rows), VISIBLE_ROWS) * ROW_PX + 2 * table.frameWidth())
         return table
+
+    @staticmethod
+    def _now_text(now: object) -> str | None:
+        """The text of a Now value, or None for 'not set'. KiCad's settings file is hand-editable, so
+        the value may be any JSON value: text shows as it is, anything else as its text, None and ''
+        as not set."""
+        if now is None or now == "":
+            return None
+        return now if isinstance(now, str) else str(now)
 
     def _cell(self, text: str) -> QTableWidgetItem:
         item = QTableWidgetItem(text)
