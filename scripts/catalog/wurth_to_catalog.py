@@ -609,7 +609,7 @@ def _print_way_back(repo: Path, plan_: ConversionPlan, backup_dir: Path | None, 
     print(f"{PREFIX}   {number}. commit the restored files in {repo}")
     print(f"{PREFIX}   {number + 1}. restore kicad_common.json from the app's backup folder (kicad_common/<version>/kicad_common.json_backup_N)")
     print(f"{PREFIX}      or set {VAR} back in KiCad under Preferences > Configure Paths")
-    print(f"{PREFIX}   {number + 2}. File > Restore Backup (Ctrl+R) in the app restores the previous library tables")
+    print(f"{PREFIX}   {number + 2}. KiCad > Restore Backup... (Ctrl+R) in the app restores the previous library tables")
     print(f"{PREFIX}   last resort: {Path(backup) / BUNDLE_NAME} holds every ref of the repository (git clone it)")
 
 

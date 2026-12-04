@@ -483,7 +483,10 @@ def test_new_rows_target_is_a_file(tmp_path, no_length_row):
 
 def test_new_rows_target_holds_a_collection(tmp_path, no_length_row):
     make_collection(tmp_path / "x")
-    text = f"{tmp_path / 'x'} already holds a library collection. Use File > Open Library Collection... to open it."
+    text = (
+        f"{tmp_path / 'x'} already holds a library collection. "
+        "Use Settings > Library Folder > Open Library Collection... to open it."
+    )
     assert new_rows(tmp_path, "x")[1] == [("fail", text)]
 
 
@@ -687,7 +690,8 @@ def test_create_twice_is_refused(tmp_path, no_length_row):
     issues = create_collection(target, ctx, app_dir=tmp_path / "app", environ={})
     assert [i.code for i in issues] == ["collection.refused"]
     assert issues[0].text == (
-        f"{target} already holds a library collection. Use File > Open Library Collection... to open it."
+        f"{target} already holds a library collection. "
+        "Use Settings > Library Folder > Open Library Collection... to open it."
     )
     assert before == {rel: (target / rel).read_bytes() for rel in before}
     assert tree(target) == SKELETON

@@ -30,7 +30,7 @@ cd <the cloned folder>
 git submodule update --init -- Custom
 ```
 
-`Custom` is a separate repository, so fetching it needs access to it. The third-party libraries do not come with the clone: open the library manager on the folder, choose **File > Library Catalog...** (`Ctrl+Shift+L`) and reinstall the libraries it lists with **Problem: folder missing**.
+`Custom` is a separate repository, so fetching it needs access to it. The third-party libraries do not come with the clone: open the library manager on the folder, choose **Libraries > Library Catalog...** (`Ctrl+Shift+L`) and reinstall the libraries it lists with **Problem: folder missing**.
 
 ## KiCad configuration
 

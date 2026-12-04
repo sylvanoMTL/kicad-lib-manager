@@ -258,9 +258,9 @@ def wrong_checkout_refusal(m: CheckoutMismatch, action: str) -> str:
     """The plain-language refusal naming both folders (D-26)."""
     return (
         f"{action}: this app is working on {m.library_folder}, but KiCad reads its "
-        f"libraries from {m.kicad_folder} (KICAD_LIB_GITHUB). Switch with File > Use "
-        f"KiCad's Folder, or press Generate Tables to point KiCad at this folder, "
-        f"then try again."
+        f"libraries from {m.kicad_folder} (KICAD_LIB_GITHUB). Switch with "
+        f"Settings > Library Folder > Use KiCad's Folder, or press Generate Tables to "
+        f"point KiCad at this folder, then try again."
     )
 
 
@@ -269,8 +269,9 @@ def wrong_checkout_warning(m: CheckoutMismatch) -> str:
     return (
         f"KiCad reads its libraries from {m.kicad_folder}, but this app is working on "
         f"{m.library_folder}. KiCad will not see new libraries or parts until they "
-        f"exist in {m.kicad_folder}. Switch with File > Use KiCad's Folder, or let the "
-        f"app point KiCad at this folder when Generate Tables offers to."
+        f"exist in {m.kicad_folder}. Switch with "
+        f"Settings > Library Folder > Use KiCad's Folder, or let the app point KiCad at "
+        f"this folder when Generate Tables offers to."
     )
 
 

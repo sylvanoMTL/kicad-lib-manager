@@ -345,6 +345,32 @@ def test_claude_md_names_the_catalog():
     assert "file://" in running and "network" in running
 
 
+def test_readme_names_the_new_menu_paths():
+    """Phase 19 (MENU-02, MENU-03): README names the Settings and Libraries menus and the Now / After dialog."""
+    text = _read("README.md")
+    first_run = _section(text, "## First run", *README_HEADINGS)
+    assert "`Change KiCad path variables?`" in first_run
+    assert "Keep Current Variables" in first_run and "Change Variables" in first_run
+    assert "No is the default" not in text and "Yes" not in first_run
+
+    choosing = _section(text, "## Choosing or creating a collection", *README_HEADINGS)
+    assert choosing.count("Settings > Library Folder") >= 2
+    assert "**Open Library Collection...** (Settings > Library Folder)" in choosing
+    assert "**New Library Collection...** (Settings > Library Folder)" in choosing
+    assert "Change Folder..." not in text
+    assert "same submenu" in choosing
+
+    libraries = _section(text, "## Libraries and licences", *README_HEADINGS)
+    assert "**Libraries > Library Catalog...** (`Ctrl+Shift+L`)" in libraries
+
+    assert "File menu" not in text
+    for old_path in (
+        "File > Library Catalog", "File > Restore Backup", "File > Migrate", "File > Pin", "File > Use KiCad",
+        "File > Open Library Collection", "File > New Library Collection", "File > Set KiCad",
+    ):
+        assert old_path not in text, f"README.md still says {old_path!r}"
+
+
 def test_readme_names_the_catalog():
     text = _read("README.md")
     libraries = _section(text, "## Libraries and licences", *README_HEADINGS)

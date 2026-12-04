@@ -8,7 +8,7 @@ This private repository is a KiCad library collection. It holds the owner's own 
   - `Symbols/` — the `Atomic_<stem>.kicad_sym` libraries
   - `Footprints/Atomic_Footprints.pretty` — every footprint of the own parts
   - `3DModels/` — the 3D model files, one per part, named `<MPN>.<ext>`
-- `ThirdParty/<name>/` — third-party libraries added through the app's File > Library Catalog... (`Ctrl+Shift+L`); each is a plain download of the library's repository (for example `ThirdParty/WurthElektronik/`), ignored by git, and managed by the app. Do not edit the files inside: an update replaces them
+- `ThirdParty/<name>/` — third-party libraries added through the app's Libraries > Library Catalog... (`Ctrl+Shift+L`); each is a plain download of the library's repository (for example `ThirdParty/WurthElektronik/`), ignored by git, and managed by the app. Do not edit the files inside: an update replaces them
 - `catalog.json` — the list of the libraries in `ThirdParty/` (address, branch, version, path variables, licence answer); the app writes it and you commit it by hand
 - `downloaded_examples/` — vendor downloads kept on this machine only (licence-restricted, ignored by git)
 - `README.md`, `CLAUDE.md`, `catalog.json`, `.gitmodules`, `.gitignore` — the only files the collection tracks itself
@@ -51,7 +51,7 @@ Manual route (rare — when the importer can't be used):
 4. Commit in the Custom submodule first, then update the parent repo
 
 ## Adding a Third-Party Library
-Use the app: File > Library Catalog... (`Ctrl+Shift+L`). Pick a library from the list or give the address of its public GitHub repository; the app downloads it into `ThirdParty/<name>/`, checks it, asks you to confirm its licence and its path variables, and records it in `catalog.json`. Then run Generate Tables from the app to write the library tables, and commit `catalog.json` here by hand. Do not clone a library into this folder yourself and do not turn it into a submodule: the catalog keeps the folder, the recorded version and the path variables in step.
+Use the app: Libraries > Library Catalog... (`Ctrl+Shift+L`). Pick a library from the list or give the address of its public GitHub repository; the app downloads it into `ThirdParty/<name>/`, checks it, asks you to confirm its licence and its path variables, and records it in `catalog.json`. Then run Generate Tables from the app to write the library tables, and commit `catalog.json` here by hand. Do not clone a library into this folder yourself and do not turn it into a submodule: the catalog keeps the folder, the recorded version and the path variables in step.
 
 On another computer the clone of this repository has no `ThirdParty/` content. The catalog then shows **Problem: folder missing** for each library of `catalog.json`; **Reinstall** downloads it again.
 

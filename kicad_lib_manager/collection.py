@@ -470,7 +470,7 @@ def check_new_collection(
             elif is_collection(target):
                 rows.append(CheckRow(
                     "fail",
-                    f"{target} already holds a library collection. Use File > Open Library Collection... to open it.",
+                    f"{target} already holds a library collection. Use Settings > Library Folder > Open Library Collection... to open it.",
                 ))
             else:
                 rows.append(CheckRow("fail", f"{target} is not empty. Choose an empty folder or a new name."))

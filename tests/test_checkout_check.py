@@ -129,7 +129,7 @@ def test_warning_text(tmp_path):
     assert str(other).replace("\\", "/") in text
     assert "this app is working on" in text
     assert "will not see new libraries or parts" in text
-    assert "File > Use KiCad's Folder" in text
+    assert "Settings > Library Folder > Use KiCad's Folder" in text
     assert "push" not in text
     assert "pull" not in text
 
@@ -146,7 +146,7 @@ def test_refusal_text(tmp_path):
     assert str(repo).replace("\\", "/") in text
     assert str(other).replace("\\", "/") in text
     assert "(KICAD_LIB_GITHUB)" in text
-    assert "File > Use KiCad's Folder" in text
+    assert "Settings > Library Folder > Use KiCad's Folder" in text
     assert text.endswith("then try again.")
 
 
