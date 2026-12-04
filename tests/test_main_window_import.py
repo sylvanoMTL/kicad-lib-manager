@@ -243,9 +243,10 @@ def selected(result: ScanResult, rel_path: str) -> bool:
 def test_import_action_heads_the_file_menu(make_window):
     w = make_window([scan_with()])
     # Phase 19 (D-02): File holds Import Part..., a separator and Exit, nothing else
-    assert w.menuBar().actions()[0].text() == "&File"
+    bar = w.menuBar().actions()
+    assert bar[0].text() == "&File"
     file_menu = w._file_menu
-    assert file_menu is w.menuBar().actions()[0].menu()
+    assert file_menu is bar[0].menu()
     actions = file_menu.actions()
     first, second, third = actions
     assert first.text() == "&Import Part..."
