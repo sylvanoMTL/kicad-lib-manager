@@ -75,7 +75,7 @@ covered_files:
   - kicad_lib_manager/widgets/library_table.py
   - kicad_lib_manager/widgets/notify.py
   - kicad_lib_manager/widgets/theme.py
-covered_digest: "v4:sha256:d1ace54ba941816bfa26a2eae94181fa7d4be9b28ee3820106b98dd703e29bd0"
+covered_digest: "v4:sha256:9d706a1412e30124be73523025310da9fb152588d7fced0654b5bf51a510043d"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -230,3 +230,7 @@ None. A11 (as amended by A14), A12 and A13 are built and tested, WR-01 and IN-01
 
 _Verified: 2026-12-04_
 _Verifier: Claude (gsd-verifier)_
+
+## Post-verification change (orchestrator, 2026-12-04)
+
+After this report, commit 40586b6 changed one covered file: the module docstring of `kicad_lib_manager/kicad_process.py` now also names the Pin step among the warn-only users of `kicad_running` (security audit advisory 5). No code line changed. The same commit gave `tests/test_notify.py::test_unexpected_modal_box_fails_the_test` the `qapp` fixture so it passes when run alone (advisory 1). `tests/test_notify.py` and `tests/test_kicad_process.py` pass (45 passed). The digest was refreshed for this docstring-only change; the findings above stand unchanged.
