@@ -46,7 +46,7 @@ def make_path_window(qtbot, monkeypatch, tmp_path, make_project):
 
     monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
     monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: fp_dir)
-    monkeypatch.setattr(main_window, "scan_all", lambda *args, **kwargs: ScanResult())
+    monkeypatch.setattr(main_window, "scan_all", lambda *args, **kwargs: make.scan())
     monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
     monkeypatch.setattr(main_window, "kicad_running", fake_running)
     path_var_seam.install(monkeypatch, calls := [], lambda: make.answer)
@@ -61,6 +61,7 @@ def make_path_window(qtbot, monkeypatch, tmp_path, make_project):
         return window
 
     make.calls = calls
+    make.scan = ScanResult  # builds the scan result of every scan
     make.answer = QMessageBox.StandardButton.No
     make.running = []  # the KiCad programs the open check finds
     make.checks = 0  # how many times the open check ran
@@ -182,6 +183,20 @@ def test_menu_item_asks_when_a_row_differs(qtbot, make_path_window, dialogs):
                for line in log_lines(window))
 
 
+def test_the_check_line_gives_the_status_bar_back(qtbot, make_path_window):
+    window = make_path_window()
+    write_common(make_path_window.config_base, {})
+    window.statusBar().showMessage("Installed part X into Atomic_Y")
+    make_path_window.gate = threading.Event()
+
+    window._act_path_vars.trigger()
+    assert window.statusBar().currentMessage() == CHECKING
+    make_path_window.gate.set()
+    settle(qtbot, window)
+
+    assert window.statusBar().currentMessage() == "Installed part X into Atomic_Y"
+
+
 def test_catalog_button_shows_already_right_over_its_window(qtbot, make_path_window, dialogs):
     window, _ = matching_window(make_path_window)
     stand_in = QWidget()
@@ -227,3 +242,152 @@ def test_already_right_step_ends_when_its_dialog_raises(qtbot, make_path_window,
     assert window._path_var_origin is None
     assert window._catalog_finish_after_vars is False
     assert [type(error[1]) for error in caught] == [RuntimeError]
+
+
+# ── the refusals: the dialog says what the log says (D-10, Error variant) ──────────────────────────────────
+
+
+def _no_folder(make, window):
+    """KiCad's settings folder does not exist."""
+
+
+def _no_file(make, window):
+    (make.config_base / "10.0").mkdir()
+
+
+def _bad_json(make, window):
+    folder = make.config_base / "10.0"
+    folder.mkdir()
+    (folder / "kicad_common.json").write_text("{ not json", encoding="utf-8")
+
+
+def _bad_shape(make, window):
+    folder = make.config_base / "10.0"
+    folder.mkdir()
+    (folder / "kicad_common.json").write_text(json.dumps({"environment": 3}), encoding="utf-8")
+
+
+def _worktree(make, window):
+    write_common(make.config_base, {})  # KiCad's variables are unset, so a row would change
+    (window._root / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+
+
+def _read_failed(make, window):
+    write_common(make.config_base, {})
+
+
+def _bad_encoding(make, window):
+    folder = make.config_base / "10.0"
+    folder.mkdir()
+    (folder / "kicad_common.json").write_bytes(b'{"environment": "\xc3\x28"}')
+
+
+# (id, set-up, level, the start of the sentence)
+REFUSALS = [
+    ("config.dir_not_found", _no_folder, "warning", "KiCad's settings were not found, so"),
+    ("config.not_found", _no_file, "warning", "KiCad's settings file was not found, so"),
+    ("config.bad_json", _bad_json, "error", "KiCad's settings file cannot be read (it may be damaged near line"),
+    ("config.bad_shape", _bad_shape, "error", "KiCad's settings file"),
+    ("config.worktree_refused", _worktree, "warning", "This library folder ("),
+    ("fs.read_failed", _read_failed, "error", "KiCad's settings file could not be read, so"),
+    ("fs.bad_encoding", _bad_encoding, "error", "KiCad's settings file is not plain text"),
+]
+
+
+@pytest.mark.parametrize("origin_kind", ["menu", "catalog"])
+@pytest.mark.parametrize("code, prepare, level, start", REFUSALS, ids=[case[0] for case in REFUSALS])
+def test_each_refusal_dialog_repeats_its_log_line(
+    qtbot, make_path_window, dialogs, monkeypatch, code, prepare, level, start, origin_kind
+):
+    window = make_path_window()
+    prepare(make_path_window, window)
+    if code == "fs.read_failed":
+        real = library_scanner.fsutil.read_source
+
+        def read_source(path):
+            if path.name == "kicad_common.json":
+                return Issue(Severity.ERROR, "fs.read_failed", "Could not read kicad_common.json: Permission denied")
+            return real(path)
+
+        monkeypatch.setattr(library_scanner.fsutil, "read_source", read_source)
+    stand_in = QWidget()
+    qtbot.addWidget(stand_in)
+
+    if origin_kind == "menu":
+        origin = window
+        window._act_path_vars.trigger()
+    else:
+        origin = stand_in
+        window._sync_path_vars(origin=stand_in, requested=True)  # the call the catalog's button makes
+    settle(qtbot, window)
+
+    (call,) = dialogs.calls
+    assert call.title == TITLE
+    assert call.parent is origin
+    assert len(call.lines) == 1
+    (sentence,) = call.lines
+    assert sentence.startswith(start)
+    assert sentence in log_lines(window)  # character for character
+    assert call.level == level
+    assert call.done is False
+    assert make_path_window.calls == []  # no path-variables dialog opens
+
+
+def test_every_caller_reaches_the_same_dialog(qtbot, make_path_window, dialogs):
+    from kicad_lib_manager.collection import Source
+    from kicad_lib_manager.models import FootprintLibrary, SymbolLibrary
+
+    def ticked_scan():
+        return ScanResult(
+            symbol_libs=[SymbolLibrary("New", "Custom/Symbols/New.kicad_sym", "Custom", selected=True)],
+            footprint_libs=[FootprintLibrary("NewFP", "Custom/Footprints/NewFP.pretty", "Custom", selected=True)],
+        )
+
+    def tick_by_hand(window):
+        # The start and a switch read the ticks back from the project's lists (D-07): tick as the owner would
+        result = window._scan_result
+        for lib in (*result.symbol_libs, *result.footprint_libs):
+            lib.selected = True
+        window._populate_tree(result)
+
+    make = make_path_window
+    make.scan = ticked_scan
+    window = make()
+    write_common(make.config_base, {})  # KiCad's variables unset: every step has rows to change
+    stand_in = QWidget()
+    qtbot.addWidget(stand_in)
+    other = make_collection(make.tmp_path / "other")
+
+    # 1. the folder-switch offer
+    window._request_switch(other, Source.CHOSEN)
+    qtbot.waitUntil(lambda: window._root == other, timeout=30000)
+    qtbot.waitUntil(lambda: len(make.calls) == 1, timeout=30000)
+    settle(qtbot, window)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    # 2. Generate Tables, with the project picked and one library ticked
+    tick_by_hand(window)
+    window._on_generate()
+    qtbot.waitUntil(lambda: len(make.calls) == 2, timeout=30000)
+    settle(qtbot, window)
+    # 3. the catalog's button
+    window._sync_path_vars(origin=stand_in, requested=True)
+    settle(qtbot, window)
+    # 4. the menu item
+    window._act_path_vars.trigger()
+    settle(qtbot, window)
+
+    assert [(call.variant, call.title) for call in make.calls] == [(QUESTION, "Change KiCad path variables?")] * 4
+    assert [call.parent for call in make.calls] == [window, window, stand_in, window]
+    assert dialogs.calls == []
+
+
+def test_automatic_offer_that_cannot_ask_stays_in_the_log(qtbot, make_path_window, dialogs):
+    window = make_path_window()  # no KiCad settings folder at all
+
+    window._sync_path_vars()
+    settle(qtbot, window)
+
+    sentences = [line for line in log_lines(window) if line.startswith("KiCad's settings were not found, so")]
+    assert len(sentences) == 1
+    assert dialogs.calls == []
+    assert make_path_window.calls == []

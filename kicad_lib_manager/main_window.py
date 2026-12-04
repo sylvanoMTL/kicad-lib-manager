@@ -609,6 +609,8 @@ class MainWindow(QMainWindow):
         self._path_var_requested = False
         self._path_var_asked = False
         self._question_parent = None
+        # The status-bar message the KiCad-open check replaced; it comes back when the check answers
+        self._status_before_check = ""
         self._path_var_check: TaskWorker | None = None
         self._path_var_workers: list[TaskWorker] = []
         self._close_after_check = False
@@ -3231,6 +3233,9 @@ class MainWindow(QMainWindow):
         return None
 
     def _start_path_var_check(self):
+        shown = self.statusBar().currentMessage()
+        if shown != _CHECKING_KICAD_TEXT:  # a Retry looks again: keep the message the first look replaced
+            self._status_before_check = shown
         self.statusBar().showMessage(_CHECKING_KICAD_TEXT)
         # kicad_running is looked up at call time so tests can replace the module attribute
         worker = TaskWorker(lambda progress: kicad_running(), parent=self)
@@ -3247,9 +3252,14 @@ class MainWindow(QMainWindow):
         self._on_path_var_check([])
 
     def _on_path_var_check(self, names):
-        # The check answered: its status-bar line goes (another message stays)
+        # The check answered: its status-bar line goes and the message it replaced (if any) comes back; another
+        # message set meanwhile stays
         if self.statusBar().currentMessage() == _CHECKING_KICAD_TEXT:
-            self.statusBar().clearMessage()
+            if self._status_before_check:
+                self.statusBar().showMessage(self._status_before_check)
+            else:
+                self.statusBar().clearMessage()
+            self._status_before_check = ""
         if self._close_after_check:
             self._end_path_var_step()
             if self._catalog_finish_after_vars:
