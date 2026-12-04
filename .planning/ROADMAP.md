@@ -436,11 +436,11 @@ Plans:
   4. Starting the app on an older Python shows a clear message naming the required version, not a traceback.
 **Research flags**: Standard. The undefined-name check can be ruff F821 or `tests/test_annotations_resolve.py` rewritten with `annotationlib`.
 **Notes**: Research suggests deleting the main checkout's old `env-py311` venv and noting it. The version guard sits in the app's entry point. PITFALLS.md 31.
-**Plans**: 5 plans
+**Plans**: 1/5 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 20-01-PLAN.md — Tracer: the old-Python guard (`_pyversion.py`, called first in the entry's `main()`): one plain line, a Windows box, exit code 1; old-syntax and import-isolation tests; the conftest guard against a real box
+- [x] 20-01-PLAN.md — Tracer: the old-Python guard (`_pyversion.py`, called first in the entry's `main()`): one plain line, a Windows box, exit code 1; old-syntax and import-isolation tests; the conftest guard against a real box
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 20-02-PLAN.md — Tracer: the undefined-name gate rewritten with annotationlib's VALUE format, a throwaway-module meta-test, the 3.10 grammar check gone
@@ -489,7 +489,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
-| 20. Python 3.14 Minimum | v3.0 | 0/TBD | Not started | - |
+| 20. Python 3.14 Minimum | v3.0 | 1/5 | In Progress | - |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
 
 ## Backlog

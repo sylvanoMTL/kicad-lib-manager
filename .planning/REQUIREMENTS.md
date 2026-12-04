@@ -76,7 +76,7 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 - [ ] **PY-01**: `pyproject.toml` declares `requires-python >=3.14`, the dependencies and dev groups; the README states the minimum
 - [ ] **PY-02**: PROJECT.md and CLAUDE.md constraints say 3.14; the 3.10 compatibility check is replaced by an undefined-name check that still catches the G-13-1-a kind of bug
-- [ ] **PY-03**: Running on an older Python shows a clear message instead of a traceback
+- [x] **PY-03**: Running on an older Python shows a clear message instead of a traceback
 
 ### Build and installer (PKG)
 
@@ -165,7 +165,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MENU-03 | Phase 19 | Complete |
 | PY-01 | Phase 20 | Pending |
 | PY-02 | Phase 20 | Pending |
-| PY-03 | Phase 20 | Pending |
+| PY-03 | Phase 20 | Complete |
 | PKG-01 | Phase 21 | Pending |
 | PKG-02 | Phase 21 | Pending |
 | PKG-03 | Phase 21 | Pending |
