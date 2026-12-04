@@ -664,6 +664,35 @@ def _no_real_message_box(request, monkeypatch):
         pytest.fail(f"{request.node.nodeid} opened a real modal message box: {guard.titles!r}")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_path_vars_dialog(request, monkeypatch):
+    """A real PathVarsDialog.exec fails the test at once instead of hanging until the timeout (Phase 19, T-19-07).
+
+    Built like _no_real_message_box: the title is kept, and the test fails at its end when any was opened. A test
+    that opens one on purpose carries the `real_dialogs` marker; a test that patches the method that opens the
+    dialog, or PathVarsDialog.exec itself, overrides this guard (it runs later). The tests of the dialog use
+    show() and open().
+    """
+    from kicad_lib_manager.widgets.path_vars_dialog import PathVarsDialog
+
+    guard = SimpleNamespace(titles=[])
+    if request.node.get_closest_marker("real_dialogs") is None:
+        nodeid = request.node.nodeid
+
+        def refuse(self, *args, **kwargs):
+            title = self.windowTitle()
+            guard.titles.append(title)
+            raise AssertionError(
+                f"{nodeid} opened a real path-variables dialog ({title!r}): "
+                "record it through the method that opens it"
+            )
+
+        monkeypatch.setattr(PathVarsDialog, "exec", refuse)
+    yield guard
+    if guard.titles:
+        pytest.fail(f"{request.node.nodeid} opened a real KiCad path-variables dialog: {guard.titles!r}")
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.

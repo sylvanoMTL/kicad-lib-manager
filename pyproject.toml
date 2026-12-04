@@ -13,6 +13,6 @@ markers = [
     "kicad_cli: needs the real kicad-cli 10 binary (skipped with a stated reason otherwise)",
     "corpus: needs the real vendor samples, the Wurth corpus or the live Custom/ of the collection named by KICAD_TEST_CORPUS; deselected with a printed count when it is not set",
     "needs_kicad: needs an installed KiCad's stock footprints and symbols; deselected with a printed count when no KiCad install is found or KICAD_TEST_HIDE_KICAD=1",
-    "real_dialogs: opens a real modal QMessageBox on purpose and closes it itself; the conftest guard against modal boxes is off",
+    "real_dialogs: opens a real modal QMessageBox or the path-variables dialog on purpose and closes it itself; the conftest guards against modal dialogs are off",
     "slow: builds real git repositories, reads the Wurth corpus, runs kicad-cli, or is among the baseline's 50 slowest; skipped by the quick run, included by --full",
 ]
