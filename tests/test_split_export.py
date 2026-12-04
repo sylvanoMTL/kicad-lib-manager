@@ -490,8 +490,8 @@ def test_a_failed_build_reports_what_its_clean_up_could_not_remove(split, tmp_pa
     dest = tmp_path / "tool"
     (dest / "sub").mkdir(parents=True)
 
-    def stuck(path, onexc=None, onerror=None):
-        (onexc or onerror)(os.remove, str(Path(path) / "stuck.bin"), None)
+    def stuck(path, onexc=None):
+        onexc(os.remove, str(Path(path) / "stuck.bin"), None)
 
     monkeypatch.setattr(build.shutil, "rmtree", stuck)
     left = build._clear(dest, False)

@@ -31,7 +31,6 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -178,10 +177,7 @@ def _force_remove(func, path, _exc):
 
 
 def _remove_tree(folder: Path) -> None:
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=_force_remove)
-    else:
-        shutil.rmtree(folder, onerror=_force_remove)
+    shutil.rmtree(folder, onexc=_force_remove)
 
 
 # -- plan ---------------------------------------------------------------------------------------

@@ -164,10 +164,7 @@ def _rmtree(path: Path) -> list[str]:
         except OSError:
             left.append(str(item))
 
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=force_remove)
-    else:
-        shutil.rmtree(path, onerror=force_remove)
+    shutil.rmtree(path, onexc=force_remove)
     return left
 
 

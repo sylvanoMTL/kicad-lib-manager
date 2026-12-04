@@ -208,10 +208,7 @@ def _force_remove(func, path, _exc):
 
 
 def _remove_tree(folder: Path) -> None:
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(folder, onexc=_force_remove)
-    else:
-        shutil.rmtree(folder, onerror=_force_remove)
+    shutil.rmtree(folder, onexc=_force_remove)
 
 
 def _move_tree(source: Path, target: Path) -> str | None:
