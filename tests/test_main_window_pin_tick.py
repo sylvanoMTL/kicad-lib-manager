@@ -261,6 +261,13 @@ def _snapshot(root: Path) -> dict[str, bytes]:
     return {str(p): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def _confirm_box(qtbot, w, text: str):
+    """Put text in the KiCad project box and let the off-thread project check answer (the tick follows it)."""
+    w._dest_combo.setEditText(text)
+    w._resolve_project()
+    qtbot.waitUntil(lambda: w._project_check is None, timeout=30000)
+
+
 def _tick(w) -> bool:
     w._settings_menu.aboutToShow.emit()
     return w._act_setup_chooser.isChecked()
@@ -285,11 +292,11 @@ def test_tick_follows_the_settings_menu_read(qtbot, make_window, tmp_path):
     assert _tick(w) is True
     plain = tmp_path / "plain"
     plain.mkdir()
-    w._dest_combo.setEditText(str(plain))
+    _confirm_box(qtbot, w, str(plain))
     assert _tick(w) is False
-    w._dest_combo.setEditText("")
+    _confirm_box(qtbot, w, "")
     assert _tick(w) is False
-    w._dest_combo.setEditText(str(make_window.repo))
+    _confirm_box(qtbot, w, str(make_window.repo))
     assert _tick(w) is True
 
     # KiCad's settings unreadable, then missing
@@ -328,6 +335,42 @@ def test_tick_read_runs_on_the_gui_thread_and_says_nothing(qtbot, make_window, d
     w._settings_menu.aboutToShow.emit()
     assert make_window.read_threads == []
     w._chooser_busy = False
+
+
+def test_menu_open_never_probes_the_project_folder(qtbot, make_window, monkeypatch):
+    # WR-03: opening the Settings menu is not an action the user started; a project on a dead drive must not
+    # freeze the window. The tick follows the state the off-thread project check already holds.
+    w = make_window(pinned_sym=ALL_SYM, pinned_fp=ALL_FP)
+    resolves = []
+    real_resolve = main_window.kicad_project.resolve
+
+    def spy(*args, **kwargs):
+        resolves.append(args)
+        return real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(main_window.kicad_project, "resolve", spy)
+
+    assert _tick(w) is True
+    assert resolves == []
+
+    # text typed and not yet confirmed (no check has answered for it): no tick, still no probe
+    w._dest_combo.setEditText(str(make_window.repo / "typed"))
+    assert w._project_text != w._dest_text()
+    assert _tick(w) is False
+    assert resolves == []
+
+    # a state that is not a project: no tick
+    w._dest_combo.setEditText(str(make_window.repo))
+    w._project = main_window.kicad_project.ProjectState(main_window.kicad_project.EMPTY)
+    w._project_text = w._dest_text()
+    assert _tick(w) is False
+    assert resolves == []
+
+    # the press keeps its own fresh read
+    make_window.answer = NO
+    w._act_setup_chooser.trigger()
+    settle(qtbot, w)
+    assert resolves
 
 
 def test_declined_unpin_keeps_the_tick(qtbot, make_window, dialogs):

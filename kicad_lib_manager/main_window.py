@@ -3385,13 +3385,25 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _pins_all_atomic(self) -> bool:
-        """True when every Atomic_ library the picked project's lists name is pinned in KiCad (the tick).
+    def _pins_all_atomic(self, *, fresh: bool = False) -> bool:
+        """True when every Atomic_ library the picked project's lists name is pinned in KiCad.
 
-        Runs on the GUI thread (one stat, one scandir and two small files, like the press's own read);
-        reads only: no write, no backup, no log line, no dialog.
+        The menu's tick (fresh=False) never probes the project folder: opening a menu is not an action the
+        user started, and a project on a dead drive must not freeze the window. It follows the state the
+        off-thread project check already holds, and only while that state belongs to the text in the box
+        and no check is still running; then it reads the two small settings files, local files like the
+        press's own read. The press (fresh=True) resolves the box itself. Reads only: no write, no backup,
+        no log line, no dialog.
         """
-        state = kicad_project.resolve(self._dest_text(), self._global_folders())
+        if fresh:
+            state = kicad_project.resolve(self._dest_text(), self._global_folders())
+        elif (
+            self._project_check is None
+            and kicad_project.clean_text(self._dest_text()) == kicad_project.clean_text(self._project_text)
+        ):
+            state = self._project
+        else:
+            return False
         if state.kind != kicad_project.PROJECT:
             return False
         return atomic_libraries_pinned(state.folder)
@@ -3408,7 +3420,7 @@ class MainWindow(QMainWindow):
             # Qt flipped the mark; put back what it showed. No read while the step runs
             self._act_setup_chooser.setChecked(not checked)
             return
-        unpin = self._pins_all_atomic()
+        unpin = self._pins_all_atomic(fresh=True)
         # Undo Qt's automatic toggle: the step's end shows the real state
         self._act_setup_chooser.setChecked(unpin)
         self._start_pin_step(unpin=unpin)
