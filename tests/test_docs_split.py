@@ -215,7 +215,7 @@ def test_claude_md_describes_the_library_folder():
         "--library-root",
     ):
         assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
-    # the window has no button to change the folder: switching is in the File menu
+    # the window has no button to change the folder: switching is in Settings > Library Folder
     assert "Change Folder..." not in gui_behavior
     assert "new collection" in gui_behavior.casefold()
 
@@ -259,6 +259,55 @@ def test_claude_md_names_the_dialog_rule():
     dialogs = next(line for line in gui_behavior.splitlines() if line.startswith("- **Dialogs**"))
     for token in ("log line stays", "Background messages", "one switch"):
         assert token in dialogs, token
+
+
+def test_claude_md_names_the_new_menu_paths():
+    """Phase 19 (MENU-02, MENU-03): the menu path of every moved item, the Now / After dialog and the on-demand item."""
+    text = _read("CLAUDE.md")
+    gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
+    for token in (
+        "Settings > Library Folder",
+        "Libraries > Library Catalog...",
+        "also in the Libraries menu",
+        "Libraries > Select All",
+        "Libraries > Migrate to Atomic Libraries...",
+        "Settings > Pin Atomic Libraries in KiCad...",
+        "KiCad > Generate Tables",
+        "KiCad > Restore Backup...",
+        "KiCad Path Variables...",
+        "Variable | Now | After",
+        "Keep Current Variables",
+        "Change Variables",
+        "KiCad already uses these folders.",
+        "Checking whether KiCad is open...",
+        "so the Atomic libraries were not pinned in KiCad",
+        "File > Import Part...",
+    ):
+        assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
+    # No moved item keeps its old File-menu place, and the old Yes / No question with No as the default is gone
+    for token in ("File menu", "right under Import Part", "No is the default", "nothing is written without Yes"):
+        assert token not in gui_behavior, f"GUI Behavior still says {token!r}"
+    for old_path in (
+        "File > Library Catalog", "File > Restore Backup", "File > Migrate", "File > Pin", "File > Use KiCad",
+        "File > Open Library Collection", "File > New Library Collection", "File > Set KiCad",
+    ):
+        assert old_path not in text, f"CLAUDE.md still says {old_path!r}"
+    # The on-demand item is its own bullet: Settings menu, no shortcut, the Already-right variant with Close, the refusal dialog
+    item = next(line for line in gui_behavior.splitlines() if line.startswith("- **KiCad Path Variables...**"))
+    for token in (
+        "(Settings menu, no shortcut)",
+        "KiCad already uses these folders.",
+        "Close",
+        "`KiCad Path Variables` dialog",
+        "word for word",
+        "_library_actions_busy",
+    ):
+        assert token in item, f"the KiCad Path Variables... bullet is missing {token!r}"
+    # The dialog is the one every caller shows: Keep Current Variables is the default and Esc
+    library_folder = next(line for line in gui_behavior.splitlines() if line.startswith("- **Library folder**"))
+    assert "Keep Current Variables" in library_folder and "Esc" in library_folder
+    dialogs = next(line for line in gui_behavior.splitlines() if line.startswith("- **Dialogs**"))
+    assert "Already-right" in dialogs and "on-demand refusals" in dialogs
 
 
 def test_claude_md_names_the_catalog():
