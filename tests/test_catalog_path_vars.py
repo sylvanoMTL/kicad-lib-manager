@@ -270,3 +270,73 @@ def test_would_change_with_extras_is_true_only_when_one_value_differs(repo, cfg)
     before = path.read_bytes()
     assert library_scanner.would_change_path_vars(repo, config_base=cfg, extra_vars=extras) is True
     assert path.read_bytes() == before  # the probe never writes
+
+
+# ── path_var_rows (the read-only rows of the on-demand item, D-10, D-11) ──────────────────────────
+
+def test_path_var_rows_lists_every_covered_variable_in_order(repo, cfg):
+    extras = _extras(repo)
+    own = _own(repo)
+    _write(cfg, {"environment": {"vars": {
+        "KICAD_LIB_GITHUB": own["KICAD_LIB_GITHUB"],
+        "A_DIR": extras["A_DIR"],
+        "WE_3DMODEL_DIR": "C:/elsewhere",
+    }}})
+
+    result = library_scanner.path_var_rows(repo, config_base=cfg, extra_vars=extras)
+
+    assert isinstance(result, library_scanner.PathVarRows)
+    assert result.config_file == cfg / "10.0" / "kicad_common.json"
+    assert result.rows == (
+        ("KICAD_LIB_GITHUB", own["KICAD_LIB_GITHUB"], own["KICAD_LIB_GITHUB"]),
+        ("CUSTOM_3DMODEL_DIR", None, own["CUSTOM_3DMODEL_DIR"]),
+        ("A_DIR", extras["A_DIR"], extras["A_DIR"]),
+        ("WE_3DMODEL_DIR", "C:/elsewhere", extras["WE_3DMODEL_DIR"]),
+    )
+    assert result.changes == [
+        ("CUSTOM_3DMODEL_DIR", None, own["CUSTOM_3DMODEL_DIR"]),
+        ("WE_3DMODEL_DIR", "C:/elsewhere", extras["WE_3DMODEL_DIR"]),
+    ]
+
+
+def _no_folder(base):
+    pass
+
+
+def _no_file(base):
+    (base / "10.0").mkdir()
+
+
+def _bad_json(base):
+    (base / "10.0").mkdir()
+    (base / "10.0" / "kicad_common.json").write_bytes(b'{"environment": ')
+
+
+def _bad_shape(base):
+    _write(base, {"environment": {"vars": "x"}})
+
+
+@pytest.mark.parametrize("prepare", [_no_folder, _no_file, _bad_json, _bad_shape],
+                         ids=["no_folder", "no_file", "bad_json", "bad_shape"])
+def test_path_var_rows_gives_the_issue_that_blocks_reading(repo, cfg, backups, prepare):
+    prepare(cfg)
+
+    result = library_scanner.path_var_rows(repo, config_base=cfg, extra_vars=_extras(repo))
+    (expected,) = _sync(repo, cfg, backups, extra_vars=_extras(repo))
+
+    assert isinstance(result, library_scanner.Issue)
+    assert (result.code, result.severity, result.text) == (expected.code, expected.severity, expected.text)
+
+
+def test_path_var_rows_writes_nothing(repo, cfg, backups):
+    (repo / ".git").write_text("gitdir: elsewhere\n")  # a worktree: reading is never refused
+    path = _write(cfg, {"environment": {"vars": None}})
+    before = path.read_bytes()
+
+    result = library_scanner.path_var_rows(repo, config_base=cfg, extra_vars=_extras(repo))
+
+    assert isinstance(result, library_scanner.PathVarRows)
+    assert [row[0] for row in result.rows] == ["KICAD_LIB_GITHUB", "CUSTOM_3DMODEL_DIR", "A_DIR", "WE_3DMODEL_DIR"]
+    assert path.read_bytes() == before
+    assert not (backups / "kicad_common").exists()
+    assert sorted(p.name for p in path.parent.iterdir()) == ["kicad_common.json"]
