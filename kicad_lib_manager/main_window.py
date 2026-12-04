@@ -38,7 +38,7 @@ from .kicad_setup import (
 from .library_scanner import (
     AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_config_dir, find_kicad_footprint_dir,
     get_kicad_default_fp_nicknames,
-    kicad_global_folders, remove_source,
+    kicad_global_folders, path_var_rows, remove_source,
     rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
@@ -68,7 +68,7 @@ from .widgets.help_dialog import HelpDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
-from .widgets.path_vars_dialog import ALREADY_RIGHT, QUESTION, PathVarsDialog
+from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
 from .widgets.theme import (
@@ -214,6 +214,8 @@ _PICK_PROJECT_TEXT = "Pick a KiCad project"
 _TICKS_LOCKED_TEXT = "Pick a KiCad project first: the ticks are the libraries of that project."
 # Line A and line B under the toolbar (TBL-04, TBL-06)
 _CHECKING_TEXT = "Checking the folder..."
+# The status bar while a path-variable step asks whether KiCad is open (D-10)
+_CHECKING_KICAD_TEXT = "Checking whether KiCad is open..."
 _MODEL_LINE_TEXT = "Library lists are written into this KiCad project."
 _MODEL_LINE_TIP = (
     "KiCad reads a project's own library lists before its global lists, so each project can use a different "
@@ -3170,8 +3172,10 @@ class MainWindow(QMainWindow):
         """Offer the KiCad path variable change: check for a running KiCad first, off the GUI thread.
 
         `origin` is the window the step started from: the question and the dialog open over it. `requested`
-        is True for a step the user asked for (the catalog's Set Path Variables... button), which says every
-        warning and error in a dialog; an offer that comes by itself says only what follows its question.
+        is the user-started flag (the catalog's Set Path Variables... and Settings > KiCad Path Variables...):
+        such a step shows the Already-right variant when nothing would change and says every warning and error
+        in a dialog; an offer that comes by itself asks only when a row would change and says only what follows
+        its question.
         """
         if self._path_var_busy:
             return
@@ -3180,7 +3184,40 @@ class MainWindow(QMainWindow):
         self._path_var_requested = requested
         self._path_var_asked = False
         self._refresh_library_actions()
+        if requested and self._show_path_vars_already_right():
+            return
         self._start_path_var_check()
+
+    def _show_path_vars_already_right(self) -> bool:
+        """The on-demand short cut of D-10: every covered row already matches, so say so and end the step.
+
+        Reads KiCad's settings only (path_var_rows): no process check, no sync_kicad_path_vars call, no write,
+        no backup. A settings file that cannot be read, or a row that would change, returns False and the
+        normal step follows (the KiCad check, then the question or the logged refusal and its dialog). The step
+        always ends, also when the dialog raises (WR-01), and the exception is raised again.
+        """
+        rows = path_var_rows(self._root, config_base=CHECKOUT_CONFIG_BASE, extra_vars=self._catalog_vars())
+        if isinstance(rows, Issue) or rows.changes:
+            return False
+        dialog = PathVarsDialog(
+            rows.rows,
+            variant=ALREADY_RIGHT,
+            folder=self._root_posix(),
+            settings_file=str(rows.config_file),
+            libraries=self._catalog_var_owners(),
+            parent=self._live_origin() or self,
+        )
+        self._log.log(ALREADY_RIGHT_TEXT, "info")
+        try:
+            self._exec_path_var_dialog(dialog)
+        finally:
+            dialog.deleteLater()
+            self._end_path_var_step()
+            self._refresh_root_tag()
+            self._refresh_library_actions()
+            if self._catalog_finish_after_vars:
+                self._end_catalog_finishing()
+        return True
 
     def _live_origin(self):
         """The window the step started from while its Qt object still exists, else None.
@@ -3194,6 +3231,7 @@ class MainWindow(QMainWindow):
         return None
 
     def _start_path_var_check(self):
+        self.statusBar().showMessage(_CHECKING_KICAD_TEXT)
         # kicad_running is looked up at call time so tests can replace the module attribute
         worker = TaskWorker(lambda progress: kicad_running(), parent=self)
         # Finished threads are never deleteLater'd, same rule as the import dialog's _reap
@@ -3209,6 +3247,9 @@ class MainWindow(QMainWindow):
         self._on_path_var_check([])
 
     def _on_path_var_check(self, names):
+        # The check answered: its status-bar line goes (another message stays)
+        if self.statusBar().currentMessage() == _CHECKING_KICAD_TEXT:
+            self.statusBar().clearMessage()
         if self._close_after_check:
             self._end_path_var_step()
             if self._catalog_finish_after_vars:
