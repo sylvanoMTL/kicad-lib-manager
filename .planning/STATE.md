@@ -5,16 +5,16 @@ milestone_name: Public Library Manager
 current_phase: 19
 current_phase_name: Menu Regroup
 status: executing
-stopped_at: Completed 19-02-PLAN.md
-last_updated: "2026-12-04T13:49:32.082Z"
+stopped_at: Completed 19-03-PLAN.md
+last_updated: "2026-12-04T14:05:01.435Z"
 last_activity: 2026-12-04
 last_activity_desc: Phase 18 complete, transitioned to Phase 19
-state_head: 4de0de5c1b7cc4c8eec5270c13da30839e15b318
+state_head: 589153c5319836572c4db009274c9a6b59fb8202
 progress:
   total_phases: 8
   completed_phases: 5
   total_plans: 118
-  completed_plans: 112
+  completed_plans: 113
   percent: 63
 ---
 
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 19 (Menu Regroup) — READY TO EXECUTE
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-12-04 — Phase 18 complete, transitioned to Phase 19
 
@@ -152,6 +152,7 @@ Progress: [██████░░░░] 63%
 | Phase 18 P31 | 45 min | 3 tasks | 0 files |
 | Phase 19 P01 | 9 min | 3 tasks | 9 files |
 | Phase 19 P02 | 15min | 3 tasks | 5 files |
+| Phase 19 P03 | 35 min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -284,6 +285,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 19]: 19-01: refusal sentences of the path-variable step take their consequence clause from the caller; the Pin step passes PIN_CONSEQUENCE so it never names path variables
 - [Phase 19]: 19-01: path_var_rows is read-only and never applies the worktree check; the worktree refusal runs only when something would change
 - [Phase 19]: 19-02: catalog libraries in the path-variables dialog are grouped by (name, folder) in table order; a variable missing from the mapping uses its own name and After value
+- [Phase 19]: 19-03: the menu bar is File / Libraries / KiCad / Settings / Help; every moved action keeps its QAction object; Select All and Deselect All share the buttons' one enabled list; KiCad Path Variables... follows _library_actions_busy and calls _sync_path_vars(requested=True)
 
 ### Pending Todos
 
@@ -339,8 +341,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T13:49:29.978Z
-Stopped at: Completed 19-02-PLAN.md
+Last session: 2026-12-04T14:04:59.265Z
+Stopped at: Completed 19-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
