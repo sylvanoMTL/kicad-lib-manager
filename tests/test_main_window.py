@@ -2278,8 +2278,12 @@ def test_main_window_help_brings_the_section_heading_back(qtbot, make_window, ho
 
 from PySide6.QtCore import QTimer  # noqa: E402
 
-# Captured at import, before any fixture replaces it: the real window-modal Yes/No question
+from kicad_lib_manager.widgets.path_vars_dialog import QUESTION, PathVarsDialog  # noqa: E402
+
+# Captured at import, before any fixture replaces them: the real window-modal Yes/No question (the Pin confirm)
+# and the real exec of the path-variables dialog
 REAL_QUESTION = main_window.MainWindow.__dict__.get("_question")
+REAL_EXEC_PATH_VAR = main_window.MainWindow.__dict__.get("_exec_path_var_dialog")
 
 _YES_NO = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
 _PATH_CHANGES = [("KICAD_LIB_GITHUB", None, "C:/repo")]
@@ -2336,7 +2340,7 @@ def _run_dialog_beside_the_guide(qtbot, w, guide, open_dialog):
 
 
 @pytest.mark.real_dialogs
-@pytest.mark.parametrize("case", ["path question", "kicad open", "restore backup", "about"])
+@pytest.mark.parametrize("case", ["path dialog", "pin question", "kicad open", "restore backup", "about"])
 def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, make_window, case):
     w = make_window([ScanResult()])
     w.show()
@@ -2346,8 +2350,20 @@ def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, 
     qtbot.waitExposed(guide)
     assert guide_key(guide) == "generating"
 
-    if case == "path question":
+    if case == "path dialog":
+        assert REAL_EXEC_PATH_VAR is not None, "MainWindow._exec_path_var_dialog is missing"
+    if case == "pin question":
         assert REAL_QUESTION is not None, "MainWindow._question is missing"
+
+    def path_dialog():
+        # The real seam, with the real dialog the question builds: window-modal over the main window
+        dialog = PathVarsDialog(
+            _PATH_CHANGES, variant=QUESTION, folder="C:/repo", settings_file="C:/kicad/kicad_common.json", parent=w
+        )
+        try:
+            return REAL_EXEC_PATH_VAR(w, dialog)
+        finally:
+            dialog.deleteLater()
 
     def kicad_open():
         box, answers = w._kicad_open_box(_PATH_CHANGES, ["kicad"])
@@ -2355,8 +2371,9 @@ def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, 
         return answers.get(box.clickedButton(), ConfirmAnswer.DECLINE)
 
     openers = {
-        "path question": lambda: REAL_QUESTION(
-            w, "Change KiCad path variables?", "Text", _YES_NO, QMessageBox.StandardButton.No
+        "path dialog": path_dialog,
+        "pin question": lambda: REAL_QUESTION(
+            w, "Pin Atomic libraries in KiCad?", "Text", _YES_NO, QMessageBox.StandardButton.No
         ),
         "kicad open": kicad_open,
         "restore backup": w._on_restore_backup,
@@ -2370,7 +2387,9 @@ def test_main_window_dialogs_are_window_modal_and_leave_the_guide_usable(qtbot, 
     assert seen["parent"] is w
     assert "error" not in seen, seen.get("error")
     assert guide_key(guide) == "shortcuts"
-    if case == "path question":
+    if case == "path dialog":
+        assert seen["result"] is False  # closed unanswered: nothing changes
+    if case == "pin question":
         assert seen["result"] == QMessageBox.StandardButton.No  # closed unanswered: the default
     if case == "kicad open":
         assert seen["result"] == ConfirmAnswer.DECLINE  # Escape is Not now
