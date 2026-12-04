@@ -115,7 +115,7 @@ def test_the_recorder_stands_in(dialogs):
     assert record.done is True
 
 
-def test_unexpected_modal_box_fails_the_test(request, _no_real_message_box):
+def test_unexpected_modal_box_fails_the_test(qapp, request, _no_real_message_box):
     box = QMessageBox()
     box.setWindowTitle("Surprise")
 
