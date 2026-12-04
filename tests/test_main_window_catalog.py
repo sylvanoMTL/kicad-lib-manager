@@ -485,6 +485,7 @@ def test_no_popup_for_an_update(harness, monkeypatch):
     popups = []
     monkeypatch.setattr(QMessageBox, "exec", lambda self: popups.append(self.text()) or 0)
     monkeypatch.setattr(main_window.MainWindow, "_question", lambda *a, **k: popups.append("question"))
+    monkeypatch.setattr(main_window.MainWindow, "_exec_path_var_dialog", lambda *a, **k: popups.append("path variables"))
     harness.h.states_for = lambda root, mf: {"SparkFun": state("SparkFun", Check.AVAILABLE, NEWER)}
     window = harness(write_collection(harness.h.tmp_path / "lib", [entry("SparkFun")]))
     harness.settle(window)

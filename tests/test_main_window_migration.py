@@ -13,6 +13,7 @@ import os
 import threading
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from dataclasses import replace
 
@@ -181,6 +182,8 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
     make.answer = QMessageBox.StandardButton.Yes
     make.questions = []
+    # The path-variable question is the Now / After dialog (D-09): it records into the same list
+    path_var_seam.install(monkeypatch, make.questions, lambda: make.answer)
 
     make.running = []
 

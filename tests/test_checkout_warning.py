@@ -11,6 +11,7 @@ import json
 import types
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox, QToolButton
@@ -112,6 +113,9 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(
         main_window.MainWindow, "_question", lambda self, *a: QMessageBox.StandardButton.No
     )
+    # The path-variable question is the Now / After dialog (D-09); the answer stays No
+    make.path_var_calls = []
+    path_var_seam.install(monkeypatch, make.path_var_calls, lambda: QMessageBox.StandardButton.No)
     monkeypatch.setattr(main_window, "kicad_running", lambda: [])
     return make
 

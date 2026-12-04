@@ -10,6 +10,7 @@ import json
 import threading
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QKeySequence
@@ -127,6 +128,8 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
     make.answer = QMessageBox.StandardButton.Yes
     make.questions = []
+    # The Pin confirm stays the message box above; a path-variable question is the Now / After dialog (D-09)
+    path_var_seam.install(monkeypatch, make.questions, lambda: make.answer)
 
     # The KiCad-open check runs on a worker thread: record where it ran and what it found.
     # make.running is the answer; make.running_queue (if not empty) gives one answer per check.

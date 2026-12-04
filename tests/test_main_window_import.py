@@ -12,6 +12,7 @@ import types
 from dataclasses import replace
 from pathlib import Path
 
+import path_var_seam
 import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
@@ -138,6 +139,8 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
     monkeypatch.setattr(main_window.MainWindow, "_question", fake_question)
     make.answer = QMessageBox.StandardButton.Yes
     make.questions = []
+    # The path-variable question is the Now / After dialog (D-09): it records into the same list
+    path_var_seam.install(monkeypatch, make.questions, lambda: make.answer)
 
     # The KiCad-open check runs on a worker thread: record where it ran and what it found.
     # make.running is the answer; make.running_queue (if not empty) gives one answer per check.
@@ -475,8 +478,9 @@ def test_tables_new_library_add_only(qtbot, make_window, tmp_path):
     assert FFC_LIB.encode() not in sym_new
     assert make_window.config_file.read_text(encoding="utf-8") != config_before
     assert "KICAD_LIB_GITHUB" in make_window.config_file.read_text(encoding="utf-8")
-    # the post-install path asks through the same helper as Generate
+    # the post-install path asks through the same helper as Generate: the Now / After dialog (D-09)
     assert len(make_window.questions) == 1
+    assert make_window.questions[0].title == "Change KiCad path variables?"
     assert f"Added {NEW_LIB} to sym-lib-table and {NEW_FP_LIB} to fp-lib-table" in log_text(w)
     assert w._pending_post_install is None
     # the ungenerated selection is still only in the GUI
@@ -505,6 +509,7 @@ def test_tables_new_library_declined_keeps_kicad_config(qtbot, make_window, tmp_
     assert make_window.config_file.read_bytes() == config_before
     assert not (tmp_path / "backups").exists()
     assert len(make_window.questions) == 1
+    assert make_window.questions[0].title == "Change KiCad path variables?"
     assert "KiCad path variables left unchanged" in log_text(w)
 
 

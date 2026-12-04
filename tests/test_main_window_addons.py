@@ -8,6 +8,7 @@ The scan itself is a fake: only the background read of the add-on folder is real
 import os
 from pathlib import Path
 
+import path_var_seam
 import pcmfixtures
 import pytest
 from catalogfixtures import FOOTPRINT_TEXT, SYMBOL_TEXT
@@ -103,6 +104,9 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project):
         monkeypatch.setattr(main_window, "sync_kicad_path_vars", fake_sync)
         monkeypatch.setattr(main_window, "kicad_running", lambda: [])
         monkeypatch.setattr(main_window.MainWindow, "_question", lambda self, *a: QMessageBox.StandardButton.No)
+        # The path-variable question is the Now / After dialog (D-09); the answer stays No
+        make.path_var_calls = []
+        path_var_seam.install(monkeypatch, make.path_var_calls, lambda: QMessageBox.StandardButton.No)
         make.repo = repo
         make.fp_dir = fp_dir
         first = queue[0] if isinstance(queue[0], ScanResult) else None
@@ -319,6 +323,7 @@ def test_kicad_way_job_re_reads_the_group(make_window, tmp_path, qtbot, monkeypa
     real = dialog.set_finishing
     monkeypatch.setattr(dialog, "set_finishing", lambda on: seen.append(bool(on)) or real(on))
     monkeypatch.setattr(window, "_question", lambda *a: questions.append(a) or QMessageBox.StandardButton.No)
+    monkeypatch.setattr(window, "_exec_path_var_dialog", lambda dialog: questions.append(("dialog",)) or False)
     monkeypatch.setattr(window, "_start_catalog_rescan", lambda followup: rescans.append(followup))
     monkeypatch.setattr(window, "_sync_path_vars", lambda *a, **kw: questions.append(("sync",)))
     scans = make_window.scans
