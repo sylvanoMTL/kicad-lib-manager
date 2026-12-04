@@ -30,3 +30,5 @@ Also seen in the 17-17 check: for a catalog variable (SPARKFUN_KICAD_LIBRARY aft
 consequence line still says "all your KiCad projects will then use the libraries in <collection folder>".
 For a catalog library it must name that library and its folder, for example
 "After KiCad restarts, all your KiCad projects find the SparkFun libraries in <its ThirdParty folder>."
+
+Done in Phase 19 (2026-12-04): plans 19-01, 19-02, 19-04 and 19-05 built the Now / After dialog for every caller; Settings > KiCad Path Variables... opens it on request.

@@ -48,7 +48,7 @@ The phases follow the owner's fixed order, one phase per area. Phase 14 speeds u
 - [x] **Phase 16: Repo Split** - Public tool repo and private library collection split apart, with the owner's KiCad unchanged (interactive phase, not autonomous) (completed 2026-11-26)
 - [x] **Phase 17: Library Catalog** - Add, update and remove third-party KiCad libraries from GitHub, from a curated list or by URL; WurthElektronik becomes a catalog entry (completed 2026-12-01)
 - [x] **Phase 18: Project-Local Table Model** - Generate Tables writes project-local tables into the chosen KiCad project, never KiCad's global tables (completed 2026-12-04)
-- [ ] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Help with the new actions placed and every shortcut unchanged
+- [ ] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged
 - [ ] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python
 - [ ] **Phase 21: Windows Installer and Release** - Per-user NSIS installer with a Git check, built by one local command and on `v*` tags, attached to GitHub releases
 
