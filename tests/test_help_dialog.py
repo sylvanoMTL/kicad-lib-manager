@@ -131,6 +131,17 @@ def test_pin_section_says_it_needs_a_project():
     assert "or a folder that is not one" in page
 
 
+def test_pin_section_says_the_tick_unpins():
+    page = _page_text("generating")
+    for text in (
+        "shows a tick when every Atomic_ library of the picked project is pinned in KiCad",
+        "When only some are pinned there is no tick, and a click pins the rest.",
+        "unpins them",
+        "your own pins and the MPN and Manufacturer columns stay",
+    ):
+        assert text in page, text
+
+
 def test_help_no_page_uses_the_old_menu_name():
     # Renamed by gap G-13-1-c; the old name must not survive on any guide page
     for key, raw in HELP_PAGES.items():

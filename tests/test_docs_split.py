@@ -261,6 +261,26 @@ def test_claude_md_names_the_dialog_rule():
         assert token in dialogs, token
 
 
+def test_claude_md_pin_bullet_says_the_tick_unpins():
+    """Phase 19 gap G-01 (D-12): the Pin bullet names the tick and the unpin click; the shortcut row stays."""
+    text = _read("CLAUDE.md")
+    gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
+    bullet = next(line for line in gui_behavior.splitlines() if line.startswith("- **Pin Atomic Libraries in KiCad...**"))
+    for token in (
+        "The item carries a tick when every",
+        "a click pins the rest",
+        "A click on the ticked item, or `Ctrl+Shift+K`, unpins them",
+        "your own pins and the",
+        "Unpin Atomic libraries in KiCad?",
+        "Unpin Atomic Libraries in KiCad",
+        "so the Atomic libraries were not unpinned in KiCad",
+        "button only pins",
+    ):
+        assert token in bullet, f"the Pin bullet is missing {token!r}"
+    shortcuts = _section(text, "### Menu Shortcuts", "## Running the Tests")
+    assert "- `Ctrl+Shift+K` — Pin Atomic Libraries in KiCad... (Settings)" in shortcuts
+
+
 def test_claude_md_names_the_new_menu_paths():
     """Phase 19 (MENU-02, MENU-03): the menu path of every moved item, the Now / After dialog and the on-demand item."""
     text = _read("CLAUDE.md")
