@@ -18,8 +18,10 @@ UNINSTALL_VALUES = (
     "QuietUninstallString", "URLInfoAbout",
 )
 UNINSTALL_DWORDS = ("NoModify", "NoRepair", "EstimatedSize")
+# the one line that lets the installed version's own uninstaller remove its files before an upgrade or a repair
+OLD_UNINSTALLER_RUN = "ExecWait '\"$INSTDIR\\uninstall.exe\" /S _?=$INSTDIR'"
+# the two settings folders after a Yes: nothing near the install folder is ever removed recursively
 ALLOWED_RECURSIVE_DELETES = (
-    '"$INSTDIR\\_internal"',
     '"$APPDATA\\KiCadExtLibManager"',
     '"$LOCALAPPDATA\\KiCadExtLibManager"',
 )
@@ -143,7 +145,8 @@ def test_finish_page_ticks():
     # a silent install skips the finish page, so the desktop shortcut is made only by that function
     assert text.count("$DESKTOP") == text.count("$DESKTOP\\${APP_NAME}.lnk")
     install = _section(text, 'Section "Install"', "SectionEnd")
-    assert "$DESKTOP" not in install and "Exec" not in install
+    assert "$DESKTOP" not in install and "Exec" not in install.replace(OLD_UNINSTALLER_RUN, "")
+    assert text.count('CreateShortCut "$DESKTOP\\') == 1, "the desktop shortcut is created only by CreateDesktopShortcut"
     assert text.index("MUI_FINISHPAGE_RUN ") < text.index("!insertmacro MUI_PAGE_FINISH")
 
 
@@ -202,10 +205,13 @@ def test_downgrade_is_refused_numerically():
 
 def test_upgrade_writes_files_before_the_version():
     install = _section(_installer(), 'Section "Install"', "SectionEnd")
-    remove = _position(install, 'RMDir /r "$INSTDIR\\_internal"')
+    remember = _position(install, "Call RememberDesktopShortcut")
+    guard = _position(install, '${If} ${FileExists} "$INSTDIR\\uninstall.exe"')
+    old_run = _position(install, OLD_UNINSTALLER_RUN)
+    old_delete = _position(install, 'Delete "$INSTDIR\\uninstall.exe"')
     files = _position(install, 'File /r "${DISTDIR}\\*.*"')
     uninstaller = _position(install, 'WriteUninstaller "$INSTDIR\\uninstall.exe"')
-    assert remove < files < uninstaller
+    assert remember < guard < old_run < old_delete < files < uninstaller
     writes = _write_lines(install)
     assert len(writes) >= 12
     assert writes[-2].startswith('WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion"')
@@ -214,13 +220,43 @@ def test_upgrade_writes_files_before_the_version():
     assert others == [], "the two version writes are the only version writes"
     last_other = max(install.index(line) for line in writes[:-2])
     assert uninstaller < last_other < install.index(writes[-2]) < install.index(writes[-1])
-    assert install.count("RMDir /r") == 1, "the _internal folder is the only recursive delete of the install section"
+    assert "RMDir" not in install, "the install section removes no folder: the old uninstaller removes the old files"
+
+
+def test_upgrade_runs_the_old_uninstaller_silently_in_place():
+    text = _installer()
+    assert text.count(OLD_UNINSTALLER_RUN) == 1, "one line in the whole script"
+    install = _section(text, 'Section "Install"', "SectionEnd")
+    assert OLD_UNINSTALLER_RUN in install
+    assert " /S " in OLD_UNINSTALLER_RUN and "_?=$INSTDIR" in OLD_UNINSTALLER_RUN
+    guarded = _section(install, '${If} ${FileExists} "$INSTDIR\\uninstall.exe"\n', "${EndIf}")
+    assert OLD_UNINSTALLER_RUN in guarded and 'Delete "$INSTDIR\\uninstall.exe"' in guarded
+    # the version rule and the running check ran in .onInit before this section can start
+    assert _position(text, "Function .onInit") < _position(text, 'Section "Install"')
+    # the uninstaller's settings question answers No when silent, so settings and backups survive an upgrade
+    uninstall = _section(text, 'Section "Uninstall"', "SectionEnd")
+    assert "/SD IDNO" in uninstall
+
+
+def test_upgrade_keeps_a_desktop_shortcut():
+    text = _installer()
+    assert text.count("Var KeepDesktopShortcut") == 1
+    remember = _function(text, "RememberDesktopShortcut")
+    zero = _position(remember, "StrCpy $KeepDesktopShortcut 0")
+    exists = _position(remember, '${If} ${FileExists} "$DESKTOP\\${APP_NAME}.lnk"', zero)
+    assert zero < exists < _position(remember, "StrCpy $KeepDesktopShortcut 1", exists)
+    install = _section(text, 'Section "Install"', "SectionEnd")
+    after = install[_position(install, 'WriteUninstaller "$INSTDIR\\uninstall.exe"'):]
+    again = _position(after, "${If} $KeepDesktopShortcut == 1")
+    assert again < _position(after, "Call CreateDesktopShortcut", again) < _position(after, "${EndIf}", again)
+    # only the function CreateDesktopShortcut makes the shortcut, so a fresh silent install makes none
+    assert install.count("CreateDesktopShortcut") == 1
 
 
 def test_no_recursive_delete_outside_the_app_folders():
     text = _both()
     targets = re.findall(r"(?m)^\s*RMDir\s+/r\s+(.+?)\s*$", text)
-    assert targets, "the scripts remove _internal and the settings folders"
+    assert targets, "the scripts remove the two settings folders"
     for target in targets:
         assert target in ALLOWED_RECURSIVE_DELETES, f"RMDir /r on {target} is not one of the app's own folders"
     assert not re.search(r"RMDir\s+/r\s+\"?\$INSTDIR\"?\s*$", text, re.M)
@@ -377,6 +413,15 @@ def test_no_bundled_git():
     files = [line.strip() for line in text.splitlines() if re.match(r"\s*File\b", line)]
     assert files == ['File /r "${DISTDIR}\\*.*"'], "the only File line is the app folder"
     assert not re.search(r"(?i)\bgit[-_ ]?(for[-_ ]windows[-_ ])?\d[\w.-]*\.exe\b", text)
-    for forbidden in ("ExecWait", "nsExec", "Exec ", "inetc", "NSISdl", "InetLoad", "winget"):
+    execs = [line.strip() for line in text.splitlines() if "ExecWait" in line]
+    assert execs == [OLD_UNINSTALLER_RUN], "the only program the installer starts is the installed version's own uninstaller"
+    for forbidden in ("nsExec", "Exec ", "inetc", "NSISdl", "InetLoad", "winget"):
         assert forbidden not in text, forbidden
     assert re.search(r"(?i)\bportable ?git\b|PortableGit", text) is None
+
+
+def test_no_bundle_folder_is_named():
+    # built from pieces: this file must not hold the old bundle folder's name or the old tool's name whole
+    for name in ("_inter" + "nal", "Py" + "Installer"):
+        for script in ("installer.nsi", "detect.nsh"):
+            assert name not in (PACKAGING / script).read_text(encoding="utf-8"), f"{name} in {script}, comments included"

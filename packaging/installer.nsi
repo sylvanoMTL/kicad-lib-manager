@@ -61,6 +61,7 @@ Var GitPath
 Var GitSource
 Var GitDialog
 Var GitLink
+Var KeepDesktopShortcut
 
 !define MUI_ICON "..\kicad_lib_manager\resources\app_icon.ico"
 !define MUI_UNICON "..\kicad_lib_manager\resources\app_icon.ico"
@@ -119,6 +120,14 @@ Function CreateDesktopShortcut
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 FunctionEnd
 
+; a desktop shortcut the user already has: the installed version's uninstaller removes it, so it is remembered here and made again
+Function RememberDesktopShortcut
+  StrCpy $KeepDesktopShortcut 0
+  ${If} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
+    StrCpy $KeepDesktopShortcut 1
+  ${EndIf}
+FunctionEnd
+
 ; ---- start: the running check first, then the version rule, then Git ----
 Function .onInit
   SetShellVarContext current
@@ -145,11 +154,21 @@ FunctionEnd
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  ; a PyInstaller folder is not additive: stale files of an older build would break imports
-  RMDir /r "$INSTDIR\_internal"
+  Call RememberDesktopShortcut
+  ; the app folder is flat, so stale files of an older build could stay beside the new ones: the installed version's own
+  ; uninstaller removes exactly the files it wrote first. _?= makes it run in place, so ExecWait returns when it is done;
+  ; it is silent, so its settings question answers No and the settings and backups stay. The running check passed in .onInit.
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
+    Delete "$INSTDIR\uninstall.exe"
+  ${EndIf}
   File /r "${DISTDIR}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  ; the old uninstaller removed the desktop shortcut the user had; only a shortcut that was there is made again
+  ${If} $KeepDesktopShortcut == 1
+    Call CreateDesktopShortcut
+  ${EndIf}
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
   StrCpy $0 $GitSource
   ${If} $0 == ""
