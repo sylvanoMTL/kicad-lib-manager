@@ -1,0 +1,121 @@
+"""The --selftest mode and the entry's start order (Phase 21: PKG-04, PKG-02).
+
+`--selftest` starts the real window offscreen on its own scratch collection, scans it and exits 0 or 1
+with one result line; it never touches the user's settings, KiCad config or collection. The entry file
+runs the Python check first, then keeps the bundle folders off PATH and creates the running-app marker,
+then dispatches to the selftest or to the normal start.
+"""
+
+import re
+import runpy
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+import pytest
+
+from kicad_lib_manager import _pyversion, selftest
+from kicad_lib_manager.widgets.log_panel import LogPanel
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = REPO_ROOT / "kicad_lib_manager.py"
+
+
+@pytest.fixture
+def selftest_env(tmp_path, monkeypatch):
+    """Offscreen Qt and a temp folder the selftest's work folder is made in; returns the report file."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    work_parent = tmp_path / "temp"
+    work_parent.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(work_parent))
+    return types.SimpleNamespace(report=tmp_path / "report.txt", work_parent=work_parent)
+
+
+def _argv(env):
+    return ["kicad_lib_manager.py", "--selftest", "--selftest-report", str(env.report)]
+
+
+def test_selftest_passes_from_source(qapp, selftest_env):
+    assert selftest.run(_argv(selftest_env)) == 0
+    lines = selftest_env.report.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert re.fullmatch(r"selftest passed: \d+ checks", lines[0]), lines
+    assert [p.name for p in selftest_env.work_parent.iterdir() if p.name.startswith("kicad-libmgr-selftest-")] == []
+
+
+def test_selftest_touches_no_user_folder(qapp, selftest_env):
+    import os
+
+    appdata, local, kicad = (Path(os.environ[name]) for name in ("APPDATA", "LOCALAPPDATA", "KICAD_CONFIG_HOME"))
+    assert selftest.run(_argv(selftest_env)) == 0
+    for folder in (appdata, local):
+        assert not (folder / "KiCadExtLibManager").exists()
+    assert list(kicad.iterdir()) == []
+
+
+def test_selftest_failure_is_one_line_and_exit_one(qapp, selftest_env, monkeypatch):
+    def write_nothing(folder):
+        (folder / "Custom" / "Symbols").mkdir(parents=True)
+        (folder / "Custom" / "Footprints").mkdir(parents=True)
+
+    monkeypatch.setattr(selftest, "_write_collection", write_nothing)
+    assert selftest.run(_argv(selftest_env)) == 1
+    lines = selftest_env.report.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("selftest failed: scan: "), lines
+    assert [p.name for p in selftest_env.work_parent.iterdir() if p.name.startswith("kicad-libmgr-selftest-")] == []
+
+
+def _run_entry(monkeypatch, argv, events):
+    """Run the entry file as __main__ with recorders for require and stub selftest and startup modules."""
+    monkeypatch.setattr(_pyversion, "require", lambda *a, **k: events.append("require"))
+
+    selftest_stub = types.ModuleType("kicad_lib_manager.selftest")
+
+    def run_stub(argv):
+        events.append("selftest")
+        return 0
+
+    selftest_stub.run = run_stub
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager.selftest", selftest_stub)
+
+    startup_stub = types.ModuleType("kicad_lib_manager.startup")
+
+    def getattr_(name):
+        # the import machinery probes names such as __path__: only `run` is answered
+        if name != "run":
+            raise AttributeError(name)
+        events.append("startup")
+        return lambda argv: 0
+
+    startup_stub.__getattr__ = getattr_
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager.startup", startup_stub)
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(str(LAUNCHER), run_name="__main__")
+    return caught.value.code
+
+
+def test_entry_dispatches_the_selftest(monkeypatch):
+    events = []
+    assert _run_entry(monkeypatch, ["kicad_lib_manager.py", "--selftest"], events) == 0
+    assert events == ["require", "selftest"]
+
+
+def test_entry_without_selftest_starts_the_app(monkeypatch):
+    events = []
+    assert _run_entry(monkeypatch, ["kicad_lib_manager.py"], events) == 0
+    assert events == ["require", "startup"]
+    assert "selftest" not in events
+
+
+def test_log_panel_plain_text(qtbot):
+    panel = LogPanel()
+    qtbot.addWidget(panel)
+    panel.log("a")
+    panel.log("b", "warning")
+    lines = panel.plain_text().splitlines()
+    assert len(lines) == 2
+    assert lines[0].endswith("a") and lines[1].endswith("b")
+

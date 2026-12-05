@@ -45,3 +45,7 @@ class LogPanel(QWidget):
 
     def clear(self):
         self._text.clear()
+
+    def plain_text(self) -> str:
+        """The log as plain text, one line per message (the selftest and the tests read it)."""
+        return self._text.toPlainText()
