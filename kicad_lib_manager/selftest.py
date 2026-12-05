@@ -1,12 +1,14 @@
 """The --selftest mode the build and CI run against the frozen app (Phase 21: PKG-04).
 
 It starts the real window offscreen on its own tiny collection and scratch folders, waits for the scan,
-checks what the scan found, starts the window a second time to see the saved scan reused, and ends with one result line on stderr (and in the --selftest-report file
+checks what the scan found, starts the window a second time to see the saved scan reused, checks the icon, the
+User Guide, Git and that every module of the package imports (and, frozen on Windows, the running-app marker), and ends with one result line on stderr (and in the --selftest-report file
 when given) and exit code 0 or 1. It never touches the user's settings, KiCad config or collection.
 
 Module level imports are stdlib only, so QT_QPA_PLATFORM is set before PySide6 loads.
 """
 
+import importlib
 import os
 import shutil
 import sys
@@ -17,6 +19,8 @@ from pathlib import Path
 REPORT_OPTION = "--selftest-report"
 DIR_OPTION = "--selftest-dir"
 EXPECT_REUSE = "--selftest-expect-reuse"
+EXPECT_NO_GIT = "--selftest-expect-no-git"
+GUIDE_MIN_CHARS = 500
 SAVED_SCAN = "Showing the saved scan"
 SCAN_TIMEOUT = 90.0
 PASSED = "selftest passed: {count} checks"
@@ -133,7 +137,7 @@ def _option_value(argv: list[str], option: str) -> str | None:
 def _pass(argv0: str, collection: Path, scratch: Path, *, inspect=None) -> str:
     """Start the window on the folders, wait for its scan, and return its plain log text.
 
-    inspect, when given, is called with the window while it is still open. CheckFailed("start", ...) when the
+    inspect, when given, is called with the window and the log text while the window is still open. CheckFailed("start", ...) when the
     window does not start, CheckFailed("scan", ...) when its scan does not end in time.
     """
     from PySide6.QtCore import QCoreApplication
@@ -149,7 +153,7 @@ def _pass(argv0: str, collection: Path, scratch: Path, *, inspect=None) -> str:
         _wait_for_scan(window, SCAN_TIMEOUT)
         text = window._log.plain_text()
         if inspect is not None:
-            inspect(window)
+            inspect(window, text)
         return text
     finally:
         window.close()
@@ -167,7 +171,77 @@ def _reuse_detail(text: str) -> str:
     return "no saved-scan line"
 
 
-def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool) -> int:
+def _check_icon() -> None:
+    from . import app_icon
+
+    if app_icon.load_app_icon() is None:
+        raise CheckFailed("icon", "the app icon did not load")
+
+
+def _check_guide(window) -> None:
+    """The User Guide opens and shows real text (it is the second window of the pass, closed again here)."""
+    window.show_guide()
+    guide = window._guide
+    try:
+        length = len(guide._browser.toPlainText())
+    finally:
+        guide.close()
+    if length <= GUIDE_MIN_CHARS:
+        raise CheckFailed("guide", f"the User Guide shows {length} characters, expected more than {GUIDE_MIN_CHARS}")
+
+
+def _check_git(collection: Path, expect_no_git: bool) -> None:
+    """Git is found and its version read through procs; with expect_no_git it must be reported missing."""
+    from .catalog import ops as catalog_ops
+
+    refusal = catalog_ops.net_status(collection).refusal
+    if expect_no_git:
+        if refusal is None:
+            raise CheckFailed("git", f"Git was found although {EXPECT_NO_GIT} was given")
+    elif refusal is not None:
+        raise CheckFailed("git", refusal.text)
+
+
+def _module_names(frozen: bool) -> tuple[str, ...]:
+    """The dotted names of every module of the package: from the build info when frozen, else from the files."""
+    if frozen:
+        try:
+            names = importlib.import_module("kicad_lib_manager._build_info").MODULES
+        except (ImportError, AttributeError):
+            raise CheckFailed("modules", "the build info is missing") from None
+        return tuple(names)
+    package = Path(__file__).resolve().parent
+    found = []
+    for path in package.rglob("*.py"):
+        parts = list(path.relative_to(package).with_suffix("").parts)
+        if parts == ["_build_info"]:
+            continue
+        if parts[-1] == "__init__":
+            parts.pop()
+        found.append(".".join(["kicad_lib_manager", *parts]))
+    return tuple(sorted(found))
+
+
+def _check_modules(names) -> None:
+    """Import every module; CheckFailed names how many do not and the first three."""
+    failed = []
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except Exception:
+            failed.append(name)
+    if failed:
+        raise CheckFailed("modules", f"{len(failed)} modules do not import: {', '.join(failed[:3])}")
+
+
+def _check_marker() -> None:
+    from . import running_marker
+
+    if not running_marker.held():
+        raise CheckFailed("marker", "the running-app marker is not held")
+
+
+def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool, expect_no_git: bool) -> int:
     from PySide6.QtWidgets import QApplication
 
     from . import scan_cache, settings, startup
@@ -188,17 +262,29 @@ def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool) -> int:
     first = _pass(argv[0], collection, scratch)
     count += 1  # start
     count += _check_scan(first)
-    if expect_reuse:
-        if SAVED_SCAN not in first:
-            raise CheckFailed("reuse", _reuse_detail(first))
+    if expect_reuse and SAVED_SCAN not in first:
+        raise CheckFailed("reuse", _reuse_detail(first))
     if not scan_cache._code_signature():
         raise CheckFailed("signature", "the scan signature is empty, so a saved scan can never be reused")
     count += 1  # signature
 
-    second = _pass(argv[0], collection, scratch)
-    if SAVED_SCAN not in second:
-        raise CheckFailed("reuse", _reuse_detail(second))
-    count += 1  # reuse
+    def second(window, text):
+        """The checks that need the second window, in order: reuse, icon, guide."""
+        if SAVED_SCAN not in text:
+            raise CheckFailed("reuse", _reuse_detail(text))
+        _check_icon()
+        _check_guide(window)
+
+    _pass(argv[0], collection, scratch, inspect=second)
+    count += 3  # reuse, icon, guide
+
+    _check_git(collection, expect_no_git)
+    count += 1
+    _check_modules(_module_names(frozen=bool(getattr(sys, "frozen", False))))
+    count += 1
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        _check_marker()
+        count += 1
     return count
 
 
@@ -213,7 +299,7 @@ def run(argv: list[str]) -> int:
         work = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
     try:
         try:
-            line = PASSED.format(count=_run_checks(argv, work, expect_reuse=EXPECT_REUSE in argv))
+            line = PASSED.format(count=_run_checks(argv, work, expect_reuse=EXPECT_REUSE in argv, expect_no_git=EXPECT_NO_GIT in argv))
             code = 0
         except CheckFailed as failure:
             line = FAILED.format(check=failure.check, detail=failure.detail)

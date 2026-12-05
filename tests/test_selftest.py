@@ -159,3 +159,95 @@ def test_expect_reuse_fails_on_a_new_folder(qapp, selftest_env, tmp_path):
     line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
     assert line.startswith("selftest failed: reuse: "), line
     assert line.startswith("selftest failed: reuse: No saved scan"), line
+
+
+# ── the rest of the checks (Phase 21 plan 03) ────────────────────────
+
+def test_full_selftest_passes_from_source(qapp, selftest_env):
+    assert selftest.run(_argv(selftest_env)) == 0
+    # start, scan, signature, reuse, icon, guide, git, modules
+    assert _count(selftest_env) == 8
+
+
+def test_icon_failure_is_reported(qapp, selftest_env, monkeypatch):
+    from kicad_lib_manager import app_icon
+
+    monkeypatch.setattr(app_icon, "load_app_icon", lambda: None)
+    assert selftest.run(_argv(selftest_env)) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: icon: "), line
+
+
+def test_missing_git_fails_unless_expected(qapp, selftest_env, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
+    assert selftest.run(_argv(selftest_env)) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: git: "), line
+    assert selftest.run(_argv(selftest_env) + [selftest.EXPECT_NO_GIT]) == 0
+
+
+def test_found_git_fails_when_none_is_expected(qapp, selftest_env):
+    assert selftest.run(_argv(selftest_env) + [selftest.EXPECT_NO_GIT]) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: git: Git was found although"), line
+
+
+def test_module_check_names_the_module_that_fails():
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_modules(["kicad_lib_manager.models", "kicad_lib_manager.no_such_module"])
+    assert caught.value.check == "modules"
+    assert "kicad_lib_manager.no_such_module" in caught.value.detail
+    assert "1 modules do not import" in caught.value.detail
+
+
+def test_module_names_from_source_cover_the_package():
+    names = selftest._module_names(frozen=False)
+    assert {"kicad_lib_manager.selftest", "kicad_lib_manager.main_window", "kicad_lib_manager.catalog.ops"} <= set(names)
+    assert not any(name.endswith("__init__") for name in names)
+    assert "kicad_lib_manager.catalog" in names and "kicad_lib_manager.widgets" in names
+    assert not any(name.endswith("_build_info") for name in names)
+
+
+def test_module_names_when_frozen_come_from_build_info(monkeypatch):
+    fake = types.SimpleNamespace(MODULES=("kicad_lib_manager.models",))
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", fake)
+    assert selftest._module_names(frozen=True) == ("kicad_lib_manager.models",)
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", None)
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._module_names(frozen=True)
+    assert caught.value.check == "modules"
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", types.SimpleNamespace())
+    with pytest.raises(selftest.CheckFailed):
+        selftest._module_names(frozen=True)
+
+
+def test_short_guide_is_reported(qapp, selftest_env, monkeypatch):
+    monkeypatch.setattr(selftest, "GUIDE_MIN_CHARS", 10**9)
+    assert selftest.run(_argv(selftest_env)) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: guide: "), line
+
+
+def test_frozen_windows_run_holds_the_marker_check(qapp, selftest_env, monkeypatch):
+    # The frozen branch of the run: modules come from the build info and the marker must be held
+    names = ("kicad_lib_manager.models",)
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", types.SimpleNamespace(
+        MODULES=names, SCAN_CODE_HASH="ab" * 32))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    from kicad_lib_manager import scan_cache
+
+    scan_cache._code_signature.cache_clear()
+    try:
+        monkeypatch.setattr(running_marker, "held", lambda: False)
+        assert selftest.run(_argv(selftest_env)) == 1
+        line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+        assert line.startswith("selftest failed: marker: "), line
+        scan_cache._code_signature.cache_clear()
+        monkeypatch.setattr(running_marker, "held", lambda: True)
+        assert selftest.run(_argv(selftest_env)) == 0
+        assert _count(selftest_env) == 9
+    finally:
+        scan_cache._code_signature.cache_clear()

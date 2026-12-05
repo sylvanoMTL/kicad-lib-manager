@@ -162,6 +162,18 @@ def test_length_constant():
     assert collection.PATH_LENGTH_WARNING == 100
 
 
+def test_app_dir_is_the_exe_folder_when_frozen(tmp_path):
+    exe = tmp_path / "app" / "KiCadLibraryManager.exe"
+    assert collection._app_dir(frozen=True, executable=str(exe)) == (tmp_path / "app").resolve()
+
+
+def test_app_dir_is_the_repository_from_source():
+    repository = Path(collection.__file__).resolve().parent.parent
+    assert collection._app_dir(frozen=False) == repository
+    assert collection.APP_DIR == repository
+    assert (repository / "kicad_lib_manager").is_dir()
+
+
 def test_length_boundary(monkeypatch, tmp_path):
     root = make_collection(tmp_path / "lib")
     length = len(str(root))

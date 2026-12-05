@@ -3,6 +3,7 @@
 import os
 import shutil
 import stat
+import sys
 import tempfile
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -24,8 +25,21 @@ CATALOG_FILE = "catalog.json"
 # The download folder inside ThirdParty: never a library source, never scanned (D-06)
 STAGING_DIR = ".staging"
 PATH_LENGTH_WARNING = 100
+
+
+def _app_dir(frozen: bool | None = None, executable: str | None = None) -> Path:
+    """The folder the app lives in: the repository from source, the folder of the exe when frozen.
+
+    A frozen build keeps the package in the `_internal` subfolder of the exe's folder, and the whole install
+    folder is what an upgrade or an uninstall changes, so that is the folder a new collection is refused in.
+    """
+    if getattr(sys, "frozen", False) if frozen is None else frozen:
+        return Path(sys.executable if executable is None else executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
 # The folder the app's code lives in: a new collection is refused inside it, it is never a library folder
-APP_DIR = Path(__file__).resolve().parent.parent
+APP_DIR = _app_dir()
 
 
 # ── Folder identity ─────────────────────────────────────────────────────────
