@@ -677,6 +677,9 @@ class MainWindow(QMainWindow):
         self._catalog_check: BackgroundTask | None = None
         self._catalog_check_seq = 0
         self._catalog_check_due = True  # armed by a start and by a folder switch, consumed after that folder's scan
+        # The start-time Git check of D-04: once per start, a log line only, never a dialog
+        self._git_check: BackgroundTask | None = None
+        self._git_check_seq = 0
         self._close_after_catalog = False  # the catalog keeps a job running: close this window when it ends
         self._scan_running = False  # set by _set_scan_running
         self._catalog_block_sent = _NOT_SENT  # the reason last given to the catalog window's set_blocked
@@ -717,6 +720,7 @@ class MainWindow(QMainWindow):
         self._detect_kicad()
         # Reuse the saved scan when no library file changed (O-01)
         self._start_scan(reuse_cache=True)
+        self._start_git_check()
 
     @contextmanager
     def _busy_cursor(self):
@@ -4031,6 +4035,44 @@ class MainWindow(QMainWindow):
         # An unreachable GitHub is not a failure (it gives UNKNOWN states); this is a bug in the check itself
         self._log.log(STEP_FAILED.format(text=text), "warning")
 
+    def _start_git_check(self):
+        """D-04: once per start, find out off the GUI thread whether Git can do the catalog's work."""
+        if self._closing:
+            return
+        self._git_check_seq += 1
+        seq = self._git_check_seq
+        root = self._root
+
+        def work():
+            # Looked up at call time so tests can replace it; git is found and asked off the GUI thread
+            return catalog_ops.git_start_line(root)
+
+        self._git_check = run_in_background(
+            work,
+            lambda line: self._on_git_check_done(seq, line),
+            lambda text: self._on_git_check_failed(seq, text),
+            name="git-start-check",
+        )
+
+    def _on_git_check_done(self, seq: int, line):
+        if seq != self._git_check_seq or self._closing:
+            return
+        self._git_check = None
+        if line is not None:
+            self._log.log(line, "warning")
+
+    def _on_git_check_failed(self, seq: int, text: str):
+        # A background message never opens a dialog, and the line is about Git only: a failed check logs nothing
+        if seq != self._git_check_seq or self._closing:
+            return
+        self._git_check = None
+
+    def _stop_git_check(self):
+        self._git_check_seq += 1
+        if self._git_check is not None:
+            self._git_check.cancel()
+            self._git_check = None
+
     def _on_catalog_manual_check(self, states):
         """The catalog window's own Check for Updates ended: the window already shows the states."""
         self._apply_catalog_states(states, forward=False)
@@ -4484,6 +4526,7 @@ class MainWindow(QMainWindow):
         # An update check still asking GitHub is ended through its cancel event (its git process with it), never
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
+        self._stop_git_check()
         self._stop_addon_read()
         self._stop_addon_check()
         if self._catalog is not None:

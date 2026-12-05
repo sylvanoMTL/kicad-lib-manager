@@ -840,3 +840,52 @@ def test_add_by_url_of_an_installed_listed_repository_points_to_its_row(tmp_path
     )
     other = ops.check_repository(root, address, mf, fake_net()[0], repo_info=_no_lookup, listings=LISTINGS, installed={"com.example.x"})
     assert other.text == ops.ON_KICAD_LIST_TEXT.format(name=FOUR_MS.name)
+
+
+# D-04: the Git line the app logs once at start
+
+
+def _git_at(folder: Path) -> str:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / "git.exe"
+    exe.write_bytes(b"")
+    return str(exe)
+
+
+def test_start_line_names_the_download_page_when_git_is_missing(tmp_path, _no_start_git_check):
+    text = _no_start_git_check.real(tmp_path / "lib", which=lambda name: None)
+    assert text == ops.GIT_MISSING_AT_START
+    assert "https://git-scm.com/download/win" in text
+    assert "library catalog downloads" in text
+    assert "Commit steps" in text
+
+
+def test_start_line_for_a_too_old_git(tmp_path, _no_start_git_check):
+    root = tmp_path / "lib"
+    root.mkdir()
+    exe = _git_at(tmp_path / "tools")
+    text = _no_start_git_check.real(root, which=lambda name: exe, version=lambda found: (2, 30, 1))
+    assert text == ops.GIT_TOO_OLD_AT_START.format(version="2.30.1")
+    assert "2.30.1" in text and "2.32" in text and "https://git-scm.com/download/win" in text
+
+
+@pytest.mark.parametrize("version", [(2, 32, 0), (2, 40, 0), (2, 56, 1)])
+def test_no_start_line_for_a_usable_git(tmp_path, _no_start_git_check, version):
+    root = tmp_path / "lib"
+    root.mkdir()
+    exe = _git_at(tmp_path / "tools")
+    assert _no_start_git_check.real(root, which=lambda name: exe, version=lambda found: version) is None
+
+
+def test_no_start_line_for_a_git_inside_the_folder(tmp_path, _no_start_git_check):
+    root = tmp_path / "lib"
+    exe = _git_at(root / "bin")
+    assert _no_start_git_check.real(root, which=lambda name: exe, version=lambda found: (2, 50, 0)) is None
+
+
+def test_a_git_without_a_version_counts_as_missing(tmp_path, _no_start_git_check):
+    root = tmp_path / "lib"
+    root.mkdir()
+    exe = _git_at(tmp_path / "tools")
+    text = _no_start_git_check.real(root, which=lambda name: exe, version=lambda found: None)
+    assert text == ops.GIT_MISSING_AT_START

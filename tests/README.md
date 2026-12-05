@@ -101,6 +101,7 @@ An action that was refused, failed or carries an important warning shows its out
 ## Windows state and the network stay out
 
 - The autouse guard `_no_real_running_marker` replaces `kicad_lib_manager.running_marker.create` with a recorder (`calls` holds the platform argument of each call), so no test creates the named mutex the installer checks; the module's own tests call `_no_real_running_marker.real` behind a fake `ctypes.windll`.
+- The autouse guard `_no_start_git_check` makes `kicad_lib_manager.catalog.ops.git_start_line` (the Git line of D-04 that the main window logs once at start) answer None in every test, so no window test starts `git --version`; the tests of the line call `_no_start_git_check.real` with `which=` and `version=` stand-ins.
 
 ## Shared git templates
 

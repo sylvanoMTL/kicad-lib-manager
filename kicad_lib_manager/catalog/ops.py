@@ -286,6 +286,40 @@ def net_status(
     return NetStatus(None if refusal is not None else NetGit(exe), found, refusal, warning)
 
 
+# D-04: the one amber line the app logs at start when Git cannot do the catalog's work
+GIT_DOWNLOAD_URL = "https://git-scm.com/download/win"
+GIT_MISSING_AT_START = (
+    "Git was not found. The library catalog downloads and the Commit steps need Git for Windows: "
+    f"download it from {GIT_DOWNLOAD_URL}, install it, then start this app again."
+)
+GIT_TOO_OLD_AT_START = (
+    "Your Git is version {version}, too old for the library catalog downloads (they need Git 2.32 or newer). "
+    f"Download a newer Git for Windows from {GIT_DOWNLOAD_URL}, install it, then start this app again."
+)
+
+
+def git_start_line(
+    root: Path,
+    *,
+    which: Callable[[str], str | None] | None = None,
+    version: Callable[[Path], tuple[int, ...] | None] | None = None,
+) -> str | None:
+    """The D-04 line the app logs once at start: Git missing or older than 2.32, with the download page.
+
+    None when Git is usable (also below 2.49.1) and for a git found inside the library folder, which the
+    catalog and the Commit step already refuse in their own words.
+    """
+    status = net_status(root, which=which, version=version)
+    refusal = status.refusal
+    if refusal is None:
+        return None
+    if refusal.code == "git.not_found":
+        return GIT_MISSING_AT_START
+    if refusal.code == "git.too_old" and status.version is not None:
+        return GIT_TOO_OLD_AT_START.format(version=".".join(str(part) for part in status.version))
+    return None
+
+
 # D-44: a library of KiCad's add-on list is installed the way KiCad installs it, from its own row, never cloned by address
 ON_KICAD_LIST_TEXT = (
     "This library is on KiCad's add-on list, so it is installed the way KiCad installs it. "

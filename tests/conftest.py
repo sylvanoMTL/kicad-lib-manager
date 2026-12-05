@@ -740,6 +740,24 @@ def _no_real_running_marker(monkeypatch):
     return guard
 
 
+@pytest.fixture(autouse=True)
+def _no_start_git_check(monkeypatch):
+    """No MainWindow test starts `git --version` at start (Phase 21, D-04).
+
+    `catalog.ops.git_start_line` answers None in every test, so the start-time Git line is never logged by
+    accident; the tests of the line call `guard.real` with `which=` and `version=` seams.
+    """
+    from kicad_lib_manager.catalog import ops
+
+    guard = SimpleNamespace(real=ops.git_start_line)
+
+    def no_line(root, **kwargs):
+        return None
+
+    monkeypatch.setattr(ops, "git_start_line", no_line)
+    return guard
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.
