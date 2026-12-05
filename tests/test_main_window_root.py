@@ -112,7 +112,7 @@ def log_lines(window) -> list[str]:
 def test_title_and_row_show_the_folder(make_root_window):
     root = make_collection(make_root_window.tmp_path / "My Parts")
     window = make_root_window(root)
-    assert window.windowTitle() == "My Parts - KiCad External Lib Manager"
+    assert window.windowTitle() == "My Parts - KiCad Library Manager"
     assert window._root_path.full_text() == str(root)
     assert window._root_path.toolTip() == str(root)
     assert window._root_path.accessibleName() == "Library folder"
@@ -254,7 +254,7 @@ def test_switch_rescans_new_folder(qtbot, make_root_window):
     assert make_root_window.checks[-1][0] == b
     assert make_root_window.checks[-1][1] != threading.get_ident()
     assert window._source is Source.CHOSEN
-    assert window.windowTitle() == "b - KiCad External Lib Manager"
+    assert window.windowTitle() == "b - KiCad Library Manager"
     assert window._root_path.full_text() == str(b)
     assert window._root_source.text() == "" and window._root_source.isHidden()
     assert settings.load_library_root() == b

@@ -121,7 +121,7 @@ def test_window_is_parentless_and_non_modal(qtbot, tmp_path):
 
 def test_title_size_and_minimum(qtbot, tmp_path):
     dialog = build(qtbot, tmp_path)
-    assert cd.CATALOG_TITLE == "Library Catalog - KiCad External Lib Manager"
+    assert cd.CATALOG_TITLE == "Library Catalog - KiCad Library Manager"
     assert dialog.windowTitle() == cd.CATALOG_TITLE
     assert dialog.size() == QSize(900, 640)
     assert dialog.minimumSize() == QSize(760, 520)

@@ -52,7 +52,7 @@ from .import_result import ElidedLabel
 
 # ── The copy (UI-SPEC "Copywriting Contract"; each text is written once, here) ──────────────────────
 
-CATALOG_TITLE = "Library Catalog - KiCad External Lib Manager"
+CATALOG_TITLE = "Library Catalog - KiCad Library Manager"
 CATALOG_TOPIC = "catalog"  # the User Guide page key
 
 HEADING_TEXT = "Library Catalog"

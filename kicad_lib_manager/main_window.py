@@ -79,7 +79,7 @@ from .widgets.theme import (
     SP_XS,
 )
 
-APP_TITLE = "KiCad External Lib Manager"
+APP_TITLE = "KiCad Library Manager"
 
 
 def _recent_folder_exists(entry: str) -> bool:
