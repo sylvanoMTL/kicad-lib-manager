@@ -12,8 +12,10 @@ hash and size cap), so a start reads only the add-on packages whose files change
 import ast
 import functools
 import hashlib
+import importlib
 import json
 import os
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -273,7 +275,19 @@ def _code_signature() -> str:
 
     Only modules reachable from the scanner and this module count: a widget, the main window or the
     settings code changing leaves the saved scan fresh.
+
+    A frozen build has no .py files to hash, so it uses the hash the build script computed from the same
+    files and wrote to the generated _build_info module. That module is imported by name, never with a
+    relative import, so the generated file never joins the hash of a source run.
     """
+    if getattr(sys, "frozen", False):
+        try:
+            value = importlib.import_module("kicad_lib_manager._build_info").SCAN_CODE_HASH
+        except (ImportError, AttributeError):
+            return ""
+        if not isinstance(value, str) or not value:
+            return ""
+        return hashlib.sha256(f"frozen|{value}".encode("utf-8")).hexdigest()
     return _code_signature_of(Path(__file__).parent)
 
 

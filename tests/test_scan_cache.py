@@ -1,8 +1,11 @@
 """The saved scan: round trip, freshness fingerprint, fallback notes, atomic save (O-01 to O-06)."""
 
+import hashlib
 import json
 import os
 import shutil
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -476,6 +479,86 @@ def test_code_signature_follows_scan_code_edits(package_copy):
 def test_code_signature_of_an_unparsable_closure_module_is_empty(package_copy):
     _append(package_copy / "atomic_check.py", "\ndef broken(:\n")
     assert scan_cache._code_signature_of(package_copy) == ""
+
+
+# ── the frozen signature (Phase 21: PKG-04) ──────────────────────────
+
+def _frozen_with(monkeypatch, value=None, *, build_info=True):
+    """Fake a frozen build whose generated _build_info module holds SCAN_CODE_HASH=value."""
+    scan_cache._code_signature.cache_clear()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    if build_info:
+        namespace = types.SimpleNamespace() if value is None else types.SimpleNamespace(SCAN_CODE_HASH=value)
+        monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", namespace)
+    else:
+        monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_signature_cache():
+    real = scan_cache._code_signature  # a test may replace it by a lambda; the real one is cleared at both ends
+    real.cache_clear()
+    yield
+    real.cache_clear()
+
+
+def test_frozen_signature_comes_from_the_build_hash(monkeypatch):
+    _frozen_with(monkeypatch, "a1" * 32)
+    signature = scan_cache._code_signature()
+    assert len(signature) == 64 and all(c in "0123456789abcdef" for c in signature)
+    assert signature == hashlib.sha256(("frozen|" + "a1" * 32).encode()).hexdigest()
+
+
+def test_frozen_signature_is_stable_for_one_build(monkeypatch):
+    _frozen_with(monkeypatch, "b2" * 32)
+    first = scan_cache._code_signature()
+    scan_cache._code_signature.cache_clear()
+    assert scan_cache._code_signature() == first != ""
+
+
+def test_frozen_signature_changes_with_the_scan_code(monkeypatch):
+    _frozen_with(monkeypatch, "c3" * 32)
+    first = scan_cache._code_signature()
+    _frozen_with(monkeypatch, "d4" * 32)
+    assert scan_cache._code_signature() not in ("", first)
+
+
+def test_frozen_signature_differs_from_the_source_one(monkeypatch):
+    source = scan_cache._code_signature()
+    _frozen_with(monkeypatch, "e5" * 32)
+    assert scan_cache._code_signature() != source
+
+
+@pytest.mark.parametrize("how", ["no module", "no attribute", "empty value", "not text"])
+def test_frozen_signature_is_empty_without_build_info(how, repo, kicad, cache_file, monkeypatch):
+    _saved(repo, kicad, cache_file)  # a saved scan of the source run
+    if how == "no module":
+        _frozen_with(monkeypatch, build_info=False)
+    elif how == "no attribute":
+        _frozen_with(monkeypatch)
+    elif how == "empty value":
+        _frozen_with(monkeypatch, "")
+    else:
+        _frozen_with(monkeypatch, 12345)
+    assert scan_cache._code_signature() == ""
+    # an empty signature never matches a saved scan, as today
+    assert scan_cache.load_fresh(cache_file, repo, kicad).note.code == "cache.other_version"
+
+
+def test_frozen_saved_scan_is_reused_by_the_next_process(repo, kicad, cache_file, monkeypatch):
+    _frozen_with(monkeypatch, "f6" * 32)
+    saved = _saved(repo, kicad, cache_file)
+    scan_cache._code_signature.cache_clear()  # a new process of the same build
+    check = scan_cache.load_fresh(cache_file, repo, kicad)
+    assert check.note.code == "cache.reused"
+    assert check.result == saved
+
+
+def test_build_info_is_not_part_of_the_source_hash(package_copy):
+    base = scan_cache._code_signature_of(package_copy)
+    (package_copy / "_build_info.py").write_text('SCAN_CODE_HASH = "x"\n', encoding="utf-8")
+    assert scan_cache._code_signature_of(package_copy) == base
+    assert "_build_info.py" not in scan_cache._scan_code_files(package_copy)
 
 
 # ── skipped sources in the saved scan (G-12-21) ──────────────────────

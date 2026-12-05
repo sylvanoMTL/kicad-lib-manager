@@ -1,7 +1,7 @@
 """The --selftest mode the build and CI run against the frozen app (Phase 21: PKG-04).
 
 It starts the real window offscreen on its own tiny collection and scratch folders, waits for the scan,
-checks what the scan found, and ends with one result line on stderr (and in the --selftest-report file
+checks what the scan found, starts the window a second time to see the saved scan reused, and ends with one result line on stderr (and in the --selftest-report file
 when given) and exit code 0 or 1. It never touches the user's settings, KiCad config or collection.
 
 Module level imports are stdlib only, so QT_QPA_PLATFORM is set before PySide6 loads.
@@ -15,6 +15,9 @@ import time
 from pathlib import Path
 
 REPORT_OPTION = "--selftest-report"
+DIR_OPTION = "--selftest-dir"
+EXPECT_REUSE = "--selftest-expect-reuse"
+SAVED_SCAN = "Showing the saved scan"
 SCAN_TIMEOUT = 90.0
 PASSED = "selftest passed: {count} checks"
 FAILED = "selftest failed: {check}: {detail}"
@@ -103,16 +106,12 @@ def _wait_for_scan(window, timeout: float) -> None:
 
 
 def _report_path(argv: list[str]) -> str | None:
-    """The value after --selftest-report, read by hand; None when the option is not given."""
-    for index, argument in enumerate(argv):
-        if argument == REPORT_OPTION and index + 1 < len(argv):
-            return argv[index + 1]
-    return None
+    """The value after --selftest-report; None when the option is not given."""
+    return _option_value(argv, REPORT_OPTION)
 
 
-def _check_scan(window) -> int:
+def _check_scan(text: str) -> int:
     """The scan must have found exactly the one symbol library and the one footprint library; returns 1 check."""
-    text = window._log.plain_text()
     wanted = "Found 1 symbol libraries, 1 footprint libraries."
     if wanted in text:
         return 1
@@ -123,46 +122,98 @@ def _check_scan(window) -> int:
     raise CheckFailed("scan", detail)
 
 
-def _run_checks(argv: list[str], work: Path) -> int:
+def _option_value(argv: list[str], option: str) -> str | None:
+    """The value after option, read by hand; None when the option is not given."""
+    for index, argument in enumerate(argv):
+        if argument == option and index + 1 < len(argv):
+            return argv[index + 1]
+    return None
+
+
+def _pass(argv0: str, collection: Path, scratch: Path, *, inspect=None) -> str:
+    """Start the window on the folders, wait for its scan, and return its plain log text.
+
+    inspect, when given, is called with the window while it is still open. CheckFailed("start", ...) when the
+    window does not start, CheckFailed("scan", ...) when its scan does not end in time.
+    """
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QApplication
 
-    from . import settings, startup
+    from . import startup
 
-    app = QApplication.instance() or QApplication([argv[0]])
-    collection = work / "collection"
-    scratch = work / "scratch"
-    footprints = scratch / "kicad-footprints"
-    collection.mkdir()
-    footprints.mkdir(parents=True)
-    _write_collection(collection)
-    # Before the window exists: otherwise the KiCad footprint detection can open a blocking folder dialog
-    startup.apply_scratch_root(scratch)
-    settings.save_kicad_fp_dir(footprints)
-    window = startup.start_window(
-        [argv[0], "--library-root", str(collection), "--scratch-root", str(scratch)], {}
-    )
+    app = QApplication.instance()
+    window = startup.start_window([argv0, "--library-root", str(collection), "--scratch-root", str(scratch)], {})
     if isinstance(window, int):
         raise CheckFailed("start", f"the window did not start (exit code {window})")
-    count = 0
     try:
         _wait_for_scan(window, SCAN_TIMEOUT)
-        count += _check_scan(window)
+        text = window._log.plain_text()
+        if inspect is not None:
+            inspect(window)
+        return text
     finally:
         window.close()
         window.deleteLater()
         app.processEvents()
         QCoreApplication.sendPostedEvents(None, 0)
+
+
+def _reuse_detail(text: str) -> str:
+    """Why a pass did not show the saved scan: the first line that says so, else a plain sentence."""
+    for line in text.splitlines():
+        message = line.split("] ", 1)[-1].strip()
+        if message.startswith(("No saved scan", "The saved scan")):
+            return message
+    return "no saved-scan line"
+
+
+def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool) -> int:
+    from PySide6.QtWidgets import QApplication
+
+    from . import scan_cache, settings, startup
+
+    QApplication.instance() or QApplication([argv[0]])
+    collection = work / "collection"
+    scratch = work / "scratch"
+    footprints = scratch / "kicad-footprints"
+    footprints.mkdir(parents=True, exist_ok=True)
+    if not collection.exists():  # a kept folder is written once, so its files stay unchanged for a later run
+        collection.mkdir()
+        _write_collection(collection)
+    # Before the window exists: otherwise the KiCad footprint detection can open a blocking folder dialog
+    startup.apply_scratch_root(scratch)
+    settings.save_kicad_fp_dir(footprints)
+    count = 0
+
+    first = _pass(argv[0], collection, scratch)
+    count += 1  # start
+    count += _check_scan(first)
+    if expect_reuse:
+        if SAVED_SCAN not in first:
+            raise CheckFailed("reuse", _reuse_detail(first))
+    if not scan_cache._code_signature():
+        raise CheckFailed("signature", "the scan signature is empty, so a saved scan can never be reused")
+    count += 1  # signature
+
+    second = _pass(argv[0], collection, scratch)
+    if SAVED_SCAN not in second:
+        raise CheckFailed("reuse", _reuse_detail(second))
+    count += 1  # reuse
     return count
 
 
 def run(argv: list[str]) -> int:
     """Run the selftest: exit code 0 on success, 1 on failure, with one result line written."""
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    work = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
+    kept = _option_value(argv, DIR_OPTION)
+    if kept:  # a folder the caller keeps: a later run on it can see the saved scan of this one
+        work = Path(kept)
+        work.mkdir(parents=True, exist_ok=True)
+    else:
+        work = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
     try:
         try:
-            line = PASSED.format(count=_run_checks(argv, work))
+            line = PASSED.format(count=_run_checks(argv, work, expect_reuse=EXPECT_REUSE in argv))
             code = 0
         except CheckFailed as failure:
             line = FAILED.format(check=failure.check, detail=failure.detail)
@@ -171,7 +222,8 @@ def run(argv: list[str]) -> int:
             line = FAILED.format(check="crash", detail=f"{type(error).__name__}: {error}")
             code = 1
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not kept:
+            shutil.rmtree(work, ignore_errors=True)
     line = " ".join(line.split())  # one line, whatever the detail held
     if sys.stderr is not None:  # a windowed exe has none
         try:

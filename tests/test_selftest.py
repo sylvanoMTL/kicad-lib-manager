@@ -127,3 +127,35 @@ def test_entry_strips_path_and_creates_the_marker_after_require(monkeypatch):
     code = _run_entry(monkeypatch, ["kicad_lib_manager.py"], events)
     assert code == 0
     assert events == ["require", "strip", "marker", "startup"]
+
+
+# ── the saved scan across passes and runs (Phase 21 plan 03) ─────────
+
+def _count(env) -> int:
+    line = env.report.read_text(encoding="utf-8").splitlines()[0]
+    return int(re.fullmatch(r"selftest passed: (\d+) checks", line).group(1))
+
+
+def test_second_pass_reuses_the_saved_scan(qapp, selftest_env):
+    assert selftest.run(_argv(selftest_env)) == 0
+    assert _count(selftest_env) >= 4
+
+
+def test_selftest_dir_is_kept_and_reused(qapp, selftest_env, tmp_path):
+    work = tmp_path / "work"
+    argv = _argv(selftest_env) + [selftest.DIR_OPTION, str(work)]
+    assert selftest.run(argv) == 0
+    kept = sorted(p for p in (work / "collection").rglob("*") if p.is_file())
+    assert kept
+    before = {p: p.stat().st_mtime_ns for p in kept}
+    assert selftest.run(argv + [selftest.EXPECT_REUSE]) == 0
+    assert work.is_dir()
+    assert {p: p.stat().st_mtime_ns for p in kept} == before
+
+
+def test_expect_reuse_fails_on_a_new_folder(qapp, selftest_env, tmp_path):
+    argv = _argv(selftest_env) + [selftest.DIR_OPTION, str(tmp_path / "fresh"), selftest.EXPECT_REUSE]
+    assert selftest.run(argv) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: reuse: "), line
+    assert line.startswith("selftest failed: reuse: No saved scan"), line
