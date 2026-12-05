@@ -6,6 +6,7 @@ runs the Python check first, then keeps the bundle folders off PATH and creates 
 then dispatches to the selftest or to the normal start.
 """
 
+import os
 import re
 import runpy
 import sys
@@ -165,8 +166,8 @@ def test_expect_reuse_fails_on_a_new_folder(qapp, selftest_env, tmp_path):
 
 def test_full_selftest_passes_from_source(qapp, selftest_env):
     assert selftest.run(_argv(selftest_env)) == 0
-    # start, scan, signature, reuse, icon, guide, git, modules
-    assert _count(selftest_env) == 8
+    # start, scan, signature, reuse, icon, guide, git, modules, notices
+    assert _count(selftest_env) == 9
 
 
 def test_icon_failure_is_reported(qapp, selftest_env, monkeypatch):
@@ -230,24 +231,122 @@ def test_short_guide_is_reported(qapp, selftest_env, monkeypatch):
     assert line.startswith("selftest failed: guide: "), line
 
 
-def test_frozen_windows_run_holds_the_marker_check(qapp, selftest_env, monkeypatch):
-    # The frozen branch of the run: modules come from the build info and the marker must be held
+def test_notices_check_names_a_missing_file(qapp, selftest_env, monkeypatch):
+    from kicad_lib_manager import notices
+
+    real = notices.read_notices
+    monkeypatch.setattr(
+        notices, "read_notices",
+        lambda: [(name, None if name == "LGPL-3.0.txt" else text) for name, text in real()],
+    )
+    assert selftest.run(_argv(selftest_env)) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: notices: LGPL-3.0.txt"), line
+
+
+def test_compiled_notices_must_come_from_the_notices_folder(tmp_path, monkeypatch):
+    from kicad_lib_manager import notices
+
+    # the source tree: LICENSE is the repository file, not a file of the notices folder
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_notices(True)
+    assert caught.value.check == "notices"
+    assert "LICENSE" in caught.value.detail
+    folder = tmp_path / "notices"
+    folder.mkdir()
+    for name in notices.NOTICE_FILES:
+        (folder / name).write_text("text of " + name, encoding="utf-8")
+    monkeypatch.setattr(notices, "NOTICES_DIR", folder)
+    selftest._check_notices(True)
+    selftest._check_notices(False)
+    (folder / "GPL-3.0.txt").write_text("   ", encoding="utf-8")
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_notices(False)
+    assert caught.value.check == "notices" and "GPL-3.0.txt" in caught.value.detail
+
+
+def _app_folder(tmp_path):
+    app = tmp_path / "app"
+    (app / "PySide6").mkdir(parents=True)
+    exe = app / "KiCadLibraryManager.exe"
+    exe.write_bytes(b"")
+    return app, exe
+
+
+def test_folder_check(tmp_path):
+    app, exe = _app_folder(tmp_path)
+    sibling = tmp_path / "app2"
+    sibling.mkdir()
+    (sibling / "other.dll").write_bytes(b"")
+    (app / "PySide6" / "QtCore.pyd").write_bytes(b"")
+    path = os.pathsep.join(["", str(app / "PySide6"), str(sibling)])
+    selftest._check_install_folder(str(exe), app, path)  # a .pyd only, a sibling folder and an empty entry
+    (app / "PySide6" / "qt6core.dll").write_bytes(b"")
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_install_folder(str(exe), app, str(app / "PySide6"))
+    assert caught.value.check == "folder" and str(app / "PySide6") in caught.value.detail
+    (app / "PySide6" / "qt6core.dll").unlink()
+    (app / "python314.dll").write_bytes(b"")
+    with pytest.raises(selftest.CheckFailed) as caught:  # the app folder itself holds DLLs
+        selftest._check_install_folder(str(exe), app, str(app))
+    assert caught.value.check == "folder"
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_install_folder(str(exe), other, "")
+    assert caught.value.check == "folder" and str(other) in caught.value.detail
+
+
+def _fake_compiled(tmp_path, monkeypatch, env):
+    """Fake a compiled Windows run: build info, __compiled__, an exe in a tmp app folder with the five notice files."""
+    from kicad_lib_manager import collection, notices, scan_cache
+
     names = ("kicad_lib_manager.models",)
     monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", types.SimpleNamespace(
         MODULES=names, SCAN_CODE_HASH="ab" * 32))
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(selftest, "__compiled__", True, raising=False)
+    monkeypatch.setattr(scan_cache, "__compiled__", True, raising=False)
     monkeypatch.setattr(sys, "platform", "win32")
+    app, exe = _app_folder(tmp_path)
+    folder = app / "kicad_lib_manager" / "resources" / "notices"
+    folder.mkdir(parents=True)
+    for name in notices.NOTICE_FILES:
+        (folder / name).write_text("text of " + name, encoding="utf-8")
+    monkeypatch.setattr(notices, "NOTICES_DIR", folder)
+    monkeypatch.setattr(collection, "APP_DIR", app)
+    scan_cache._code_signature.cache_clear()
+    return app, exe
+
+
+def test_compiled_windows_run_holds_the_folder_and_marker_checks(qapp, selftest_env, tmp_path, monkeypatch):
     from kicad_lib_manager import scan_cache
 
-    scan_cache._code_signature.cache_clear()
+    app, exe = _fake_compiled(tmp_path, monkeypatch, selftest_env)
+    argv = [str(exe), "--selftest", "--selftest-report", str(selftest_env.report)]
     try:
         monkeypatch.setattr(running_marker, "held", lambda: False)
-        assert selftest.run(_argv(selftest_env)) == 1
+        assert selftest.run(argv) == 1
         line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
         assert line.startswith("selftest failed: marker: "), line
         scan_cache._code_signature.cache_clear()
         monkeypatch.setattr(running_marker, "held", lambda: True)
-        assert selftest.run(_argv(selftest_env)) == 0
-        assert _count(selftest_env) == 9
+        assert selftest.run(argv) == 0
+        # start, scan, signature, reuse, icon, guide, git, modules, notices, folder, marker
+        assert _count(selftest_env) == 11
+        (app / "PySide6" / "qt6core.dll").write_bytes(b"")
+        monkeypatch.setenv("PATH", os.pathsep.join([str(app / "PySide6"), os.environ["PATH"]]))
+        scan_cache._code_signature.cache_clear()
+        assert selftest.run(argv) == 1
+        line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+        assert line.startswith("selftest failed: folder: "), line
     finally:
         scan_cache._code_signature.cache_clear()
+
+
+def test_sys_frozen_alone_does_not_switch_the_selftest(qapp, selftest_env, monkeypatch):
+    # PyInstaller's marker is no detection any more: the module names come from the files, no marker or folder check
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(running_marker, "held", lambda: False)
+    assert selftest.run(_argv(selftest_env)) == 0
+    assert _count(selftest_env) == 9

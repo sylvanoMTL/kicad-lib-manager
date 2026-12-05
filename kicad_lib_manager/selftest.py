@@ -1,9 +1,12 @@
-"""The --selftest mode the build and CI run against the frozen app (Phase 21: PKG-04).
+"""The --selftest mode the build and CI run against the compiled app (Phase 21: PKG-04).
 
 It starts the real window offscreen on its own tiny collection and scratch folders, waits for the scan,
 checks what the scan found, starts the window a second time to see the saved scan reused, checks the icon, the
-User Guide, Git and that every module of the package imports (and, frozen on Windows, the running-app marker), and ends with one result line on stderr (and in the --selftest-report file
-when given) and exit code 0 or 1. It never touches the user's settings, KiCad config or collection.
+User Guide, Git, that every module of the package imports and that the five notice files are there, and,
+in a compiled build (Nuitka: "__compiled__" is a global of every module), that the app folder is the folder of
+the exe with no DLL in a PATH folder of the app and, on Windows, the running-app marker. It ends with one result
+line on stderr (and in the --selftest-report file when given) and exit code 0 or 1. It never touches the
+user's settings, KiCad config or collection.
 
 Module level imports are stdlib only, so QT_QPA_PLATFORM is set before PySide6 loads.
 """
@@ -203,7 +206,7 @@ def _check_git(collection: Path, expect_no_git: bool) -> None:
 
 
 def _module_names(frozen: bool) -> tuple[str, ...]:
-    """The dotted names of every module of the package: from the build info when frozen, else from the files."""
+    """The dotted names of every module of the package: from the build info when compiled, else from the files."""
     if frozen:
         try:
             names = importlib.import_module("kicad_lib_manager._build_info").MODULES
@@ -241,11 +244,45 @@ def _check_marker() -> None:
         raise CheckFailed("marker", "the running-app marker is not held")
 
 
+def _check_notices(compiled: bool) -> None:
+    """Every notice file reads as non-empty text; in a compiled build each one sits in the app's notices folder."""
+    from . import notices
+
+    for name, text in notices.read_notices():
+        if text is None or not text.strip():
+            raise CheckFailed("notices", f"{name} is missing or empty")
+    if compiled:
+        for name in notices.NOTICE_FILES:
+            path = notices.notice_path(name)
+            if path is None or path.parent != notices.NOTICES_DIR:
+                raise CheckFailed("notices", f"{name} is not in the notices folder of the app ({notices.NOTICES_DIR})")
+
+
+def _check_install_folder(exe: str, app_dir: Path, path: str) -> None:
+    """Compiled only: app_dir is the folder of the exe, and no PATH folder inside it holds a DLL.
+
+    PySide6 puts its own folder on PATH when it is imported, so a child process (git, kicad-cli) inherits it;
+    in the compiled app that folder holds only .pyd files and the plugin folders, never a DLL a child could
+    load by name.
+    """
+    here = os.path.normcase(str(Path(exe).resolve().parent))
+    if os.path.normcase(str(Path(app_dir).resolve())) != here:
+        raise CheckFailed("folder", f"APP_DIR {app_dir} is not the folder of the exe {here}")
+    for entry in path.split(os.pathsep):
+        if not entry:
+            continue
+        absolute = os.path.normcase(os.path.abspath(entry))
+        if (absolute == here or absolute.startswith(here + os.sep)) and any(Path(entry).glob("*.dll")):
+            raise CheckFailed("folder", f"a PATH folder of the app holds a DLL: {entry}")
+
+
 def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool, expect_no_git: bool) -> int:
     from PySide6.QtWidgets import QApplication
 
+    from . import collection as collection_module
     from . import scan_cache, settings, startup
 
+    compiled = "__compiled__" in globals()
     QApplication.instance() or QApplication([argv[0]])
     collection = work / "collection"
     scratch = work / "scratch"
@@ -280,9 +317,14 @@ def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool, expect_no_gi
 
     _check_git(collection, expect_no_git)
     count += 1
-    _check_modules(_module_names(frozen=bool(getattr(sys, "frozen", False))))
+    _check_modules(_module_names(frozen=compiled))
     count += 1
-    if getattr(sys, "frozen", False) and sys.platform == "win32":
+    _check_notices(compiled)
+    count += 1
+    if compiled:
+        _check_install_folder(argv[0], collection_module.APP_DIR, os.environ.get("PATH", ""))
+        count += 1
+    if compiled and sys.platform == "win32":
         _check_marker()
         count += 1
     return count

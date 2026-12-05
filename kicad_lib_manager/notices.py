@@ -1,7 +1,7 @@
 """The licence and notice files that ship with the app, shown by Help > About > Licences...
 
 Standard library only. A source run reads the tracked files under resources/notices and the repository's
-LICENSE; a frozen build holds all five files in the notices folder (the build spec copies LICENSE there).
+LICENSE; a compiled build holds all five files in the notices folder (the build's Nuitka options copy LICENSE there).
 """
 
 from pathlib import Path

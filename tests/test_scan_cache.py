@@ -481,12 +481,12 @@ def test_code_signature_of_an_unparsable_closure_module_is_empty(package_copy):
     assert scan_cache._code_signature_of(package_copy) == ""
 
 
-# ── the frozen signature (Phase 21: PKG-04) ──────────────────────────
+# ── the compiled signature (Phase 21: PKG-04, D-06 Nuitka) ───────────
 
-def _frozen_with(monkeypatch, value=None, *, build_info=True):
-    """Fake a frozen build whose generated _build_info module holds SCAN_CODE_HASH=value."""
+def _compiled_with(monkeypatch, value=None, *, build_info=True):
+    """Fake a compiled build (Nuitka sets __compiled__ in every module) whose generated _build_info holds SCAN_CODE_HASH=value."""
     scan_cache._code_signature.cache_clear()
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(scan_cache, "__compiled__", True, raising=False)
     if build_info:
         namespace = types.SimpleNamespace() if value is None else types.SimpleNamespace(SCAN_CODE_HASH=value)
         monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", namespace)
@@ -502,51 +502,60 @@ def _fresh_signature_cache():
     real.cache_clear()
 
 
-def test_frozen_signature_comes_from_the_build_hash(monkeypatch):
-    _frozen_with(monkeypatch, "a1" * 32)
+def test_compiled_signature_comes_from_the_build_hash(monkeypatch):
+    _compiled_with(monkeypatch, "a1" * 32)
     signature = scan_cache._code_signature()
     assert len(signature) == 64 and all(c in "0123456789abcdef" for c in signature)
     assert signature == hashlib.sha256(("frozen|" + "a1" * 32).encode()).hexdigest()
 
 
-def test_frozen_signature_is_stable_for_one_build(monkeypatch):
-    _frozen_with(monkeypatch, "b2" * 32)
+def test_compiled_signature_is_stable_for_one_build(monkeypatch):
+    _compiled_with(monkeypatch, "b2" * 32)
     first = scan_cache._code_signature()
     scan_cache._code_signature.cache_clear()
     assert scan_cache._code_signature() == first != ""
 
 
-def test_frozen_signature_changes_with_the_scan_code(monkeypatch):
-    _frozen_with(monkeypatch, "c3" * 32)
+def test_compiled_signature_changes_with_the_scan_code(monkeypatch):
+    _compiled_with(monkeypatch, "c3" * 32)
     first = scan_cache._code_signature()
-    _frozen_with(monkeypatch, "d4" * 32)
+    _compiled_with(monkeypatch, "d4" * 32)
     assert scan_cache._code_signature() not in ("", first)
 
 
-def test_frozen_signature_differs_from_the_source_one(monkeypatch):
+def test_compiled_signature_differs_from_the_source_one(monkeypatch):
     source = scan_cache._code_signature()
-    _frozen_with(monkeypatch, "e5" * 32)
+    _compiled_with(monkeypatch, "e5" * 32)
     assert scan_cache._code_signature() != source
 
 
+def test_sys_frozen_alone_is_a_source_run(monkeypatch):
+    # PyInstaller's marker is no longer a detection: only Nuitka's __compiled__ switches the signature
+    source = scan_cache._code_signature_of(Path(scan_cache.__file__).parent)
+    scan_cache._code_signature.cache_clear()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setitem(sys.modules, "kicad_lib_manager._build_info", types.SimpleNamespace(SCAN_CODE_HASH="a0" * 32))
+    assert scan_cache._code_signature() == source != ""
+
+
 @pytest.mark.parametrize("how", ["no module", "no attribute", "empty value", "not text"])
-def test_frozen_signature_is_empty_without_build_info(how, repo, kicad, cache_file, monkeypatch):
+def test_compiled_signature_is_empty_without_build_info(how, repo, kicad, cache_file, monkeypatch):
     _saved(repo, kicad, cache_file)  # a saved scan of the source run
     if how == "no module":
-        _frozen_with(monkeypatch, build_info=False)
+        _compiled_with(monkeypatch, build_info=False)
     elif how == "no attribute":
-        _frozen_with(monkeypatch)
+        _compiled_with(monkeypatch)
     elif how == "empty value":
-        _frozen_with(monkeypatch, "")
+        _compiled_with(monkeypatch, "")
     else:
-        _frozen_with(monkeypatch, 12345)
+        _compiled_with(monkeypatch, 12345)
     assert scan_cache._code_signature() == ""
     # an empty signature never matches a saved scan, as today
     assert scan_cache.load_fresh(cache_file, repo, kicad).note.code == "cache.other_version"
 
 
-def test_frozen_saved_scan_is_reused_by_the_next_process(repo, kicad, cache_file, monkeypatch):
-    _frozen_with(monkeypatch, "f6" * 32)
+def test_compiled_saved_scan_is_reused_by_the_next_process(repo, kicad, cache_file, monkeypatch):
+    _compiled_with(monkeypatch, "f6" * 32)
     saved = _saved(repo, kicad, cache_file)
     scan_cache._code_signature.cache_clear()  # a new process of the same build
     check = scan_cache.load_fresh(cache_file, repo, kicad)
