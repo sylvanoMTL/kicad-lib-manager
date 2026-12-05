@@ -468,7 +468,44 @@ Plans:
   5. The app says when a newer GitHub release exists (it never installs it), and About shows the Qt/PySide6 LGPL notices that ship with the app.
 **Research flags**: Freeze-tool spike before planning: PyInstaller 6.22.3 onedir (measured in research: 66 s build, 123 MB, 38 MB compressed, started offscreen) against Nuitka 4.3.5 (84 MB, about 5 minutes cold) on Python 3.14.4 and PySide6 6.12, comparing size, start time and Defender on a clean VM; Nuitka only if PyInstaller fails (D8). A PySide6-Essentials-only build is not yet tested against the full suite. Signing was decided by the owner on 2026-11-22: none, ship unsigned and document the SmartScreen warning (D15; SignPath stays FUT-02). Unverified: the frozen saved scan (`_code_signature()` returns "" without `.py` files; use the version plus a build stamp and assert a non-empty signature), the installer's running-app check (mutex or FindWindow), antivirus and SmartScreen behaviour (clean-VM Defender and VirusTotal in the release checklist).
 **Notes**: From research: a `_version.py` single source; `main()` moved into `kicad_lib_manager/app.py` with the root script a shim; a committed `kicad_lib_manager.spec` (onedir, PySide6-Essentials, no UPX, licence files as data); a `--selftest` frozen smoke test (offscreen start, scan a tiny collection, exit 0); an NSIS 3.13 script (per-user under `$LOCALAPPDATA\Programs`, `RequestExecutionLevel user`, advisory Git check via PATH, HKCU and HKLM InstallPath and Program Files, no bundled Git; the uninstaller removes the program folder only and asks, default No, before settings); `release.yml` on `v*` tags. Child processes go through Phase 15's `run_process()` helper. PITFALLS.md 25-30.
-**Plans**: TBD
+**Plans**: 12 plans
+
+Plans:
+**Wave 1**
+- [ ] 21-01-PLAN.md — Tracer: `_version.py`, About with version, tool repository, MIT and the Qt LGPL line, the Licences window and the shipped notice files; the name KiCad Library Manager (D-01, D-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 21-02-PLAN.md — The entry strips the bundle from PATH, creates the running-app mutex and dispatches `--selftest` (one offscreen pass on a scratch collection)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 21-03-PLAN.md — The frozen saved-scan signature from the build-time hash; the full selftest (reuse, icon, guide, Git, modules, marker); frozen APP_DIR
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 21-04-PLAN.md — The D-04 Git start line (one amber line, no dialog) and `find_git`'s registry and Program Files fallback
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 21-05-PLAN.md — The release check (D-03): the GitHub lookup, the info line and the hidden Help item `Download Version X.Y.Z...`
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 21-06-PLAN.md — `scripts/build_installer.py` with fake-runner tests, `requirements-build.txt`, the committed spec, the ignored build output
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 21-07-PLAN.md — The per-user NSIS installer and `detect.nsh` (compiled on a stand-in folder, never run) and their text tests
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 21-08-PLAN.md — The owner confirms the build packages; the first real local build (installer compiled, not run)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 21-09-PLAN.md — `release.yml` (v* tags, dry run, least privilege, no clobber) and the CI-only `scripts/check_installer.py`
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 21-10-PLAN.md — README install route, the release checklist with the D-05 hand test, the User Guide page, CLAUDE.md
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 21-11-PLAN.md — Gate: full suite, skip budget, scans, fresh build; the owner pushes and runs the dry run; the D-05 hand test
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 21-12-PLAN.md — Pre-flight and the owner's decision on publishing v3.0.0; read-back of the live release
 **UI hint**: no
 
 ## Progress
