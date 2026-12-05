@@ -49,7 +49,7 @@ The phases follow the owner's fixed order, one phase per area. Phase 14 speeds u
 - [x] **Phase 17: Library Catalog** - Add, update and remove third-party KiCad libraries from GitHub, from a curated list or by URL; WurthElektronik becomes a catalog entry (completed 2026-12-01)
 - [x] **Phase 18: Project-Local Table Model** - Generate Tables writes project-local tables into the chosen KiCad project, never KiCad's global tables (completed 2026-12-04)
 - [x] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged (completed 2026-12-04)
-- [ ] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python
+- [x] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python (completed 2026-12-05)
 - [ ] **Phase 21: Windows Installer and Release** - Per-user NSIS installer with a Git check, built by one local command and on `v*` tags, attached to GitHub releases
 
 ## Phase Details
@@ -436,7 +436,7 @@ Plans:
   4. Starting the app on an older Python shows a clear message naming the required version, not a traceback.
 **Research flags**: Standard. The undefined-name check can be ruff F821 or `tests/test_annotations_resolve.py` rewritten with `annotationlib`.
 **Notes**: Research suggests deleting the main checkout's old `env-py311` venv and noting it. The version guard sits in the app's entry point. PITFALLS.md 31.
-**Plans**: 5/5 plans executed
+**Plans**: 5/5 plans complete
 
 Plans:
 **Wave 1**
@@ -489,7 +489,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 17. Library Catalog | v3.0 | 39/39 | Complete    | 2026-12-01 |
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
-| 20. Python 3.14 Minimum | v3.0 | 5/5 | In Progress | - |
+| 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
 | 21. Windows Installer and Release | v3.0 | 0/TBD | Not started | - |
 
 ## Backlog
