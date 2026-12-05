@@ -6,9 +6,13 @@ No test starts a real venv, pip, git, Nuitka or makensis: a fake runner answers 
 import ast
 import hashlib
 import importlib.util
+import io
 import json
 import re
 import sys
+import urllib.error
+import urllib.request
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +33,47 @@ def _load_script():
 
 
 build = _load_script()
+
+# Read before any test patches them
+REAL_DEPENDS_SHA256 = build.DEPENDS_SHA256
+REAL_DEFAULT_FETCH = build.default_fetch
+DEPENDS_MEMBERS = {"depends.exe": b"fake depends.exe", "depends.dll": b"fake depends.dll"}
+
+
+def fake_zip() -> bytes:
+    """An in-memory stand-in for depends22_x64.zip (fixed dates, so the bytes never change)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in DEPENDS_MEMBERS.items():
+            archive.writestr(zipfile.ZipInfo(name, date_time=(2006, 10, 29, 0, 0, 0)), data)
+    return buffer.getvalue()
+
+
+class FakeFetch:
+    """Answers the Dependency Walker download with bytes or an error and records every call."""
+
+    def __init__(self, runner=None):
+        self.runner = runner
+        self.urls: list[str] = []
+        self.kinds_seen: list[str] = []
+        self.body = fake_zip()
+        self.error = None
+
+    def __call__(self, url, max_bytes):
+        self.urls.append(url)
+        self.kinds_seen = list(self.runner.kinds) if self.runner is not None else []
+        if self.error is not None:
+            raise self.error
+        return self.body
+
+
+@pytest.fixture(autouse=True)
+def _no_real_download(monkeypatch):
+    def refuse(url, max_bytes):
+        raise AssertionError("a test reached the network")
+
+    monkeypatch.setattr(build, "default_fetch", refuse)
+    monkeypatch.setattr(build, "DEPENDS_SHA256", hashlib.sha256(fake_zip()).hexdigest())
 
 HASH_A, HASH_B, HASH_C, HASH_D, HASH_E = ("0a" * 32, "1b" * 32, "2c" * 32, "3d" * 32, "4e" * 32)
 SETUPTOOLS_LINE = f"setuptools==84.2.1 --hash=sha256:{HASH_E}"
@@ -212,8 +257,14 @@ def fake(repo):
     return FakeRunner(repo)
 
 
-def run_build(repo, fake, environ, *extra, code_hash=lambda package: FAKE_HASH):
-    return build.main(list(extra), root=repo, runner=fake, environ=environ, code_hash=code_hash, python="python-for-venv")
+@pytest.fixture
+def fetch(fake):
+    return FakeFetch(fake)
+
+
+def run_build(repo, fake, environ, *extra, code_hash=lambda package: FAKE_HASH, fetch=None):
+    return build.main(list(extra), root=repo, runner=fake, environ=environ, code_hash=code_hash, python="python-for-venv",
+                      fetch=fetch or FakeFetch(fake))
 
 
 def assert_refused(capsys, repo, code, status, *words):
@@ -692,3 +743,127 @@ def test_default_runner_passes_devnull_as_stdin(monkeypatch):
     monkeypatch.setattr(build.subprocess, "run", fake_run)
     build.default_runner(["x"], timeout=1)
     assert seen["stdin"] is build.subprocess.DEVNULL
+
+
+# ---- Dependency Walker, the one download ----
+
+def _depends_folder(repo):
+    return repo / "build" / "nuitka-cache" / "downloads" / "depends" / "x86_64"
+
+
+def test_dependency_walker_is_fetched_once_into_the_cache(repo, fake, fetch, environ):
+    assert run_build(repo, fake, environ, fetch=fetch) == 0
+    assert fetch.urls == ["https://dependencywalker.com/depends22_x64.zip"]
+    assert "nuitka-version" in fetch.kinds_seen and "nuitka" not in fetch.kinds_seen
+    assert (_depends_folder(repo) / "depends22_x64.zip").read_bytes() == fake_zip()
+    fetch.urls.clear()
+    fake.calls.clear()
+    fake.selftest_runs = 0
+    assert run_build(repo, fake, environ, fetch=fetch) == 0
+    assert fetch.urls == []
+
+
+def test_dependency_walker_with_another_hash_refuses(repo, fake, fetch, environ, capsys):
+    fetch.body = b"not the zip"
+    status = run_build(repo, fake, environ, fetch=fetch)
+    assert_refused(capsys, repo, 2, status, hashlib.sha256(b"not the zip").hexdigest(), build.DEPENDS_SHA256, "nothing was kept")
+    assert not list(_depends_folder(repo).glob("*"))
+    assert "nuitka" not in fake.kinds
+
+
+def test_dependency_walker_download_failure_refuses(repo, fake, fetch, environ, capsys):
+    fetch.error = OSError("offline")
+    status = run_build(repo, fake, environ, fetch=fetch)
+    assert_refused(capsys, repo, 2, status, "https://dependencywalker.com/depends22_x64.zip", "offline")
+    assert "nuitka" not in fake.kinds
+
+
+def test_a_cached_zip_with_another_hash_is_fetched_again(repo, fake, fetch, environ):
+    folder = _depends_folder(repo)
+    folder.mkdir(parents=True)
+    (folder / "depends22_x64.zip").write_bytes(b"planted")
+    (folder / "depends.exe").write_bytes(b"planted program")
+    assert run_build(repo, fake, environ, fetch=fetch) == 0
+    assert len(fetch.urls) == 1
+    assert (folder / "depends22_x64.zip").read_bytes() == fake_zip()
+    assert not (folder / "depends.exe").exists()
+
+
+def test_unpacked_files_that_differ_from_the_zip_are_removed(repo, fake, fetch, environ):
+    folder = _depends_folder(repo)
+    folder.mkdir(parents=True)
+    (folder / "depends22_x64.zip").write_bytes(fake_zip())
+    (folder / "depends.exe").write_bytes(b"planted program")
+    (folder / "depends.dll").write_bytes(DEPENDS_MEMBERS["depends.dll"])
+    assert run_build(repo, fake, environ, fetch=fetch) == 0
+    assert fetch.urls == []
+    assert not (folder / "depends.exe").exists()
+    assert (folder / "depends.dll").read_bytes() == DEPENDS_MEMBERS["depends.dll"]
+
+
+def test_clean_build_fetches_again(repo, fake, fetch, environ):
+    assert run_build(repo, fake, environ, fetch=fetch) == 0
+    fake.calls.clear()
+    fake.selftest_runs = 0
+    assert run_build(repo, fake, environ, "--clean", fetch=fetch) == 0
+    assert len(fetch.urls) == 2
+
+
+def test_fetch_follows_only_https_redirects():
+    handler = build._HttpsOnlyRedirects()
+    request = urllib.request.Request("https://dependencywalker.com/depends22_x64.zip")
+    with pytest.raises(urllib.error.URLError):
+        handler.redirect_request(request, None, 302, "Found", {}, "http://dependencywalker.com/depends22_x64.zip")
+    followed = handler.redirect_request(request, None, 302, "Found", {}, "https://www.dependencywalker.com/depends22_x64.zip")
+    assert followed.full_url == "https://www.dependencywalker.com/depends22_x64.zip"
+
+
+def test_default_fetch_refuses_a_plain_http_address(monkeypatch):
+    def no_connection(*args, **kwargs):
+        raise AssertionError("a connection was prepared")
+
+    monkeypatch.setattr(build.urllib.request, "build_opener", no_connection)
+    with pytest.raises(ValueError):
+        REAL_DEFAULT_FETCH("http://example.invalid/x", 10)
+
+
+class _FakeResponse:
+    def __init__(self, data):
+        self.data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, limit):
+        return self.data[:limit]
+
+
+class _FakeOpener:
+    def __init__(self, data):
+        self.data = data
+        self.urls = []
+
+    def open(self, url, timeout=None):
+        self.urls.append((url, timeout))
+        return _FakeResponse(self.data)
+
+
+def test_default_fetch_reads_at_most_the_cap(monkeypatch):
+    opener = _FakeOpener(b"x" * 11)
+    monkeypatch.setattr(build.urllib.request, "build_opener", lambda *handlers: opener)
+    with pytest.raises(ValueError):
+        REAL_DEFAULT_FETCH("https://example.invalid/x", 10)
+    opener.data = b"y" * 10
+    assert REAL_DEFAULT_FETCH("https://example.invalid/x", 10) == b"y" * 10
+    assert opener.urls[-1][0] == "https://example.invalid/x"
+
+
+def test_dependency_walker_constants_are_the_measured_ones():
+    assert REAL_DEPENDS_SHA256 == "35db68a613874a2e8c1422eb0ea7861f825fc71717d46dabf1f249ce9634b4f1"
+    assert build.DEPENDS_URL == "https://dependencywalker.com/depends22_x64.zip"
+    assert build.DEPENDS_PARTS[-2:] == ("depends", "x86_64")
+    assert build.DEPENDS_ZIP == "depends22_x64.zip"
+    assert build.DEPENDS_MAX_BYTES >= 468618

@@ -13,7 +13,10 @@ Steps (each one stops the build with one plain line when it fails):
        and then requirements-build.txt with --no-deps --require-hashes (Nuitka is a source archive, built with
        --no-build-isolation), run pip check, compare what pip list shows with the pins, and refuse unless
        `nuitka --version` reports the Microsoft C++ compiler MSVC of the options file's --msvc= line.
-    3. Write kicad_lib_manager/_build_info.py (git-ignored, deleted again after the compile).
+    3. Put the one download Nuitka needs, Dependency Walker, into the build's own Nuitka cache: fetched over
+       https only and kept only when its SHA-256 equals the pinned value (a mismatch or a failed download is
+       exit code 2; the zip is never committed). Write kicad_lib_manager/_build_info.py (git-ignored, deleted
+       again after the compile).
     4. Compile the app with Nuitka standalone from packaging/nuitka-options.txt (stdin closed, the Nuitka
        cache under build/nuitka-cache), move build/nuitka/KiCadLibraryManager.dist to
        dist/KiCadLibraryManager/ and check that the compiled app holds every notice file.
@@ -28,7 +31,8 @@ nuitka-crash-report.xml it wrote into the repository root.
 
 Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, makensis, an empty scan hash,
 pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
-pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a bad options file, a missing notice file, no makensis).
+pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a Dependency
+Walker download that fails or has another SHA-256, a bad options file, a missing notice file, no makensis).
 Standard library only.
 """
 
@@ -36,6 +40,7 @@ import argparse
 import ast
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -43,6 +48,9 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import urllib.error
+import urllib.request
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -74,6 +82,14 @@ HASHED_PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-
 COMPILER_RE = re.compile(r"^Version C compiler:(.*)$", re.MULTILINE)
 COMPILER_CL_RE = re.compile(r"\s*cl \(cl (\d+\.\d+)\)\.?\s*")
 VERSION_TIMEOUT = 300
+# Dependency Walker: the one download Nuitka wants on Windows (closed source, not on PyPI). It is fetched here over
+# https only and kept only with this SHA-256. DEPENDS_PARTS is Nuitka's cache folder for it: its architecture name
+# is x86_64 (a zip in an x64 folder is not found and Nuitka asks again).
+DEPENDS_URL = "https://dependencywalker.com/depends22_x64.zip"
+DEPENDS_SHA256 = "35db68a613874a2e8c1422eb0ea7861f825fc71717d46dabf1f249ce9634b4f1"
+DEPENDS_MAX_BYTES = 2 * 1024 * 1024
+DEPENDS_PARTS = ("downloads", "depends", "x86_64")
+DEPENDS_ZIP = "depends22_x64.zip"
 HEX_RE = re.compile(r"[0-9a-f]{4,40}")
 
 Runner = Callable[..., object]
@@ -329,6 +345,92 @@ def check_c_compiler(output: str, wanted: str) -> None:
             f'with the "Desktop development with C++" workload, then build again', 2)
 
 
+# ---- the one download: Dependency Walker ----
+
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to an https:// address (Nuitka's own downloader falls back to plain HTTP; this one never does)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError(f"redirect to {newurl} refused: only https:// addresses are followed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def default_fetch(url: str, max_bytes: int) -> bytes:
+    """The bytes of an https:// address, at most max_bytes of them (ValueError for any other address or a longer answer)."""
+    if not url.startswith("https://"):
+        raise ValueError(f"{url} is not an https:// address")
+    opener = urllib.request.build_opener(_HttpsOnlyRedirects)
+    with opener.open(url, timeout=60) as response:
+        data = response.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"the answer from {url} is longer than {max_bytes} bytes")
+    return data
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _clear_folder(folder: Path) -> None:
+    """Delete every file and folder inside a folder (inside the build's own cache only)."""
+    try:
+        for entry in folder.iterdir():
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+    except OSError as error:
+        raise BuildError(f"cannot clear {folder}: {error.strerror or error}") from error
+
+
+def ensure_dependency_walker(cache_dir: Path, fetch: Callable[[str, int], bytes], expected: str) -> Path:
+    """Put the hash-checked Dependency Walker zip where Nuitka looks for it, so Nuitka never downloads or asks.
+
+    The zip is fetched over https only and kept only when its SHA-256 equals `expected`; a cached zip is checked
+    again every build, and an unpacked file beside it that differs from the zip's member of the same name is deleted
+    (Nuitka unpacks it again from the checked zip). Returns the zip's path; a wrong or failed download is code 2.
+    """
+    folder = cache_dir.joinpath(*DEPENDS_PARTS)
+    target = folder / DEPENDS_ZIP
+    data = None
+    if target.is_file():
+        try:
+            cached = target.read_bytes() if target.stat().st_size <= DEPENDS_MAX_BYTES else b""
+        except OSError:
+            cached = b""
+        if _sha256_hex(cached) == expected:
+            data = cached
+        else:
+            _clear_folder(folder)
+    if data is None:
+        try:
+            data = fetch(DEPENDS_URL, DEPENDS_MAX_BYTES)
+        except (OSError, ValueError) as error:
+            raise BuildError(f"could not download Dependency Walker from {DEPENDS_URL} ({error}); Nuitka needs it once to find the DLLs of the app", 2) from error
+        got = _sha256_hex(data)
+        if got != expected:
+            raise BuildError(f"the Dependency Walker download from {DEPENDS_URL} has SHA-256 {got}, not the pinned {expected}; nothing was kept", 2)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        except OSError as error:
+            raise BuildError(f"cannot write {target}: {error.strerror or error}") from error
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = {Path(info.filename).name.lower(): archive.read(info) for info in archive.infolist() if not info.is_dir()}
+    except (zipfile.BadZipFile, OSError, ValueError) as error:
+        raise BuildError(f"the Dependency Walker zip {target} cannot be read: {error}", 2) from error
+    try:
+        for entry in folder.iterdir():
+            expected_bytes = members.get(entry.name.lower())
+            if entry.is_file() and expected_bytes is not None and entry.read_bytes() != expected_bytes:
+                entry.unlink()
+    except OSError as error:
+        raise BuildError(f"cannot check the files beside {target}: {error.strerror or error}") from error
+    return target
+
+
 # ---- generated files ----
 
 def module_names(package: Path) -> tuple[str, ...]:
@@ -453,7 +555,8 @@ def _run_selftests(runner: Runner, exe: Path, work: Path, build_dir: Path, envir
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_hash: Callable[[Path], str], python: str, state: dict) -> int:
+def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_hash: Callable[[Path], str], python: str, state: dict,
+           fetch: Callable[[str, int], bytes]) -> int:
     version = check_version(root)
     state["installer"] = root / "dist" / INSTALLER_NAME.format(version=version)
     pins = read_pins(root / BUILD_PINS)
@@ -482,6 +585,7 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
         raise BuildError(f"Nuitka could not start: {_last_line(result)}")
     wanted = next(line[len("--msvc="):] for line in options if line.startswith("--msvc="))
     check_c_compiler(f"{result.stdout}\n{result.stderr}", wanted)
+    ensure_dependency_walker(root / NUITKA_CACHE, fetch, DEPENDS_SHA256)
     built = root / NUITKA_OUTPUT / f"{APP_EXE}.dist"
     _remove_tree(built)
     try:
@@ -520,7 +624,7 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
 
 def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT, runner: Runner | None = None,
          environ: Mapping[str, str] | None = None, code_hash: Callable[[Path], str] | None = None,
-         python: str = sys.executable) -> int:
+         python: str = sys.executable, fetch: Callable[[str, int], bytes] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="build_installer.py", description="Build the compiled app and the Windows installer.")
     parser.add_argument("--no-installer", action="store_true", help="compile the app and run the compiled selftest only; no makensis needed")
     parser.add_argument("--clean", action="store_true", help="delete build/ and dist/ before the build")
@@ -530,7 +634,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT, runner: R
         return int(stop.code) if isinstance(stop.code, int) else 2
     state: dict = {"installer": None}
     try:
-        return _build(args, Path(root), runner or default_runner, os.environ if environ is None else environ, code_hash or default_code_hash, python, state)
+        return _build(args, Path(root), runner or default_runner, os.environ if environ is None else environ, code_hash or default_code_hash, python, state, fetch or default_fetch)
     except BuildError as error:
         message, code = str(error), error.code
     except OSError as error:

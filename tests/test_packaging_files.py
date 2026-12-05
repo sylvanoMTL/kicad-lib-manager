@@ -109,5 +109,5 @@ def test_no_spec_file():
 
 def test_build_output_is_ignored():
     lines = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for wanted in ("build/", "dist/", "build-env/", "kicad_lib_manager/_build_info.py"):
+    for wanted in ("build/", "dist/", "build-env/", "kicad_lib_manager/_build_info.py", "nuitka-crash-report.xml", "*.build/", "*.dist/"):
         assert wanted in lines

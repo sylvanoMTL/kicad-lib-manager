@@ -44,3 +44,6 @@ build/
 dist/
 build-env/
 kicad_lib_manager/_build_info.py
+nuitka-crash-report.xml
+*.build/
+*.dist/
