@@ -1,0 +1,87 @@
+KiCad Library Manager - third-party notices
+===========================================
+
+This file names the software that ships inside KiCad Library Manager, under
+which licence each part is used, and where to get its source. The full texts
+of the licences are in the files next to this one (see "Licence files" at the
+end) and in Help > About > Licences....
+
+
+1. KiCad Library Manager
+------------------------
+
+KiCad Library Manager itself is free software under the MIT licence. The text
+is in the file LICENSE. The source is in the tool repository:
+
+    https://github.com/sylvanoMTL/kicad-lib-manager
+
+
+2. Qt and Qt for Python (PySide6 and Shiboken6)
+-----------------------------------------------
+
+The window and every control of the app are drawn by Qt 6.12.0, used through
+Qt for Python: PySide6 6.12.0 and Shiboken6 6.12.0. They are used under the
+GNU Lesser General Public License version 3 (the Qt project also offers the
+GNU General Public License version 2 and version 3, and commercial terms; this
+app uses the LGPL version 3 terms).
+
+  - This app does not change Qt, PySide6 or Shiboken6. They are the files
+    published by the Qt project.
+  - Qt is linked dynamically. It is shipped as separate DLL and .pyd files in
+    the "_internal\PySide6" folder of the install folder, so you can replace
+    them with your own build of the same version.
+  - The LGPL version 3 text is in LGPL-3.0.txt. It builds on the GNU General
+    Public License version 3, whose text is in GPL-3.0.txt.
+
+You can get the source code of the Qt and Qt for Python versions shipped here
+from the Qt project:
+
+    Qt 6.12.0:
+    https://download.qt.io/official_releases/qt/6.12/6.12.0/
+
+    Qt for Python (PySide6 and Shiboken6) 6.12.0:
+    https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/
+
+    Qt for Python source repository:
+    https://code.qt.io/cgit/pyside/pyside-setup.git/
+
+
+3. PyInstaller
+--------------
+
+The app is packaged with PyInstaller. Its bootloader (the small program that
+starts the app) is under the GNU General Public License version 2 or later
+with the PyInstaller bootloader exception, which lets the program it starts
+use any licence. Its runtime hooks are under the Apache License 2.0.
+
+    https://pyinstaller.org/
+
+
+4. Python
+---------
+
+The app runs on CPython 3.14, which is under the Python Software Foundation
+licence. The text is in PYTHON-LICENSE.txt. It also covers the code bundled
+with Python and the licences of the libraries Python ships with.
+
+    https://www.python.org/
+
+
+5. Microsoft Visual C++ runtime
+-------------------------------
+
+The Microsoft Visual C++ runtime files (VCRUNTIME140.dll and the
+MSVCP140 files) are redistributed with Python and PySide6 under Microsoft's
+redistribution terms for the Visual C++ runtime.
+
+
+Licence files
+-------------
+
+    LICENSE               KiCad Library Manager (MIT)
+    LGPL-3.0.txt          GNU Lesser General Public License, version 3
+    GPL-3.0.txt           GNU General Public License, version 3
+    PYTHON-LICENSE.txt    Python Software Foundation licence and bundled code
+
+This file is a plain-language summary of the notices. It is not legal advice,
+and the licences themselves govern.
