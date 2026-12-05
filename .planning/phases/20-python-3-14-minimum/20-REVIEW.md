@@ -121,3 +121,13 @@ the literal guards no consistency between two places.
 _Reviewed: 2026-12-05_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Disposition (2026-12-05)
+
+| Finding | Outcome | Commit |
+|---------|---------|--------|
+| WR-01 | Fixed: the gate unwraps decorator wrappers through `__wrapped__` (`_candidate`), so `scan_cache._code_signature` is now read (4153 objects examined, none failing); the meta-test holds a cached function (`MissingK`) and a cached method (`MissingL`). | 06550c9 |
+| IN-01 | Fixed: the old-syntax check flags a `with` of several items, a starred return and a decorator expression; three new snippets in `test_old_syntax_check_catches_new_syntax`. | 06550c9 |
+| IN-02 | Fixed: the pyproject test checks the version's form (`\d+\.\d+\.\d+`) instead of the literal. | 06550c9 |
+
+Quick suite after the fixes: 6416 passed, 4 skipped.
