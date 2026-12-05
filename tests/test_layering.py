@@ -20,6 +20,8 @@ ALLOWED = {
     "_version": set(),
     # the licence and notice files shown by About (Phase 21); stdlib only
     "notices": set(),
+    # the running-app marker the installer checks (Phase 21); stdlib only
+    "running_marker": set(),
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},
@@ -65,7 +67,7 @@ import kicad_lib_manager.gitops, kicad_lib_manager.manufacturers, kicad_lib_mana
 import kicad_lib_manager.changes, kicad_lib_manager.atomic_fixes, kicad_lib_manager.scan_cache
 import kicad_lib_manager.kicad_setup, kicad_lib_manager.procs, kicad_lib_manager.collection
 import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
-import kicad_lib_manager._version, kicad_lib_manager.notices
+import kicad_lib_manager._version, kicad_lib_manager.notices, kicad_lib_manager.running_marker
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)

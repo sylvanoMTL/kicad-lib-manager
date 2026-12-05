@@ -15,6 +15,11 @@ from kicad_lib_manager import _pyversion
 
 def main():
     _pyversion.require()  # before anything of the app is imported
+    from kicad_lib_manager.procs import strip_bundle_from_path
+    from kicad_lib_manager.running_marker import create as create_running_marker
+
+    strip_bundle_from_path()  # a frozen build keeps its own folders off the PATH its child processes get
+    create_running_marker()  # the installer's running-app check
     if "--selftest" in sys.argv[1:]:
         from kicad_lib_manager.selftest import run as run_selftest
 

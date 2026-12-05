@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_manager import _pyversion, selftest
+from kicad_lib_manager import _pyversion, procs, running_marker, selftest
 from kicad_lib_manager.widgets.log_panel import LogPanel
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -119,3 +119,11 @@ def test_log_panel_plain_text(qtbot):
     assert len(lines) == 2
     assert lines[0].endswith("a") and lines[1].endswith("b")
 
+
+def test_entry_strips_path_and_creates_the_marker_after_require(monkeypatch):
+    events = []
+    monkeypatch.setattr(procs, "strip_bundle_from_path", lambda *a, **k: events.append("strip") or [])
+    monkeypatch.setattr(running_marker, "create", lambda *a, **k: events.append("marker") or False)
+    code = _run_entry(monkeypatch, ["kicad_lib_manager.py"], events)
+    assert code == 0
+    assert events == ["require", "strip", "marker", "startup"]

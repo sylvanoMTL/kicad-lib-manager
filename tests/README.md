@@ -98,6 +98,10 @@ An action that was refused, failed or carries an important warning shows its out
 - The autouse guard `_no_real_windows_box` replaces `kicad_lib_manager._pyversion.show_box` (the Windows message box the Python version check shows on an older Python) with a refusal, so a test that reaches it fails with `<nodeid> tried to show a real Windows message box (<text>)`. `real_dialogs` does not turn it off: a test passes `box=` to `require()`, or calls `_no_real_windows_box.real` behind a fake `ctypes.windll`.
 - A test that opens a real modal box on purpose and closes it itself carries `@pytest.mark.real_dialogs`, which turns the guards off for that test.
 
+## Windows state and the network stay out
+
+- The autouse guard `_no_real_running_marker` replaces `kicad_lib_manager.running_marker.create` with a recorder (`calls` holds the platform argument of each call), so no test creates the named mutex the installer checks; the module's own tests call `_no_real_running_marker.real` behind a fake `ctypes.windll`.
+
 ## Shared git templates
 
 The git repository builders copy a template that is built once per run in the pytest base temp, under a lock, and removed at the end of the run.

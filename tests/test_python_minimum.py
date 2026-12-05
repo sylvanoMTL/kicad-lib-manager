@@ -339,7 +339,12 @@ def test_guard_files_import_only_the_standard_library():
     first = main.body[0]
     assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
     assert ast.unparse(first.value) == "_pyversion.require()"
-    assert _imported_modules(main.body) == ["kicad_lib_manager.startup:run"]
+    # Phase 21: the PATH strip and the running-app marker run right after the check, then the startup import
+    assert _imported_modules(main.body) == [
+        "kicad_lib_manager.procs:strip_bundle_from_path",
+        "kicad_lib_manager.running_marker:create",
+        "kicad_lib_manager.startup:run",
+    ]
     assert main.body.index(first) < main.body.index(
         next(n for n in main.body if isinstance(n, ast.ImportFrom))
     )

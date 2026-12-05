@@ -720,6 +720,26 @@ def _no_real_windows_box(request, monkeypatch):
         pytest.fail(f"{request.node.nodeid} tried to show a real Windows message box: {guard.texts!r}")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_running_marker(monkeypatch):
+    """No test creates the real named mutex `Local\\KiCadLibraryManager.Running` (Phase 21, T-21-07).
+
+    While a test worker held it, the owner's installer would think the app runs. `running_marker.create` is
+    replaced by a recorder (the platform argument goes to `calls`, the answer is False); the tests of the
+    module call `guard.real` behind a fake `ctypes.windll`.
+    """
+    from kicad_lib_manager import running_marker
+
+    guard = SimpleNamespace(calls=[], real=running_marker.create)
+
+    def record(platform=None):
+        guard.calls.append(platform)
+        return False
+
+    monkeypatch.setattr(running_marker, "create", record)
+    return guard
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.
