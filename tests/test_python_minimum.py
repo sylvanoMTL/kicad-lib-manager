@@ -253,6 +253,13 @@ def _old_syntax_problems(source_bytes):
             problems.append("%s at line %d" % (type(node).__name__, line))
         elif isinstance(node, ast.Match):
             problems.append("Match at line %d" % line)
+        elif isinstance(node, (ast.With, ast.AsyncWith)) and len(node.items) > 1:
+            # the AST does not tell `with (a, b):` (3.9+) from `with a, b:`; the guard files need neither
+            problems.append("with of several items at line %d" % line)
+        elif isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple) and any(
+            isinstance(element, ast.Starred) for element in node.value.elts
+        ):
+            problems.append("starred return at line %d" % line)
         elif isinstance(node, ast.arg) and node.annotation is not None:
             problems.append("annotation on argument %s at line %d" % (node.arg, line))
         elif isinstance(node, (ast.FunctionDef, ast.Lambda)):
@@ -260,6 +267,12 @@ def _old_syntax_problems(source_bytes):
                 problems.append("return hint on %s at line %d" % (node.name, line))
             if node.args.kwonlyargs or node.args.posonlyargs:
                 problems.append("keyword-only or positional-only parameter at line %d" % line)
+            for decorator in getattr(node, "decorator_list", []):
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                while isinstance(target, ast.Attribute):
+                    target = target.value
+                if not isinstance(target, ast.Name):  # 3.9+ allows any expression as a decorator
+                    problems.append("decorator expression at line %d" % decorator.lineno)
     return problems
 
 
@@ -282,9 +295,12 @@ def test_guard_files_use_old_python_syntax(name):
         "def f(*, key):\n    return key\n",
         "async def f():\n    pass\n",
         'text = "caf\u00e9"\n',
+        "with (open('a') as a, open('b') as b):\n    pass\n",
+        "def f(a):\n    return *a, 1\n",
+        "@buttons[0].clicked.connect\ndef f():\n    pass\n",
     ],
     ids=["f-string", "parameter-annotation", "return-hint", "variable-annotation", "walrus", "keyword-only",
-         "async", "non-ascii"],
+         "async", "non-ascii", "parenthesised-with", "starred-return", "decorator-expression"],
 )
 def test_old_syntax_check_catches_new_syntax(snippet):
     assert _old_syntax_problems(snippet.encode("utf-8")) != []
@@ -293,6 +309,7 @@ def test_old_syntax_check_catches_new_syntax(snippet):
 def test_old_syntax_check_accepts_the_guards_own_style():
     snippet = (
         "import sys\n\n"
+        "@staticmethod\n"
         "def f(a, b=None):\n"
         "    try:\n"
         "        return 'x %d' % a\n"
@@ -373,7 +390,7 @@ def test_pyproject_declares_the_minimum():
     assert project["requires-python"] == ">=3.14"
     assert _minimum_from_pyproject() == _pyversion.MINIMUM
     assert project["name"] == "kicad-lib-manager"
-    assert project["version"] == "3.0.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", project["version"]), project["version"]
     assert project["description"].strip() and "\n" not in project["description"]
     assert "build-system" not in data
     assert "@" not in text

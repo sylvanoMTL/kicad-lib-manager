@@ -43,16 +43,28 @@ def _import_all() -> tuple[list, list[str]]:
     return modules, failures
 
 
+def _candidate(value):
+    """The function or class to read for one namespace value, through decorator wrappers (functools.lru_cache, wraps);
+    None when it is neither."""
+    if callable(value) and hasattr(value, "__wrapped__"):
+        try:
+            value = inspect.unwrap(value)
+        except ValueError:  # a wrapper chain that loops
+            return None
+    return value if inspect.isfunction(value) or inspect.isclass(value) else None
+
+
 def _members(owner) -> list:
-    """The functions and classes held by one class body: plain, static/class methods, property accessors, nested classes."""
+    """The functions and classes held by one class body: plain, static/class methods, property accessors, nested
+    classes, decorated (cached or wrapped) functions."""
     found = []
     for value in vars(owner).values():
         if isinstance(value, (staticmethod, classmethod)):
             value = value.__func__
         if isinstance(value, property):
             found.extend(part for part in (value.fget, value.fset, value.fdel) if part is not None)
-        elif inspect.isfunction(value) or inspect.isclass(value):
-            found.append(value)
+        elif (candidate := _candidate(value)) is not None:
+            found.append(candidate)
     return found
 
 
@@ -62,7 +74,7 @@ def _read_annotations(module, failures: list[str]) -> int:
     count examined."""
     seen: set[int] = set()
     examined = 0
-    pending = [module] + [obj for obj in vars(module).values() if inspect.isfunction(obj) or inspect.isclass(obj)]
+    pending = [module] + [obj for obj in map(_candidate, vars(module).values()) if obj is not None]
     while pending:
         obj = pending.pop()
         if id(obj) in seen or (not inspect.ismodule(obj) and getattr(obj, "__module__", None) != module.__name__):
@@ -101,6 +113,7 @@ def _load(tmp_path, monkeypatch, name: str, source: str):
 
 # One unbound name per object, in every kind of object a package holds. It imports without error on 3.14.
 BAD_SOURCE = '''
+import functools
 import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -140,6 +153,10 @@ class Holder:
     def attribute_error(self, t: os.NoSuchThing):
         return t
 
+    @functools.lru_cache(maxsize=None)
+    def cached_method(self, x: MissingL):
+        return x
+
 
 @dataclass
 class Data:
@@ -148,6 +165,11 @@ class Data:
 
 def function(x: MissingI):
     return x
+
+
+@functools.lru_cache(maxsize=None)
+def cached(x: MissingK) -> str:
+    return str(x)
 
 
 modvar: MissingJ = 1
@@ -170,6 +192,8 @@ def test_gate_catches_unbound_names(tmp_path, monkeypatch):
         "MissingH",
         "MissingI",
         "MissingJ",
+        "MissingK",
+        "MissingL",
         "PurePath",
         "NoSuchThing",
     ):
