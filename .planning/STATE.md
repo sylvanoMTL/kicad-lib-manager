@@ -6,11 +6,11 @@ current_phase: 21
 current_phase_name: Windows Installer and Release
 current_plan: Not started
 status: planning
-stopped_at: Phase 20 complete, ready to plan Phase 21
-last_updated: "2026-12-05T14:00:28.959Z"
+stopped_at: Phase 21 context gathered
+last_updated: "2026-12-05T15:13:15.396Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: f8d90e7935b7b964c5709a05872ce21190537359
+state_head: 3c8611223cf6b4cd46bc31cca771b76d41b4d438
 progress:
   total_phases: 8
   completed_phases: 7
@@ -370,9 +370,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T13:33:16.363Z
-Stopped at: Phase 20 complete, ready to plan Phase 21
-Resume file: None
+Last session: 2026-12-05T15:13:11.737Z
+Stopped at: Phase 21 context gathered
+Resume file: .planning/phases/21-windows-installer-and-release/21-CONTEXT.md
 
 ## Operator Next Steps
 
