@@ -468,7 +468,7 @@ Plans:
   5. The app says when a newer GitHub release exists (it never installs it), and About shows the Qt/PySide6 LGPL notices that ship with the app.
 **Research flags**: Freeze-tool spike before planning: PyInstaller 6.22.3 onedir (measured in research: 66 s build, 123 MB, 38 MB compressed, started offscreen) against Nuitka 4.3.5 (84 MB, about 5 minutes cold) on Python 3.14.4 and PySide6 6.12, comparing size, start time and Defender on a clean VM; Nuitka only if PyInstaller fails (D8). A PySide6-Essentials-only build is not yet tested against the full suite. Signing was decided by the owner on 2026-11-22: none, ship unsigned and document the SmartScreen warning (D15; SignPath stays FUT-02). Unverified: the frozen saved scan (`_code_signature()` returns "" without `.py` files; use the version plus a build stamp and assert a non-empty signature), the installer's running-app check (mutex or FindWindow), antivirus and SmartScreen behaviour (clean-VM Defender and VirusTotal in the release checklist).
 **Notes**: From research: a `_version.py` single source; `main()` moved into `kicad_lib_manager/app.py` with the root script a shim; the freeze tool is Nuitka standalone with its options in a committed `packaging/nuitka-options.txt` (PySide6-Essentials, licence files as data; D-06 changed by the owner on 2026-12-05, replacing the earlier PyInstaller spec); a `--selftest` frozen smoke test (offscreen start, scan a tiny collection, exit 0); an NSIS 3.13 script (per-user under `$LOCALAPPDATA\Programs`, `RequestExecutionLevel user`, advisory Git check via PATH, HKCU and HKLM InstallPath and Program Files, no bundled Git; the uninstaller removes the program folder only and asks, default No, before settings); `release.yml` on `v*` tags. Child processes go through Phase 15's `run_process()` helper. PITFALLS.md 25-30.
-**Plans**: 9/15 plans executed
+**Plans**: 10/15 plans executed
 
 Plans:
 **Wave 1**
@@ -499,7 +499,7 @@ Plans:
 - [x] 21-09-PLAN.md — The build for Nuitka: `packaging/nuitka-options.txt`, four hash-pinned build packages, the MSVC preflight, the hash-checked Dependency Walker download, stdin closed, the move to `dist/KiCadLibraryManager`
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 21-10-PLAN.md — The installer for the flat folder: the generated uninstall list, upgrade through the installed uninstaller, the desktop shortcut kept (compiled, never run)
+- [x] 21-10-PLAN.md — The installer for the flat folder: the generated uninstall list, upgrade through the installed uninstaller, the desktop shortcut kept (compiled, never run)
 
 **Wave 11** *(blocked on Wave 10 completion)*
 - [ ] 21-11-PLAN.md — The owner confirms the four packages and the one download; the first real Nuitka build (installer compiled, not run)
@@ -546,7 +546,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
-| 21. Windows Installer and Release | v3.0 | 9/15 | In Progress | - |
+| 21. Windows Installer and Release | v3.0 | 10/15 | In Progress | - |
 
 ## Backlog
 
