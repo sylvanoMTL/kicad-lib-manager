@@ -65,10 +65,12 @@ class CheckFailed(Exception):
 
 def _write_collection(folder: Path) -> None:
     """Write the smallest valid collection: one symbol library, one footprint library, an empty 3DModels folder."""
-    custom = Path(folder) / "Custom"
-    symbols = custom / "Symbols"
-    footprints = custom / "Footprints" / "Atomic_Footprints.pretty"
-    models = custom / "3DModels"
+    from .collection import FOOTPRINTS_DIR, MODELS_DIR, OWN_DIR, SHARED_FOOTPRINT_LIBRARY, SYMBOLS_DIR
+
+    custom = Path(folder) / OWN_DIR
+    symbols = custom / SYMBOLS_DIR
+    footprints = custom / FOOTPRINTS_DIR / f"{SHARED_FOOTPRINT_LIBRARY}.pretty"
+    models = custom / MODELS_DIR
     for sub in (symbols, footprints, models):
         sub.mkdir(parents=True, exist_ok=True)
     (symbols / "Atomic_Device.kicad_sym").write_text(_SYMBOL_TEXT, encoding="utf-8", newline="\n")
