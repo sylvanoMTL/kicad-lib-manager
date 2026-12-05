@@ -1,7 +1,11 @@
 ; installer.nsi - the per-user installer and uninstaller of KiCad Library Manager (Phase 21, D-08, PKG-02, PKG-03).
 ;
-; Compile from this folder: makensis /DAPPVERSION=<x.y.z> /DDISTDIR=<absolute onedir folder> /DOUTDIR=<output folder> installer.nsi
-; (scripts/build_installer.py does exactly that). The onedir folder holds the app exe and _internal only.
+; Compile from this folder: makensis /DAPPVERSION=<x.y.z> /DDISTDIR=<absolute app folder> /DOUTDIR=<output folder>
+; /DUNINSTALL_LIST=<absolute path of the uninstall list the build writes> installer.nsi
+; (scripts/build_installer.py does exactly that). The app folder is Nuitka's flat folder: the exe, the DLLs, the .pyd
+; files, PySide6\, shiboken6\ and kicad_lib_manager\resources\. The uninstaller deletes the files of the list one by
+; one and removes the folders of the list non-recursively; it never removes a folder recursively except the two
+; settings folders after a Yes.
 ;
 ; Rules: per user, nothing in the machine hive, the install folder is never removed recursively, the settings
 ; and backups are removed only after an explicit Yes, KiCad's settings and the library collections are never
@@ -12,10 +16,13 @@
   !error "APPVERSION is not defined: compile with /DAPPVERSION=<x.y.z>"
 !endif
 !ifndef DISTDIR
-  !error "DISTDIR is not defined: compile with /DDISTDIR=<absolute path of the onedir app folder>"
+  !error "DISTDIR is not defined: compile with /DDISTDIR=<absolute path of the app folder>"
 !endif
 !ifndef OUTDIR
   !error "OUTDIR is not defined: compile with /DOUTDIR=<folder for the setup file>"
+!endif
+!ifndef UNINSTALL_LIST
+  !error "UNINSTALL_LIST is not defined: compile with /DUNINSTALL_LIST=<absolute path of the uninstall list the build writes>"
 !endif
 
 !define APP_NAME "KiCad Library Manager"
@@ -180,7 +187,8 @@ FunctionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
-  RMDir /r "$INSTDIR\_internal"
+  ; the files and folders of the build, one by one (written by scripts/build_installer.py); a folder that still holds a user file stays
+  !include "${UNINSTALL_LIST}"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"

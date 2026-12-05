@@ -104,7 +104,7 @@ def test_name_is_kicad_library_manager():
 
 def test_version_comes_from_the_command_line():
     text = _installer()
-    for name in ("APPVERSION", "DISTDIR", "OUTDIR"):
+    for name in ("APPVERSION", "DISTDIR", "OUTDIR", "UNINSTALL_LIST"):
         guard = _position(text, f"!ifndef {name}\n")
         assert "!error" in text[guard: _position(text, "!endif", guard)], f"{name} needs a clear !error when missing"
     assert not re.search(r"\b\d+\.\d+\.\d+\b", _both()), "no literal version number: the version comes from /DAPPVERSION"
@@ -228,9 +228,24 @@ def test_no_recursive_delete_outside_the_app_folders():
     assert plain == ['RMDir "$INSTDIR"'], "the install folder is removed only by one plain RMDir"
     assert not re.search(r"(?m)^\s*Delete\b.*\*", text), "no wildcard Delete"
     assert not re.search(r"RMDir\s+/r\b.*(\$DESKTOP|\$SMPROGRAMS|\$PROFILE|\$DOCUMENTS|\$TEMP)", text)
-    # the folder removed last is the install folder, after the files of the app and before the keys
+    # the folder removed last is the install folder, after the files of the build and before the keys
     uninstall = _section(text, 'Section "Uninstall"', "SectionEnd")
-    assert uninstall.index("RMDir /r \"$INSTDIR\\_internal\"") < uninstall.index('RMDir "$INSTDIR"')
+    assert uninstall.index('!include "${UNINSTALL_LIST}"') < uninstall.index('RMDir "$INSTDIR"')
+    # in the uninstall section only the two settings folders are removed recursively, and only after the question
+    recursive = [line.strip() for line in uninstall.splitlines() if re.match(r"\s*RMDir\s+/r\b", line)]
+    assert recursive == ['RMDir /r "$APPDATA\\KiCadExtLibManager"', 'RMDir /r "$LOCALAPPDATA\\KiCadExtLibManager"']
+    assert uninstall.index(recursive[0]) > uninstall.index("MessageBox MB_YESNO")
+
+
+def test_uninstall_list_is_included_once_in_the_uninstall_section():
+    text = _installer()
+    assert text.count('!include "${UNINSTALL_LIST}"') == 1, "the list is included once, in the whole script"
+    uninstall = _section(text, 'Section "Uninstall"', "SectionEnd")
+    include = _position(uninstall, '!include "${UNINSTALL_LIST}"')
+    assert _position(uninstall, 'Delete "$INSTDIR\\${APP_EXE}"') < include < _position(uninstall, 'Delete "$INSTDIR\\uninstall.exe"')
+    guard = _section(text, "!ifndef UNINSTALL_LIST\n", "!endif")
+    assert "!error" in guard and "/DUNINSTALL_LIST=" in guard
+    assert text.index("!ifndef UNINSTALL_LIST") < text.index('!include "${UNINSTALL_LIST}"'), "the guard comes before the use"
 
 
 def test_settings_are_removed_only_after_yes():

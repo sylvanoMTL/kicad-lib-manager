@@ -144,6 +144,9 @@ class FakeRunner:
         self.build_info_at_nuitka = None
         self.env_at_nuitka = None
         self.selftest_runs = 0
+        self.extra_app_file = None
+        self.list_existed_at_makensis = None
+        self.list_text_at_makensis = None
 
     def kind(self, argv):
         if argv[0] == "git":
@@ -203,6 +206,8 @@ class FakeRunner:
             app.mkdir(parents=True, exist_ok=True)
             if not self.skip_exe:
                 (app / "KiCadLibraryManager.exe").write_bytes(b"MZ")
+            if self.extra_app_file:
+                (app / self.extra_app_file).write_bytes(b"x")
             if not self.skip_notices:
                 notices = app / "kicad_lib_manager" / "resources" / "notices"
                 notices.mkdir(parents=True, exist_ok=True)
@@ -217,6 +222,9 @@ class FakeRunner:
             report.write_text(self.reports[index] + "\n", encoding="utf-8")
             return ok(code=self.selftest_code)
         # makensis
+        listed = next((a for a in argv if a.startswith("/DUNINSTALL_LIST=")), None)
+        self.list_existed_at_makensis = listed is not None and Path(listed[len("/DUNINSTALL_LIST="):]).is_file()
+        self.list_text_at_makensis = Path(listed[len("/DUNINSTALL_LIST="):]).read_text(encoding="utf-8") if self.list_existed_at_makensis else None
         out = Path(next(a for a in argv if a.startswith("/DOUTDIR="))[len("/DOUTDIR="):])
         if self.partial_installer or (not self.skip_installer and self.makensis_code == 0):
             (out / INSTALLER).write_bytes(b"installer-bytes")
@@ -315,6 +323,8 @@ def test_build_runs_every_step_in_order(repo, fake, environ, capsys):
     assert "/DAPPVERSION=3.0.0" in argv
     assert f"/DDISTDIR={repo / 'dist' / 'KiCadLibraryManager'}" in argv
     assert f"/DOUTDIR={repo / 'dist'}" in argv
+    assert f"/DUNINSTALL_LIST={repo / 'build' / 'uninstall-files.nsh'}" in argv
+    assert argv.index(f"/DUNINSTALL_LIST={repo / 'build' / 'uninstall-files.nsh'}") > argv.index(f"/DOUTDIR={repo / 'dist'}")
     assert argv[-1] == str(repo / "packaging" / "installer.nsi")
     assert Path(cwd) == repo / "packaging"
     assert (repo / "dist" / INSTALLER).is_file()
@@ -616,6 +626,107 @@ def test_stale_nuitka_crash_report_is_not_left_after_a_failure(repo, fake, envir
 def test_help_names_the_options(capsys):
     assert build.main(["--help"]) == 0
     assert "--no-installer" in capsys.readouterr().out
+
+
+# ---- the uninstall list (D-08: the uninstaller deletes exactly the files of the build) ----
+
+def _tree(root: Path) -> Path:
+    """A stand-in for the compiled app folder: root files, a PySide6 folder, a deep plugin folder and the notices."""
+    for rel in ("KiCadLibraryManager.exe", "python314.dll", "PySide6/QtCore.pyd", "PySide6/qt-plugins/platforms/qwindows.dll",
+                "kicad_lib_manager/resources/notices/LICENSE"):
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    return root
+
+
+def test_uninstall_list_deletes_every_file_and_folder(tmp_path):
+    app = _tree(tmp_path / "app")
+    text = build.uninstall_list_text(app)
+    lines = text.splitlines()
+    assert lines[0].startswith(";") and "scripts/build_installer.py" in lines[0]
+    assert "\r" not in text and text.endswith("\n")
+    body = lines[1:]
+    deletes = [line for line in body if line.startswith("Delete ")]
+    rmdirs = [line for line in body if line.startswith("RMDir ")]
+    assert len(deletes) + len(rmdirs) == len(body), "every other line starts Delete or RMDir"
+    for line in body:
+        assert line.startswith(('Delete "$INSTDIR\\', 'RMDir "$INSTDIR\\')) and line.endswith('"'), line
+        assert "*" not in line and "/r" not in line and ".." not in line, line
+    files = sorted(p.relative_to(app) for p in app.rglob("*") if p.is_file())
+    assert sorted(deletes) == sorted('Delete "$INSTDIR\\' + "\\".join(rel.parts) + '"' for rel in files)
+    assert 'Delete "$INSTDIR\\KiCadLibraryManager.exe"' in deletes
+    assert 'Delete "$INSTDIR\\PySide6\\qt-plugins\\platforms\\qwindows.dll"' in deletes
+    folders = {"PySide6", "PySide6\\qt-plugins", "PySide6\\qt-plugins\\platforms", "kicad_lib_manager", "kicad_lib_manager\\resources",
+               "kicad_lib_manager\\resources\\notices"}
+    assert sorted(rmdirs) == sorted(f'RMDir "$INSTDIR\\{folder}"' for folder in folders)
+    # all files first, then the folders, the deeper ones before the folders that hold them
+    assert body.index(rmdirs[0]) > max(body.index(line) for line in deletes)
+    depths = [line.count("\\") for line in rmdirs]
+    assert depths == sorted(depths, reverse=True)
+    assert body.index('RMDir "$INSTDIR\\PySide6\\qt-plugins\\platforms"') < body.index('RMDir "$INSTDIR\\PySide6\\qt-plugins"') < body.index('RMDir "$INSTDIR\\PySide6"')
+
+
+def test_uninstall_list_lists_an_empty_folder_too(tmp_path):
+    app = _tree(tmp_path / "app")
+    (app / "leftover").mkdir()
+    assert 'RMDir "$INSTDIR\\leftover"' in build.uninstall_list_text(app).splitlines()
+
+
+@pytest.mark.parametrize("name", ["a$b.dll", "a\"b.dll", "a`b.dll", "a\tb.dll", "a\nb.dll", "a*b.dll"])
+def test_uninstall_list_refuses_an_unsafe_name(name):
+    from pathlib import PurePath
+
+    files = [PurePath("KiCadLibraryManager.exe"), PurePath("PySide6", name)]
+    with pytest.raises(build.BuildError) as stop:
+        build.uninstall_list_for(files, [PurePath("PySide6")])
+    assert stop.value.code == 1
+    assert "NSIS cannot take safely" in str(stop.value) and "PySide6" in str(stop.value)
+
+
+def test_uninstall_list_refuses_a_dollar_in_a_real_file_name(tmp_path):
+    app = _tree(tmp_path / "app")
+    (app / "PySide6" / "$odd.pyd").write_bytes(b"x")
+    with pytest.raises(build.BuildError) as stop:
+        build.uninstall_list_text(app)
+    assert stop.value.code == 1 and "$odd.pyd" in str(stop.value)
+
+
+def test_uninstall_list_refuses_an_empty_folder(tmp_path):
+    app = tmp_path / "app"
+    (app / "PySide6").mkdir(parents=True)
+    with pytest.raises(build.BuildError) as stop:
+        build.uninstall_list_text(app)
+    assert stop.value.code == 1 and "holds no file" in str(stop.value)
+
+
+def test_write_uninstall_list_writes_utf8_with_unix_line_ends(tmp_path):
+    app = _tree(tmp_path / "app")
+    target = tmp_path / "out" / "uninstall-files.nsh"
+    assert build.write_uninstall_list(app, target) == target
+    raw = target.read_bytes()
+    assert b"\r" not in raw and raw.decode("utf-8") == build.uninstall_list_text(app)
+
+
+def test_makensis_gets_the_uninstall_list(repo, fake, environ):
+    assert run_build(repo, fake, environ) == 0
+    argv = fake.argv_of("makensis")
+    assert f"/DUNINSTALL_LIST={repo / 'build' / 'uninstall-files.nsh'}" in argv
+    assert fake.list_existed_at_makensis is True
+    assert 'Delete "$INSTDIR\\KiCadLibraryManager.exe"' in fake.list_text_at_makensis.splitlines()
+    assert 'RMDir "$INSTDIR\\kicad_lib_manager\\resources\\notices"' in fake.list_text_at_makensis.splitlines()
+
+
+def test_no_installer_writes_no_uninstall_list(repo, fake, environ):
+    assert run_build(repo, fake, environ, "--no-installer") == 0
+    assert not (repo / "build" / "uninstall-files.nsh").exists()
+
+
+def test_an_unsafe_compiled_file_name_stops_the_build_before_makensis(repo, fake, environ, capsys):
+    fake.extra_app_file = "bad$name.pyd"
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "NSIS cannot take safely", "bad$name.pyd")
+    assert "makensis" not in fake.kinds
 
 
 # ---- helpers ----

@@ -21,7 +21,9 @@ Steps (each one stops the build with one plain line when it fails):
        cache under build/nuitka-cache), move build/nuitka/KiCadLibraryManager.dist to
        dist/KiCadLibraryManager/ and check that the compiled app holds every notice file.
     5. Run the compiled --selftest twice on one folder; the second run must reuse the first run's saved scan.
-    6. Compile packaging/installer.nsi into dist/KiCad-Library-Manager-<version>-setup.exe.
+    6. Write build/uninstall-files.nsh from the compiled app folder (one Delete per file, one non-recursive RMDir
+       per folder; a file name NSIS cannot take safely or an empty folder stops the build) and compile
+       packaging/installer.nsi (that file is its UNINSTALL_LIST define) into dist/KiCad-Library-Manager-<version>-setup.exe.
     7. Write <installer>.sha256 and print the two paths and the installer size.
 
 --no-installer stops after step 5 (no makensis needed). --clean deletes build/ and dist/ first.
@@ -29,8 +31,8 @@ An installer or checksum of an earlier run is removed before the build starts an
 so a failed run never leaves a file under the final installer name. A failed Nuitka run also loses the
 nuitka-crash-report.xml it wrote into the repository root.
 
-Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, makensis, an empty scan hash,
-pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
+Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, the uninstall list, makensis,
+an empty scan hash, pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
 pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a Dependency
 Walker download that fails or has another SHA-256, a bad options file, a missing notice file, no makensis).
 Standard library only.
@@ -52,7 +54,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePath
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_EXE = "KiCadLibraryManager"
@@ -74,6 +76,9 @@ REQUIRED_OPTIONS = (
     f"--output-dir={NUITKA_OUTPUT}", f"--output-folder-name={APP_EXE}", f"--output-filename={APP_EXE}.exe",
 )
 MAKENSIS_TIMEOUT = 600
+UNINSTALL_LIST = "build/uninstall-files.nsh"
+# What NSIS would read as a command or a wildcard inside a quoted path: `$`, a double quote, a backtick, `*`, `?` and control characters
+NSIS_UNSAFE = re.compile(r'[\x00-\x1f$"`*?]')
 STAMP_NAME = "requirements-build.sha256"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)")
@@ -536,6 +541,45 @@ def check_frozen_notices(app_dir: Path) -> None:
             raise BuildError(f"the compiled app does not hold {name} in its notices folder; check the --include-data options of packaging/nuitka-options.txt")
 
 
+def uninstall_list_for(files: Sequence[PurePath], folders: Sequence[PurePath] = ()) -> str:
+    """The NSIS text of the uninstall list: one `Delete` per file, then one non-recursive `RMDir` per folder, deepest first.
+
+    Paths are relative to the app folder. A name NSIS cannot take safely, or no file at all, is a BuildError of code 1.
+    """
+    if not files:
+        raise BuildError("the compiled app folder holds no file, so there is nothing for the uninstaller to remove")
+    wanted = {PurePath(*rel.parts) for rel in files}
+    listed = {PurePath(*folder.parts) for folder in folders} | {parent for rel in wanted for parent in rel.parents if parent.parts}
+    for rel in sorted(wanted | listed):
+        shown = "\\".join(rel.parts)
+        if NSIS_UNSAFE.search(shown):
+            raise BuildError(f"a file name NSIS cannot take safely: {shown!r}")
+    lines = ["; written by scripts/build_installer.py from the compiled app folder; do not edit"]
+    # concatenation, never an f-string with a backslash before a brace: the path separator is a backslash in NSIS
+    lines += ['Delete "$INSTDIR\\' + "\\".join(rel.parts) + '"' for rel in sorted(wanted)]
+    lines += ['RMDir "$INSTDIR\\' + "\\".join(folder.parts) + '"' for folder in sorted(listed, key=lambda f: (-len(f.parts), f.parts))]
+    return "\n".join(lines) + "\n"
+
+
+def uninstall_list_text(app_dir: Path) -> str:
+    """The uninstall list of a compiled app folder (see uninstall_list_for)."""
+    found = list(app_dir.rglob("*"))
+    files = [path.relative_to(app_dir) for path in found if path.is_file()]
+    folders = [path.relative_to(app_dir) for path in found if path.is_dir()]
+    return uninstall_list_for(files, folders)
+
+
+def write_uninstall_list(app_dir: Path, target: Path) -> Path:
+    """Write the uninstall list to target (UTF-8, LF line ends) and return it."""
+    text = uninstall_list_text(app_dir)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+    except OSError as error:
+        raise BuildError(f"cannot write {target}: {error.strerror or error}") from error
+    return target
+
+
 def _run_selftests(runner: Runner, exe: Path, work: Path, build_dir: Path, environ: Mapping[str, str]) -> None:
     """The compiled --selftest twice on one folder; the second run must reuse the first run's saved scan."""
     _remove_tree(work)
@@ -611,7 +655,9 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     if args.no_installer:
         print(f"Compiled app: {app_dir}")
         return 0
-    result = _run(runner, [makensis, "/V2", f"/DAPPVERSION={version}", f"/DDISTDIR={app_dir}", f"/DOUTDIR={dist}", root / "packaging" / "installer.nsi"], "makensis", cwd=root / "packaging", env=dict(environ), timeout=MAKENSIS_TIMEOUT)
+    uninstall_list = write_uninstall_list(app_dir, root / UNINSTALL_LIST)
+    result = _run(runner, [makensis, "/V2", f"/DAPPVERSION={version}", f"/DDISTDIR={app_dir}", f"/DOUTDIR={dist}", f"/DUNINSTALL_LIST={uninstall_list}",
+                           root / "packaging" / "installer.nsi"], "makensis", cwd=root / "packaging", env=dict(environ), timeout=MAKENSIS_TIMEOUT)
     if result.returncode != 0:
         raise BuildError(f"makensis failed (exit {result.returncode}): {_last_line(result)}")
     if not installer.is_file():
