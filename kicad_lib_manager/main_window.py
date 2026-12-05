@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont
 import PySide6
 import shiboken6
 
-from . import kicad_project, scan_cache
+from . import kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -680,6 +680,10 @@ class MainWindow(QMainWindow):
         # The start-time Git check of D-04: once per start, a log line only, never a dialog
         self._git_check: BackgroundTask | None = None
         self._git_check_seq = 0
+        # The start-time release check of D-03: once per start, a log line and a Help item, never a dialog
+        self._release_check: BackgroundTask | None = None
+        self._release_check_seq = 0
+        self._newer_release: release_check.Release | None = None
         self._close_after_catalog = False  # the catalog keeps a job running: close this window when it ends
         self._scan_running = False  # set by _set_scan_running
         self._catalog_block_sent = _NOT_SENT  # the reason last given to the catalog window's set_blocked
@@ -721,6 +725,7 @@ class MainWindow(QMainWindow):
         # Reuse the saved scan when no library file changed (O-01)
         self._start_scan(reuse_cache=True)
         self._start_git_check()
+        self._start_release_check()
 
     @contextmanager
     def _busy_cursor(self):
@@ -896,6 +901,15 @@ class MainWindow(QMainWindow):
         help_action.setStatusTip(f"How to use the {APP_TITLE}")
         help_action.triggered.connect(self._on_help)
         help_menu.addAction(help_action)
+
+        # D-03: exists from the start, so the layout and the mnemonics list it; shown only once a newer release is found
+        self._act_download_version = QAction("Download &Version...", self)
+        tip = f"Open the GitHub page of the newer version of {APP_TITLE} in your browser"
+        self._act_download_version.setToolTip(tip)
+        self._act_download_version.setStatusTip(tip)
+        self._act_download_version.setVisible(False)
+        self._act_download_version.triggered.connect(self._on_download_version)
+        help_menu.addAction(self._act_download_version)
 
         help_menu.addSeparator()
 
@@ -4073,6 +4087,52 @@ class MainWindow(QMainWindow):
             self._git_check.cancel()
             self._git_check = None
 
+    def _start_release_check(self):
+        """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""
+        if self._closing:
+            return
+        self._release_check_seq += 1
+        seq = self._release_check_seq
+
+        def work():
+            # Looked up at call time so tests can replace them; the one request is made off the GUI thread
+            return release_check.newer_than(__version__, release_check.latest_release())
+
+        self._release_check = run_in_background(
+            work,
+            lambda release: self._on_release_check_done(seq, release),
+            lambda text: self._on_release_check_failed(seq, text),
+            name="release-check",
+        )
+
+    def _on_release_check_done(self, seq: int, release):
+        if seq != self._release_check_seq or self._closing:
+            return
+        self._release_check = None
+        if release is None:
+            return
+        self._newer_release = release
+        self._log.log(release_check.available_line(release), "info")
+        self._act_download_version.setText(release_check.menu_text(release))
+        self._act_download_version.setVisible(True)
+
+    def _on_release_check_failed(self, seq: int, text: str):
+        # D-03: silent. A background message never opens a dialog, and a failed lookup says nothing
+        if seq != self._release_check_seq or self._closing:
+            return
+        self._release_check = None
+
+    def _stop_release_check(self):
+        self._release_check_seq += 1
+        if self._release_check is not None:
+            self._release_check.cancel()
+            self._release_check = None
+
+    def _on_download_version(self):
+        """Open the release page of the newer version in the browser; nothing is downloaded here."""
+        if self._newer_release is not None:
+            QDesktopServices.openUrl(QUrl(self._newer_release.page))
+
     def _on_catalog_manual_check(self, states):
         """The catalog window's own Check for Updates ended: the window already shows the states."""
         self._apply_catalog_states(states, forward=False)
@@ -4527,6 +4587,7 @@ class MainWindow(QMainWindow):
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
         self._stop_git_check()
+        self._stop_release_check()
         self._stop_addon_read()
         self._stop_addon_check()
         if self._catalog is not None:

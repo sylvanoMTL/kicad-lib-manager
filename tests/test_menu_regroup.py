@@ -22,7 +22,7 @@ from kicad_lib_manager.models import ScanResult
 SHOW_PLAIN = plain_text(main_window.SHOW_FOLDER_TEXT)
 
 # The UI-SPEC Layout block as menu_layout flattens it: items and separators, not the five menu titles; the Library
-# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (27 entries)
+# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (28 entries)
 LAYOUT = [
     "File > Import Part...",
     "File > ---",
@@ -170,7 +170,7 @@ def test_menu_bar_reads_file_libraries_kicad_settings_help(make_menu_window):
 
 def test_menu_layout_is_the_ui_spec_layout(make_menu_window):
     window = make_menu_window()
-    assert len(LAYOUT) == 27
+    assert len(LAYOUT) == 28
     assert menu_layout(window) == LAYOUT
     # No separator first or last in a menu, never two in a row
     for menu in (*top_menus(window), window._library_folder_menu):
@@ -247,6 +247,9 @@ DISABLED_DURING_SCAN = {
     "Settings > KiCad Path Variables...",
     "Settings > Pin Atomic Libraries in KiCad...",
 }
+# Hidden until a newer release is found (D-03); Qt answers "not enabled" for a hidden action, so the scan-state test
+# shows it first: what it checks is that a scan never disables it
+HIDDEN_AT_START = {"Help > Download Version..."}
 ENABLED_DURING_SCAN = {
     "File > Exit",
     "KiCad > Restore Backup...",
@@ -334,6 +337,9 @@ def test_scan_running_disables_exactly_the_ui_spec_set(make_menu_window):
     try:
         assert window._worker is not None
         actions = menu_actions(window)
+        for path in HIDDEN_AT_START:
+            assert not actions[path].isVisible()
+            actions[path].setVisible(True)
         assert set(actions) == DISABLED_DURING_SCAN | ENABLED_DURING_SCAN
         assert {path for path, action in actions.items() if not action.isEnabled()} == DISABLED_DURING_SCAN
         assert {path for path, action in actions.items() if action.isEnabled()} == ENABLED_DURING_SCAN

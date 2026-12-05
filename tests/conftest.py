@@ -759,6 +759,23 @@ def _no_start_git_check(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_release_network(monkeypatch):
+    """The release check of D-03 answers as offline in every test: no window test reaches GitHub (Phase 21, T-21-19).
+
+    `release_check._default_opener` raises URLError, so the start-time lookup finds nothing and stays silent. The
+    tests of the module and the window tests of the notice pass their own opener (a fake answer).
+    """
+    import urllib.error
+
+    from kicad_lib_manager import release_check
+
+    def offline(request, timeout):
+        raise urllib.error.URLError("the tests use no network")
+
+    monkeypatch.setattr(release_check, "_default_opener", offline)
+
+
+@pytest.fixture(autouse=True)
 def _no_installed_git(monkeypatch):
     """No test reads the real registry or finds this machine's Git outside PATH (Phase 21, T-21-13).
 
