@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 21-02-PLAN.md
-last_updated: "2026-12-05T18:01:46.947Z"
+stopped_at: Completed 21-03-PLAN.md
+last_updated: "2026-12-05T18:33:06.946Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 49353f4fb38bb9efff314ac1d0701cfbf507000d
+state_head: 7349dd35b6f29a0ae7e7118dfb0efa3f15af1c42
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 137
-  completed_plans: 127
+  completed_plans: 128
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 12
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -171,6 +171,7 @@ Progress: [█████████░] 88%
 | Phase 20 P05 | 40min | 3 tasks | 1 files |
 | Phase 21 P01 | 14 min | 3 tasks | 18 files |
 | Phase 21 P02 | 17 min | 2 tasks | 12 files |
+| Phase 21 P03 | 25 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -320,6 +321,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-01: LGPL and GPL notice texts come from the FSF texts in the GCC repository (www.gnu.org unreachable); the owner may swap them for the gnu.org copies
 - [Phase 21]: 21-01: About opens the Licences window with open() only when its Licences... button was clicked; LICENSE is found in the notices folder first, then the repository file
 - [Phase 21]: 21-02: main() order is require, PATH strip, running marker, --selftest branch, startup; selftest seeds scratch root and KiCad footprint folder before the window exists
+- [Phase 21]: 21-03: the frozen scan signature is sha256('frozen|' + build SCAN_CODE_HASH) read by importlib from the generated _build_info (empty when missing); selftest checks reuse, icon, guide, git, modules and marker; frozen APP_DIR is the exe folder
 
 ### Pending Todos
 
@@ -375,8 +377,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T18:01:42.079Z
-Stopped at: Completed 21-02-PLAN.md
+Last session: 2026-12-05T18:33:03.022Z
+Stopped at: Completed 21-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
