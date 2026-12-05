@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 9
+current_plan: 10
 status: executing
-stopped_at: Completed 21-08-PLAN.md
-last_updated: "2026-12-05T21:17:37.218Z"
+stopped_at: Completed 21-09-PLAN.md
+last_updated: "2026-12-05T21:30:57.836Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 83e75e21fc44fcddcd7768c309116afce76e92a2
+state_head: f4098d2d1016f0a1431bd31e513635b2cf0d9746
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 140
-  completed_plans: 133
+  completed_plans: 134
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 9
+Current Plan: 10
 Total Plans in Phase: 15
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -177,6 +177,7 @@ Progress: [█████████░] 88%
 | Phase 21 P06 | 22 min | 2 tasks | 6 files |
 | Phase 21 P07 | 25 min | 2 tasks | 3 files |
 | Phase 21 P08 | 35 min | 3 tasks | 14 files |
+| Phase 21 P09 | 25 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -333,6 +334,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-06: the build also checks the frozen app for every notice file (any notices folder under dist/KiCadLibraryManager), so a spec that loses LICENSE fails the build
 - [Phase 21]: 21-06: build-env is stamped with the sha256 of requirements-build.txt; a matching stamp skips pip install and pip check, pip list is always compared with the pins
 - [Phase 21]: 21-07: installer exit codes 4 (newer version installed) and 5 (app running), registry contract HKCU Software\KiCadLibraryManager (InstallDir, GitAtInstall, Version); settings removed only after an explicit Yes
+- [Phase 21]: 21-09: Nuitka options live in packaging/nuitka-options.txt (standalone only, --msvc=14.3, default Qt plugins); the build refuses unless nuitka --version reports cl 14.3 and pins four hashed packages (win_amd64 wheels, Nuitka sdist) installed setuptools first with --require-hashes --no-build-isolation
+- [Phase 21]: 21-09: Dependency Walker is fetched by the script over https only into build/nuitka-cache and kept only with SHA-256 35db68a6...b4f1; never committed; stdin closed for every command
 
 ### Pending Todos
 
@@ -388,8 +391,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T21:17:33.434Z
-Stopped at: Completed 21-08-PLAN.md
+Last session: 2026-12-05T21:30:54.074Z
+Stopped at: Completed 21-09-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
