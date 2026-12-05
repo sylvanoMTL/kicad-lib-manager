@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 7
+current_plan: 8
 status: executing
-stopped_at: Completed 21-06-PLAN.md
-last_updated: "2026-12-05T19:06:18.868Z"
+stopped_at: Completed 21-07-PLAN.md
+last_updated: "2026-12-05T19:16:40.439Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 77f26ffdf5f26a0e7706f10f5f32033b641da821
+state_head: dc4ed590b17884b41db38fd2e7c6e5422e2ef1da
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 137
-  completed_plans: 131
+  completed_plans: 132
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 7
+Current Plan: 8
 Total Plans in Phase: 12
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -175,6 +175,7 @@ Progress: [█████████░] 88%
 | Phase 21 P04 | 30 min | 2 tasks | 8 files |
 | Phase 21 P05 | 35 min | 2 tasks | 10 files |
 | Phase 21 P06 | 22 min | 2 tasks | 6 files |
+| Phase 21 P07 | 25 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -330,6 +331,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-05: the Help item Download Version... exists hidden from the start (mnemonic V) so the layout lists it; a scan-state test shows it first because Qt reports a hidden action as disabled
 - [Phase 21]: 21-06: the build also checks the frozen app for every notice file (any notices folder under dist/KiCadLibraryManager), so a spec that loses LICENSE fails the build
 - [Phase 21]: 21-06: build-env is stamped with the sha256 of requirements-build.txt; a matching stamp skips pip install and pip check, pip list is always compared with the pins
+- [Phase 21]: 21-07: installer exit codes 4 (newer version installed) and 5 (app running), registry contract HKCU Software\KiCadLibraryManager (InstallDir, GitAtInstall, Version); settings removed only after an explicit Yes
 
 ### Pending Todos
 
@@ -385,8 +387,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T19:06:15.358Z
-Stopped at: Completed 21-06-PLAN.md
+Last session: 2026-12-05T19:16:36.900Z
+Stopped at: Completed 21-07-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
