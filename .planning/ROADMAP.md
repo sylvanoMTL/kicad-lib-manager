@@ -467,8 +467,8 @@ Plans:
   4. The installed app behaves like the source app: the saved scan is reused, no console window flashes for git or kicad-cli, the User Guide opens and an import runs.
   5. The app says when a newer GitHub release exists (it never installs it), and About shows the Qt/PySide6 LGPL notices that ship with the app.
 **Research flags**: Freeze-tool spike before planning: PyInstaller 6.22.3 onedir (measured in research: 66 s build, 123 MB, 38 MB compressed, started offscreen) against Nuitka 4.3.5 (84 MB, about 5 minutes cold) on Python 3.14.4 and PySide6 6.12, comparing size, start time and Defender on a clean VM; Nuitka only if PyInstaller fails (D8). A PySide6-Essentials-only build is not yet tested against the full suite. Signing was decided by the owner on 2026-11-22: none, ship unsigned and document the SmartScreen warning (D15; SignPath stays FUT-02). Unverified: the frozen saved scan (`_code_signature()` returns "" without `.py` files; use the version plus a build stamp and assert a non-empty signature), the installer's running-app check (mutex or FindWindow), antivirus and SmartScreen behaviour (clean-VM Defender and VirusTotal in the release checklist).
-**Notes**: From research: a `_version.py` single source; `main()` moved into `kicad_lib_manager/app.py` with the root script a shim; a committed `kicad_lib_manager.spec` (onedir, PySide6-Essentials, no UPX, licence files as data); a `--selftest` frozen smoke test (offscreen start, scan a tiny collection, exit 0); an NSIS 3.13 script (per-user under `$LOCALAPPDATA\Programs`, `RequestExecutionLevel user`, advisory Git check via PATH, HKCU and HKLM InstallPath and Program Files, no bundled Git; the uninstaller removes the program folder only and asks, default No, before settings); `release.yml` on `v*` tags. Child processes go through Phase 15's `run_process()` helper. PITFALLS.md 25-30.
-**Plans**: 7/12 plans executed
+**Notes**: From research: a `_version.py` single source; `main()` moved into `kicad_lib_manager/app.py` with the root script a shim; the freeze tool is Nuitka standalone with its options in a committed `packaging/nuitka-options.txt` (PySide6-Essentials, licence files as data; D-06 changed by the owner on 2026-12-05, replacing the earlier PyInstaller spec); a `--selftest` frozen smoke test (offscreen start, scan a tiny collection, exit 0); an NSIS 3.13 script (per-user under `$LOCALAPPDATA\Programs`, `RequestExecutionLevel user`, advisory Git check via PATH, HKCU and HKLM InstallPath and Program Files, no bundled Git; the uninstaller removes the program folder only and asks, default No, before settings); `release.yml` on `v*` tags. Child processes go through Phase 15's `run_process()` helper. PITFALLS.md 25-30.
+**Plans**: 7/15 plans executed
 
 Plans:
 **Wave 1**
@@ -493,19 +493,38 @@ Plans:
 - [x] 21-07-PLAN.md — The per-user NSIS installer and `detect.nsh` (compiled on a stand-in folder, never run) and their text tests
 
 **Wave 8** *(blocked on Wave 7 completion)*
-- [ ] 21-08-PLAN.md — The owner confirms the build packages; the first real local build (installer compiled, not run)
+- [ ] 21-08-PLAN.md — Nuitka (D-06 changed 2026-12-05) in the app: `"__compiled__" in globals()`, no PATH strip, APP_DIR without a frozen branch, the selftest's folder and notices checks, the Nuitka notice
 
 **Wave 9** *(blocked on Wave 8 completion)*
-- [ ] 21-09-PLAN.md — `release.yml` (v* tags, dry run, least privilege, no clobber) and the CI-only `scripts/check_installer.py`
+- [ ] 21-09-PLAN.md — The build for Nuitka: `packaging/nuitka-options.txt`, four hash-pinned build packages, the MSVC preflight, the hash-checked Dependency Walker download, stdin closed, the move to `dist/KiCadLibraryManager`
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 21-10-PLAN.md — README install route, the release checklist with the D-05 hand test, the User Guide page, CLAUDE.md
+- [ ] 21-10-PLAN.md — The installer for the flat folder: the generated uninstall list, upgrade through the installed uninstaller, the desktop shortcut kept (compiled, never run)
 
 **Wave 11** *(blocked on Wave 10 completion)*
-- [ ] 21-11-PLAN.md — Gate: full suite, skip budget, scans, fresh build; the owner pushes and runs the dry run; the D-05 hand test
+- [ ] 21-11-PLAN.md — The owner confirms the four packages and the one download; the first real Nuitka build (installer compiled, not run)
 
 **Wave 12** *(blocked on Wave 11 completion)*
-- [ ] 21-12-PLAN.md — Pre-flight and the owner's decision on publishing v3.0.0; read-back of the live release
+- [ ] 21-12-PLAN.md — `release.yml` (v* tags, dry run, least privilege, no clobber, no cache, 45 minutes) and the CI-only `scripts/check_installer.py`
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 21-13-PLAN.md — README install route and Nuitka build, the release checklist with the D-05 hand test, the User Guide page, CLAUDE.md, PKG-01 wording
+
+**Wave 14** *(blocked on Wave 13 completion)*
+- [ ] 21-14-PLAN.md — Gate: full suite, skip budget, scans, fresh build; the owner pushes and runs the dry run; the D-05 hand test
+
+**Wave 15** *(blocked on Wave 14 completion)*
+- [ ] 21-15-PLAN.md — Pre-flight and the owner's decision on publishing v3.0.0; read-back of the live release
+
+**Cross-cutting constraints:** <!-- gsd:generated -->
+- PKG-03 concurrency: The installer's Git page never blocks the install (Continue proceeds, Cancel installs nothing); the app's start-time Git check runs off the GUI thread and never delays the main window; Git installed while the app runs is noticed at the next start (no live watch); one warning line per start at most.
+- PKG-06 boundary: Only a strictly newer stable release (not draft, not prerelease) produces the log line and the Help item; the same or an older version, a malformed tag, a non-200 answer, an oversized or non-JSON body, a timeout or no network produce nothing at all (no log line, no dialog); versions compare numerically part by part; the release page URL is built from the validated tag, never taken from the answer; the check runs once per start, off the GUI thread.
+- PKG-02 boundary: The installed version decides: the same version re-installs in place without a question (repair), a newer installer upgrades in place, an older installer is refused with a plain message (no downgrade); versions are compared numerically part by part (3.10.0 is newer than 3.9.0), never as strings.
+- PKG-04 state: The compiled saved-scan signature is never empty, is the same for two builds of the same source and changes when the scan code changes; no PATH folder inside the install folder holds a DLL a child process could load (the selftest's folder check); `--selftest` exits 0 on success and non-zero with one line on failure, uses only scratch folders and writes nothing to the user's real settings, KiCad config or collection.
+- PKG-01 failure: The one build command stops with a non-zero exit code and one plain line naming the cause when a prerequisite is missing or wrong (no makensis found, Nuitka not finding MSVC 14.3, a build pin without its SHA-256 or different from what build-env holds, a bad `packaging/nuitka-options.txt`, a Dependency Walker download that fails or has another SHA-256, `_version.py` different from pyproject, Nuitka or makensis failing), and never leaves a file under the final installer name or a SHA-256 file from a failed run; a test with fake runners covers each refusal.
+- PKG-05 failure: A `v*` tag whose version differs from `_version.py` fails the release job before any upload; branch pushes and other tags publish nothing; the SHA-256 file names the exact installer file name and its hash matches the uploaded bytes; a release that already exists for the tag is not overwritten (the job fails instead of clobbering).
+- PKG-02 ordering: Upgrade and uninstall check the running-app marker (the named mutex) before any file is touched and stop with a plain message while the app runs; an upgrade first lets the installed version's own uninstaller remove its files, then writes the program files, and writes the registry version last, so an interrupted upgrade is repaired by running the installer again.
+
 **UI hint**: no
 
 ## Progress

@@ -713,7 +713,7 @@ jobs:
 | A10 | OpenSSL in the bundle is Apache-2.0 (3.x line) | Pattern 10 | The notice wording; the Python `LICENSE.txt` carries the bundled-code licences |
 | A11 | The PyInstaller PySide6 hook, not the bootloader, puts the two bundle folders on PATH (observed, cause not isolated) | Pattern 3 | None for the fix, which acts on the observed PATH |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 **Resolutions (orchestrator, 2026-12-05):**
 - Q1 RESOLVED: trim both in 3.0.0 (the app paints with QtWidgets raster only); the D-05 hand test on the owner's real machine is the check, and the revert stays one spec line.
@@ -1117,15 +1117,15 @@ Covered in the spike results: selftest run time equal (about 1.2 s, 7 runs each)
 | A19 | `opengl32sw.dll` is not needed on real GPUs and VMs (same as A1; Nuitka's default also omits it) | Q8 | Blank or failed window on an odd GPU; hand test D-05 is the check; fallback in Q8 untested |
 | A20 | Nuitka 4.4.1 (four days old) is acceptable over 4.3.5 | Q1 | A late 4.4.x regression or a supply-chain surprise; pin is exact, rebuild with 4.3.5 after re-running the spike |
 
-### Open Questions
+### Open Questions (RESOLVED)
 
 **Resolutions (orchestrator, 2026-12-05):** Q1 `--msvc=14.3`. Q2 the default Qt plugin set. Q3 yes: `requirements-build.txt` carries `--hash=sha256:` lines for the four packages and the build installs with `--require-hashes` (the owner sees the hashes at the package checkpoint). Q4 download the Dependency Walker zip with the pinned SHA-256 into the build's Nuitka cache, never commit it; a hash mismatch refuses the build. Q5 yes: the frozen selftest gains a `notices` check through `notices.read_notices()`.
 
-1. **`--msvc=14.3` or `latest`?** Recommendation: `14.3` (README table: 14.3 is the supported pairing for Python 3.11 to 3.15; a missing version fails). Builds here used `latest`, which resolved to 14.3, and `14.3` was verified accepted in a small build.
-2. **Keep the default Qt plugins or take the 4 MB lean set?** Recommendation: default for 3.0.0.
-3. **Hash-pin the four build packages (`--require-hashes`)?** Not tested; optional hardening for the owner's checkpoint.
-4. **Commit the 468 KB Dependency Walker zip instead of downloading it?** Redistribution terms of that closed-source tool are unknown to me; recommendation: download with the pinned hash, do not commit.
-5. **Add `notices.read_notices()` to the frozen selftest?** Recommended (cheap); it is the one data lookup no frozen check covers.
+1. RESOLVED (see Resolutions above): **`--msvc=14.3` or `latest`?** Recommendation: `14.3` (README table: 14.3 is the supported pairing for Python 3.11 to 3.15; a missing version fails). Builds here used `latest`, which resolved to 14.3, and `14.3` was verified accepted in a small build.
+2. RESOLVED (see Resolutions above): **Keep the default Qt plugins or take the 4 MB lean set?** Recommendation: default for 3.0.0.
+3. RESOLVED (see Resolutions above): **Hash-pin the four build packages (`--require-hashes`)?** Not tested; optional hardening for the owner's checkpoint.
+4. RESOLVED (see Resolutions above): **Commit the 468 KB Dependency Walker zip instead of downloading it?** Redistribution terms of that closed-source tool are unknown to me; recommendation: download with the pinned hash, do not commit.
+5. RESOLVED (see Resolutions above): **Add `notices.read_notices()` to the frozen selftest?** Recommended (cheap); it is the one data lookup no frozen check covers.
 
 ### Superseded by this addendum
 
