@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Phase 21 context gathered
-last_updated: "2026-12-05T17:26:42.775Z"
+stopped_at: Completed 21-01-PLAN.md
+last_updated: "2026-12-05T17:43:29.095Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 3748c8bd039ebb0f53617c9054a49c16461697ea
+state_head: eb786442bf024669aa00fad1dceaf1bd68ef0b77
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 137
-  completed_plans: 125
+  completed_plans: 126
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: Not started
+Current Plan: 2
 Total Plans in Phase: 12
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -169,6 +169,7 @@ Progress: [█████████░] 88%
 | Phase 20 P03 | 8min | 3 tasks | 14 files |
 | Phase 20 P04 | 25 min | 2 tasks | 9 files |
 | Phase 20 P05 | 40min | 3 tasks | 1 files |
+| Phase 21 P01 | 14 min | 3 tasks | 18 files |
 
 ## Accumulated Context
 
@@ -315,6 +316,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 20]: 20-02: annotation gate reads with annotationlib Format.VALUE (never FORWARDREF/STRING), eval_str stays False so symbols.py keeps its future import; 3.10 grammar test removed
 - [Phase 20]: 20-03: Severity is a StrEnum pinned by a characterization test; zstd ImportError guard kept (comment reworded); regex opcode test deleted
 - [Phase 20]: 20-04: pyproject has no build-system table; requirements*.txt stay the install route; requires-python exactly >=3.14 pinned equal to _pyversion.MINIMUM by test
+- [Phase 21]: 21-01: LGPL and GPL notice texts come from the FSF texts in the GCC repository (www.gnu.org unreachable); the owner may swap them for the gnu.org copies
+- [Phase 21]: 21-01: About opens the Licences window with open() only when its Licences... button was clicked; LICENSE is found in the notices folder first, then the repository file
 
 ### Pending Todos
 
@@ -370,9 +373,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T15:13:11.737Z
-Stopped at: Phase 21 context gathered
-Resume file: .planning/phases/21-windows-installer-and-release/21-CONTEXT.md
+Last session: 2026-12-05T17:43:12.585Z
+Stopped at: Completed 21-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 

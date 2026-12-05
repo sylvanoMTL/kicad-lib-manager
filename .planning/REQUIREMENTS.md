@@ -86,7 +86,7 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 - [ ] **PKG-04**: The frozen app behaves like the source app: the saved scan is reused, no console windows flash for git or kicad-cli, the User Guide opens, imports run
 - [ ] **PKG-05**: A `v*` tag builds the installer in GitHub Actions and attaches it to the release with a SHA-256
 - [ ] **PKG-06**: The app checks GitHub releases and says when a newer version exists (no automatic install)
-- [ ] **PKG-07**: The Qt/PySide6 LGPL notices ship with the app and are shown in About
+- [x] **PKG-07**: The Qt/PySide6 LGPL notices ship with the app and are shown in About
 
 ## Future Requirements
 
@@ -172,7 +172,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-04 | Phase 21 | Pending |
 | PKG-05 | Phase 21 | Pending |
 | PKG-06 | Phase 21 | Pending |
-| PKG-07 | Phase 21 | Pending |
+| PKG-07 | Phase 21 | Complete |
 
 **Coverage:**
 - v3.0 requirements: 56 total (TEST 6, ROOT 12, SPLIT 8, CAT 12, TBL 5, MENU 3, PY 3, PKG 7)
