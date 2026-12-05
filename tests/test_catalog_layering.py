@@ -89,8 +89,8 @@ FORBIDDEN_TOP = ("PySide6", "shiboken6", "subprocess", "kicad_lib_manager")
 COMMIT_NAMES = frozenset(
     {"commit_paths", "commit_gitlink", "add_intent", "unstage", "create_tag", "init_repository", "run_git"}
 )
-# the modules only the network side may import
-NETWORK_MODULES = ("catalog.gitnet", "catalog.githubapi", "catalog.addons", "catalog.pcm_download")
+# the modules only the network side may import (release_check is the app's own GitHub release lookup, Phase 21)
+NETWORK_MODULES = ("catalog.gitnet", "catalog.githubapi", "catalog.addons", "catalog.pcm_download", "release_check")
 # the commit path: these modules, and every importer module
 COMMIT_ROOTS = (
     "gitops",
@@ -475,5 +475,7 @@ def test_commit_path_cannot_reach_the_network():
     assert missing == []
     assert "importer.planner" in commit_path_roots(graph)
     assert "catalog.gitnet" in graph
+    # every network module exists too, so a rename cannot quietly empty the rule
+    assert [k for k in NETWORK_MODULES if k not in graph] == []
     errors = reach_errors(PACKAGE)
     assert errors == [], "\n".join(errors)
