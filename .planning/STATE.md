@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 21-04-PLAN.md
-last_updated: "2026-12-05T18:48:04.897Z"
+stopped_at: Completed 21-05-PLAN.md
+last_updated: "2026-12-05T18:57:51.998Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 4ceae23a4c16e7673ee9f8b672c8108f1d27a49e
+state_head: a7e73e088367fe818b549f216d5f982e70818042
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 137
-  completed_plans: 129
+  completed_plans: 130
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 12
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -173,6 +173,7 @@ Progress: [█████████░] 88%
 | Phase 21 P02 | 17 min | 2 tasks | 12 files |
 | Phase 21 P03 | 25 min | 2 tasks | 6 files |
 | Phase 21 P04 | 30 min | 2 tasks | 8 files |
+| Phase 21 P05 | 35 min | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -324,6 +325,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-02: main() order is require, PATH strip, running marker, --selftest branch, startup; selftest seeds scratch root and KiCad footprint folder before the window exists
 - [Phase 21]: 21-03: the frozen scan signature is sha256('frozen|' + build SCAN_CODE_HASH) read by importlib from the generated _build_info (empty when missing); selftest checks reuse, icon, guide, git, modules and marker; frozen APP_DIR is the exe folder
 - [Phase 21]: 21-04: find_git falls back to the installer's places only when no which is injected; start Git line only for missing or too old Git
+- [Phase 21]: 21-05: only a strictly newer stable release gives the start log line and the Help item; every other answer is silent; the page address is built from the checked tag, never taken from the answer
+- [Phase 21]: 21-05: the Help item Download Version... exists hidden from the start (mnemonic V) so the layout lists it; a scan-state test shows it first because Qt reports a hidden action as disabled
 
 ### Pending Todos
 
@@ -379,8 +382,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T18:48:00.935Z
-Stopped at: Completed 21-04-PLAN.md
+Last session: 2026-12-05T18:57:35.710Z
+Stopped at: Completed 21-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
