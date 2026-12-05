@@ -1,11 +1,8 @@
-# The pinned build environment of scripts/build_installer.py: installed with --no-deps into build-env/, never into env/.
-# PySide6-Essentials and shiboken6 stay at the PySide6 version of requirements.txt.
-PySide6-Essentials==6.12.0
-shiboken6==6.12.0
-pyinstaller==6.22.3
-pyinstaller-hooks-contrib==2026.10
-altgraph==0.17.5
-pefile==2024.8.26
-pywin32-ctypes==0.2.3
-packaging==26.4
-setuptools==84.2.1
+# The pinned build environment of scripts/build_installer.py: installed with --require-hashes into build-env/, never into env/.
+# setuptools is installed first (its own line, its own pass): Nuitka is a source archive, built with --no-build-isolation.
+# PySide6-Essentials and shiboken6 stay at the PySide6 version of requirements.txt (the win_amd64 wheels).
+# Installing Nuitka runs its setuptools build backend (it is a source archive, not a wheel).
+PySide6-Essentials==6.12.0 --hash=sha256:c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42
+shiboken6==6.12.0 --hash=sha256:a1906cb8116869178c64b6bab52623bbc8b4ceed7b30bfc3c9aa0f6e67f6438e
+Nuitka==4.4.1 --hash=sha256:217fe3dcf4c9a7a946286c48a3e539517674298af8d42975b47576b3adedbf17
+setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2

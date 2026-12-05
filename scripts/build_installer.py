@@ -9,8 +9,10 @@ Steps (each one stops the build with one plain line when it fails):
        requirements-build.txt holds exact name==version pins that match the dev pin of requirements.txt,
        packaging/nuitka-options.txt is a standalone (never onefile) options file, LICENSE and every notice
        file of the app exist and are not empty, and makensis can be found (not with --no-installer).
-    2. Prepare the pinned build environment build-env/ (never the project's env/): create it, install
-       requirements-build.txt with --no-deps, run pip check, and compare what pip list shows with the pins.
+    2. Prepare the pinned build environment build-env/ (never the project's env/): create it, install setuptools
+       and then requirements-build.txt with --no-deps --require-hashes (Nuitka is a source archive, built with
+       --no-build-isolation), run pip check, compare what pip list shows with the pins, and refuse unless
+       `nuitka --version` reports the Microsoft C++ compiler MSVC of the options file's --msvc= line.
     3. Write kicad_lib_manager/_build_info.py (git-ignored, deleted again after the compile).
     4. Compile the app with Nuitka standalone from packaging/nuitka-options.txt (stdin closed, the Nuitka
        cache under build/nuitka-cache), move build/nuitka/KiCadLibraryManager.dist to
@@ -26,7 +28,7 @@ nuitka-crash-report.xml it wrote into the repository root.
 
 Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, makensis, an empty scan hash,
 pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
-pin or from what build-env holds, a bad options file, a missing notice file, no makensis).
+pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a bad options file, a missing notice file, no makensis).
 Standard library only.
 """
 
@@ -67,6 +69,11 @@ MAKENSIS_TIMEOUT = 600
 STAMP_NAME = "requirements-build.sha256"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)")
+# A build pin: name==version and one or more sha256 hashes, nothing else (pip --require-hashes)
+HASHED_PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)((?: --hash=sha256:[0-9a-f]{64})+)")
+COMPILER_RE = re.compile(r"^Version C compiler:(.*)$", re.MULTILINE)
+COMPILER_CL_RE = re.compile(r"\s*cl \(cl (\d+\.\d+)\)\.?\s*")
+VERSION_TIMEOUT = 300
 HEX_RE = re.compile(r"[0-9a-f]{4,40}")
 
 Runner = Callable[..., object]
@@ -121,7 +128,7 @@ def _normal(name: str) -> str:
 
 
 def read_pins(path: Path) -> dict[str, str]:
-    """{name: version} of a pins file; comments and blank lines are skipped, every other line must be name==version."""
+    """{name: version} of the build pins file; comments and blank lines are skipped, every other line must be an exact hashed pin."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as error:
@@ -131,11 +138,21 @@ def read_pins(path: Path) -> dict[str, str]:
         text = line.strip()
         if not text or text.startswith("#"):
             continue
-        match = PIN_RE.fullmatch(text)
+        match = HASHED_PIN_RE.fullmatch(text)
         if match is None:
-            raise BuildError(f"{path.name} holds {text!r}, which is not an exact name==version pin", 2)
+            raise BuildError(f"{path.name} holds {text!r}; every line must be an exact name==version pin with --hash=sha256:<64 hex>", 2)
         pins[_normal(match.group(1))] = match.group(2)
     return pins
+
+
+def pin_line(path: Path, name: str) -> str:
+    """The raw line of one package in the build pins file (it was checked by read_pins)."""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        match = HASHED_PIN_RE.fullmatch(text)
+        if match and _normal(match.group(1)) == _normal(name):
+            return text
+    raise BuildError(f"{path.name} has no pin for {name}, which builds Nuitka's source archive", 2)
 
 
 def check_dev_pin(pins: Mapping[str, str], root: Path) -> None:
@@ -272,7 +289,15 @@ def ensure_build_env(root: Path, runner: Runner, python: str, pins: Mapping[str,
         current = ""
     if current != digest:
         stamp.unlink(missing_ok=True)
-        result = _run(runner, [build_python, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "-r", root / BUILD_PINS], "pip install", cwd=root, timeout=PIP_TIMEOUT)
+        # setuptools first, in its own pass: Nuitka is a source archive that is built with --no-build-isolation,
+        # and without a pinned setuptools in build-env pip would fetch unpinned build tools to build it
+        setuptools_pin = env_dir / "setuptools-pin.txt"
+        setuptools_pin.write_text(pin_line(root / BUILD_PINS, "setuptools") + "\n", encoding="utf-8", newline="\n")
+        pip = [build_python, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--require-hashes"]
+        result = _run(runner, [*pip, "-r", setuptools_pin], "pip install", cwd=root, timeout=PIP_TIMEOUT)
+        if result.returncode != 0:
+            raise BuildError(f"pip install of setuptools failed: {_last_line(result)}")
+        result = _run(runner, [*pip, "--no-build-isolation", "--no-cache-dir", "-r", root / BUILD_PINS], "pip install", cwd=root, timeout=PIP_TIMEOUT)
         if result.returncode != 0:
             raise BuildError(f"pip install of {BUILD_PINS} failed: {_last_line(result)}")
         result = _run(runner, [build_python, "-m", "pip", "check", "--disable-pip-version-check"], "pip check", cwd=root, timeout=PIP_TIMEOUT)
@@ -291,6 +316,17 @@ def ensure_build_env(root: Path, runner: Runner, python: str, pins: Mapping[str,
         if installed[name] != version:
             raise BuildError(f"build-env holds {name} {installed[name]} but {BUILD_PINS} pins {version}; delete the build-env folder, then build again", 2)
     return build_python
+
+
+def check_c_compiler(output: str, wanted: str) -> None:
+    """Nuitka's `nuitka --version` output must say `Version C compiler: cl (cl <wanted>).`; anything else is a BuildError of code 2."""
+    match = COMPILER_RE.search(output)
+    line = f"Version C compiler:{match.group(1)}".strip() if match else "no C compiler line"
+    cl = COMPILER_CL_RE.fullmatch(match.group(1)) if match else None
+    if cl is None or cl.group(1) != wanted:
+        raise BuildError(
+            f"Nuitka does not find the Microsoft C++ compiler MSVC {wanted} (it says: {line}); install Visual Studio Build Tools 2022 "
+            f'with the "Desktop development with C++" workload, then build again', 2)
 
 
 # ---- generated files ----
@@ -422,6 +458,7 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     state["installer"] = root / "dist" / INSTALLER_NAME.format(version=version)
     pins = read_pins(root / BUILD_PINS)
     check_dev_pin(pins, root)
+    pin_line(root / BUILD_PINS, "setuptools")
     check_notices(root)
     options = read_nuitka_options(root / NUITKA_OPTIONS)
     makensis = None
@@ -439,6 +476,12 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     build_dir.mkdir(exist_ok=True)
     info = root / "kicad_lib_manager" / "_build_info.py"
     nuitka_env = {**environ, "PYTHONDONTWRITEBYTECODE": "1", "NUITKA_CACHE_DIR": str(root / NUITKA_CACHE)}
+    # Nuitka falls back to downloading a MinGW compiler without MSVC: refuse before anything is compiled
+    result = _run(runner, [build_python, "-m", "nuitka", "--version"], "Nuitka", cwd=root, env=nuitka_env, timeout=VERSION_TIMEOUT)
+    if result.returncode != 0:
+        raise BuildError(f"Nuitka could not start: {_last_line(result)}")
+    wanted = next(line[len("--msvc="):] for line in options if line.startswith("--msvc="))
+    check_c_compiler(f"{result.stdout}\n{result.stderr}", wanted)
     built = root / NUITKA_OUTPUT / f"{APP_EXE}.dist"
     _remove_tree(built)
     try:

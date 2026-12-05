@@ -8,11 +8,9 @@ import re
 from runfixtures import REPO_ROOT
 
 PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)")
+HASHED = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9._+!-]*( --hash=sha256:[0-9a-f]{64})+")
 OPTIONS = REPO_ROOT / "packaging" / "nuitka-options.txt"
-EXPECTED_NAMES = {
-    "pyside6-essentials", "shiboken6", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pefile",
-    "pywin32-ctypes", "packaging", "setuptools",
-}
+EXPECTED_NAMES = {"pyside6-essentials", "shiboken6", "nuitka", "setuptools"}
 
 
 def _pin_lines() -> list[str]:
@@ -21,7 +19,11 @@ def _pin_lines() -> list[str]:
 
 
 def _pins() -> dict[str, str]:
-    return {PIN.fullmatch(line).group(1).lower().replace("_", "-"): PIN.fullmatch(line).group(2) for line in _pin_lines()}
+    pins = {}
+    for line in _pin_lines():
+        match = PIN.fullmatch(line.split()[0])
+        pins[match.group(1).lower().replace("_", "-")] = match.group(2)
+    return pins
 
 
 def _options() -> list[str]:
@@ -30,11 +32,11 @@ def _options() -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
-def test_build_pins_are_exact():
+def test_build_pins_are_exact_and_hashed():
     lines = _pin_lines()
-    assert all(PIN.fullmatch(line) for line in lines), lines
-    assert {PIN.fullmatch(line).group(1).lower().replace("_", "-") for line in lines} == EXPECTED_NAMES
-    assert len(lines) == len(EXPECTED_NAMES)
+    assert all(HASHED.fullmatch(line) for line in lines), lines
+    assert set(_pins()) == EXPECTED_NAMES
+    assert len(lines) == len(EXPECTED_NAMES) == 4
     text = (REPO_ROOT / "requirements-build.txt").read_text(encoding="utf-8")
     for forbidden in ("-e ", "--index-url", "git+", "http"):
         assert forbidden not in text
@@ -48,8 +50,13 @@ def test_build_qt_matches_the_dev_pin():
     assert pins["shiboken6"] == dev
 
 
-def test_pyinstaller_is_the_measured_version():
-    assert _pins()["pyinstaller"] == "6.22.3"
+def test_nuitka_is_the_measured_archive():
+    lines = [line for line in _pin_lines() if line.lower().startswith("nuitka==")]
+    assert lines == ["Nuitka==4.4.1 --hash=sha256:217fe3dcf4c9a7a946286c48a3e539517674298af8d42975b47576b3adedbf17"]
+
+
+def test_setuptools_builds_the_source_archive():
+    assert _pins()["setuptools"] == "84.2.1"
 
 
 def test_options_build_a_standalone_folder():

@@ -30,16 +30,13 @@ def _load_script():
 
 build = _load_script()
 
-PINS = """# the pinned build environment
-PySide6-Essentials==6.12.0
-shiboken6==6.12.0
-pyinstaller==6.22.3
-pyinstaller-hooks-contrib==2026.10
-altgraph==0.17.5
-pefile==2024.8.26
-pywin32-ctypes==0.2.3
-packaging==26.4
-setuptools==84.2.1
+HASH_A, HASH_B, HASH_C, HASH_D, HASH_E = ("0a" * 32, "1b" * 32, "2c" * 32, "3d" * 32, "4e" * 32)
+SETUPTOOLS_LINE = f"setuptools==84.2.1 --hash=sha256:{HASH_E}"
+PINS = f"""# the pinned build environment
+PySide6-Essentials==6.12.0 --hash=sha256:{HASH_A} --hash=sha256:{HASH_B}
+shiboken6==6.12.0 --hash=sha256:{HASH_C}
+Nuitka==4.4.1 --hash=sha256:{HASH_D}
+{SETUPTOOLS_LINE}
 """
 OPTIONS = """# Nuitka options of KiCad Library Manager, one per line (read by scripts/build_installer.py).
 # Paths are relative to the repository root, the folder the build script runs Nuitka in.
@@ -74,7 +71,7 @@ def pin_list(text=PINS):
     rows = []
     for line in text.splitlines():
         if line and not line.startswith("#"):
-            name, version = line.split("==")
+            name, version = line.split()[0].split("==")
             rows.append({"name": name.replace("-", "_"), "version": version})
     return rows
 
@@ -95,6 +92,10 @@ class FakeRunner:
         self.skip_installer = False
         self.skip_notices = False
         self.skip_exe = False
+        self.compiler_line = "Version C compiler: cl (cl 14.3)."
+        self.version_code = 0
+        self.installs: list[list[str]] = []
+        self.setuptools_pin_file = None
         self.build_info_at_nuitka = None
         self.env_at_nuitka = None
         self.selftest_runs = 0
@@ -107,7 +108,7 @@ class FakeRunner:
         if argv[1:3] == ["-m", "pip"]:
             return "pip " + argv[3]
         if argv[1:3] == ["-m", "nuitka"]:
-            return "nuitka"
+            return "nuitka-version" if argv[3:] == ["--version"] else "nuitka"
         if Path(argv[0]).name == "KiCadLibraryManager.exe":
             return "selftest-reuse" if "--selftest-expect-reuse" in argv else "selftest"
         return "makensis"
@@ -130,8 +131,20 @@ class FakeRunner:
             return ok()
         if kind == "pip list":
             return ok(stdout=json.dumps(self.installed))
-        if kind in ("pip install", "pip check"):
+        if kind == "pip install":
+            self.installs.append(argv)
+            if "-r" in argv and Path(argv[argv.index("-r") + 1]).name == "setuptools-pin.txt":
+                self.setuptools_pin_file = Path(argv[argv.index("-r") + 1]).read_text(encoding="utf-8")
             return ok()
+        if kind == "pip check":
+            return ok()
+        if kind == "nuitka-version":
+            if self.version_code:
+                return ok(stderr="Fatal: boom", code=self.version_code)
+            lines = ["4.4.1", "Python: 3.14.0", "Flavor: CPython Official"]
+            if self.compiler_line is not None:
+                lines.append(self.compiler_line)
+            return ok(stdout="\n".join(lines) + "\n")
         if kind == "git":
             return ok(stdout="abc1234\n") if self.git_code == 0 else ok(stderr="fatal: not a git repository", code=self.git_code)
         if kind == "nuitka":
@@ -219,9 +232,16 @@ def assert_refused(capsys, repo, code, status, *words):
 
 def test_build_runs_every_step_in_order(repo, fake, environ, capsys):
     assert run_build(repo, fake, environ) == 0
-    assert fake.kinds == ["venv", "pip install", "pip check", "pip list", "git", "nuitka", "selftest", "selftest-reuse", "makensis"]
-    install = fake.argv_of("pip install")
-    assert "--no-deps" in install and install[-2:] == ["-r", str(repo / "requirements-build.txt")]
+    assert fake.kinds == ["venv", "pip install", "pip install", "pip check", "pip list", "nuitka-version", "git", "nuitka", "selftest", "selftest-reuse", "makensis"]
+    first_pass, second_pass = fake.installs
+    for argv in fake.installs:
+        assert "--no-deps" in argv and "--require-hashes" in argv
+    assert first_pass[-2:] == ["-r", str(repo / "build-env" / "setuptools-pin.txt")]
+    assert "--no-build-isolation" not in first_pass
+    assert "--no-build-isolation" in second_pass and "--no-cache-dir" in second_pass
+    assert second_pass[-2:] == ["-r", str(repo / "requirements-build.txt")]
+    version = fake.argv_of("nuitka-version")
+    assert version == [str(repo / "build-env" / "Scripts" / "python.exe"), "-m", "nuitka", "--version"]
     assert fake.argv_of("venv")[3] == str(repo / "build-env")
     freeze = fake.argv_of("nuitka")
     assert freeze[:3] == [str(repo / "build-env" / "Scripts" / "python.exe"), "-m", "nuitka"]
@@ -299,8 +319,8 @@ def test_build_env_is_reused_when_the_pins_are_unchanged(repo, fake, environ):
     fake.selftest_runs = 0
     assert run_build(repo, fake, environ) == 0
     kinds = fake.kinds
-    assert "venv" not in kinds and "pip install" not in kinds
-    assert "pip list" in kinds
+    assert "venv" not in kinds and "pip install" not in kinds and "pip check" not in kinds
+    assert "pip list" in kinds and "nuitka-version" in kinds
 
 
 def test_changed_pins_install_again_into_the_same_environment(repo, fake, environ):
@@ -310,7 +330,7 @@ def test_changed_pins_install_again_into_the_same_environment(repo, fake, enviro
     fake.calls.clear()
     fake.selftest_runs = 0
     assert run_build(repo, fake, environ) == 0
-    assert "venv" not in fake.kinds and "pip install" in fake.kinds and "pip check" in fake.kinds
+    assert "venv" not in fake.kinds and fake.kinds.count("pip install") == 2 and "pip check" in fake.kinds
 
 
 def test_build_info_text():
@@ -360,11 +380,36 @@ def test_version_mismatch_refuses(repo, fake, environ, capsys):
     assert fake.calls == []
 
 
-def test_unpinned_build_requirement_refuses(repo, fake, environ, capsys):
-    (repo / "requirements-build.txt").write_text(PINS.replace("pyinstaller==6.22.3", "pyinstaller>=6"), encoding="utf-8")
+@pytest.mark.parametrize("old, new, words", [
+    (f"shiboken6==6.12.0 --hash=sha256:{HASH_C}", "shiboken6==6.12.0", ("shiboken6==6.12.0",)),
+    (f"shiboken6==6.12.0 --hash=sha256:{HASH_C}", f"shiboken6==6.12.0 --hash=md5:{'ab' * 16}", ("--hash=md5",)),
+    (f"shiboken6==6.12.0 --hash=sha256:{HASH_C}", f"shiboken6==6.12.0 --hash=sha256:{HASH_C[:-1]}", (HASH_C[:-1],)),
+], ids=["no-hash", "md5-hash", "short-hash"])
+def test_pins_need_a_hash(repo, fake, environ, capsys, old, new, words):
+    (repo / "requirements-build.txt").write_text(PINS.replace(old, new), encoding="utf-8")
     status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 2, status, "pyinstaller>=6")
+    assert_refused(capsys, repo, 2, status, "--hash=sha256", *words)
     assert fake.calls == []
+
+
+def test_unpinned_build_requirement_refuses(repo, fake, environ, capsys):
+    (repo / "requirements-build.txt").write_text(PINS.replace("Nuitka==4.4.1", "Nuitka>=4"), encoding="utf-8")
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "Nuitka>=4")
+    assert fake.calls == []
+
+
+def test_missing_setuptools_pin_refuses(repo, fake, environ, capsys):
+    (repo / "requirements-build.txt").write_text(PINS.replace(SETUPTOOLS_LINE + "\n", ""), encoding="utf-8")
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "setuptools", "Nuitka's source archive")
+    assert fake.calls == []
+
+
+def test_setuptools_is_installed_first_with_its_hash(repo, fake, environ):
+    assert run_build(repo, fake, environ) == 0
+    assert fake.setuptools_pin_file == SETUPTOOLS_LINE + "\n"
+    assert fake.installs[0][-1].endswith("setuptools-pin.txt")
 
 
 def test_build_pin_differs_from_the_dev_pin(repo, fake, environ, capsys):
@@ -375,16 +420,16 @@ def test_build_pin_differs_from_the_dev_pin(repo, fake, environ, capsys):
 
 
 def test_installed_version_differs_from_the_pin(repo, fake, environ, capsys):
-    fake.installed = [dict(row, version="6.22.2") if row["name"] == "pyinstaller" else row for row in fake.installed]
+    fake.installed = [dict(row, version="4.4.0") if row["name"] == "Nuitka" else row for row in fake.installed]
     status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 2, status, "pyinstaller", "6.22.2", "delete the build-env folder")
+    assert_refused(capsys, repo, 2, status, "nuitka", "4.4.0", "delete the build-env folder")
     assert "nuitka" not in fake.kinds
 
 
 def test_installed_package_missing_is_refused(repo, fake, environ, capsys):
-    fake.installed = [row for row in fake.installed if row["name"] != "pefile"]
+    fake.installed = [row for row in fake.installed if row["name"] != "setuptools"]
     status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 2, status, "pefile", "delete the build-env folder")
+    assert_refused(capsys, repo, 2, status, "setuptools", "delete the build-env folder")
 
 
 @pytest.mark.parametrize("name", build.NOTICE_FILES)
@@ -408,6 +453,41 @@ def test_frozen_build_without_a_notice_fails(repo, fake, environ, capsys):
     status = run_build(repo, fake, environ)
     assert_refused(capsys, repo, 1, status, "LICENSE", "notices folder", "packaging/nuitka-options.txt")
     assert "selftest" not in fake.kinds
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("Version C compiler: gcc (gcc 14.2.0).", "gcc 14.2.0"),
+    ("Version C compiler: cl (cl 14.2).", "cl 14.2"),
+    (None, "no C compiler line"),
+], ids=["gcc", "old-msvc", "no-line"])
+def test_missing_msvc_refuses(repo, fake, environ, capsys, line, shown):
+    fake.compiler_line = line
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, shown, "MSVC 14.3", "Visual Studio Build Tools 2022")
+    assert "nuitka" not in fake.kinds and "git" not in fake.kinds
+    assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
+
+
+def test_nuitka_version_failure_is_a_failure(repo, fake, environ, capsys):
+    fake.version_code = 1
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "Nuitka could not start", "Fatal: boom")
+    assert "nuitka" not in fake.kinds
+
+
+def test_nuitka_version_runs_with_the_nuitka_environment(repo, fake, environ):
+    assert run_build(repo, fake, environ) == 0
+    kind, argv, cwd = next(call for call in fake.calls if call[0] == "nuitka-version")
+    assert Path(cwd) == repo
+
+
+def test_check_c_compiler():
+    text = "4.4.1\nFlavor: CPython Official\nVersion C compiler: cl (cl 14.3).\nOS: Windows\n"
+    build.check_c_compiler(text, "14.3")
+    for bad in ("Version C compiler: gcc (gcc 14.2.0).\n", "Version C compiler: cl (cl 14.2).\n", ""):
+        with pytest.raises(build.BuildError) as stop:
+            build.check_c_compiler(bad, "14.3")
+        assert stop.value.code == 2
 
 
 def test_empty_scan_hash_refuses(repo, fake, environ, capsys):
@@ -509,11 +589,12 @@ def test_find_makensis_order(tmp_path):
     assert build.find_makensis(environ, which=lambda name: None) is None
 
 
-def test_read_pins_rejects_anything_but_exact_pins(tmp_path):
+def test_read_pins_rejects_anything_but_exact_hashed_pins(tmp_path):
     path = tmp_path / "pins.txt"
-    path.write_text("# c\n\nFoo_Bar==1.0\n", encoding="utf-8")
+    good = "0f" * 32
+    path.write_text(f"# c\n\nFoo_Bar==1.0 --hash=sha256:{good} --hash=sha256:{good}\n", encoding="utf-8")
     assert build.read_pins(path) == {"foo-bar": "1.0"}
-    for bad in ("foo>=1", "foo", "foo==1.*", "-e .", "git+https://example.invalid/x.git"):
+    for bad in ("foo>=1", "foo", "foo==1.*", "-e .", "git+https://example.invalid/x.git", "foo==1.0", f"foo==1.0 --hash=sha256:{good} extra"):
         path.write_text(bad + "\n", encoding="utf-8")
         with pytest.raises(build.BuildError) as stop:
             build.read_pins(path)
