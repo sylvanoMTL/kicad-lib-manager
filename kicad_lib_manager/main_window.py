@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (
     QPushButton, QComboBox, QLabel, QFileDialog, QMessageBox, QFrame, QToolButton, QMenu,
     QSizePolicy, QStackedLayout, QGroupBox,
 )
-from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
+from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt, qVersion
 from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont, QFontMetrics, QKeySequence
+import PySide6
 import shiboken6
 
 from . import kicad_project, scan_cache
+from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
 from .catalog import curated as catalog_curated
@@ -65,6 +67,7 @@ from .widgets.choose_folder_dialog import ChooseLibraryFolderDialog
 from .widgets.new_collection_dialog import NewCollectionDialog, child_is_creating
 from .widgets.backup_dialog import BackupDialog
 from .widgets.help_dialog import HelpDialog
+from .widgets.licences_dialog import LicencesDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
@@ -592,6 +595,8 @@ class MainWindow(QMainWindow):
         self._import_dialog: ImportDialog | None = None
         # The one User Guide window: parentless, so no window-modal dialog of this app blocks it (G-12-22)
         self._guide: HelpDialog | None = None
+        # The Licences window opened from About (window-modal, opened with open(), never exec())
+        self._licences_dialog: LicencesDialog | None = None
         self._atomic_dialog: AtomicCheckDialog | None = None
         self._migration_dialog: MigrationDialog | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
@@ -4381,13 +4386,27 @@ class MainWindow(QMainWindow):
         about.setWindowTitle(f"About {APP_TITLE}")
         about.setTextFormat(Qt.TextFormat.RichText)
         about.setText(
-            f"<h3>{APP_TITLE} v1.0</h3>"
+            f"<h3>{APP_TITLE} {__version__}</h3>"
             "<p>Scan and manage KiCad symbol and footprint libraries.<br>"
             "Generate library tables for use in KiCad projects.</p>"
-            '<p>Repository: <a href="https://github.com/sylvanoMTL/kicad_libraries">'
-            "github.com/sylvanoMTL/kicad_libraries</a></p>"
+            '<p>Repository: <a href="https://github.com/sylvanoMTL/kicad-lib-manager">'
+            "github.com/sylvanoMTL/kicad-lib-manager</a><br>"
+            "Licence: MIT</p>"
+            f"<p>Built with Qt {qVersion()} and Qt for Python (PySide6 {PySide6.__version__}), used under the "
+            "GNU LGPL version 3. Qt is shipped as separate files you can replace; Licences... shows the "
+            "notices.</p>"
         )
+        about.setStandardButtons(QMessageBox.StandardButton.Ok)
+        about.setEscapeButton(QMessageBox.StandardButton.Ok)
+        licences = about.addButton("&Licences...", QMessageBox.ButtonRole.ActionRole)
         about.exec()
+        if about.clickedButton() is licences:
+            self._show_licences()
+
+    def _show_licences(self):
+        """The notices window: window-modal over this window, opened with open() so the User Guide stays usable."""
+        self._licences_dialog = LicencesDialog(self)
+        self._licences_dialog.open()
 
     def closeEvent(self, event: QCloseEvent):
         # The catalog keeps a job or is finishing its change: it closes through its own rules (its question, Keep

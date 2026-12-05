@@ -16,6 +16,10 @@ ALLOWED = {
     "sexpr": set(),
     # the Python version check the entry runs before anything else (Phase 20); stdlib only
     "_pyversion": set(),
+    # the app's version, the one source the build and the release read (Phase 21)
+    "_version": set(),
+    # the licence and notice files shown by About (Phase 21); stdlib only
+    "notices": set(),
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},
@@ -61,6 +65,7 @@ import kicad_lib_manager.gitops, kicad_lib_manager.manufacturers, kicad_lib_mana
 import kicad_lib_manager.changes, kicad_lib_manager.atomic_fixes, kicad_lib_manager.scan_cache
 import kicad_lib_manager.kicad_setup, kicad_lib_manager.procs, kicad_lib_manager.collection
 import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
+import kicad_lib_manager._version, kicad_lib_manager.notices
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)
