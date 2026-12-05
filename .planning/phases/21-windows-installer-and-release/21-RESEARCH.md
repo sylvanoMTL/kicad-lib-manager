@@ -839,3 +839,304 @@ jobs:
 
 **Research date:** 2026-12-05
 **Valid until:** 2026-12-19 for the version pins and runner image facts (PySide6 6.12.1 just appeared; the runner image changes weekly); the design findings stay valid until the freeze tool, Qt or the runner image major version changes.
+
+---
+
+## Addendum 2026-12-05: Nuitka (D-06 changed)
+
+**Researched:** 2026-12-05, after the owner changed D-06 from PyInstaller onedir to **Nuitka standalone** (during plan 21-08, before the first real build).
+**Scope:** only what the switch changes. Every earlier section stays as written; where this addendum conflicts with it, **this addendum wins** (list of superseded items at the end of this section).
+**Confidence:** HIGH for everything built and run in the spike below (six Nuitka builds, the frozen selftest, makensis `/WX`, Defender, a same-machine PyInstaller baseline). MEDIUM for the installer's upgrade and uninstall behaviour (compiled and listed with 7-Zip, never run) and for the CI build time (estimated from a 4-job build here). The licence reading is not legal advice.
+
+### Summary
+
+Nuitka 4.4.1 standalone builds the app on this machine with the local Visual Studio Build Tools 2022 (MSVC 14.3), PySide6-Essentials 6.12.0 and the **unmodified entry script**. The frozen exe passes the app's own selftest twice (second run reuses the saved scan) once three PyInstaller assumptions are replaced: `sys.frozen` does not exist (Nuitka sets the module global `__compiled__` instead), `sys.executable` is a **fake** `python.exe` that does not exist in the output folder, and there is no `_internal` folder (the DLLs and `.pyd` files sit beside the exe). Four findings change the plans more than the options themselves:
+
+1. **Nuitka downloads Dependency Walker at the first standalone build on Windows** (`https://dependencywalker.com/depends22_x64.zip`, no hash check, with an HTTP fallback in its downloader). With stdin closed it stops with `FATAL: Nuitka does not work in '--mode=standalone' or '--mode=onefile' on Windows without dependency walker.` Pre-placing the zip in Nuitka's cache after checking its SHA-256 removes the prompt, the unpinned download and the need for `--assume-yes-for-downloads`.
+2. **The build environment shrinks from nine to four pins**: PySide6-Essentials, shiboken6, Nuitka and setuptools. Nuitka has no required dependency, is published as a source archive only, and builds with `--no-build-isolation` and setuptools alone (verified in a fresh venv, then the whole app compiled in that venv). That sdist build runs Nuitka's `setuptools` backend at install time, which the owner's package checkpoint (21-08 Task 2) must say.
+3. **`strip_bundle_from_path` is not needed** and `collection._app_dir` needs no frozen branch: the compiled modules' `__file__` is `<install>\kicad_lib_manager\<module>.py`, so the existing `Path(__file__).resolve().parent.parent` already is the install folder. The only PATH change comes from PySide6's own `__init__` (it also does it in a source run) and points at a folder that holds `.pyd` files and plugin folders but no DLL.
+4. **The installer cannot use `RMDir /r $INSTDIR\_internal` any more.** The uninstaller removes exactly the files of the build from a generated include (one `Delete` per file, one non-recursive `RMDir` per folder, deepest first), and an upgrade or repair lets the installed version's own uninstaller remove its files first. Prototyped: the installer compiles with `makensis /WX` on NSIS 3.12 (24.2 MB).
+
+Size, speed and scan result are a wash against PyInstaller on the same machine (installer 24.2 MB against 24.7 MB, selftest run about 1.2 s for both, Defender found no threats in either). The cost is the build: about 5 to 6 minutes cold here (PyInstaller: under 2 minutes including the pip install), a C compiler requirement, and one non-PyPI download.
+
+**Primary recommendation:** keep the plan structure, swap the freeze step. Add `packaging/nuitka-options.txt` (one option per line, read by `scripts/build_installer.py`), pin `Nuitka==4.4.1` and `setuptools==84.2.1` beside the two Qt pins, pre-place the hash-checked Dependency Walker zip in a project-local `NUITKA_CACHE_DIR` under `build/`, run Nuitka with stdin closed and `--msvc=14.3`, move `build/nuitka/KiCadLibraryManager.dist` to `dist/KiCadLibraryManager` so every later step keeps its path, generate the uninstall list next to the build info, and detect the compiled app with `"__compiled__" in globals()`.
+
+### What replaces what
+
+| PyInstaller piece (as built in 21-02, 21-03, 21-06, 21-07) | Nuitka replacement | Evidence |
+|---|---|---|
+| `packaging/kicad_lib_manager.spec` | `packaging/nuitka-options.txt` | Q3; options file built and used in builds 3 to 6 |
+| `requirements-build.txt` with nine pins | four pins (Q1) | fresh venv built and compiled the app |
+| `pip install --no-deps -r requirements-build.txt` | two passes: setuptools first, then the rest with `--no-build-isolation` | Nuitka is an sdist |
+| `build/version_info.txt` (VSVersionInfo) | `--company-name`, `--product-name`, `--file-description`, `--file-version`, `--product-version`, `--copyright` | exe properties read back |
+| `sys.frozen` in `scan_cache._code_signature` and in `selftest` | `"__compiled__" in globals()` | probe in the compiled exe |
+| `collection._app_dir(frozen, executable)` with `sys.executable` | plain `Path(__file__).resolve().parent.parent` (no frozen branch) | probe plus selftest `folder` check |
+| `procs.strip_bundle_from_path` using `sys._MEIPASS`, called first in `main()` | removed; selftest `folder` check replaces the invariant | PATH identical to the launching PATH before PySide6 loads |
+| `dist/KiCadLibraryManager/_internal/...` | flat folder: exe, DLLs, `.pyd` files, `PySide6/`, `shiboken6/`, `kicad_lib_manager/resources/...` | listing below |
+| installer `RMDir /r "$INSTDIR\_internal"` (install and uninstall) | old uninstaller via `ExecWait`; generated `Delete`/`RMDir` list | compiled `/WX` |
+| PyInstaller notice in THIRD-PARTY-NOTICES, `_internal\PySide6` wording | Nuitka notice, new Qt file locations | Q2 |
+| Q1 trim (`opengl32sw.dll`, translations) in the spec | nothing to trim: Nuitka's PySide6 plugin does not ship them | listing below |
+
+### Spike results (measured this session)
+
+Scratch folder `<temp>/kicad-libmgr-21-nuitka/`, a copy of `main` exported with `git archive HEAD` (commit `2e9790c`), throwaway venvs from `py -3.14` (Python 3.14.4, python.org build), offscreen Qt, scratch folders only. Nothing was written to `<repo>` except this addendum. Nuitka `--version` reported: `Version C compiler: cl (cl 14.3).`, `Flavor: CPython Official`, `Commercial: None`.
+
+| Build | Condition | Time | Notes |
+|---|---|---|---|
+| 1 | cold cache, 16 jobs | 291 s | `Compiled 132 C files using clcache with 0 cache hits and 132 cache misses` |
+| 2 | warm cache, a few files changed, 16 jobs | 221 s | 130 of 133 hits |
+| 3 | cold cache, `--jobs=4` (the runner's core count) | 352 s | 0 of 134 hits; the closest local figure to CI |
+| 4 | warm cache, code changed, `--jobs=4` | 242 s | 132 of 134 hits |
+| 5, 6 | warm, other options or another venv | 236 s, 239 s | 134 of 134 hits |
+
+The cache saves only 1 to 2 minutes: the Python-level phase (report: 516 modules, 68 s optimisation, 12 s code generation) and the link do not use it. The local C cache is 260 MB. PyInstaller on the same machine, run through the repo's own `scripts/build_installer.py --no-installer` (venv, pip, freeze, both selftests): 112 s.
+
+**Output (build 4, default plugin set):** folder `KiCadLibraryManager.dist` (named by `--output-folder-name`), 66 files in 12 folders, 85.9 MiB (`du` says 87 MB), zip 34.0 MiB; the exe is 23 MiB. Layout:
+```
+KiCadLibraryManager.exe        python314.dll  python3.dll  vcruntime140*.dll  msvcp140*.dll
+qt6core.dll qt6gui.dll qt6widgets.dll qt6network.dll qt6svg.dll  (lower-case names, beside the exe)
+libcrypto-3.dll libssl-3.dll libffi-8.dll  _ssl.pyd _hashlib.pyd _socket.pyd _ctypes.pyd _lzma.pyd ... (stdlib extension modules)
+PySide6/  QtCore.pyd QtGui.pyd QtWidgets.pyd QtNetwork.pyd  qt-plugins/{iconengines,imageformats,platforms,styles,tls}/
+shiboken6/ Shiboken.pyd  msvcp140*.dll         shiboken6.abi3.dll pyside6.abi3.dll (beside the exe)
+kicad_lib_manager/resources/app_icon.ico, app_icon.png, notices/{LICENSE, THIRD-PARTY-NOTICES.txt, LGPL-3.0.txt, GPL-3.0.txt, PYTHON-LICENSE.txt}
+```
+There is no `.py` file and no `_internal`; every module of the app is inside the exe, and the folder holds only the data files named with `--include-data-*` (`resources/` incl. the `notices/` folder and the repo `LICENSE`). Data files land where the code already looks: `app_icon.icon_path()` resolved to `<install>\kicad_lib_manager\resources\app_icon.ico` and the file exists (probe). The 7 icon sizes (`Adding 7 icon(s) from icon file`) sit in one icon group; version resource read back: `FileVersion=3.0.0.0`, `ProductName=KiCad Library Manager`, `CompanyName`, `FileDescription`, `LegalCopyright=MIT licence; see Help > About > Licences`, `OriginalFilename=KiCadLibraryManager.exe`; subsystem 2 (GUI); the manifest holds `asInvoker` once and no admin level. Nuitka picks no `opengl32sw.dll` and no Qt translations (the `--noinclude-qt-translations` option only concerns QtWebEngine), so the Q1 trim is the default. `QtNetwork` rides along because PySide6's own `__init__.py` imports it (report: `PySide6 ... line 89 ... import fromlist`); excluding it is not worth the risk.
+
+**Frozen selftest** (`QT_QPA_PLATFORM=offscreen`, scratch folders, `--selftest --selftest-dir D --selftest-report R`, then again with `--selftest-expect-reuse`): before the code changes the first failure was `selftest failed: signature: the scan signature is empty, so a saved scan can never be reused` (start and scan had already passed); after them both runs print `selftest passed: 10 checks` (the old nine plus the new `folder` check), exit 0. Run time: two series of 7 runs each, same machine, same selftest, offscreen: Nuitka 1.10 to 1.32 s, PyInstaller 1.15 to 1.28 s (one outlier of 1.59 s); the very first run of a freshly built Nuitka exe took 3.2 s (new files, real-time anti-virus scan), the second run on the same folder 1.2 s. The same selftest passes with the lean plugin set (below) and in the four-package venv. The PyInstaller baseline printed `selftest passed: 9 checks` (it has no `folder` check).
+
+**What Nuitka put into the process** (probe in the compiled exe):
+- `"__compiled__" in globals()` is `True` in every compiled module of the package (6 of 6 probed) and in `__main__`; `__compiled__` is a `__nuitka_version__` tuple with `containing_dir`, `python_runtime_dir`, `process_exe`, `standalone=True`, `onefile=False` [VERIFIED: probe; documented in the user manual: "Nuitka does *not* `sys.frozen` unlike other tools ... we have the module attribute `__compiled__`", README.rst of the 4.4.1 source archive, section Detecting Nuitka at run time].
+- `sys.frozen` and `sys._MEIPASS` are absent. `sys.executable` is `<install>\python.exe`, **a file that does not exist**; `sys.argv[0]` is the full path of the exe; `sys.path` holds only the install folder (twice).
+- Environment: no variable added; `GetDllDirectoryW` empty. `PATH` before PySide6 is imported equals the launching PATH, and a child process sees the same. Importing PySide6 prepends `<install>\PySide6` (as it prepends `site-packages\PySide6` in a source run: verified by importing it in a plain venv). That folder holds `QtCore.pyd` and friends and `qt-plugins\`, no DLL; the Qt DLLs are in the install root, which is never on PATH. The selftest `folder` check passed with this PATH.
+
+**Defender:** `MpCmdRun -Scan -ScanType 3 -File <folder> -DisableRemediation` on the Nuitka output folder and on the compiled installer: both `found no threats`. SmartScreen and VirusTotal reputation were not testable (unsigned, never uploaded).
+
+**Installer:** `makensis /V2 /WX` (NSIS 3.12) on a stand-in copy of the repo's `installer.nsi` with the changes of Q5 and the real Nuitka folder: exit 0, no warning, 50 s, `KiCad-Library-Manager-3.0.0-setup.exe` 24,236,177 bytes. 7-Zip lists 66 app files in it. The same repo installer around the PyInstaller output of the same commit: 24,729,058 bytes (38 s); that PyInstaller folder is 77.1 MiB in 114 files, zip 33.6 MiB. The installer was never started.
+
+**Everything the spike downloaded** (nothing system-wide): from PyPI into the scratch venvs `pyside6-essentials==6.12.0`, `shiboken6==6.12.0`, `setuptools==84.2.1`, `wheel==0.48.0`, `packaging==26.4`, `Nuitka==4.4.1` (source archive 4,948,510 bytes, sha256 `217fe3dcf4c9a7a946286c48a3e539517674298af8d42975b47576b3adedbf17`); for the PyInstaller baseline the nine packages of `requirements-build.txt`; from `dependencywalker.com` one file by hand (below). **Nuitka itself downloaded nothing** in any build: builds ran with stdin closed (a prompt is answered `no (default non-interactive)`), without `--assume-yes-for-downloads`, with `--update-check=never`. Nuitka's cache lived in a scratch `NUITKA_CACHE_DIR`; the user-level pip cache now also holds the built Nuitka wheel.
+
+### Q1: pins, legitimacy, and how the build script installs and checks them
+
+`requirements-build.txt` (replaces the nine PyInstaller pins):
+```
+PySide6-Essentials==6.12.0
+shiboken6==6.12.0
+Nuitka==4.4.1
+setuptools==84.2.1
+```
+`wheel` and `packaging` are **not needed**: a fresh venv with only these four installed (`pip install --no-deps --no-build-isolation --no-cache-dir nuitka==4.4.1` after setuptools took 53 s and `pip check` said `No broken requirements found.`), and the whole app then compiled in it (default options) with the same 66-file list as the larger venv and a passing selftest, twice [VERIFIED: build 6; `pyinstaller`, `pyinstaller-hooks-contrib`, `altgraph`, `pefile`, `pywin32-ctypes` and `packaging` leave the file]. Nuitka's `requires_dist` lists only extras (`zstandard` for onefile, `imageio` for icon conversion, `toml`/`wheel`/`setuptools` for building wheels), none used here [VERIFIED: PyPI JSON of 4.4.1]. Version choice: 4.4.1 (2026-12-01) is what was tested here; 4.4 (2026-11-26) and 4.3.5 (2026-11-08, the milestone's measured version) exist. The seam calls 4.4.1 `too-new`; the pin is exact, so the planner may pick 4.3.5 only after re-running builds 3 and the selftest with it (not done).
+
+| Package | Registry | First upload | Downloads last week (pypistats) | Source repo | Seam verdict | Disposition |
+|---|---|---|---|---|---|---|
+| Nuitka 4.4.1 | PyPI, **source archive only** | 2013-02-25 | 194,342 (854,634 last month) | github.com/Nuitka/Nuitka | SUS (`too-new`, `unknown-downloads`) | Flagged: one `checkpoint:human-verify` (the existing 21-08 Task 2, now four packages plus the download below) |
+| setuptools 84.2.1 | PyPI | long established | 258,741,711 | github.com/pypa/setuptools | not rerun (already pinned) | Pin only |
+| PySide6-Essentials 6.12.0, shiboken6 6.12.0 | PyPI | unchanged from the main research | | | unchanged | unchanged |
+| Dependency Walker 2.2 x64 (`depends22_x64.zip`) | not PyPI: `dependencywalker.com` | zip entries dated 2006-10-29, server `Last-Modified` 2024-06-25 | n/a | none (closed source) | n/a | Approved **only with the pinned hash** (below) |
+
+Removed from the pins: pyinstaller, pyinstaller-hooks-contrib, altgraph, pefile, pywin32-ctypes, packaging. `wheel` was installed in the first spike venv and then shown to be unnecessary; do not add it. **Packages removed due to SLOP verdict:** none. **Flagged SUS:** Nuitka (above). The seam's SUS comes from missing statistics and a four-day-old release, not from a finding; the cross-checks above are the evidence. Nuitka's `setup.py` has no network, subprocess or `exec` call (grep), but **installing a source archive runs its build backend**; the checkpoint text must say so. Optional hardening, not tested: hash-pin the four lines (`pip install --require-hashes`); the Nuitka archive hash is above.
+
+**How the build script installs and checks them** (changes to `ensure_build_env`, `scripts/build_installer.py`):
+1. Create `build-env` as today (`sys.executable -m venv`; a python.org CPython 3.14, never the MSYS2 Python: Nuitka reports the flavor and the exe bundles that interpreter's `python314.dll`).
+2. When the stamp (sha256 of the pins file) differs: pass 1 `pip install --disable-pip-version-check --no-deps setuptools==<pin>` (the pin read from the file); pass 2 `pip install --disable-pip-version-check --no-deps --no-build-isolation -r requirements-build.txt`. Without `--no-build-isolation` pip builds the sdist in a temporary environment with **unpinned** `setuptools>=42` and `wheel` from PyPI, which breaks the exact-pin model. (`pip install --build-constraint` is the alternative; it was not tried.) Then `pip check`, then the existing always-run `pip list --format=json` comparison with the pins (the name normaliser already maps `Nuitka` and `PySide6_Essentials`).
+3. `check_dev_pin` is unchanged (it looks for `pyside6-essentials` and `shiboken6`).
+4. The existing `default_runner` passes no stdin; add `stdin=subprocess.DEVNULL` so Nuitka can never prompt, interactive terminal or not (with a terminal the prompt default is Yes, in CI it is No).
+5. Time: the sdist build adds about 1 minute to the first install.
+
+### Q2: Nuitka's licence
+
+- **Facts.** The compiler is under the GNU AGPL version 3 (PyPI classifier `License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)`; `LICENSE.txt`, `NOTICE.txt` in the archive) [VERIFIED: PyPI JSON and the 4.4.1 source archive]. The archive's `LICENSE-RUNTIME.txt` is the "Nuitka Runtime Library Exception, Version 1.0", an additional permission under section 7 of the AGPL. It applies to files "that bear a notice placed by the copyright holder ... stating that the file is governed by AGPLv3 along with this Exception"; the runtime sources carry it (245 files under `nuitka/build` name it, for example `HelpersStrings.c`: `See also: "Nuitka Runtime Library Exception, Version 1.0" in file "LICENSE-RUNTIME.txt"`). The two headers without it are third-party: `hedley.h` is CC0-1.0 and `incbin.h` is public domain by their own headers [VERIFIED: read in the archive].
+- **Verbatim grant** (section 1): "You have permission to propagate a work of Target Code formed by combining the Runtime Library with Independent Modules, even if such propagation would otherwise violate the terms of AGPLv3, provided that all Independent Modules are combined with the Runtime Library through the Compilation Process. You may then convey such a combination under terms of your choice." "Independent Module" means a module "not derived from or based on the Runtime Library"; using its interface "for the purpose of valid compilation/linking does not make a module 'derived from'". Section 2 says the exception does not cover the compiler or a modified compiler.
+- **What it means here** [ASSUMED: my reading, not legal advice]: the app's own code is an Independent Module and the exe is Target Code, so the MIT licence of the app stays as it is and the installer needs **no AGPL text and no source offer for Nuitka**. The AGPL applies to Nuitka itself, which is not shipped (it is only the build tool in `build-env`). The sentence in STACK.md ("wording not verified from the official LICENSE") is now verified from the archive text.
+- **What to ship.** Nothing is required by the exception text. Recommended courtesy and accuracy, replacing section 3 of `THIRD-PARTY-NOTICES.txt`: "3. Nuitka: the app is compiled with Nuitka. The small runtime library Nuitka links into the program is under the GNU Affero General Public License version 3 with the Nuitka Runtime Library Exception version 1.0, which lets the compiled program use any licence. The Nuitka compiler itself is not part of the app. https://nuitka.net/ and https://github.com/Nuitka/Nuitka". Section 2's bullet must change from "the `_internal\PySide6` folder" to the real layout: the Qt DLLs (`qt6core.dll`, `qt6gui.dll`, `qt6widgets.dll`, `qt6network.dll`, `qt6svg.dll`) sit beside the exe and the PySide6 `.pyd` files in its `PySide6` folder, as separate files a user can replace with their own build of the same version (still true: no Qt code is linked into the exe, which holds only the compiled app and stdlib modules). The CPython licence entry stays (Nuitka bundles `python314.dll` and the stdlib), and so does the VC runtime entry (the runtime DLLs are in the root and in `shiboken6\`).
+- `tests/test_notices.py::test_third_party_notice_names_qt_and_the_source` pins the needles `"PyInstaller"` and `"_internal"` (verbatim in the file); they become `"Nuitka"`, `"Nuitka Runtime Library Exception"` and, for the Qt bullet, a file name such as `qt6core.dll`.
+
+### Q3: the build command line, the options file, the Qt plugin set
+
+**Where the options live:** a committed file `packaging/nuitka-options.txt`, one option per line, `#` comment lines, read by `scripts/build_installer.py` and passed as separate argv items (no shell, so values with spaces need no quoting; verified with `--product-name=KiCad Library Manager`). Reasons: (a) `kicad_lib_manager.py` stays byte for byte as it is, so the Phase 20 old-Python guard and `tests/test_python_minimum.py`'s pin of the imports in `main()` are untouched (the unmodified entry compiled and ran in build 1); `# nuitka-project:` comment lines would also need a second place for the values the script computes; (b) like the spec before it, the file is plain text that `tests/test_packaging_files.py` can check (mode, no onefile, windowed, plugin, icon, data); (c) the script adds only what depends on `_version`. `[tool.nuitka]` in `pyproject.toml` with `--project` was rejected: `pyproject.toml` is CRLF, pinned by manifest tests, and the `--project` semantics were not tried.
+
+The file as built and run (builds 3 to 6, with `--msvc=latest`, which resolved to 14.3; `--msvc=14.3` was verified accepted in a small standalone build and `--msvc=14.2`, not installed, fails with `FATAL: Failed unexpectedly in Scons C backend compilation` and no download):
+```
+# Nuitka options of KiCad Library Manager, one per line (read by scripts/build_installer.py).
+# Paths are relative to the repository root, the folder the build script runs Nuitka in.
+--mode=standalone
+--enable-plugin=pyside6
+--windows-console-mode=disable
+--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico
+--include-package=kicad_lib_manager
+--include-data-dir=kicad_lib_manager/resources=kicad_lib_manager/resources
+--include-data-files=LICENSE=kicad_lib_manager/resources/notices/LICENSE
+--output-dir=build/nuitka
+--output-folder-name=KiCadLibraryManager
+--output-filename=KiCadLibraryManager.exe
+--msvc=14.3
+--company-name=sylvanoMTL
+--product-name=KiCad Library Manager
+--file-description=KiCad Library Manager
+--copyright=MIT licence; see Help > About > Licences
+--update-check=never
+--report=build/nuitka-report.xml
+```
+The script appends `--file-version=<v>.0` and `--product-version=<v>.0` (Nuitka takes up to four numbers; `3.0.0` becomes `3.0.0.0`) and runs, in the repository root, `build-env\Scripts\python.exe -m nuitka <options> kicad_lib_manager.py` with `PYTHONDONTWRITEBYTECODE=1`, `NUITKA_CACHE_DIR=<repo>/build/nuitka-cache` and stdin closed. Notes on each choice:
+
+- `--mode=standalone` is the folder build; `--mode=onefile` stays forbidden (D-06, LGPL). The old name `--standalone` is not used (Nuitka 4 documents `--mode=`).
+- `--include-package=kicad_lib_manager` pulls in every module of the package, including the generated `_build_info` that `scan_cache` and `selftest` import only through `importlib.import_module("kicad_lib_manager._build_info")` and the modules the selftest imports by name from `_build_info.MODULES`. The selftest `modules` check passes inside the compiled exe [VERIFIED]. Without it the constant-string `import_module` is probably still followed, but the package-wide flag is the guarantee.
+- `--windows-console-mode=disable` gives a GUI-subsystem exe with no console window. Handles inherited from a parent still work: the selftest result line reached the redirected stderr here, and `--selftest-report` is the dependable channel. An unhandled exception in a windowed Nuitka exe is silent; `--force-stderr-spec=...` exists to debug that (README, "Windows Programs without console give no errors"), not recommended for the release.
+- **Qt plugins:** the plugin's default set is `iconengines,imageformats,platforms,styles,tls` (log line `Including Qt plugins 'iconengines,imageformats,platforms,styles,tls' below 'PySide6\qt-plugins'`), 66 files, 85.9 MiB. **Recommendation: keep the default** and add no `--include-qt-plugins`, `--noinclude-qt-plugins` or `--noinclude-qt-translations`. Measured alternative (build 5, `--noinclude-qt-plugins=tls,iconengines,imageformats`): 51 files, 82.3 MiB, zip 32.5 MiB, selftest passes; it drops the 10 image-format plugins, the SVG icon engine, three TLS backends and `qt6svg.dll`, about 4 MB, for no benefit the owner asked for. The app decodes its own `.ico` and uses Python's `ssl` for HTTPS, but nothing in the selftest draws a JPEG or SVG, so the hand test (D-05) is the only check of such a trim. The offscreen plugin must stay (the selftest needs `qoffscreen`).
+- **Unused Qt modules:** nothing to exclude. Only `QtCore`, `QtGui`, `QtWidgets` and `QtNetwork` (pulled in by PySide6's own `__init__`) are compiled in; there is no QtQuick, QtPdf or QtVirtualKeyboard in the output, which is why the folder is smaller than the untrimmed PyInstaller one without a trim list.
+- `--output-folder-name` gives `build/nuitka/KiCadLibraryManager.dist` (the suffix `.dist` is forced) and `--output-filename` keeps the exe name `KiCadLibraryManager.exe` that the installer script, the shortcut and the registry values name. After a good build the script **moves that folder to `dist/KiCadLibraryManager`** (after deleting an old one), so `check_frozen_notices(dist/KiCadLibraryManager)`, `/DDISTDIR=`, plan 21-09's `check_installer.py` and the artifact paths stay as planned. `build/` and `dist/` are already ignored.
+- `--report` writes the module, DLL and data inventory (useful when a hand test misses a file); `--remove-output` would drop the 411 MB `KiCadLibraryManager.build` folder after a good build (not tried; without it the folder stays under the ignored `build/`).
+- Not used: `--deployment` (default keeps Nuitka's protection against a program starting itself with `-c`; the app starts no copy of itself), `--python-flag=-O` (would drop `assert`s the app may rely on), `--lto`, `--onefile-*`.
+- **No `--assume-yes-for-downloads`.** The one download Nuitka wants on Windows is handled as follows.
+
+**Dependency Walker (the only non-PyPI download).** Nuitka's source (`DllDependenciesWin32DependsExe.py`) asks, for standalone on Windows, to download `https://dependencywalker.com/depends22_x64.zip` into `<cache>\downloads\depends\<arch>\` and unpack `depends.exe`, then runs it on every extension module; its downloader retries over plain `http://` when the `https://` request fails and checks no hash (`Download.py`) [VERIFIED: read in the archive]. The file today: 468,618 bytes, sha256 `35db68a613874a2e8c1422eb0ea7861f825fc71717d46dabf1f249ce9634b4f1`, containing `depends.exe`, `depends.dll`, `depends.chm`, all dated 2006-10-29 [VERIFIED: downloaded and listed this session]. The cache folder for the 64-bit Python is **`downloads\depends\x86_64\`** (Nuitka's architecture name, not `x64`; a zip placed in `x64` is ignored and the prompt comes back, as happened here). Build script step `ensure_dependency_walker(cache_dir, fetch)`: if `<cache>\downloads\depends\x86_64\depends22_x64.zip` is absent, fetch it with `urllib` over HTTPS only (no fallback); refuse with exit 2 and one line when the sha256 differs; if `depends.exe` exists beside it, trust it only when the zip beside it hashes right (delete both otherwise). Then Nuitka finds the file and never asks. With the cache under `build/nuitka-cache`, `--clean` (which deletes `build/`) means a cold build and a new hash-checked download; a different default cache (`%LOCALAPPDATA%\Nuitka`) would share an unverified copy across projects.
+
+### Q4: code changes, with the exact expressions
+
+All verified in the compiled exe or in a source run of the scratch copy (`selftest passed: 8 checks` from source, 10 compiled).
+
+| Place (as in `main`, quoted verbatim) | Change | Why |
+|---|---|---|
+| `scan_cache.py:283` `if getattr(sys, "frozen", False):` in `_code_signature` | `if "__compiled__" in globals():` | `sys.frozen` is absent; `__compiled__` is a global of every compiled module. The rest of the branch stays: `importlib.import_module("kicad_lib_manager._build_info").SCAN_CODE_HASH`, `sha256(f"frozen\|{value}")`. The reuse check (second run) passes. Check whether `import sys` is still used elsewhere in the file before keeping it. |
+| `collection.py:36-37` `if getattr(sys, "frozen", False) if frozen is None else frozen:` / `return Path(sys.executable if executable is None else executable).resolve().parent` | delete the branch and the two parameters: `_app_dir()` returns `Path(__file__).resolve().parent.parent` (the original expression) | Compiled `__file__` is `<install>\kicad_lib_manager\collection.py`, so this already is the install folder (probe: `file_resolved` ends `...\KiCadLibraryManager.dist\kicad_lib_manager\_probe.py`). `Path(sys.executable)` would be `<install>\python.exe`, a file that does not exist, and its 8.3 short-name form differed from the resolved folder in the probe. Replace the two `_app_dir` frozen tests by the selftest `folder` check below. |
+| `procs.py:44` `bundle = getattr(sys, "_MEIPASS", None) if bundle is None else bundle` and the whole `strip_bundle_from_path` | delete the function, its import and call in `main()` (`kicad_lib_manager.py`: `from kicad_lib_manager.procs import strip_bundle_from_path` and `strip_bundle_from_path()`), the four `test_procs.py` tests, the `_internal` fixture there, `tests/test_selftest.py::test_entry_strips_path_and_creates_the_marker_after_require` (keep its marker-after-require half), and the pinned import list of `main()` in `tests/test_python_minimum.py`; fix the module docstring of `procs.py` ("It also keeps the bundle folders of a frozen build off the children's PATH") | PATH is untouched by Nuitka (above). Stripping at the top of `main()` could not remove the PySide6 entry anyway: PySide6 adds it later, when it is imported. The invariant that matters is "no DLL in a PATH folder of the app", and the selftest checks that. |
+| `selftest.py:283` `_check_modules(_module_names(frozen=bool(getattr(sys, "frozen", False))))` | `_check_modules(_module_names(frozen="__compiled__" in globals()))` | `_module_names(True)` reads `_build_info.MODULES`; 120 names in the scratch build, all import in the compiled exe. |
+| `selftest.py:285` `if getattr(sys, "frozen", False) and sys.platform == "win32":` (marker check) | `if "__compiled__" in globals() and sys.platform == "win32":` | same |
+| `selftest.py` new check `folder`, compiled only, one more count | see the code below | Replaces the PATH-strip tests and the `_app_dir` tests with a check on the real build. |
+| `scripts/build_installer.py`: `check_frozen_notices` | keep; only the message text `check the datas of packaging/kicad_lib_manager.spec` becomes `check the --include-data options of packaging/nuitka-options.txt` | It searches any folder named `notices` under the app folder; the Nuitka layout `kicad_lib_manager\resources\notices\` satisfies it unchanged (all five files present in the output) |
+| `.gitignore` (CRLF; Edit tool) | keep `build/`, `dist/`, `build-env/`, `kicad_lib_manager/_build_info.py` (they cover `build/nuitka`, `build/nuitka-cache`, the report and the `.build`/`.dist` folders); add `nuitka-crash-report.xml`, `*.build/` and `*.dist/` for a Nuitka run started by hand in the repo root | A **failed** Nuitka run writes `nuitka-crash-report.xml` into the working directory (seen in the spike, repo root for the script); the 21-08 acceptance "no untracked file outside .planning" would fail on it. The script should also delete it after a failed freeze. |
+
+The selftest `folder` check (compiled only; prototype, ran in builds 4 to 6):
+```python
+def _check_install_folder() -> None:
+    """Compiled only: APP_DIR is the folder of the exe, and no PATH folder inside it holds a DLL.
+
+    PySide6 puts its own folder on PATH when it is imported, so a child process (git, kicad-cli) inherits it; in the
+    compiled app that folder holds only .pyd files and the plugin folders, never a DLL a child could load by name.
+    """
+    from .collection import APP_DIR
+
+    here = os.path.normcase(str(Path(sys.argv[0]).resolve().parent))
+    if os.path.normcase(str(APP_DIR)) != here:
+        raise CheckFailed("folder", f"APP_DIR {APP_DIR} is not the folder of the exe {here}")
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if entry and os.path.normcase(os.path.abspath(entry)).startswith(here) and any(Path(entry).glob("*.dll")):
+            raise CheckFailed("folder", f"a PATH folder of the app holds a DLL: {entry}")
+```
+Tests can fake "compiled" without a helper module: `monkeypatch.setattr(scan_cache, "__compiled__", True, raising=False)` makes `"__compiled__" in globals()` true inside that module (a module's globals are its attributes); the earlier `sys.frozen` tests are rewritten that way. A tiny shared `is_compiled()` helper module was prototyped and works too; it is not needed with two consumers (and `scan_cache` would add it to its own source hash).
+
+Per check of the selftest, what Nuitka needed: `start`, `scan`, `icon` (resources beside `__file__`), `guide`, `git` (through `procs`), `reuse`: nothing. `signature`, `modules`, `marker`: the detection expression only. New: `folder`. One more check worth adding for the compiled build only: `notices.read_notices()` returns five non-empty texts (`notices.NOTICES_DIR` is the same `Path(__file__)` pattern as the icon, and the files are in the right folder, but nothing runs it frozen).
+
+Other facts for code reviewers: nothing in the package uses `sys.executable` any more after the change (grep before the change showed only `collection.py`); a test that bans `sys.executable` in the package would keep it that way. The package has no `multiprocessing`, so Nuitka's self-execution protection is irrelevant.
+
+### Q5: the installer without `_internal`
+
+**Current rules (verbatim, `packaging/installer.nsi`):** install `RMDir /r "$INSTDIR\_internal"` (line 142) then `File /r "${DISTDIR}\*.*"` (143); uninstall `Delete "$INSTDIR\${APP_EXE}"` (182), `RMDir /r "$INSTDIR\_internal"` (183), `Delete "$INSTDIR\uninstall.exe"`, shortcuts, `RMDir "$INSTDIR"`. With a flat folder `RMDir /r $INSTDIR` is exactly what Pitfall 6 forbids (the user may pick any folder), so the uninstaller needs the list of what the installer wrote.
+
+**Design (prototyped; the installer compiles with `/WX`):**
+1. The build script writes `build/uninstall-files.nsh` from the app folder just before makensis and passes `/DUNINSTALL_LIST=<abs path>`. The generator (tested against the real output, 78 lines for 66 files and 11 folders, no warning) refuses a file name holding `$`, `"`, a backtick or a control character:
+```python
+NSIS_UNSAFE = re.compile(r'[\x00-\x1f$"`]')
+
+def uninstall_list_text(app_dir: Path) -> str:
+    files = sorted(p.relative_to(app_dir) for p in app_dir.rglob("*") if p.is_file())
+    if not files:
+        raise BuildError("the frozen app folder holds no file")
+    for rel in files:
+        if NSIS_UNSAFE.search(str(rel)):
+            raise BuildError(f"a file name NSIS cannot take safely: {rel}")
+    folders = {parent for rel in files for parent in rel.parents if parent != Path(".")}
+    lines = ["; written by scripts/build_installer.py from the frozen app folder; do not edit"]
+    lines += ['Delete "$INSTDIR\\' + str(rel) + '"' for rel in files]
+    lines += ['RMDir "$INSTDIR\\' + str(folder) + '"' for folder in sorted(folders, key=lambda f: (-len(f.parts), str(f)))]
+    return "\n".join(lines) + "\n"
+```
+   (A first draft wrote `f'Delete "$INSTDIR\{rel}"'`; Python 3.14 warns `SyntaxWarning: "\{" is an invalid escape sequence`, so use concatenation or `"\\"`.) Output starts `Delete "$INSTDIR\_bz2.pyd"` and ends with `RMDir "$INSTDIR\PySide6"`, `RMDir "$INSTDIR\kicad_lib_manager"`, `RMDir "$INSTDIR\shiboken6"`; every `RMDir` is non-recursive, so a folder that still holds a user's file stays.
+2. In `Section "Uninstall"` replace the first three lines (`Delete ...APP_EXE`, `RMDir /r ..._internal`, `Delete uninstall.exe`) with `!include "${UNINSTALL_LIST}"` followed by `Delete "$INSTDIR\uninstall.exe"`. **Keep the explicit `Delete "$INSTDIR\${APP_EXE}"` line too** (a repeat of a listed file is harmless) so `test_uninstaller_removes_its_own_keys_and_shortcuts`, which counts that line once in the section text, passes unchanged. Add the `UNINSTALL_LIST` `!ifndef` guard beside the other three.
+3. **Upgrade and repair.** Files of an older build that the new build no longer has (a renamed `.pyd`, a dropped DLL) would stay and then make the new uninstaller's `RMDir "$INSTDIR"` fail. So in `Section "Install"` before the `File` line, when `$INSTDIR\uninstall.exe` exists:
+```nsis
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
+    Delete "$INSTDIR\uninstall.exe"
+  ${EndIf}
+  File /r "${DISTDIR}\*.*"
+```
+   `_?=` makes the uninstaller run in place so `ExecWait` returns when it is done (the usual NSIS idiom [ASSUMED: from NSIS documentation memory, not run here]); silent mode answers its settings question No, so settings and backups stay; its running-app check cannot fire because the installer's own check ran first. The CI check "upgrade over an older build" and "repair" (plan 21-09) are what proves it; it must compile the older installer with the same `/DUNINSTALL_LIST=`. Alternative if the owner dislikes running the old uninstaller: the installer writes its own file list to a text file and deletes by it on upgrade (more code, a path-traversal check on the list); not prototyped.
+4. The `File /r "${DISTDIR}\*.*"` line stays (one `File` line, so `test_no_bundled_git`'s rule on `File` lines holds).
+
+**Tests of `tests/test_installer_text.py` that change** (names and quoted constants are in the file):
+- `ALLOWED_RECURSIVE_DELETES` loses `'"$INSTDIR\\_internal"'`; only the two settings folders remain, so `RMDir /r` appears nowhere near `$INSTDIR`.
+- `test_upgrade_writes_files_before_the_version`: the assertions `remove = _position(install, 'RMDir /r "$INSTDIR\\_internal"')` and `assert install.count("RMDir /r") == 1` become: the `ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'` line comes before `File /r` which comes before `WriteUninstaller`, and `install.count("RMDir /r") == 0`.
+- `test_no_recursive_delete_outside_the_app_folders`: the last assertion (`uninstall.index("RMDir /r \"$INSTDIR\\_internal\"") < uninstall.index('RMDir "$INSTDIR"')`) becomes `uninstall.index('!include "${UNINSTALL_LIST}"') < uninstall.index('RMDir "$INSTDIR"')`; the "no wildcard Delete" and "only one plain `RMDir "$INSTDIR"`" assertions stay (the generated file is not part of the text read).
+- `test_no_bundled_git`: its forbidden list names `ExecWait`; allow exactly one, the line above, and keep `nsExec`, `Exec `, `inetc`, `NSISdl`, `InetLoad`, `winget`.
+- New tests in `tests/test_build_installer.py` for the generator: every file of a tree gets exactly one `Delete`, every folder one `RMDir`, deepest first; no `*`, no `/r`, no `..`; each line starts `Delete "$INSTDIR\` or `RMDir "$INSTDIR\`; a name with `$` or `"` refuses the build; the app exe is in the list; the makensis argv holds `/DUNINSTALL_LIST=` and the file exists before makensis runs.
+
+### Q6: CI on `windows-latest`
+
+- **MSVC:** the image (Windows Server 2025, image 20261129.346.1) has Visual Studio Enterprise 2022 17.14.37906.3 with `Microsoft.VisualStudio.Workload.NativeDesktop`, `VC.Tools.x86.x64` and Windows SDK 10.0.26100 [CITED: actions/runner-images Windows2025-Readme.md, fetched this session]. Nuitka found the Build Tools here without a Developer Command Prompt (`where cl` finds nothing in the shell that ran the builds, and the build used `cl 14.3`), so no `ilammy/msvc-dev-cmd` step (a third-party action the repo's test forbids) should be needed; that the runner's Enterprise edition is found the same way is [ASSUMED] and is exactly what the first `workflow_dispatch` dry run proves. `--msvc=14.3` makes a missing compiler fail loudly instead of falling back (the help text says the default without MSVC is a MinGW64 download).
+- **Time:** the standard runner for a public repository has 4 vCPU and 16 GB [CITED: GitHub docs "Supported runners and hardware resources", via search summary]; the repository is public. A cold `--jobs=4` build took 352 s here on a faster desktop CPU; plan **8 to 12 minutes** for the Nuitka step on the runner [ASSUMED]. The build job's `timeout-minutes: 45` in plan 21-09 is enough (tests about 3 min, pip install about 2 min including the Nuitka sdist, Nuitka 8 to 12, selftests under 1 min, NSIS about 1 min, check_installer a few minutes).
+- **Cache:** none. The warm build saved only 1 to 2 minutes, the local cache is 260 MB and a restored cache is one more input that could be poisoned. If wanted later, `actions/cache` (first-party, passes the `uses:` pin test) on `build/nuitka-cache/clcache` keyed by the hash of `requirements-build.txt`.
+- **`--assume-yes-for-downloads`:** not needed and not wanted. The script pre-places the hash-checked Dependency Walker zip; every other prompt is answered `no` by the closed stdin. The workflow needs no new step for it, but its network (`dependencywalker.com`) must be reachable from the runner; a failure there is a clear exit-2 line from the script.
+- **Python:** `actions/setup-python@v7` with `3.14` gives a standard CPython (Nuitka flavor `CPython Official` is what was measured). Long paths: the runner's checkout path is short; Nuitka's `.build` tree paths reach about 150 characters under `build\nuitka\KiCadLibraryManager.build\` plus the repository path, so a very long local clone path is a possible (untested) failure.
+
+### Q7: start time, Defender, installer size
+
+Covered in the spike results: selftest run time equal (about 1.2 s, 7 runs each), Defender clean for the folder and the installer, installer 24.2 MB (Nuitka) against 24.7 MB (PyInstaller, same commit, current spec) and the earlier spike's 21.6 MB for the hand-trimmed 70 MB PyInstaller folder. The selftest is a poor start-time probe (two windows, scans); no direct "time to first window" was measured. The exe is not byte-reproducible: two builds from the same sources and options produced different `KiCadLibraryManager.exe` hashes (the Windows default of `--reproducible=auto` is "no"), irrelevant because the published SHA-256 is of the one CI-built installer.
+
+### Q8: what else changes in plans 21-08 to 21-12 (read in full or by search)
+
+- **21-08 (first real build, owner checkpoint):** Task 2's "nine build packages" become **four** (Nuitka, setuptools, PySide6-Essentials, shiboken6) plus **one non-PyPI download** with its pinned SHA-256; the checkpoint text must say that Nuitka installs from a source archive (its build backend runs at install) and that the owner needs Visual Studio Build Tools 2022 with the C++ workload (present on this PC; add `Version C compiler: cl (cl 14.3).` from `nuitka --version` as the preflight, refusing with exit 2 when it is missing; the negative form of that line was not seen, so test the check with a fake). Task 1's tracer one-liner asserts `len(p)==9`; Task 3's acceptance `test ! -e env/Lib/site-packages/PyInstaller` becomes `Nuitka`; the SUMMARY records Nuitka, setuptools, makensis and MSVC versions and the Nuitka build time instead of "PyInstaller 1 minute"; the 600000 ms command timeout is too short for a cold local Nuitka build plus pip (about 8 to 10 minutes): run it in the background and wait for the end as the plan already allows. The two `selftest-1.txt`/`-2.txt` lines now say `selftest passed: 10 checks`.
+- **21-09 (release workflow, `check_installer.py`):** workflow structure, permissions, pins and the Git-hidden steps are unchanged. `check_installer.py`: the expectations "the exe and `_internal` exist" and "the exe, `_internal` and the shortcut are gone" become the exe, `python314.dll` and `PySide6\` (or any file of the list); the "older installer compiled from the same `dist/KiCadLibraryManager`" step must pass `/DUNINSTALL_LIST=<build/uninstall-files.nsh>`; the repair case (a user note in the install folder kept) and the upgrade case now also exercise the `ExecWait` of Q5. Add `QT_QPA_PLATFORM=offscreen` knowledge already present in the selftest (it sets it itself). `Install NSIS` stays; nothing to install for MSVC.
+- **21-10 (docs):** README's `## Development` paragraph names prerequisites: NSIS 3.12+, Visual Studio Build Tools 2022 with the "Desktop development with C++" workload (MSVC 14.3), network for pip and one hash-checked download; CLAUDE.md `## Repository Structure` names `packaging/nuitka-options.txt` instead of "the PyInstaller spec", and `tests/test_docs_split.py::test_claude_md_names_the_installer` pins the literal `packaging/kicad_lib_manager.spec` (quoted in the plan) which becomes `packaging/nuitka-options.txt`; `tests/test_notices.py` per Q2. REQUIREMENTS PKG-01 ("PyInstaller onedir"), the ROADMAP Phase 21 goal and success criterion 1, and STATE wording say Nuitka.
+- **21-11 (final checks, owner hand test):** the final fresh `scripts/build_installer.py` run is the first time the whole chain runs twice; the `release.yml` dry run is the first proof of MSVC on the runner (Assumption A12) and of the CI build time. The Q1 trim wording in the plan ("no `opengl32sw.dll`, no Qt translations ... one-line spec revert") now describes Nuitka's default; the revert is not a spec line: if the hand test shows a blank window on a real GPU or VM, the fallback is to add `PySide6\opengl32sw.dll` from the build venv with an `--include-data-files=<site-packages>\PySide6\opengl32sw.dll=opengl32sw.dll` option [ASSUMED: not tried]. The Smart App Control and SmartScreen text is unchanged (the exe is unsigned either way).
+- **21-12 (release decision):** no change.
+- **Already executed plans that need a follow-up plan:** 21-02 (`strip_bundle_from_path`, its tests, the `main()` import pin), 21-03 (frozen detection in `scan_cache` and `selftest`, `_app_dir`), 21-06 (script, spec, pins file, `test_packaging_files.py`, `test_build_installer.py`: the fake runner's step kinds `pyinstaller` and `version_info.txt` and the nine-pin fixtures), 21-07 (`installer.nsi`, `test_installer_text.py`), 21-01 (`THIRD-PARTY-NOTICES.txt`, `test_notices.py`).
+- **Tests of the build script to rewrite** (`tests/test_build_installer.py`, names verbatim): `test_build_runs_every_step_in_order` (kinds list `["venv", "pip install", "pip check", "pip list", "git", "pyinstaller", "selftest", "selftest-reuse", "makensis"...]` becomes two `pip install` kinds, `nuitka`, the dist move and the list file), `test_pyinstaller_failure`, `test_version_info_text_holds_the_version_and_name` and `test_version_info_is_written_before_the_freeze` (removed), the pin fixtures (`PINS`, `test_unpinned_build_requirement_refuses` uses `pyinstaller>=6`, `test_installed_version_differs_from_the_pin` uses `pyinstaller`), plus new ones: options file read and appended version args, stdin closed, `NUITKA_CACHE_DIR` set, Dependency Walker refused on a wrong hash and not fetched when present, crash report removed on failure, `dist/KiCadLibraryManager` exists after the move. `tests/test_packaging_files.py`: `EXPECTED_NAMES` is the four pins; `test_pyinstaller_is_the_measured_version` becomes a Nuitka pin test; the spec tests become options-file tests (`--mode=standalone`, no `--mode=onefile` or `--onefile`, `--windows-console-mode=disable`, `--enable-plugin=pyside6`, icon, the data lines, no `--assume-yes-for-downloads`, `--msvc=` present, entry never listed in the file).
+
+### New pitfalls specific to Nuitka
+
+1. **Unprompted download.** Without the pre-placed zip a build with closed stdin ends `FATAL: Nuitka does not work in '--mode=standalone' ... without dependency walker.`; with a terminal it asks and defaults to Yes. Fix: the script (Q3).
+2. **`sys.executable` is fake.** It is `<install>\python.exe`, not present. Never derive the install folder or a child command from it.
+3. **PATH.** PySide6's own import prepends `<install>\PySide6` in a compiled run as in a source run. Harmless here (no DLL in that folder); the selftest `folder` check guards it. Do not "fix" it by stripping at the top of `main()`: PySide6 loads later.
+4. **Crash report in the working directory** after any failed Nuitka run (`nuitka-crash-report.xml`).
+5. **`--msvc` unset:** Nuitka's default without MSVC is a MinGW64 download (help text). Always pass `--msvc=14.3`.
+6. **Source-archive install** executes the build backend; use `--no-build-isolation` with a pinned setuptools, or pip fetches unpinned build tools.
+7. **Git Bash mangles `/V2`-style arguments** when makensis is started by hand (`Can't open script "C:/Program Files/Git/V2"`); set `MSYS2_ARG_CONV_EXCL='*'`. The build script uses `subprocess` with a list, so it is not affected.
+8. **`.build` folder is 411 MB** and the local cache 260 MB: both under the ignored `build/`.
+
+### Assumptions Log (additions)
+
+| # | Claim | Section | Risk if Wrong |
+|---|-------|---------|---------------|
+| A12 | Nuitka finds Visual Studio 2022 Enterprise on `windows-latest` without a Developer Command Prompt step | Q6 | The first dry run fails at the C compiler; fix is a `vcvars` step written as a plain `run:` (no third-party action) |
+| A13 | A cold Nuitka step takes 8 to 12 minutes on the 4-vCPU runner | Q6 | Timeout 45 min still holds up to about 25 min; raise it if the dry run is slower |
+| A14 | My reading of the Nuitka Runtime Library Exception: an MIT app compiled with Nuitka needs no AGPL text or source offer | Q2 | The owner may want a stricter notice or legal advice; the text is quoted from the archive |
+| A15 | The ten Qt plugin DLLs of `imageformats`, `iconengines`, `tls` are not needed by the app (only relevant to the optional lean set; the recommendation keeps them) | Q3 | None while the default set is kept |
+| A16 | `ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'` returns after the old uninstaller finished, removes its own list, keeps settings (silent answer No) and leaves only `uninstall.exe` | Q5 | Upgrade leaves stale files or fails; plan 21-09's upgrade and repair checks are the proof; fallback is the file-list design |
+| A17 | `dependencywalker.com` keeps serving the same zip and is reachable from the runner | Q3, Q6 | The build stops with a clear exit-2 line; fallback is a cached artifact with the same hash |
+| A18 | The negative form of `nuitka --version`'s `Version C compiler:` line when MSVC is missing | Q8 | The preflight check misreads; test with a fake and rely on the compile-time `FATAL` |
+| A19 | `opengl32sw.dll` is not needed on real GPUs and VMs (same as A1; Nuitka's default also omits it) | Q8 | Blank or failed window on an odd GPU; hand test D-05 is the check; fallback in Q8 untested |
+| A20 | Nuitka 4.4.1 (four days old) is acceptable over 4.3.5 | Q1 | A late 4.4.x regression or a supply-chain surprise; pin is exact, rebuild with 4.3.5 after re-running the spike |
+
+### Open Questions
+
+**Resolutions (orchestrator, 2026-12-05):** Q1 `--msvc=14.3`. Q2 the default Qt plugin set. Q3 yes: `requirements-build.txt` carries `--hash=sha256:` lines for the four packages and the build installs with `--require-hashes` (the owner sees the hashes at the package checkpoint). Q4 download the Dependency Walker zip with the pinned SHA-256 into the build's Nuitka cache, never commit it; a hash mismatch refuses the build. Q5 yes: the frozen selftest gains a `notices` check through `notices.read_notices()`.
+
+1. **`--msvc=14.3` or `latest`?** Recommendation: `14.3` (README table: 14.3 is the supported pairing for Python 3.11 to 3.15; a missing version fails). Builds here used `latest`, which resolved to 14.3, and `14.3` was verified accepted in a small build.
+2. **Keep the default Qt plugins or take the 4 MB lean set?** Recommendation: default for 3.0.0.
+3. **Hash-pin the four build packages (`--require-hashes`)?** Not tested; optional hardening for the owner's checkpoint.
+4. **Commit the 468 KB Dependency Walker zip instead of downloading it?** Redistribution terms of that closed-source tool are unknown to me; recommendation: download with the pinned hash, do not commit.
+5. **Add `notices.read_notices()` to the frozen selftest?** Recommended (cheap); it is the one data lookup no frozen check covers.
+
+### Superseded by this addendum
+
+Standard Stack (PyInstaller rows, the nine-line `requirements-build.txt`), the Package Legitimacy Audit rows for PyInstaller and its dependencies, the Spike Results table (kept as the baseline), Pattern 2's detection expression, Pattern 3 (PATH strip, `APP_DIR`), Pattern 5's `_internal` bullets and the uninstaller bullet, Pattern 10's PyInstaller and `_internal` wording, Pattern 12 steps 2 and 4 and the spec code example, Pitfall 2, parts of Pitfalls 5 to 7 (`_internal`), Assumptions A1, A2 and A11, the Architecture diagram's "PyInstaller" box and `_internal` lines, the Runtime State Inventory's build-artifact row (adds `build/nuitka-cache/`), the Validation Architecture rows that name the spec and the nine pins, and the Security row "DLL search-path hijack through bundle folders on PATH" (now guarded by the selftest `folder` check rather than a strip). Environment Availability gains one row: **Microsoft C++ build tools (MSVC 14.3), available locally** (Visual Studio Build Tools 2022, toolset 14.39.33519) and on the runner image (Visual Studio Enterprise 2022 17.14), no fallback (a missing compiler blocks the build), and one non-PyPI download (Dependency Walker zip, sha256 above).
+
+### Sources (this addendum)
+
+- Primary (HIGH): the Nuitka 4.4.1 source archive from PyPI (sha256 above): `LICENSE-RUNTIME.txt`, `NOTICE.txt`, `README.rst` (Detecting Nuitka at run time, Standalone: Finding files, Windows standalone program redistribution), `nuitka/freezer/DllDependenciesWin32DependsExe.py`, `nuitka/utils/Download.py`, `setup.py`, `nuitka/build/static_src/HelpersStrings.c`, `hedley.h`, `incbin.h`; `nuitka --help` and `--enable-plugin=pyside6 --help`; PyPI JSON for nuitka, wheel, setuptools; pypistats.org recent downloads; the spike's own builds, probe, selftest runs, makensis `/WX` compile, 7-Zip listing and Defender scans.
+- Secondary (MEDIUM): `https://raw.githubusercontent.com/actions/runner-images/main/images/windows/Windows2025-Readme.md` (Visual Studio 2022 Enterprise, SDK, Python, no NSIS); GitHub documentation "Supported runners and hardware resources" (4 vCPU, 16 GB for public repositories, read through a search summary); `https://nuitka.net/changelog/Changelog.html` (4.4 notes, partly read).
+- Not used for any claim: the Nuitka commercial pages (the commercial licence concerns the paid add-on, not this build).
+
+### Scratch cleanup
+
+The scratch folder `<temp>/kicad-libmgr-21-nuitka/` (venvs, sources, builds, caches, installers, logs) is deleted at the end of the research. User-level leftovers: pip's cache holds the built Nuitka wheel and the PySide6 wheels, and Nuitka's default cache folder under the local app data may have been touched by the update check of `nuitka --version`. Nothing in `<repo>` changed except this file.
