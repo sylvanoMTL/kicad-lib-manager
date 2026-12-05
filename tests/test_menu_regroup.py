@@ -49,6 +49,7 @@ LAYOUT = [
     "Settings > KiCad Path Variables...",
     "Settings > Pin Atomic Libraries in KiCad...",
     "Help > User Guide",
+    "Help > Download Version...",
     "Help > ---",
     "Help > About",
 ]
@@ -76,7 +77,7 @@ MNEMONICS = {
     "KiCad": ["G", "R"],
     "Settings": ["L", "F", "V", "P"],
     "Settings > Library Folder": ["O", "N", "K", "L", "H"],
-    "Help": ["U", "A"],
+    "Help": ["U", "V", "A"],
 }
 
 # The actions moved from the old File menu or kept: path -> attribute of the window (the Recent submenu is a menu)
@@ -252,6 +253,7 @@ ENABLED_DURING_SCAN = {
     "Libraries > Library Catalog...",
     f"Settings > Library Folder > {SHOW_PLAIN}",
     "Help > User Guide",
+    "Help > Download Version...",
     "Help > About",
     "Settings > Library Folder",
 }
@@ -562,3 +564,13 @@ def test_claude_md_menu_bar_block_is_the_layout(make_menu_window):
     expected = {title: ", ".join(entries) for title, entries in shown.items()}
     expected["Settings"] = expected["Settings"].replace(SHOW_PLAIN, "Show Library Folder in Explorer")
     assert {match.group(1): match.group(2) for match in found} == expected
+
+
+def test_download_item_starts_hidden(make_menu_window):
+    """D-03: the Help item exists from the start, so the layout lists it, but shows only after a newer release was found."""
+    window = make_menu_window()
+    action = window._act_download_version
+    assert not action.isVisible()
+    assert plain_text(action.text()) == "Download Version..."
+    assert "browser" in action.toolTip()
+    assert "browser" in action.statusTip()
