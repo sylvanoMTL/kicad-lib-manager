@@ -339,9 +339,8 @@ def test_guard_files_import_only_the_standard_library():
     first = main.body[0]
     assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
     assert ast.unparse(first.value) == "_pyversion.require()"
-    # Phase 21: the PATH strip and the running-app marker run right after the check, then the startup import
+    # Phase 21: the running-app marker is created right after the check, then the startup import (no PATH edit: Nuitka)
     assert _imported_modules(main.body) == [
-        "kicad_lib_manager.procs:strip_bundle_from_path",
         "kicad_lib_manager.running_marker:create",
         "kicad_lib_manager.startup:run",
     ]

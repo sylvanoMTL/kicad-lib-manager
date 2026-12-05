@@ -1,10 +1,9 @@
 """The only module that starts a child process (Phase 15; streaming and cancellable since Phase 17).
 
 Every start passes the no-console-window flag on Windows, so no console flashes in a windowed or
-frozen app; argv is always a list, never a shell string. run_process runs a short child to its end;
+compiled app; argv is always a list, never a shell string. run_process runs a short child to its end;
 start_process starts a long one (a download) whose stderr is streamed line by line and whose whole
-process tree can be ended. It also keeps the bundle folders of a frozen build off the children's PATH.
-Stdlib only.
+process tree can be ended. Stdlib only.
 """
 
 import codecs
@@ -17,7 +16,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 # Callers catch timeouts and the like without importing subprocess
@@ -27,35 +26,6 @@ _LINE_SPLIT = re.compile(r"[\r\n]")
 _KEEP_LINES = 40
 # After the child has exited, how long a pipe held open by a grandchild is waited for
 _EXIT_GRACE = 2.0
-
-
-def strip_bundle_from_path(
-    environ: MutableMapping[str, str] | None = None, bundle: str | None = None
-) -> list[str]:
-    """Remove the frozen build's own folders from PATH and return the removed entries in order.
-
-    A frozen build puts its bundle folders on PATH, and every child process (git, kicad-cli, tasklist)
-    would inherit them and could load a DLL from there; PyInstaller's pitfalls page says to remove the
-    entries anchored in sys._MEIPASS before starting other programs. An entry is removed when it equals
-    the bundle folder or lies under it (letter case ignored where the system ignores it); a sibling whose
-    name only starts with the same text and empty entries stay. A source start (no bundle) changes nothing.
-    """
-    environ = os.environ if environ is None else environ
-    bundle = getattr(sys, "_MEIPASS", None) if bundle is None else bundle
-    if not bundle or "PATH" not in environ:
-        return []
-    anchor = os.path.normcase(os.path.abspath(bundle))
-    kept: list[str] = []
-    removed: list[str] = []
-    for entry in environ["PATH"].split(os.pathsep):
-        folder = os.path.normcase(os.path.abspath(entry)) if entry else ""
-        if folder and (folder == anchor or folder.startswith(anchor + os.sep)):
-            removed.append(entry)
-        else:
-            kept.append(entry)
-    if removed:
-        environ["PATH"] = os.pathsep.join(kept)
-    return removed
 
 
 def run_process(argv: Sequence[str], *, runner: Callable | None = None, **kwargs):

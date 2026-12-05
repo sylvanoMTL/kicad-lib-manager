@@ -5,12 +5,11 @@ under kicad_lib_manager/ starts a process on its own.
 """
 
 import ast
-import os
 import subprocess
 from pathlib import Path
 
 from kicad_lib_manager import procs
-from kicad_lib_manager.procs import run_process, strip_bundle_from_path
+from kicad_lib_manager.procs import run_process
 
 PACKAGE = Path(procs.__file__).resolve().parent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -113,45 +112,3 @@ def test_only_procs_starts_processes():
     assert scanned > 10
     assert not offenders, f"only procs.py may start a process: {offenders}"
 
-
-# -- the bundle folders stay off the children's PATH (Phase 21, T-21-05) ---------------------------
-
-
-def _bundle(tmp_path):
-    return str(tmp_path / "app" / "_internal")
-
-
-def test_strip_removes_the_bundle_entries(tmp_path):
-    bundle = _bundle(tmp_path)
-    inside, other, sibling = os.path.join(bundle, "PySide6"), "C:\\other", bundle + "2"
-    env = {"PATH": os.pathsep.join([inside, bundle, other, sibling, ""])}
-    removed = strip_bundle_from_path(environ=env, bundle=bundle)
-    assert removed == [inside, bundle]
-    assert env["PATH"].split(os.pathsep) == [other, sibling, ""]
-
-
-def test_strip_ignores_letter_case_on_windows(tmp_path):
-    bundle = _bundle(tmp_path)
-    shouted = bundle.upper()
-    env = {"PATH": os.pathsep.join([shouted, "C:\\other"])}
-    removed = strip_bundle_from_path(environ=env, bundle=bundle)
-    # os.path.normcase folds case on Windows only: on other systems a case-different entry is another folder
-    if os.path.normcase(shouted) == os.path.normcase(bundle):
-        assert removed == [shouted]
-        assert env["PATH"] == "C:\\other"
-    else:
-        assert removed == []
-        assert env["PATH"].split(os.pathsep) == [shouted, "C:\\other"]
-
-
-def test_strip_does_nothing_from_source(monkeypatch):
-    monkeypatch.delattr("sys._MEIPASS", raising=False)
-    env = {"PATH": os.pathsep.join(["a", "b"])}
-    assert strip_bundle_from_path(environ=env) == []
-    assert env == {"PATH": os.pathsep.join(["a", "b"])}
-
-
-def test_strip_handles_a_missing_path(tmp_path):
-    env = {"OTHER": "x"}
-    assert strip_bundle_from_path(environ=env, bundle=_bundle(tmp_path)) == []
-    assert env == {"OTHER": "x"}

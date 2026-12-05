@@ -2,8 +2,8 @@
 
 `--selftest` starts the real window offscreen on its own scratch collection, scans it and exits 0 or 1
 with one result line; it never touches the user's settings, KiCad config or collection. The entry file
-runs the Python check first, then keeps the bundle folders off PATH and creates the running-app marker,
-then dispatches to the selftest or to the normal start.
+runs the Python check first, then creates the running-app marker, then dispatches to the selftest or to
+the normal start. It edits no PATH: a Nuitka build leaves PATH as it was.
 """
 
 import os
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_manager import _pyversion, procs, running_marker, selftest
+from kicad_lib_manager import _pyversion, running_marker, selftest
 from kicad_lib_manager.widgets.log_panel import LogPanel
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -121,13 +121,12 @@ def test_log_panel_plain_text(qtbot):
     assert lines[0].endswith("a") and lines[1].endswith("b")
 
 
-def test_entry_strips_path_and_creates_the_marker_after_require(monkeypatch):
+def test_entry_creates_the_marker_after_require(monkeypatch):
     events = []
-    monkeypatch.setattr(procs, "strip_bundle_from_path", lambda *a, **k: events.append("strip") or [])
     monkeypatch.setattr(running_marker, "create", lambda *a, **k: events.append("marker") or False)
     code = _run_entry(monkeypatch, ["kicad_lib_manager.py"], events)
     assert code == 0
-    assert events == ["require", "strip", "marker", "startup"]
+    assert events == ["require", "marker", "startup"]
 
 
 # ── the saved scan across passes and runs (Phase 21 plan 03) ─────────
