@@ -76,9 +76,67 @@ class GitRun:
         return "\n".join(part for part in (self.stdout.strip(), self.stderr.strip()) if part)
 
 
+_GIT_KEY = r"SOFTWARE\GitForWindows"
+
+
+def _read_git_install_path(hive_name: str) -> str | None:
+    """The InstallPath value of Git for Windows in one hive ("HKCU" or "HKLM"), read through the 64-bit view; None when absent."""
+    try:
+        import winreg
+
+        hive = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}[hive_name]
+        with winreg.OpenKey(hive, _GIT_KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            value, _kind = winreg.QueryValueEx(key, "InstallPath")
+    except (OSError, ImportError, KeyError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def installed_git(
+    *,
+    read_install_path: Callable[[str], str | None] | None = None,
+    environ: Mapping[str, str] | None = None,
+    exists: Callable[[str], bool] | None = None,
+    platform: str | None = None,
+) -> str | None:
+    """Where Git for Windows is when it is not on PATH, in the installer's order (packaging/detect.nsh, plan 21-07).
+
+    The user's and then the machine's GitForWindows InstallPath (64-bit registry view), then Program Files, then
+    the per-user Programs folder; only an existing cmd\\git.exe counts. Other systems look nowhere. Never raises.
+    """
+    if (sys.platform if platform is None else platform) != "win32":
+        return None
+    read = _read_git_install_path if read_install_path is None else read_install_path
+    env = os.environ if environ is None else environ
+    is_file = os.path.isfile if exists is None else exists
+    candidates: list[str] = []
+    for hive in ("HKCU", "HKLM"):
+        try:
+            install = read(hive)
+        except OSError:
+            install = None
+        if install:
+            candidates.append(os.path.join(install, "cmd", "git.exe"))
+    program_files = env.get("ProgramW6432") or env.get("ProgramFiles")
+    if program_files:
+        candidates.append(os.path.join(program_files, "Git", "cmd", "git.exe"))
+    local = env.get("LOCALAPPDATA")
+    if local:
+        candidates.append(os.path.join(local, "Programs", "Git", "cmd", "git.exe"))
+    for candidate in candidates:
+        try:
+            if is_file(candidate):
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def find_git(repo_root: Path, *, which: Callable[[str], str | None] | None = None) -> Path | Issue:
-    """Resolve git once; a git found inside the repository is refused, never run."""
+    """Resolve git once: PATH first, then the installer's places; a git found inside the repository is refused, never run."""
     found = (which or shutil.which)("git")  # looked up per call, so a test can replace shutil.which
+    if not found and which is None:
+        found = installed_git()  # looked up per call, so the conftest guard applies
     if not found:
         return Issue(Severity.WARNING, "git.not_found", "git was not found on PATH")
     path = Path(found).resolve()

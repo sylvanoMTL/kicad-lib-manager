@@ -758,6 +758,25 @@ def _no_start_git_check(monkeypatch):
     return guard
 
 
+@pytest.fixture(autouse=True)
+def _no_installed_git(monkeypatch):
+    """No test reads the real registry or finds this machine's Git outside PATH (Phase 21, T-21-13).
+
+    `gitops.installed_git` answers None in every test; a test that hides Git with a `shutil.which` stand-in
+    keeps working. The tests of the fallback call `guard.real` with a fake registry reader, environment and
+    file check.
+    """
+    from kicad_lib_manager import gitops
+
+    guard = SimpleNamespace(real=gitops.installed_git)
+
+    def nothing(**kwargs):
+        return None
+
+    monkeypatch.setattr(gitops, "installed_git", nothing)
+    return guard
+
+
 @pytest.fixture
 def make_project():
     """A function making a folder a KiCad project: make(folder, name="proj") writes <name>.kicad_pro and returns the folder.

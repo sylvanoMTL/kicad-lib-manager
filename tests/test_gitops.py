@@ -6,6 +6,7 @@ superproject and checks that a full probe plus commit changes no remote ref.
 
 import ast
 import inspect
+import os
 import subprocess
 from pathlib import Path
 
@@ -207,6 +208,105 @@ def test_find_git_refuses_inside_repo(tmp_path):
     assert isinstance(none, Issue) and none.code == "git.not_found"
     assert isinstance(refused, Issue) and refused.code == "git.inside_repo"
     assert found == outside.resolve()
+
+
+# -- where the installer finds Git when PATH has none (Phase 21, orchestrator decision 5) ----------
+
+
+def _exe(*parts: str) -> str:
+    return os.path.join(*parts, "cmd", "git.exe")
+
+
+def _installed(real, present, *, hkcu=None, hklm=None, environ=None, platform="win32", reads=None):
+    """Call the real installed_git over a fake registry, environment and file system (a set of path strings)."""
+    values = {"HKCU": hkcu, "HKLM": hklm}
+
+    def read(hive):
+        if reads is not None:
+            reads.append(hive)
+        value = values[hive]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    return real(read_install_path=read, environ=environ or {}, exists=lambda path: path in present, platform=platform)
+
+
+def test_hkcu_wins_over_hklm(_no_installed_git):
+    user, machine = "U:\\Git", "M:\\Git"
+    present = {_exe(user), _exe(machine)}
+    assert _installed(_no_installed_git.real, present, hkcu=user, hklm=machine) == _exe(user)
+
+
+def test_hklm_when_hkcu_has_no_git(_no_installed_git):
+    user, machine = "U:\\Git", "M:\\Git"
+    assert _installed(_no_installed_git.real, {_exe(machine)}, hkcu=user, hklm=machine) == _exe(machine)
+    assert _installed(_no_installed_git.real, {_exe(machine)}, hkcu=None, hklm=machine) == _exe(machine)
+
+
+def test_program_files_when_the_registry_has_none(_no_installed_git):
+    environ = {"ProgramW6432": "P:\\Programs64", "ProgramFiles": "P:\\Programs32"}
+    present = {_exe("P:\\Programs64", "Git"), _exe("P:\\Programs32", "Git")}
+    found = _installed(_no_installed_git.real, present, environ=environ)
+    assert found == _exe("P:\\Programs64", "Git")
+    only_plain = {os.path.join("P:\\Programs32", "Git", "cmd", "git.exe")}
+    assert _installed(_no_installed_git.real, only_plain, environ={"ProgramFiles": "P:\\Programs32"}) == next(iter(only_plain))
+
+
+def test_local_appdata_last(_no_installed_git):
+    environ = {"ProgramW6432": "P:\\Programs64", "LOCALAPPDATA": "L:\\Local"}
+    per_user = os.path.join("L:\\Local", "Programs", "Git", "cmd", "git.exe")
+    program_files = os.path.join("P:\\Programs64", "Git", "cmd", "git.exe")
+    assert _installed(_no_installed_git.real, {per_user}, environ=environ) == per_user
+    assert _installed(_no_installed_git.real, {per_user, program_files}, environ=environ) == program_files
+
+
+def test_nothing_found_is_none(_no_installed_git):
+    environ = {"ProgramW6432": "P:\\Programs64", "LOCALAPPDATA": "L:\\Local"}
+    assert _installed(_no_installed_git.real, set(), hkcu="U:\\Git", hklm="M:\\Git", environ=environ) is None
+
+
+def test_a_failing_registry_read_is_skipped(_no_installed_git):
+    machine = "M:\\Git"
+    found = _installed(_no_installed_git.real, {_exe(machine)}, hkcu=OSError("no key"), hklm=machine)
+    assert found == _exe(machine)
+
+
+def test_other_systems_look_nowhere(_no_installed_git):
+    reads = []
+    environ = {"ProgramFiles": "P:\\Programs", "LOCALAPPDATA": "L:\\Local"}
+    present = {os.path.join("P:\\Programs", "Git", "cmd", "git.exe")}
+    assert _installed(_no_installed_git.real, present, hkcu="U:\\Git", environ=environ, platform="linux", reads=reads) is None
+    assert reads == []
+
+
+def test_find_git_falls_back_when_path_has_none(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    outside = tmp_path / "tools" / "git.exe"
+    monkeypatch.setattr(gitops.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gitops, "installed_git", lambda **kwargs: str(outside))
+    assert find_git(repo) == outside.resolve()
+
+
+def test_find_git_refuses_a_fallback_git_inside_the_repository(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    inside = repo / "Git" / "cmd" / "git.exe"
+    monkeypatch.setattr(gitops.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gitops, "installed_git", lambda **kwargs: str(inside))
+    refused = find_git(repo)
+    assert isinstance(refused, Issue) and refused.code == "git.inside_repo"
+
+
+def test_an_injected_which_never_uses_the_fallback(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gitops, "installed_git", lambda **kwargs: calls.append(1) or str(tmp_path / "git.exe"))
+    missing = find_git(tmp_path / "repo", which=lambda name: None)
+    assert isinstance(missing, Issue) and missing.code == "git.not_found"
+    assert calls == []
+
+
+def test_tests_never_reach_the_registry():
+    assert gitops.installed_git() is None
 
 
 # -- source-level guards -------------------------------------------------------
