@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 6
+current_plan: 7
 status: executing
-stopped_at: Completed 21-05-PLAN.md
-last_updated: "2026-12-05T18:57:51.998Z"
+stopped_at: Completed 21-06-PLAN.md
+last_updated: "2026-12-05T19:06:18.868Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: a7e73e088367fe818b549f216d5f982e70818042
+state_head: 77f26ffdf5f26a0e7706f10f5f32033b641da821
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 137
-  completed_plans: 130
+  completed_plans: 131
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 6
+Current Plan: 7
 Total Plans in Phase: 12
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -174,6 +174,7 @@ Progress: [█████████░] 88%
 | Phase 21 P03 | 25 min | 2 tasks | 6 files |
 | Phase 21 P04 | 30 min | 2 tasks | 8 files |
 | Phase 21 P05 | 35 min | 2 tasks | 10 files |
+| Phase 21 P06 | 22 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -327,6 +328,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-04: find_git falls back to the installer's places only when no which is injected; start Git line only for missing or too old Git
 - [Phase 21]: 21-05: only a strictly newer stable release gives the start log line and the Help item; every other answer is silent; the page address is built from the checked tag, never taken from the answer
 - [Phase 21]: 21-05: the Help item Download Version... exists hidden from the start (mnemonic V) so the layout lists it; a scan-state test shows it first because Qt reports a hidden action as disabled
+- [Phase 21]: 21-06: the build also checks the frozen app for every notice file (any notices folder under dist/KiCadLibraryManager), so a spec that loses LICENSE fails the build
+- [Phase 21]: 21-06: build-env is stamped with the sha256 of requirements-build.txt; a matching stamp skips pip install and pip check, pip list is always compared with the pins
 
 ### Pending Todos
 
@@ -382,8 +385,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T18:57:35.710Z
-Stopped at: Completed 21-05-PLAN.md
+Last session: 2026-12-05T19:06:15.358Z
+Stopped at: Completed 21-06-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
