@@ -1,6 +1,6 @@
-"""Text checks of the build pins, the PyInstaller spec and the ignore rules (Phase 21, PKG-01).
+"""Text checks of the build pins, the Nuitka options file and the ignore rules (Phase 21, PKG-01).
 
-Nothing here runs PyInstaller: the files are read as text, and a commented line never satisfies a check.
+Nothing here runs Nuitka: the files are read as text, and a commented line never satisfies a check.
 """
 
 import re
@@ -8,7 +8,7 @@ import re
 from runfixtures import REPO_ROOT
 
 PIN = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)")
-SPEC = REPO_ROOT / "packaging" / "kicad_lib_manager.spec"
+OPTIONS = REPO_ROOT / "packaging" / "nuitka-options.txt"
 EXPECTED_NAMES = {
     "pyside6-essentials", "shiboken6", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pefile",
     "pywin32-ctypes", "packaging", "setuptools",
@@ -24,10 +24,10 @@ def _pins() -> dict[str, str]:
     return {PIN.fullmatch(line).group(1).lower().replace("_", "-"): PIN.fullmatch(line).group(2) for line in _pin_lines()}
 
 
-def _spec_code() -> str:
-    """The spec without its comment lines."""
-    lines = SPEC.read_text(encoding="utf-8").splitlines()
-    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+def _options() -> list[str]:
+    """The option lines of packaging/nuitka-options.txt (comment and blank lines left out)."""
+    text = OPTIONS.read_text(encoding="utf-8")
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
 def test_build_pins_are_exact():
@@ -52,48 +52,52 @@ def test_pyinstaller_is_the_measured_version():
     assert _pins()["pyinstaller"] == "6.22.3"
 
 
-def test_spec_builds_onedir_without_upx():
-    code = _spec_code()
-    assert "exclude_binaries=True" in code
-    assert "COLLECT(" in code
-    assert "upx=True" not in code
-    assert code.count("upx=False") >= 2
-    assert "onefile" not in code.lower()
+def test_options_build_a_standalone_folder():
+    options = _options()
+    assert "--mode=standalone" in options
+    assert not [line for line in options if line.startswith(("--mode=onefile", "--onefile"))]
+    assert not [line for line in options if "assume-yes" in line]
 
 
-def test_spec_is_windowed():
-    assert "console=False" in _spec_code()
+def test_options_are_windowed_with_the_pyside6_plugin():
+    options = _options()
+    assert "--windows-console-mode=disable" in options
+    assert "--enable-plugin=pyside6" in options
+    # the default Qt plugin set is kept
+    assert not [line for line in options if "qt-plugins" in line]
 
 
-def test_spec_hidden_import_is_the_build_info():
-    assert 'hiddenimports=["kicad_lib_manager._build_info"]' in _spec_code()
+def test_options_ship_resources_notices_and_licence():
+    options = _options()
+    assert "--include-package=kicad_lib_manager" in options
+    assert "--include-data-dir=kicad_lib_manager/resources=kicad_lib_manager/resources" in options
+    assert "--include-data-files=LICENSE=kicad_lib_manager/resources/notices/LICENSE" in options
 
 
-def test_spec_ships_resources_notices_and_licence():
-    code = _spec_code()
-    assert '(res, "kicad_lib_manager/resources")' in code
-    assert '"LICENSE"' in code
-    assert '"kicad_lib_manager/resources/notices"' in code
+def test_options_name_the_exe_folder_and_compiler():
+    options = _options()
+    for wanted in (
+        "--output-dir=build/nuitka", "--output-folder-name=KiCadLibraryManager", "--output-filename=KiCadLibraryManager.exe",
+        "--msvc=14.3", "--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico", "--update-check=never",
+        "--company-name=sylvanoMTL", "--product-name=KiCad Library Manager", "--file-description=KiCad Library Manager",
+    ):
+        assert wanted in options
 
 
-def test_spec_trims_software_opengl_and_translations():
-    code = _spec_code()
-    assert "opengl32sw.dll" in code
-    assert "translations" in code
+def test_options_never_list_the_entry_or_the_version():
+    options = _options()
+    assert not [line for line in options if line.endswith(".py")]
+    assert not [line for line in options if line.startswith(("--file-version", "--product-version"))]
 
 
-def test_spec_entry_icon_and_version():
-    code = _spec_code()
-    assert "kicad_lib_manager.py" in code
-    assert "app_icon.ico" in code
-    assert "version_info.txt" in code
-    assert 'name="KiCadLibraryManager"' in code
+def test_options_bundle_no_git():
+    text = " ".join(_options()).lower()
+    assert "git.exe" not in text
+    assert "git\\cmd" not in text and "git/cmd" not in text
 
 
-def test_spec_bundles_no_git():
-    code = _spec_code().lower()
-    assert "git.exe" not in code
-    assert "git\\cmd" not in code and "git/cmd" not in code
+def test_no_spec_file():
+    assert not (REPO_ROOT / "packaging" / "kicad_lib_manager.spec").exists()
 
 
 def test_build_output_is_ignored():

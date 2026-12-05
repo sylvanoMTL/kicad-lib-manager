@@ -1,0 +1,19 @@
+# Nuitka options of KiCad Library Manager, one per line (read by scripts/build_installer.py).
+# Paths are relative to the repository root, the folder the build script runs Nuitka in.
+--mode=standalone
+--enable-plugin=pyside6
+--windows-console-mode=disable
+--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico
+--include-package=kicad_lib_manager
+--include-data-dir=kicad_lib_manager/resources=kicad_lib_manager/resources
+--include-data-files=LICENSE=kicad_lib_manager/resources/notices/LICENSE
+--output-dir=build/nuitka
+--output-folder-name=KiCadLibraryManager
+--output-filename=KiCadLibraryManager.exe
+--msvc=14.3
+--company-name=sylvanoMTL
+--product-name=KiCad Library Manager
+--file-description=KiCad Library Manager
+--copyright=MIT licence; see Help > About > Licences
+--update-check=never
+--report=build/nuitka-report.xml

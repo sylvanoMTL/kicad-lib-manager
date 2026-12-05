@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The one local build command: freeze KiCad Library Manager with PyInstaller and compile the NSIS installer.
+"""The one local build command: compile KiCad Library Manager with Nuitka and build the NSIS installer.
 
 Usage:
     env/Scripts/python.exe scripts/build_installer.py [--no-installer] [--clean]
@@ -7,25 +7,26 @@ Usage:
 Steps (each one stops the build with one plain line when it fails):
     1. Check the prerequisites before anything runs: kicad_lib_manager/_version.py equals pyproject.toml,
        requirements-build.txt holds exact name==version pins that match the dev pin of requirements.txt,
-       LICENSE and every notice file of the app exist and are not empty, and makensis can be found
-       (not with --no-installer).
+       packaging/nuitka-options.txt is a standalone (never onefile) options file, LICENSE and every notice
+       file of the app exist and are not empty, and makensis can be found (not with --no-installer).
     2. Prepare the pinned build environment build-env/ (never the project's env/): create it, install
        requirements-build.txt with --no-deps, run pip check, and compare what pip list shows with the pins.
-    3. Write kicad_lib_manager/_build_info.py (git-ignored, deleted again after the freeze) and
-       build/version_info.txt.
-    4. Freeze the app from packaging/kicad_lib_manager.spec into dist/KiCadLibraryManager/ and check that
-       the frozen app holds every notice file.
-    5. Run the frozen --selftest twice on one folder; the second run must reuse the first run's saved scan.
+    3. Write kicad_lib_manager/_build_info.py (git-ignored, deleted again after the compile).
+    4. Compile the app with Nuitka standalone from packaging/nuitka-options.txt (stdin closed, the Nuitka
+       cache under build/nuitka-cache), move build/nuitka/KiCadLibraryManager.dist to
+       dist/KiCadLibraryManager/ and check that the compiled app holds every notice file.
+    5. Run the compiled --selftest twice on one folder; the second run must reuse the first run's saved scan.
     6. Compile packaging/installer.nsi into dist/KiCad-Library-Manager-<version>-setup.exe.
     7. Write <installer>.sha256 and print the two paths and the installer size.
 
 --no-installer stops after step 5 (no makensis needed). --clean deletes build/ and dist/ first.
 An installer or checksum of an earlier run is removed before the build starts and again when the build fails,
-so a failed run never leaves a file under the final installer name.
+so a failed run never leaves a file under the final installer name. A failed Nuitka run also loses the
+nuitka-crash-report.xml it wrote into the repository root.
 
-Exit codes: 0 built; 1 a build step failed (PyInstaller, the frozen selftest, makensis, an empty scan hash,
+Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, makensis, an empty scan hash,
 pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
-pin or from what build-env holds, a missing notice file, no makensis).
+pin or from what build-env holds, a bad options file, a missing notice file, no makensis).
 Standard library only.
 """
 
@@ -52,6 +53,16 @@ BUILD_PINS = "requirements-build.txt"
 SELFTEST_TIMEOUT = 300
 PIP_TIMEOUT = 900
 FREEZE_TIMEOUT = 1800
+NUITKA_OPTIONS = "packaging/nuitka-options.txt"
+NUITKA_OUTPUT = "build/nuitka"
+NUITKA_CACHE = "build/nuitka-cache"
+CRASH_REPORT = "nuitka-crash-report.xml"
+ENTRY = "kicad_lib_manager.py"
+# The lines the options file must hold (the names the installer, the shortcut and the checks rely on)
+REQUIRED_OPTIONS = (
+    "--mode=standalone", "--enable-plugin=pyside6", "--windows-console-mode=disable", "--include-package=kicad_lib_manager",
+    f"--output-dir={NUITKA_OUTPUT}", f"--output-folder-name={APP_EXE}", f"--output-filename={APP_EXE}.exe",
+)
 MAKENSIS_TIMEOUT = 600
 STAMP_NAME = "requirements-build.sha256"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
@@ -162,6 +173,39 @@ def check_notices(root: Path) -> None:
             raise BuildError(f"{shown} is missing or empty; the app must ship {name}", 2)
 
 
+def read_nuitka_options(path: Path) -> list[str]:
+    """The option lines of the Nuitka options file, each kept whole as one argv item; a wrong file is a BuildError of code 2."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise BuildError(f"cannot read {NUITKA_OPTIONS}: {error.strerror or error}", 2) from error
+    options = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not line.startswith("--"):
+            raise BuildError(f"{NUITKA_OPTIONS} holds {line!r}, which is not an option (the script adds the entry file itself)", 2)
+        if line.startswith(("--onefile", "--mode=")) and line != "--mode=standalone":
+            raise BuildError(f"{NUITKA_OPTIONS} holds {line!r}; the app is built as a standalone folder so that Qt stays separate files", 2)
+        if line.startswith("--assume-yes"):
+            raise BuildError(f"{NUITKA_OPTIONS} holds {line!r}; Nuitka must never download anything on its own", 2)
+        if line.startswith(("--file-version", "--product-version")):
+            raise BuildError(f"{NUITKA_OPTIONS} holds {line!r}; the script sets the version from kicad_lib_manager/_version.py", 2)
+        options.append(line)
+    for wanted in REQUIRED_OPTIONS:
+        if wanted not in options:
+            raise BuildError(f"{NUITKA_OPTIONS} has no {wanted} line", 2)
+    if not any(line.startswith("--msvc=") and len(line) > len("--msvc=") for line in options):
+        raise BuildError(f"{NUITKA_OPTIONS} has no --msvc= line (without it Nuitka may download a MinGW compiler)", 2)
+    return options
+
+
+def nuitka_command(build_python: Path, options: Sequence[str], version: str) -> list[str]:
+    """The Nuitka command: the options of the file, the two version options and the entry file."""
+    return [str(build_python), "-m", "nuitka", *options, f"--file-version={version}.0", f"--product-version={version}.0", ENTRY]
+
+
 def find_makensis(environ: Mapping[str, str], which: Callable[[str], str | None] | None = None, exists: Callable[[str], bool] = os.path.isfile) -> Path | None:
     """makensis: the MAKENSIS variable, then PATH, then NSIS under ProgramFiles(x86) and ProgramFiles."""
     named = environ.get("MAKENSIS")
@@ -182,11 +226,11 @@ def find_makensis(environ: Mapping[str, str], which: Callable[[str], str | None]
 # ---- running commands ----
 
 def default_runner(argv: Sequence[str], *, cwd: Path | None = None, env: Mapping[str, str] | None = None, timeout: float | None = None):
-    """Run a command and return the CompletedProcess; never raises for a failing command or a timeout."""
+    """Run a command with stdin closed (Nuitka must never wait on a prompt) and return the CompletedProcess; never raises for a failing command or a timeout."""
     try:
         return subprocess.run(
             list(argv), cwd=cwd, env=None if env is None else dict(env), timeout=timeout,
-            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired as error:
         return subprocess.CompletedProcess(list(argv), 124, "", f"timed out after {timeout} s ({error.cmd[0] if error.cmd else ''})")
@@ -280,7 +324,7 @@ def write_build_info(root: Path, version: str, runner: Runner, code_hash: Callab
     package = root / "kicad_lib_manager"
     scan_hash = code_hash(package)
     if not scan_hash or not re.fullmatch(r"[0-9a-f]+", scan_hash):
-        raise BuildError("the scan code of the package could not be hashed (empty scan hash), so the frozen app could not reuse a saved scan")
+        raise BuildError("the scan code of the package could not be hashed (empty scan hash), so the compiled app could not reuse a saved scan")
     commit = "unknown"
     try:
         result = runner(["git", "rev-parse", "--short", "HEAD"], cwd=root, timeout=60)
@@ -293,38 +337,6 @@ def write_build_info(root: Path, version: str, runner: Runner, code_hash: Callab
     path = package / "_build_info.py"
     path.write_text(build_info_text(version, scan_hash, stamp, commit, module_names(package)), encoding="utf-8", newline="\n")
     return path
-
-
-def version_info_text(version: str) -> str:
-    """The PyInstaller VSVersionInfo literal for the exe's version resource."""
-    numbers = tuple(int(part) for part in version.split(".")) + (0,)
-    return f"""VSVersionInfo(
-  ffi=FixedFileInfo(
-    filevers={numbers},
-    prodvers={numbers},
-    mask=0x3f,
-    flags=0x0,
-    OS=0x40004,
-    fileType=0x1,
-    subtype=0x0,
-    date=(0, 0)
-  ),
-  kids=[
-    StringFileInfo([
-      StringTable('040904B0', [
-        StringStruct('CompanyName', 'sylvanoMTL'),
-        StringStruct('FileDescription', 'KiCad Library Manager'),
-        StringStruct('FileVersion', '{version}'),
-        StringStruct('InternalName', 'KiCadLibraryManager'),
-        StringStruct('LegalCopyright', 'MIT licence; see Help > About > Licences'),
-        StringStruct('OriginalFilename', 'KiCadLibraryManager.exe'),
-        StringStruct('ProductName', 'KiCad Library Manager'),
-        StringStruct('ProductVersion', '{version}')])
-    ]),
-    VarFileInfo([VarStruct('Translation', [1033, 1200])])
-  ]
-)
-"""
 
 
 def sha256_line(path: Path) -> str:
@@ -379,28 +391,28 @@ def _remove_tree(path: Path) -> None:
 
 
 def check_frozen_notices(app_dir: Path) -> None:
-    """Every notice file must be inside the frozen app, in a folder named notices."""
+    """Every notice file must be inside the compiled app, in a folder named notices."""
     for name in NOTICE_FILES:
         found = [p for p in app_dir.rglob(name) if p.parent.name == "notices" and p.is_file() and p.stat().st_size > 0]
         if not found:
-            raise BuildError(f"the frozen app does not hold {name} in its notices folder; check the datas of packaging/kicad_lib_manager.spec")
+            raise BuildError(f"the compiled app does not hold {name} in its notices folder; check the --include-data options of packaging/nuitka-options.txt")
 
 
 def _run_selftests(runner: Runner, exe: Path, work: Path, build_dir: Path, environ: Mapping[str, str]) -> None:
-    """The frozen --selftest twice on one folder; the second run must reuse the first run's saved scan."""
+    """The compiled --selftest twice on one folder; the second run must reuse the first run's saved scan."""
     _remove_tree(work)
     try:
         for number, extra in ((1, []), (2, ["--selftest-expect-reuse"])):
             report = build_dir / f"selftest-{number}.txt"
             report.unlink(missing_ok=True)
-            result = _run(runner, [exe, "--selftest", "--selftest-dir", work, "--selftest-report", report, *extra], "the frozen selftest", env=dict(environ), timeout=SELFTEST_TIMEOUT)
+            result = _run(runner, [exe, "--selftest", "--selftest-dir", work, "--selftest-report", report, *extra], "the compiled selftest", env=dict(environ), timeout=SELFTEST_TIMEOUT)
             try:
                 lines = [line.strip() for line in report.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
             except OSError:
                 lines = []
             line = lines[0] if lines else _last_line(result)
             if result.returncode != 0 or not line.startswith("selftest passed:"):
-                raise BuildError(f"the frozen selftest (run {number} of 2) failed: {line}")
+                raise BuildError(f"the compiled selftest (run {number} of 2) failed: {line}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -411,6 +423,7 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     pins = read_pins(root / BUILD_PINS)
     check_dev_pin(pins, root)
     check_notices(root)
+    options = read_nuitka_options(root / NUITKA_OPTIONS)
     makensis = None
     if not args.no_installer:
         makensis = find_makensis(environ)
@@ -424,25 +437,32 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     _remove_outputs(installer)
     build_python = ensure_build_env(root, runner, python, pins)
     build_dir.mkdir(exist_ok=True)
-    (build_dir / "version_info.txt").write_text(version_info_text(version), encoding="utf-8", newline="\n")
     info = root / "kicad_lib_manager" / "_build_info.py"
-    freeze_env = {**environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    nuitka_env = {**environ, "PYTHONDONTWRITEBYTECODE": "1", "NUITKA_CACHE_DIR": str(root / NUITKA_CACHE)}
+    built = root / NUITKA_OUTPUT / f"{APP_EXE}.dist"
+    _remove_tree(built)
     try:
         write_build_info(root, version, runner, code_hash)
-        spec = root / "packaging" / "kicad_lib_manager.spec"
-        result = _run(runner, [build_python, "-m", "PyInstaller", "--noconfirm", "--clean", "--distpath", dist, "--workpath", build_dir / "pyinstaller", spec], "PyInstaller", cwd=root, env=freeze_env, timeout=FREEZE_TIMEOUT)
+        result = _run(runner, nuitka_command(build_python, options, version), "Nuitka", cwd=root, env=nuitka_env, timeout=FREEZE_TIMEOUT)
     finally:
         info.unlink(missing_ok=True)
+    if result.returncode != 0:
+        (root / CRASH_REPORT).unlink(missing_ok=True)
+        raise BuildError(f"Nuitka failed (exit {result.returncode}): {_last_line(result)}")
+    if not (built / f"{APP_EXE}.exe").is_file():
+        raise BuildError(f"Nuitka did not write {APP_EXE}.exe")
     app_dir = dist / APP_EXE
     exe = app_dir / f"{APP_EXE}.exe"
-    if result.returncode != 0:
-        raise BuildError(f"PyInstaller failed (exit {result.returncode}): {_last_line(result)}")
-    if not exe.is_file():
-        raise BuildError(f"PyInstaller did not write {exe.name}")
+    _remove_tree(app_dir)
+    try:
+        dist.mkdir(exist_ok=True)
+        shutil.move(str(built), str(app_dir))
+    except OSError as error:
+        raise BuildError(f"cannot move {built} to {app_dir}: {error.strerror or error}") from error
     check_frozen_notices(app_dir)
     _run_selftests(runner, exe, build_dir / "selftest", build_dir, environ)
     if args.no_installer:
-        print(f"Frozen app: {app_dir}")
+        print(f"Compiled app: {app_dir}")
         return 0
     result = _run(runner, [makensis, "/V2", f"/DAPPVERSION={version}", f"/DDISTDIR={app_dir}", f"/DOUTDIR={dist}", root / "packaging" / "installer.nsi"], "makensis", cwd=root / "packaging", env=dict(environ), timeout=MAKENSIS_TIMEOUT)
     if result.returncode != 0:
@@ -458,8 +478,8 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
 def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT, runner: Runner | None = None,
          environ: Mapping[str, str] | None = None, code_hash: Callable[[Path], str] | None = None,
          python: str = sys.executable) -> int:
-    parser = argparse.ArgumentParser(prog="build_installer.py", description="Build the frozen app and the Windows installer.")
-    parser.add_argument("--no-installer", action="store_true", help="freeze the app and run the frozen selftest only; no makensis needed")
+    parser = argparse.ArgumentParser(prog="build_installer.py", description="Build the compiled app and the Windows installer.")
+    parser.add_argument("--no-installer", action="store_true", help="compile the app and run the compiled selftest only; no makensis needed")
     parser.add_argument("--clean", action="store_true", help="delete build/ and dist/ before the build")
     try:
         args = parser.parse_args(argv)

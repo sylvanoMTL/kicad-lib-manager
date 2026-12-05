@@ -1,6 +1,6 @@
 """Tests for scripts/build_installer.py, the one local build command (Phase 21, PKG-01 and the build half of PKG-07).
 
-No test starts a real venv, pip, git, PyInstaller or makensis: a fake runner answers every command and records it.
+No test starts a real venv, pip, git, Nuitka or makensis: a fake runner answers every command and records it.
 """
 
 import ast
@@ -41,6 +41,26 @@ pywin32-ctypes==0.2.3
 packaging==26.4
 setuptools==84.2.1
 """
+OPTIONS = """# Nuitka options of KiCad Library Manager, one per line (read by scripts/build_installer.py).
+# Paths are relative to the repository root, the folder the build script runs Nuitka in.
+--mode=standalone
+--enable-plugin=pyside6
+--windows-console-mode=disable
+--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico
+--include-package=kicad_lib_manager
+--include-data-dir=kicad_lib_manager/resources=kicad_lib_manager/resources
+--include-data-files=LICENSE=kicad_lib_manager/resources/notices/LICENSE
+--output-dir=build/nuitka
+--output-folder-name=KiCadLibraryManager
+--output-filename=KiCadLibraryManager.exe
+--msvc=14.3
+--company-name=sylvanoMTL
+--product-name=KiCad Library Manager
+--file-description=KiCad Library Manager
+--copyright=MIT licence; see Help > About > Licences
+--update-check=never
+--report=build/nuitka-report.xml
+"""
 INSTALLER = "KiCad-Library-Manager-3.0.0-setup.exe"
 FAKE_HASH = "ab" * 32
 
@@ -67,15 +87,16 @@ class FakeRunner:
         self.calls: list[tuple[str, list[str], Path | None]] = []
         self.installed = pin_list()
         self.git_code = 0
-        self.pyinstaller_code = 0
-        self.reports = ["selftest passed: 9 checks", "selftest passed: 9 checks"]
+        self.nuitka_code = 0
+        self.reports = ["selftest passed: 11 checks", "selftest passed: 11 checks"]
         self.selftest_code = 0
         self.makensis_code = 0
         self.partial_installer = False
         self.skip_installer = False
         self.skip_notices = False
-        self.build_info_at_pyinstaller = None
-        self.env_at_pyinstaller = None
+        self.skip_exe = False
+        self.build_info_at_nuitka = None
+        self.env_at_nuitka = None
         self.selftest_runs = 0
 
     def kind(self, argv):
@@ -85,8 +106,8 @@ class FakeRunner:
             return "venv"
         if argv[1:3] == ["-m", "pip"]:
             return "pip " + argv[3]
-        if argv[1:3] == ["-m", "PyInstaller"]:
-            return "pyinstaller"
+        if argv[1:3] == ["-m", "nuitka"]:
+            return "nuitka"
         if Path(argv[0]).name == "KiCadLibraryManager.exe":
             return "selftest-reuse" if "--selftest-expect-reuse" in argv else "selftest"
         return "makensis"
@@ -113,17 +134,19 @@ class FakeRunner:
             return ok()
         if kind == "git":
             return ok(stdout="abc1234\n") if self.git_code == 0 else ok(stderr="fatal: not a git repository", code=self.git_code)
-        if kind == "pyinstaller":
+        if kind == "nuitka":
             info = self.root / "kicad_lib_manager" / "_build_info.py"
-            self.build_info_at_pyinstaller = info.read_text(encoding="utf-8") if info.exists() else None
-            self.env_at_pyinstaller = env
-            if self.pyinstaller_code:
-                return ok(stdout="building\nERROR: boom", code=self.pyinstaller_code)
-            app = self.root / "dist" / "KiCadLibraryManager"
+            self.build_info_at_nuitka = info.read_text(encoding="utf-8") if info.exists() else None
+            self.env_at_nuitka = env
+            if self.nuitka_code:
+                (Path(cwd) / "nuitka-crash-report.xml").write_text("<crash/>", encoding="utf-8")
+                return ok(stdout="building\nFATAL: boom", code=self.nuitka_code)
+            app = self.root / "build" / "nuitka" / "KiCadLibraryManager.dist"
             app.mkdir(parents=True, exist_ok=True)
-            (app / "KiCadLibraryManager.exe").write_bytes(b"MZ")
+            if not self.skip_exe:
+                (app / "KiCadLibraryManager.exe").write_bytes(b"MZ")
             if not self.skip_notices:
-                notices = app / "_internal" / "kicad_lib_manager" / "resources" / "notices"
+                notices = app / "kicad_lib_manager" / "resources" / "notices"
                 notices.mkdir(parents=True, exist_ok=True)
                 for name in build.NOTICE_FILES:
                     (notices / name).write_text("text", encoding="utf-8")
@@ -159,7 +182,7 @@ def repo(tmp_path):
     (root / "requirements.txt").write_text("PySide6==6.12.0\n", encoding="utf-8")
     (root / "requirements-build.txt").write_text(PINS, encoding="utf-8")
     (root / "packaging").mkdir()
-    (root / "packaging" / "kicad_lib_manager.spec").write_text("# spec\n", encoding="utf-8")
+    (root / "packaging" / "nuitka-options.txt").write_text(OPTIONS, encoding="utf-8")
     (root / "packaging" / "installer.nsi").write_text("; nsi\n", encoding="utf-8")
     makensis = tmp_path / "makensis.exe"
     makensis.write_bytes(b"")
@@ -196,20 +219,22 @@ def assert_refused(capsys, repo, code, status, *words):
 
 def test_build_runs_every_step_in_order(repo, fake, environ, capsys):
     assert run_build(repo, fake, environ) == 0
-    assert fake.kinds == ["venv", "pip install", "pip check", "pip list", "git", "pyinstaller", "selftest", "selftest-reuse", "makensis"]
+    assert fake.kinds == ["venv", "pip install", "pip check", "pip list", "git", "nuitka", "selftest", "selftest-reuse", "makensis"]
     install = fake.argv_of("pip install")
     assert "--no-deps" in install and install[-2:] == ["-r", str(repo / "requirements-build.txt")]
     assert fake.argv_of("venv")[3] == str(repo / "build-env")
-    freeze = fake.argv_of("pyinstaller")
-    assert freeze[0] == str(repo / "build-env" / "Scripts" / "python.exe")
-    assert freeze[-1] == str(repo / "packaging" / "kicad_lib_manager.spec")
-    assert "--noconfirm" in freeze and "--clean" in freeze
-    assert freeze[freeze.index("--distpath") + 1] == str(repo / "dist")
-    assert freeze[freeze.index("--workpath") + 1] == str(repo / "build" / "pyinstaller")
-    assert fake.env_at_pyinstaller["PYTHONDONTWRITEBYTECODE"] == "1"
+    freeze = fake.argv_of("nuitka")
+    assert freeze[:3] == [str(repo / "build-env" / "Scripts" / "python.exe"), "-m", "nuitka"]
+    options = [line for line in OPTIONS.splitlines() if line and not line.startswith("#")]
+    assert freeze[3:3 + len(options)] == options
+    assert "--product-name=KiCad Library Manager" in freeze
+    assert freeze[3 + len(options):] == ["--file-version=3.0.0.0", "--product-version=3.0.0.0", "kicad_lib_manager.py"]
+    kind, argv, cwd = next(call for call in fake.calls if call[0] == "nuitka")
+    assert Path(cwd) == repo
+    assert fake.env_at_nuitka["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert fake.env_at_nuitka["NUITKA_CACHE_DIR"] == str(repo / "build" / "nuitka-cache")
     first = fake.argv_of("selftest")
     assert first[0] == str(repo / "dist" / "KiCadLibraryManager" / "KiCadLibraryManager.exe")
-    assert first[first.index("--selftest-dir") + 1] == first[first.index("--selftest-dir") + 1]
     assert "--selftest" in first
     second = fake.argv_of("selftest-reuse")
     assert second[second.index("--selftest-dir") + 1] == first[first.index("--selftest-dir") + 1]
@@ -223,12 +248,41 @@ def test_build_runs_every_step_in_order(repo, fake, environ, capsys):
     assert Path(cwd) == repo / "packaging"
     assert (repo / "dist" / INSTALLER).is_file()
     assert (repo / "dist" / (INSTALLER + ".sha256")).is_file()
-    assert fake.build_info_at_pyinstaller is not None
+    assert fake.build_info_at_nuitka is not None
     assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
     out = capsys.readouterr().out
     assert str(repo / "dist" / INSTALLER) in out
     assert INSTALLER + ".sha256" in out
     assert "MB" in out
+
+
+def test_nuitka_folder_is_moved_to_dist(repo, fake, environ):
+    stale = repo / "dist" / "KiCadLibraryManager"
+    stale.mkdir(parents=True)
+    (stale / "stale.txt").write_text("old", encoding="utf-8")
+    assert run_build(repo, fake, environ) == 0
+    assert not (stale / "stale.txt").exists()
+    assert not (repo / "build" / "nuitka" / "KiCadLibraryManager.dist").exists()
+    assert (stale / "KiCadLibraryManager.exe").is_file()
+
+
+def test_nuitka_failure_removes_the_crash_report(repo, fake, environ, capsys):
+    fake.nuitka_code = 1
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "Nuitka failed", "FATAL: boom")
+    assert not (repo / "nuitka-crash-report.xml").exists()
+    assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
+    assert "selftest" not in fake.kinds and "makensis" not in fake.kinds
+
+
+def test_nuitka_without_the_exe_fails(repo, fake, environ, capsys):
+    stale = repo / "build" / "nuitka" / "KiCadLibraryManager.dist"
+    stale.mkdir(parents=True)
+    (stale / "KiCadLibraryManager.exe").write_bytes(b"old")
+    fake.skip_exe = True
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "Nuitka did not write KiCadLibraryManager.exe")
+    assert "selftest" not in fake.kinds
 
 
 def test_sha256_file_matches_the_installer(repo, fake, environ):
@@ -274,7 +328,7 @@ def test_build_info_text():
 def test_written_build_info_holds_the_modules_and_a_stamp(repo, fake, environ):
     assert run_build(repo, fake, environ) == 0
     scope = {}
-    exec(compile(fake.build_info_at_pyinstaller, "_build_info", "exec"), scope)
+    exec(compile(fake.build_info_at_nuitka, "_build_info", "exec"), scope)
     assert scope["SCAN_CODE_HASH"] == FAKE_HASH
     assert scope["COMMIT"] == "abc1234"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", scope["BUILD_STAMP"])
@@ -286,22 +340,8 @@ def test_commit_is_unknown_when_git_fails(repo, fake, environ):
     fake.git_code = 128
     assert run_build(repo, fake, environ) == 0
     scope = {}
-    exec(compile(fake.build_info_at_pyinstaller, "_build_info", "exec"), scope)
+    exec(compile(fake.build_info_at_nuitka, "_build_info", "exec"), scope)
     assert scope["COMMIT"] == "unknown"
-
-
-def test_version_info_text_holds_the_version_and_name():
-    text = build.version_info_text("3.0.0")
-    assert "filevers=(3, 0, 0, 0)" in text and "prodvers=(3, 0, 0, 0)" in text
-    assert "KiCad Library Manager" in text
-    assert "KiCadLibraryManager.exe" in text
-    assert "sylvanoMTL" in text
-    compile(text, "version_info.txt", "eval")
-
-
-def test_version_info_is_written_before_the_freeze(repo, fake, environ):
-    assert run_build(repo, fake, environ) == 0
-    assert "filevers=(3, 0, 0, 0)" in (repo / "build" / "version_info.txt").read_text(encoding="utf-8")
 
 
 # ---- the refusals ----
@@ -338,7 +378,7 @@ def test_installed_version_differs_from_the_pin(repo, fake, environ, capsys):
     fake.installed = [dict(row, version="6.22.2") if row["name"] == "pyinstaller" else row for row in fake.installed]
     status = run_build(repo, fake, environ)
     assert_refused(capsys, repo, 2, status, "pyinstaller", "6.22.2", "delete the build-env folder")
-    assert "pyinstaller" not in fake.kinds
+    assert "nuitka" not in fake.kinds
 
 
 def test_installed_package_missing_is_refused(repo, fake, environ, capsys):
@@ -366,23 +406,15 @@ def test_empty_notice_refuses(repo, fake, environ, capsys):
 def test_frozen_build_without_a_notice_fails(repo, fake, environ, capsys):
     fake.skip_notices = True
     status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 1, status, "LICENSE", "notices folder")
+    assert_refused(capsys, repo, 1, status, "LICENSE", "notices folder", "packaging/nuitka-options.txt")
     assert "selftest" not in fake.kinds
 
 
 def test_empty_scan_hash_refuses(repo, fake, environ, capsys):
     status = run_build(repo, fake, environ, code_hash=lambda package: "")
     assert_refused(capsys, repo, 1, status, "scan")
-    assert "pyinstaller" not in fake.kinds
+    assert "nuitka" not in fake.kinds
     assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
-
-
-def test_pyinstaller_failure(repo, fake, environ, capsys):
-    fake.pyinstaller_code = 1
-    status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 1, status, "PyInstaller", "ERROR: boom")
-    assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
-    assert "makensis" not in fake.kinds
 
 
 def test_selftest_failure_names_the_check(repo, fake, environ, capsys):
@@ -418,7 +450,7 @@ def test_stale_outputs_are_removed_before_a_build(repo, fake, environ, capsys):
     dist.mkdir()
     (dist / INSTALLER).write_bytes(b"old")
     (dist / (INSTALLER + ".sha256")).write_text("old\n", encoding="utf-8")
-    fake.pyinstaller_code = 1
+    fake.nuitka_code = 1
     status = run_build(repo, fake, environ)
     assert_refused(capsys, repo, 1, status)
 
@@ -441,6 +473,13 @@ def test_clean_option_removes_old_build_and_dist(repo, fake, environ):
     assert run_build(repo, fake, environ, "--clean") == 0
     assert not (repo / "build" / "old.txt").exists()
     assert not (repo / "dist" / "old.txt").exists()
+
+
+def test_stale_nuitka_crash_report_is_not_left_after_a_failure(repo, fake, environ, capsys):
+    fake.nuitka_code = 2
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "exit 2")
+    assert not (repo / "nuitka-crash-report.xml").exists()
 
 
 def test_help_names_the_options(capsys):
@@ -502,3 +541,73 @@ def test_script_imports_only_the_standard_library():
             names.add(node.module.split(".")[0])
     assert names
     assert names <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
+
+
+# ---- the options file ----
+
+def test_options_file_is_read_in_order(tmp_path):
+    path = tmp_path / "options.txt"
+    wanted = [line for line in OPTIONS.splitlines() if line and not line.startswith("#")]
+    noisy = ["# c", "", *(("  " + line + "  ") if "Library Manager" in line else line for line in wanted), "", "# d"]
+    path.write_text("\n".join(noisy) + "\n", encoding="utf-8")
+    assert build.read_nuitka_options(path) == wanted
+    assert "--product-name=KiCad Library Manager" in wanted
+
+
+def test_the_test_options_are_valid():
+    lines = [line for line in OPTIONS.splitlines() if line and not line.startswith("#")]
+    for name in build.REQUIRED_OPTIONS:
+        assert name in lines
+
+
+def _without(*unwanted):
+    return "".join(line + "\n" for line in OPTIONS.splitlines() if line not in unwanted)
+
+
+@pytest.mark.parametrize("text, words", [
+    (OPTIONS + "--mode=onefile\n", ("--mode=onefile",)),
+    (OPTIONS + "--onefile\n", ("--onefile",)),
+    (OPTIONS + "--onefile-tempdir-spec=x\n", ("--onefile-tempdir-spec=x",)),
+    (OPTIONS + "--assume-yes-for-downloads\n", ("--assume-yes-for-downloads",)),
+    (OPTIONS + "--file-version=1.0.0.0\n", ("--file-version=1.0.0.0",)),
+    (OPTIONS + "--product-version=1.0.0.0\n", ("--product-version=1.0.0.0",)),
+    (OPTIONS + "kicad_lib_manager.py\n", ("kicad_lib_manager.py",)),
+    (_without("--mode=standalone"), ("--mode=standalone",)),
+    (_without("--msvc=14.3"), ("--msvc=",)),
+    (_without("--output-folder-name=KiCadLibraryManager"), ("--output-folder-name=KiCadLibraryManager",)),
+    (_without("--output-filename=KiCadLibraryManager.exe"), ("--output-filename=KiCadLibraryManager.exe",)),
+    (OPTIONS.replace("--output-dir=build/nuitka", "--output-dir=elsewhere"), ("--output-dir=build/nuitka",)),
+], ids=[
+    "mode-onefile", "onefile", "onefile-option", "download-consent", "file-version", "product-version", "entry-file",
+    "no-standalone", "no-msvc", "no-folder-name", "no-filename", "other-output-dir",
+])
+def test_bad_options_file_refuses(repo, fake, environ, capsys, text, words):
+    (repo / "packaging" / "nuitka-options.txt").write_text(text, encoding="utf-8")
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "packaging/nuitka-options.txt", *words)
+    assert fake.calls == []
+
+
+def test_missing_options_file_refuses(repo, fake, environ, capsys):
+    (repo / "packaging" / "nuitka-options.txt").unlink()
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "packaging/nuitka-options.txt")
+    assert fake.calls == []
+
+
+def test_default_runner_closes_stdin():
+    result = build.default_runner([sys.executable, "-c", "import sys; print(len(sys.stdin.read()))"], timeout=60)
+    assert result.returncode == 0
+    assert result.stdout.strip() == "0"
+
+
+def test_default_runner_passes_devnull_as_stdin(monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs)
+        return ok()
+
+    monkeypatch.setattr(build.subprocess, "run", fake_run)
+    build.default_runner(["x"], timeout=1)
+    assert seen["stdin"] is build.subprocess.DEVNULL
