@@ -27,9 +27,12 @@ app uses the LGPL version 3 terms).
 
   - This app does not change Qt, PySide6 or Shiboken6. They are the files
     published by the Qt project.
-  - Qt is linked dynamically. It is shipped as separate DLL and .pyd files in
-    the "_internal\PySide6" folder of the install folder, so you can replace
-    them with your own build of the same version.
+  - Qt is linked dynamically. It is shipped as separate files you can
+    replace with your own build of the same version: the Qt DLLs
+    (qt6core.dll, qt6gui.dll, qt6widgets.dll, qt6network.dll, qt6svg.dll)
+    sit beside KiCadLibraryManager.exe in the install folder, and the PySide6
+    and Shiboken6 modules (.pyd files) are in its PySide6 and shiboken6
+    folders.
   - The LGPL version 3 text is in LGPL-3.0.txt. It builds on the GNU General
     Public License version 3, whose text is in GPL-3.0.txt.
 
@@ -46,15 +49,16 @@ from the Qt project:
     https://code.qt.io/cgit/pyside/pyside-setup.git/
 
 
-3. PyInstaller
---------------
+3. Nuitka
+---------
 
-The app is packaged with PyInstaller. Its bootloader (the small program that
-starts the app) is under the GNU General Public License version 2 or later
-with the PyInstaller bootloader exception, which lets the program it starts
-use any licence. Its runtime hooks are under the Apache License 2.0.
+The app is compiled with Nuitka. The small runtime library Nuitka links into
+the program is under the GNU Affero General Public License version 3 with the
+Nuitka Runtime Library Exception version 1.0, which lets the compiled program
+use any licence. The Nuitka compiler itself is not part of the app.
 
-    https://pyinstaller.org/
+    https://nuitka.net/
+    https://github.com/Nuitka/Nuitka
 
 
 4. Python
@@ -62,7 +66,9 @@ use any licence. Its runtime hooks are under the Apache License 2.0.
 
 The app runs on CPython 3.14, which is under the Python Software Foundation
 licence. The text is in PYTHON-LICENSE.txt. It also covers the code bundled
-with Python and the licences of the libraries Python ships with.
+with Python and the licences of the libraries Python ships with. The Python
+runtime (python314.dll) and the standard library modules sit beside the exe
+in the install folder.
 
     https://www.python.org/
 
@@ -72,7 +78,8 @@ with Python and the licences of the libraries Python ships with.
 
 The Microsoft Visual C++ runtime files (VCRUNTIME140.dll and the
 MSVCP140 files) are redistributed with Python and PySide6 under Microsoft's
-redistribution terms for the Visual C++ runtime.
+redistribution terms for the Visual C++ runtime. The runtime files sit beside
+the exe and in the shiboken6 folder.
 
 
 Licence files

@@ -58,10 +58,19 @@ def test_third_party_notice_names_qt_and_the_source():
         "GNU Lesser General Public License version 3",
         "https://download.qt.io/official_releases/qt/6.12/6.12.0/",
         "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/",
-        "PyInstaller",
-        "_internal",
+        "Nuitka",
+        "Nuitka Runtime Library Exception",
+        "https://nuitka.net/",
+        "qt6core.dll",
     ):
         assert needle in text, needle
+
+
+def test_third_party_notice_names_no_pyinstaller_folder():
+    for name in notices.TRACKED_NOTICES:
+        text = _text(name)
+        assert "PyInstaller" not in text, name
+        assert "_internal" not in text, name
 
 
 @pytest.mark.parametrize("name", notices.TRACKED_NOTICES)
