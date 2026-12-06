@@ -7,10 +7,10 @@ current_phase_name: Windows Installer and Release
 current_plan: 14
 status: executing
 stopped_at: Completed 21-13-PLAN.md
-last_updated: "2026-12-06T12:31:20.882Z"
-last_activity: 2026-12-05
+last_updated: "2026-12-06T13:41:42.408Z"
+last_activity: 2026-12-06
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 1b5a83f8b52807dd9f12b71f722be5f28538b27b
+state_head: 466cb69f0eafaa04bd193b8789915218ea94d839
 progress:
   total_phases: 8
   completed_phases: 7
@@ -34,7 +34,7 @@ Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
 Current Plan: 14
 Total Plans in Phase: 15
 Status: Ready to execute
-Last activity: 2026-12-06 - Completed quick task 261206-h3f: Accept MSVC 14.3 or newer in the Nuitka build (GitHub runner has MSVC 14.5)
+Last activity: 2026-12-06 - Completed quick task 261206-if5: Drop the app folder Nuitka puts on PATH in the compiled app
 
 Progress: [█████████░] 88%
 
@@ -388,6 +388,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261201-eao | Keep the KiCad add-on read results across starts (unchanged start: 0.2 s load + 0.1 s read, no file read) | 2026-12-01 | a23694c | [261201-eao-keep-kicad-add-on-read-results-across-st](./quick/261201-eao-keep-kicad-add-on-read-results-across-st/) |
 | 261201-iqn | Give the app its icon (window and taskbar) | 2026-12-01 | 66b4c22 | [261201-iqn-give-the-app-its-icon-window-and-taskbar](./quick/261201-iqn-give-the-app-its-icon-window-and-taskbar/) |
 | 261206-h3f | Accept MSVC 14.3 or newer in the Nuitka build (GitHub runner has MSVC 14.5) | 2026-12-06 | 1b5a83f | [261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-](./quick/261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-/) |
+| 261206-if5 | Drop the app folder Nuitka puts on PATH in the compiled app; selftest folder check sees 8.3 names | 2026-12-06 | 466cb69 | [261206-if5-drop-the-app-folder-from-path-in-the-com](./quick/261206-if5-drop-the-app-folder-from-path-in-the-com/) |
 
 ## Deferred Items
 
