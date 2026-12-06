@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 13
+current_plan: 14
 status: executing
-stopped_at: Completed 21-12-PLAN.md
-last_updated: "2026-12-06T10:20:14.365Z"
+stopped_at: Completed 21-13-PLAN.md
+last_updated: "2026-12-06T10:30:53.227Z"
 last_activity: 2026-12-05
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 25fc9192a9b164e4e41bc00ead943c13d7adc8e9
+state_head: bb677513c89d89be9b85d8c2c23f8fa24e141e5f
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 140
-  completed_plans: 137
+  completed_plans: 138
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 13
+Current Plan: 14
 Total Plans in Phase: 15
 Status: Ready to execute
 Last activity: 2026-12-05 — Phase 20 complete, transitioned to Phase 21
@@ -181,6 +181,7 @@ Progress: [█████████░] 88%
 | Phase 21 P10 | 40 min | 2 tasks | 4 files |
 | Phase 21 P11 | 20min | 3 tasks | 0 files |
 | Phase 21 P12 | 10 min | 2 tasks | 7 files |
+| Phase 21 P13 | 15min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -341,6 +342,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-09: Dependency Walker is fetched by the script over https only into build/nuitka-cache and kept only with SHA-256 35db68a6...b4f1; never committed; stdin closed for every command
 - [Phase 21]: 21-10: the uninstall list refuses names with control characters, $, quote, backtick, * and ? and lists empty folders; upgrade runs the installed uninstaller silently in place (ExecWait uninstall.exe /S _?=$INSTDIR) and recreates a desktop shortcut the user had
 - [Phase 21]: 21-12: the release notes template is checked in the build's prerequisite stage and the uninstaller's _?= argument is never quoted (NSIS reads it verbatim)
+- [Phase 21]: 21-13: docs state only what is built; PKG-02, PKG-05 and PKG-06 stay Pending until the dry run and the hand test
 
 ### Pending Todos
 
@@ -396,8 +398,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-06T10:20:10.828Z
-Stopped at: Completed 21-12-PLAN.md
+Last session: 2026-12-06T10:30:49.605Z
+Stopped at: Completed 21-13-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
