@@ -7,6 +7,7 @@ parameters, so no test needs a second interpreter and none reaches the real Wind
 """
 
 import ast
+import os
 import re
 import runpy
 import subprocess
@@ -18,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kicad_lib_manager import _pyversion
+from kicad_lib_manager import _pyversion, collection, procs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = REPO_ROOT / "kicad_lib_manager.py"
@@ -107,6 +108,76 @@ def test_entry_stops_before_importing_the_app_on_an_old_python(monkeypatch):
         runpy.run_path(str(LAUNCHER), run_name="__main__")
     assert caught.value.code == 1
     assert events == ["require"]
+
+
+SHORT = "C:\\Apps\\KICADL~1"  # a made-up 8.3 spelling of the app folder
+
+
+def _app_folder(tmp_path):
+    app = tmp_path / "KiCad Library Manager"
+    (app / "PySide6").mkdir(parents=True)
+    (app / "python314.dll").write_bytes(b"")
+    (app / "PySide6" / "QtCore.pyd").write_bytes(b"")
+    return app
+
+
+def _short_names(monkeypatch, app):
+    """Make procs read SHORT (and anything under it) as the app folder, the way a volume with 8.3 names would."""
+    real = procs._long_path
+
+    def long_path(path):
+        if path == SHORT or path.startswith(SHORT + "\\"):
+            return real(str(app) + path[len(SHORT):].replace("\\", os.sep))
+        return real(path)
+
+    monkeypatch.setattr(procs, "_long_path", long_path)
+
+
+def _entry_run(monkeypatch, app, entries):
+    """Run the entry with the app folder faked and PATH set; return the events and the PATH it ended with."""
+    import PySide6  # noqa: F401  (the package's own one-time PATH prepend happens here, not in the entry)
+
+    events = []
+    real_require, real_strip = _pyversion.require, procs.drop_app_dir_from_path
+
+    def require(*args, **kwargs):
+        events.append("require")
+        return real_require(*args, **kwargs)
+
+    def strip(*args, **kwargs):
+        events.append("strip")
+        return real_strip(*args, **kwargs)
+
+    monkeypatch.setattr(_pyversion, "require", require)
+    monkeypatch.setattr(procs, "drop_app_dir_from_path", strip)
+    monkeypatch.setattr(collection, "APP_DIR", app)
+    monkeypatch.setenv("PATH", os.pathsep.join(str(entry) for entry in entries))
+    _stub_startup(monkeypatch, events)
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(str(LAUNCHER), run_name="__main__")
+    assert caught.value.code == 0
+    return events, os.environ["PATH"]
+
+
+def test_a_compiled_entry_run_drops_the_app_folder_from_path(monkeypatch, tmp_path):
+    app = _app_folder(tmp_path)
+    other = tmp_path / "tools"
+    other.mkdir()
+    _short_names(monkeypatch, app)
+    monkeypatch.setattr(procs, "__compiled__", True, raising=False)
+    events, path = _entry_run(monkeypatch, app, [app / "PySide6", SHORT, other])
+    assert events == ["require", "strip", "import run", "run"]
+    assert path == os.pathsep.join([str(app / "PySide6"), str(other)])
+
+
+def test_a_source_entry_run_leaves_path_alone(monkeypatch, tmp_path):
+    app = _app_folder(tmp_path)
+    _short_names(monkeypatch, app)
+    assert "__compiled__" not in vars(procs)
+    entries = [app, app / "PySide6", SHORT, tmp_path]
+    events, path = _entry_run(monkeypatch, app, entries)
+    assert events == ["require", "strip", "import run", "run"]
+    assert path == os.pathsep.join(str(entry) for entry in entries)
 
 
 def test_a_real_windows_box_fails_the_test(_no_real_windows_box):
@@ -339,14 +410,26 @@ def test_guard_files_import_only_the_standard_library():
     first = main.body[0]
     assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
     assert ast.unparse(first.value) == "_pyversion.require()"
-    # Phase 21: the running-app marker is created right after the check, then the startup import (no PATH edit: Nuitka)
+    # Phase 21: the running-app marker is created right after the check; then the PySide6 import (in the compiled app
+    # Nuitka's PySide6 support puts the app folder on PATH there) and the strip of that folder, then the startup import
     assert _imported_modules(main.body) == [
         "kicad_lib_manager.running_marker:create",
+        "PySide6",
+        "kicad_lib_manager.collection:APP_DIR",
+        "kicad_lib_manager.procs:drop_app_dir_from_path",
         "kicad_lib_manager.startup:run",
     ]
     assert main.body.index(first) < main.body.index(
         next(n for n in main.body if isinstance(n, ast.ImportFrom))
     )
+    pyside = next(n for n in main.body if isinstance(n, ast.Import) and n.names[0].name == "PySide6")
+    strip = next(
+        n
+        for n in main.body
+        if isinstance(n, ast.Expr) and ast.unparse(n.value) == "drop_app_dir_from_path(APP_DIR)"
+    )
+    selftest = next(n for n in main.body if isinstance(n, ast.If) and "--selftest" in ast.unparse(n.test))
+    assert main.body.index(pyside) < main.body.index(strip) < main.body.index(selftest)
 
 
 _IMPORT_CODE = """

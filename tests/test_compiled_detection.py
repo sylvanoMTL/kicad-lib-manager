@@ -2,8 +2,8 @@
 
 Nuitka sets `__compiled__` as a global of every compiled module and nothing on `sys`: there is no `sys.frozen`
 and no `sys._MEIPASS`, and `sys.executable` is a `python.exe` that does not exist in the install folder. The app
-tells a compiled run from a source run in two modules only (the saved-scan signature and the selftest), with
-`"__compiled__" in globals()`. These tests read the code of the package and of the entry file, so they fail the
+tells a compiled run from a source run in three modules only (the saved-scan signature, the selftest and the
+strip of the app folder from PATH in procs), with `"__compiled__" in globals()`. These tests read the code of the package and of the entry file, so they fail the
 day a PyInstaller attribute, `sys.executable` or a third place of detection is written again.
 """
 
@@ -16,7 +16,7 @@ ENTRY = REPO_ROOT / "kicad_lib_manager.py"
 
 SYS_ATTRIBUTES = {"frozen", "_MEIPASS", "executable"}
 SYS_PROBES = {"frozen", "_MEIPASS"}
-DETECTION_MODULES = {"scan_cache.py", "selftest.py"}
+DETECTION_MODULES = {"scan_cache.py", "selftest.py", "procs.py"}
 
 
 def _sources() -> dict[str, ast.AST]:
@@ -68,16 +68,16 @@ def test_only_nuitka_detection_is_used():
     assert not offenders, f"no PyInstaller attribute and no sys.executable in the app: {offenders}"
 
 
-def test_compiled_check_lives_in_two_modules():
+def test_compiled_check_lives_in_three_modules():
     holders = {name for name, tree in _sources().items() if _compiled_checks(tree)}
     assert holders == {f"kicad_lib_manager/{name}" for name in DETECTION_MODULES}
 
 
-def test_entry_imports_nothing_from_procs():
+def test_entry_imports_only_the_path_strip_from_procs():
     found = []
     for node in ast.walk(ast.parse(ENTRY.read_text(encoding="ascii"))):
         if isinstance(node, ast.ImportFrom) and node.module and node.module.endswith("procs"):
-            found.append(node.module)
+            found.append((node.module, [alias.name for alias in node.names]))
         elif isinstance(node, ast.Import):
-            found.extend(alias.name for alias in node.names if alias.name.endswith("procs"))
-    assert found == []
+            found.extend((alias.name, []) for alias in node.names if alias.name.endswith("procs"))
+    assert found == [("kicad_lib_manager.procs", ["drop_app_dir_from_path"])]
