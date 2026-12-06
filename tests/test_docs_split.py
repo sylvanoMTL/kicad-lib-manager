@@ -128,7 +128,92 @@ def test_readme_dev_workflow():
         assert token in development, f"Development is missing {token!r}"
 
 
-@pytest.mark.parametrize("relative", ["README.md", "LICENSE", "CLAUDE.md"])
+def test_readme_install_starts_with_the_installer():
+    """Orchestrator decision 12, D-07: the installer route comes first, the source route stays."""
+    text = _read("README.md")
+    install = _section(text, "## Install", *README_HEADINGS)
+    assert "### With the installer (Windows)" in install
+    assert "### From source" in install
+    assert install.index("### With the installer (Windows)") < install.index("### From source")
+    installer_route = install[: install.index("### From source")]
+    assert installer_route.index("KiCad-Library-Manager-") < install.index("py -3.14 -m venv env")
+    for token in (
+        "KiCad-Library-Manager-",
+        ".sha256",
+        "Get-FileHash",
+        "-Algorithm SHA256",
+        "More info",
+        "Run anyway",
+        "Smart App Control",
+        "https://git-scm.com/download/win",
+        "Download Version",
+        "%LOCALAPPDATA%\\Programs\\KiCad Library Manager",
+        "https://github.com/sylvanoMTL/kicad-lib-manager/releases",
+    ):
+        assert token in installer_route, f"the installer route is missing {token!r}"
+    # the check of the download comes before the Windows warnings (T-21-40)
+    assert installer_route.index("Get-FileHash") < installer_route.index("More info")
+    # the source route keeps today's commands
+    source_route = install[install.index("### From source"):]
+    for token in ("py -3.14 -m venv env", "requirements.txt", "kicad_lib_manager.py"):
+        assert token in source_route, f"the source route is missing {token!r}"
+    # the app never updates itself, and the docs must not say it does
+    assert "never downloads or installs" in installer_route
+
+
+def test_readme_names_the_build_command():
+    text = _read("README.md")
+    development = _section(text, "## Development", *README_HEADINGS)
+    for token in (
+        "scripts/build_installer.py",
+        "Nuitka",
+        "NSIS",
+        "Visual Studio Build Tools 2022",
+        "Desktop development with C++",
+        "requirements-build.txt",
+        "dist",
+        "build-env",
+        "Dependency Walker",
+    ):
+        assert token in development, f"Development is missing {token!r}"
+
+
+RELEASE_CHECKLIST = "packaging/RELEASE-CHECKLIST.md"
+
+
+def test_release_checklist_holds_the_d05_hand_test():
+    text = _read(RELEASE_CHECKLIST)
+    assert "## Before the first release: the hand test (D-05)" in text
+    assert "## Releasing a version" in text
+    for token in (
+        "new local Windows user account",
+        "Smart App Control",
+        "Start menu",
+        "first-run",
+        "User Guide",
+        "import",
+        "console",
+        "upgrade",
+        "Retry",
+        "Showing the saved scan",
+        "uninstall",
+        "collection",
+        "v3.0.0",
+        "Get-FileHash",
+        "OpenGL",
+    ):
+        assert token in text, f"the release checklist is missing {token!r}"
+    assert "workflow_dispatch" in text or "gh workflow run" in text
+    # the hand test comes before the release steps
+    assert text.index("## Before the first release") < text.index("## Releasing a version")
+    # an existing release is never replaced
+    assert "never replaced" in text
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["README.md", "LICENSE", "CLAUDE.md", "packaging/RELEASE-CHECKLIST.md", "packaging/release-notes.md"],
+)
 def test_docs_hold_no_workstation_path(relative):
     text = _read(relative)
     assert _WORKSTATION_PATH.search(text) is None, f"{relative} holds a workstation path"
