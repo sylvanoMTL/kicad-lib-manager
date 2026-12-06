@@ -234,6 +234,7 @@ CLAUDE_HEADINGS = (
     "### Menu Shortcuts",
     "## Running the Tests",
     "## Dev Workflow",
+    "## Building and Releasing",
     "## Git Workflow",
 )
 
@@ -592,3 +593,91 @@ def test_claude_md_git_workflow():
         "prepublish_scan.py",
     ):
         assert token in git, f"Git Workflow is missing {token!r}"
+    # the release workflow runs for tags only; the quick CI run is unchanged
+    assert "release.yml" in git
+    assert "tags only" in git
+
+
+def test_claude_md_names_the_installer():
+    text = _read("CLAUDE.md")
+    for token in (
+        "## Building and Releasing",
+        "scripts/build_installer.py",
+        "scripts/check_installer.py",
+        "packaging/installer.nsi",
+        "packaging/detect.nsh",
+        "packaging/nuitka-options.txt",
+        "packaging/release-notes.md",
+        "packaging/RELEASE-CHECKLIST.md",
+        "requirements-build.txt",
+        ".github/workflows/release.yml",
+        "Nuitka",
+        "MSVC",
+        "--selftest",
+        "_version.py",
+        "notices.py",
+        "release_check.py",
+        "running_marker.py",
+        "selftest.py",
+        "Download Version",
+        "https://git-scm.com/download/win",
+        "Licences...",
+        "build-env/",
+    ):
+        assert token in text, f"CLAUDE.md is missing {token!r}"
+
+    structure = _section(text, "## Repository Structure", *CLAUDE_HEADINGS)
+    for token in ("_version.py", "notices.py", "release_check.py", "running_marker.py", "selftest.py", "packaging/"):
+        assert token in structure, f"Repository Structure is missing {token!r}"
+
+    gui_behavior = _section(text, "### GUI Behavior", "### Menu Shortcuts")
+    for token in ("**About**", "**New version**", "**Git missing at start**", "Download Version"):
+        assert token in gui_behavior, f"GUI Behavior is missing {token!r}"
+    # D-03 and D-04: a log line and a Help item, never a download and never a dialog
+    assert "never a download" in gui_behavior
+    assert "no dialog" in gui_behavior
+
+    running = _section(text, "## Running the GUI", *CLAUDE_HEADINGS)
+    assert "--selftest" in running
+
+    # D-01 and D-02: the displayed name changed, the internal identifiers did not
+    assert "KiCad Library Manager" in text
+    assert "KiCadExtLibManager" not in text or "kicad_lib_manager" in text
+
+
+def test_claude_md_build_section_states_the_rules():
+    text = _read("CLAUDE.md")
+    section = _section(text, "## Building and Releasing", *CLAUDE_HEADINGS)
+    for token in (
+        "Nuitka standalone",
+        "MSVC 14.3",
+        "Visual Studio Build Tools 2022",
+        "NSIS 3.12",
+        "--no-installer",
+        "--clean",
+        "--expect-tag",
+        "--print-version",
+        "Dependency Walker",
+        "SHA-256",
+        "build/nuitka-cache",
+        "workflow_dispatch",
+        "v<version>",
+        "v3.0.0",
+        "dist/",
+        "packaging/RELEASE-CHECKLIST.md",
+    ):
+        assert token in section, f"Building and Releasing is missing {token!r}"
+    # the exit codes of the build command
+    for token in ("0 built", "1 a build step failed", "2 a prerequisite is missing or wrong"):
+        assert token in section, f"Building and Releasing is missing the exit code text {token!r}"
+    # the installer check runs on the CI runner only, never on the owner's own account
+    assert "check_installer.py" in section
+    assert "never" in section
+    assert "your own account" in section or "owner's account" in section
+    # no installer and no compiled app are started by a test or by the build's author on this account
+    assert "never started by a test" in section
+
+
+def test_docs_name_no_pyinstaller():
+    for relative in ("README.md", "CLAUDE.md"):
+        assert "pyinstaller" not in _read(relative).casefold(), f"{relative} names PyInstaller"
