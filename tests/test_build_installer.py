@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -250,6 +251,8 @@ def repo(tmp_path):
     (root / "packaging").mkdir()
     (root / "packaging" / "nuitka-options.txt").write_text(OPTIONS, encoding="utf-8")
     (root / "packaging" / "installer.nsi").write_text("; nsi\n", encoding="utf-8")
+    # the real notes template: the build fills it, so the fake build proves it fills cleanly
+    shutil.copyfile(REPO_ROOT / "packaging" / "release-notes.md", root / "packaging" / "release-notes.md")
     makensis = tmp_path / "makensis.exe"
     makensis.write_bytes(b"")
     return root
@@ -372,6 +375,77 @@ def test_sha256_file_matches_the_installer(repo, fake, environ):
     text = sha.read_bytes().decode("ascii")
     assert re.fullmatch(r"[0-9a-f]{64}  " + re.escape(INSTALLER) + r"\n", text), text
     assert text.split()[0] == hashlib.sha256(b"installer-bytes").hexdigest()
+
+
+# ---- the release: the tag check, the version for the workflow and the release notes (PKG-05) ----
+
+def test_expect_tag_matches_the_version(repo, fake, environ):
+    assert run_build(repo, fake, environ, "--expect-tag", "v3.0.0") == 0
+    assert (repo / "dist" / INSTALLER).is_file()
+
+
+@pytest.mark.parametrize("tag", ["v3.0.1", "3.0.0", "v3.0.0-rc1", ""])
+def test_expect_tag_refuses_another_tag_before_anything_runs(repo, fake, environ, capsys, tag):
+    fetch = FakeFetch(fake)
+    status = run_build(repo, fake, environ, "--expect-tag", tag, fetch=fetch)
+    assert_refused(capsys, repo, 2, status)
+    assert fake.calls == [] and fetch.urls == []
+    assert not (repo / "build-env").exists()
+
+
+def test_expect_tag_refusal_names_the_tag_and_the_version(repo, fake, environ, capsys):
+    status = run_build(repo, fake, environ, "--expect-tag", "v3.0.1")
+    assert_refused(capsys, repo, 2, status, "v3.0.1", "3.0.0", "kicad_lib_manager/_version.py", "tag the commit as v3.0.0")
+
+
+def test_print_version(repo, fake, environ, capsys):
+    (repo / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "9.9.9"\n', encoding="utf-8")
+    fetch = FakeFetch(fake)
+    assert run_build(repo, fake, environ, "--print-version", fetch=fetch) == 0
+    assert capsys.readouterr().out == "3.0.0\n"
+    assert fake.calls == [] and fetch.urls == []
+    assert not (repo / "dist").exists()
+
+
+def test_release_notes_are_written(repo, fake, environ):
+    assert run_build(repo, fake, environ) == 0
+    notes = (repo / "dist" / "release-notes.md").read_text(encoding="utf-8")
+    assert "3.0.0" in notes and INSTALLER in notes
+    assert hashlib.sha256(b"installer-bytes").hexdigest() in notes
+    assert "$" not in notes
+
+
+def test_release_notes_removed_on_failure(repo, fake, environ, capsys):
+    dist = repo / "dist"
+    dist.mkdir()
+    (dist / "release-notes.md").write_text("stale", encoding="utf-8")
+    fake.makensis_code = 1
+    fake.partial_installer = True
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 1, status, "makensis")
+    assert not (dist / "release-notes.md").exists()
+
+
+def test_missing_release_notes_template_refuses_before_compiling(repo, fake, environ, capsys):
+    (repo / "packaging" / "release-notes.md").unlink()
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "release-notes.md")
+    assert "nuitka" not in fake.kinds
+
+
+def test_release_notes_template_with_an_unknown_placeholder_refuses_before_compiling(repo, fake, environ, capsys):
+    (repo / "packaging" / "release-notes.md").write_text("# $version $installer $sha256 $nonsense\n", encoding="utf-8")
+    status = run_build(repo, fake, environ)
+    assert_refused(capsys, repo, 2, status, "release-notes.md")
+    assert "nuitka" not in fake.kinds
+
+
+def test_the_real_release_notes_say_what_users_need():
+    text = (REPO_ROOT / "packaging" / "release-notes.md").read_text(encoding="utf-8")
+    for needle in ("$version", "$installer", "$sha256", "Get-FileHash", "More info", "Run anyway", "Smart App Control",
+                   "https://git-scm.com/download/win", "not code-signed", "Settings"):
+        assert needle in text, needle
+    assert "\r" not in text
 
 
 def test_build_env_is_reused_when_the_pins_are_unchanged(repo, fake, environ):
