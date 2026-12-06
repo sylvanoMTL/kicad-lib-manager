@@ -874,7 +874,7 @@ def test_help_library_tree_names_catalog_sources():
 # -- Numbered menu with the pages' sections (plan 12-14, G-12-11) ---------------------------------------------
 
 MENU_NUMBERS = {
-    "overview": "1", "_getting_started": "2", "requirements": "2.1", "how_to_run": "2.2",
+    "overview": "1", "_getting_started": "2", "installing": "2.1", "requirements": "2.2", "how_to_run": "2.3",
     "_on_launch": "3", "library_folder": "3.1", "kicad_detection": "3.2", "repo_scan": "3.3",
     "_how_to_use": "4", "library_tree": "4.1", "selecting": "4.2", "generating": "4.3", "importing": "4.4",
     "catalog": "4.5", "migrating": "4.6", "restoring": "4.7", "filter": "5", "shortcuts": "6", "roadmap": "7",
@@ -1673,6 +1673,8 @@ def test_catalog_page_names_the_refusal_and_discard_boxes():
 # A saved last section is one of these keys, so a renamed heading would lose the owner's place (PITFALLS 32).
 PINNED_SECTIONS = [
     ("overview", "messages"),
+    ("installing", "install"), ("installing", "check-the-download"), ("installing", "windows-warnings"),
+    ("installing", "git-for-windows"), ("installing", "updating"), ("installing", "uninstalling"),
     ("library_folder", "which-folder-is-used-at-start"), ("library_folder", "changing-the-library-folder"),
     ("library_folder", "the-setup-window"), ("library_folder", "new-library-collection"),
     ("library_folder", "kicad-path-variables-after-a-switch"), ("library_folder", "for-development-and-testing"),
@@ -1695,7 +1697,7 @@ PINNED_SECTIONS = [
     ("filter", "how-it-works"), ("filter", "per-source-scoping"),
 ]
 PINNED_KEYS = [
-    "overview", "_getting_started", "requirements", "how_to_run", "_on_launch", "library_folder",
+    "overview", "_getting_started", "installing", "requirements", "how_to_run", "_on_launch", "library_folder",
     "kicad_detection", "repo_scan", "_how_to_use", "library_tree", "selecting", "generating", "importing",
     "catalog", "migrating", "restoring", "filter", "shortcuts", "roadmap",
 ]
@@ -1705,7 +1707,70 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 44 and len(PINNED_KEYS) == 19
+    assert len(PINNED_SECTIONS) == 50 and len(PINNED_KEYS) == 20
+
+
+# -- Phase 21 (plan 21-13): installing and updating ---------------------------------------------------------
+
+def test_installing_page_covers_install_update_and_git():
+    from kicad_lib_manager import release_check
+    from kicad_lib_manager.catalog import ops as catalog_ops
+
+    getting_started = next(children for key, _label, children in TOC_STRUCTURE if key == "_getting_started")
+    assert getting_started[0] == ("installing", "Installing and Updating")
+    page = _page_text("installing")
+    for token in (
+        "Installing and Updating",
+        "KiCad-Library-Manager-",
+        ".sha256",
+        "Get-FileHash",
+        "More info",
+        "Run anyway",
+        "Smart App Control",
+        "https://git-scm.com/download/win",
+        "Download Version",
+        "never downloads or installs",
+        "Settings",
+        "Git was not found.",
+        "Start menu",
+    ):
+        assert token in page, token
+    # the page quotes the real texts of the code
+    assert catalog_ops.GIT_MISSING_AT_START.startswith("Git was not found.")
+    assert release_check.menu_text(release_check.Release((9, 9, 9), "v9.9.9")).replace("&", "").startswith(
+        "Download Version"
+    )
+    # the SHA-256 check comes before the Windows warnings
+    assert page.index("Get-FileHash") < page.index("More info")
+    # the app never updates itself, and the Git line is a log line, never a dialog
+    assert "never downloads or installs anything itself" in page
+    assert "no message box" in page
+    # the old freeze tools are not named in the guide
+    assert "pyinstaller" not in page.casefold() and "nuitka" not in page.casefold()
+    # sections in page order
+    assert [label for _anchor, label in help_dialog.page_sections("installing")] == [
+        "Install", "Check the download", "Windows warnings", "Git for Windows", "Updating", "Uninstalling",
+    ]
+
+
+def test_requirements_say_the_installer_needs_no_python():
+    page = _page_text("requirements")
+    assert "needs no Python" in page
+    assert "Git for Windows" in page
+    assert "From source" in page
+    assert "Python 3.14" in page and "PySide6" in page
+    how_to_run = _page_text("how_to_run")
+    assert "Start menu" in how_to_run
+    assert "KiCad Library Manager" in how_to_run
+    assert how_to_run.index("Start menu") < how_to_run.index("kicad_lib_manager.py")
+
+
+def test_roadmap_no_longer_promises_an_executable():
+    page = _page_text("roadmap")
+    assert "Standalone executable" not in page
+    assert "PyInstaller" not in HELP_PAGES["roadmap"] and "Nuitka" not in HELP_PAGES["roadmap"]
+    assert "https://github.com/sylvanoMTL/kicad-lib-manager" in HELP_PAGES["roadmap"]
+    assert "kicad_libraries" not in HELP_PAGES["roadmap"]
 
 
 def test_guide_without_a_saved_place_opens_on_its_first_page(qtbot):
