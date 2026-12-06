@@ -18,6 +18,14 @@ def main():
     from kicad_lib_manager.running_marker import create as create_running_marker
 
     create_running_marker()  # the installer's running-app check
+    # In the compiled app Nuitka's PySide6 support puts the app folder on PATH at this first import
+    import PySide6  # noqa: F401
+
+    from kicad_lib_manager.collection import APP_DIR
+    from kicad_lib_manager.procs import drop_app_dir_from_path
+
+    # In a compiled build only: the programs the app starts must not load a DLL from the app folder
+    drop_app_dir_from_path(APP_DIR)
     if "--selftest" in sys.argv[1:]:
         from kicad_lib_manager.selftest import run as run_selftest
 

@@ -3,7 +3,8 @@
 Every start passes the no-console-window flag on Windows, so no console flashes in a windowed or
 compiled app; argv is always a list, never a shell string. run_process runs a short child to its end;
 start_process starts a long one (a download) whose stderr is streamed line by line and whose whole
-process tree can be ended. Stdlib only.
+process tree can be ended. It also takes the compiled app's own folder off PATH, so a child cannot load a DLL
+from there. Stdlib only.
 """
 
 import codecs
@@ -16,8 +17,9 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, MutableMapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 # Callers catch timeouts and the like without importing subprocess
 ProcessError = subprocess.SubprocessError
@@ -26,6 +28,74 @@ _LINE_SPLIT = re.compile(r"[\r\n]")
 _KEEP_LINES = 40
 # After the child has exited, how long a pipe held open by a grandchild is waited for
 _EXIT_GRACE = 2.0
+
+
+def _long_path(path: str) -> str:
+    """The path in its long form, absolute: Windows 8.3 short names expanded, a trailing separator dropped.
+
+    A module-level function so a test can stand in for a volume that makes short names.
+    """
+    try:
+        return str(Path(path).resolve())
+    except (OSError, ValueError, RuntimeError):
+        return os.path.abspath(path)
+
+
+def _holds_dll(folder: str) -> bool:
+    try:
+        return any(Path(folder).glob("*.dll"))
+    except OSError:
+        return False  # a folder that cannot be listed holds nothing a child could load
+
+
+def _split_path(path: str, app_dir) -> tuple[list[str], list[str]]:
+    """PATH entries split into (kept, removed), each in PATH order and exactly as written."""
+    app = os.path.normcase(_long_path(str(app_dir)))
+    kept: list[str] = []
+    removed: list[str] = []
+    for entry in path.split(os.pathsep):
+        if entry:
+            long_form = _long_path(entry)
+            folded = os.path.normcase(long_form)
+            if folded == app or (folded.startswith(app + os.sep) and _holds_dll(long_form)):
+                removed.append(entry)
+                continue
+        kept.append(entry)
+    return kept, removed
+
+
+def app_path_entries(path: str, app_dir) -> list[str]:
+    """The entries of a PATH string that are the app folder, or a folder inside it that directly holds a DLL.
+
+    The one comparison the strip below and the selftest check share. Entries are compared in their long
+    form: Nuitka writes the app folder in its 8.3 short form where the volume makes short names, so a plain
+    string comparison would miss it. Entries come back as written, in PATH order; empty entries never do.
+    """
+    return _split_path(path, app_dir)[1]
+
+
+def drop_app_dir_from_path(
+    app_dir, environ: MutableMapping[str, str] | None = None, *, compiled: bool | None = None
+) -> list[str]:
+    """Take the app folder (and any DLL-holding folder inside it) off PATH in a compiled build; return what went.
+
+    Nuitka's PySide6 support prepends the app folder (its python_runtime_dir) to PATH at the first import of
+    PySide6 on Windows. A child started from here (git, kicad-cli, tasklist) would inherit it and could load
+    a DLL from it. Nothing of the app needs the entry: Nuitka loads its own extension modules without PATH
+    and the Qt DLLs sit in the exe's folder. A source run changes nothing (and reads nothing): `compiled`
+    None means this module is compiled, which Nuitka marks with a `__compiled__` global.
+    """
+    if compiled is None:
+        compiled = "__compiled__" in globals()
+    if not compiled:
+        return []
+    env = os.environ if environ is None else environ
+    if "PATH" not in env:
+        return []
+    kept, removed = _split_path(env["PATH"], app_dir)
+    if removed:
+        env["PATH"] = os.pathsep.join(kept)
+    return removed
 
 
 def run_process(argv: Sequence[str], *, runner: Callable | None = None, **kwargs):
