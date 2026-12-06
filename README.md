@@ -5,7 +5,31 @@ It works on a collection folder you choose and ships no libraries.
 
 ## Install
 
-Windows 11 is the main platform. You need standard CPython 3.14 from python.org (not the MSYS2 Python, because PySide6 does not run on it). Python 3.14 is the minimum (`requires-python` in `pyproject.toml`): on an older Python the app stops at start with one line that names the version it needs.
+Windows 11 is the main platform. There are two ways in: the installer, which needs no Python, and the source route for other systems and for development.
+
+### With the installer (Windows)
+
+1. Download `KiCad-Library-Manager-<version>-setup.exe` and its `.sha256` file from the releases page: https://github.com/sylvanoMTL/kicad-lib-manager/releases
+2. Check the download. Open PowerShell in the folder that holds it and run:
+
+   ```powershell
+   Get-FileHash .\KiCad-Library-Manager-<version>-setup.exe -Algorithm SHA256
+   ```
+
+   The hash it prints must be exactly the one in the `.sha256` file. If the two differ, do not run the installer: download it again.
+3. Run the installer. It installs for your Windows account only, needs no administrator rights, and puts the app in `%LOCALAPPDATA%\Programs\KiCad Library Manager` with an entry in the Start menu. At the end it asks whether to start the app and whether to add a desktop shortcut.
+
+**Windows warnings.** The installer and the app are not code-signed, so Windows may warn you. SmartScreen may show "Windows protected your PC": choose **More info**, then **Run anyway**. Smart App Control on Windows 11 blocks unsigned apps and offers no **Run anyway**; it has to be off for this app (Windows Security > App & browser control > Smart App Control), or you use the source route below instead. Check the SHA-256 first, as above, before you get past either warning.
+
+**Git for Windows.** The library catalog downloads and the Commit steps need Git, from https://git-scm.com/download/win. The installer and the app both say so when Git is missing, and the rest of the app works without it.
+
+**Updating.** When a newer release exists, the log says so once and **Help** shows **Download Version X.Y.Z...**, which opens that release's page in your browser. The app never downloads or installs anything itself: download the new installer, check it the same way and run it over the old one. It asks you to close the app first, and it keeps your settings and your desktop shortcut.
+
+**Uninstalling.** Use Settings > Apps > Installed apps. The uninstaller asks, with No as the default, before it removes your settings, saved scans and backups. It never removes a library collection or KiCad's own settings.
+
+### From source
+
+You need standard CPython 3.14 from python.org (not the MSYS2 Python, because PySide6 does not run on it). Python 3.14 is the minimum (`requires-python` in `pyproject.toml`): on an older Python the app stops at start with one line that names the version it needs.
 
 ```powershell
 git clone https://github.com/sylvanoMTL/kicad-lib-manager.git
@@ -71,6 +95,16 @@ To point the app at a scratch or another collection, use `--library-root PATH` o
 To keep the app's settings, saved scans, backups and KiCad's settings out of your real ones for a trial, add `--scratch-root PATH` (or set `KICAD_LIBMGR_SCRATCH_ROOT`; the command line wins). The folder also gets a `documents` folder that stands in for your Documents folder, so KiCad's add-on folder and its list of installed add-ons of the trial live there and the real ones are not touched. The folder must exist and be writable, a bad value stops the start with exit code 2, and the first log line names the folder.
 
 Enable the repository hooks once per clone with `git config core.hooksPath .githooks`. See `CLAUDE.md` for the developer guide and `tests/README.md` for markers, timeouts and the isolation rules.
+
+To build the installer, run:
+
+```powershell
+.\env\Scripts\python.exe scripts\build_installer.py
+```
+
+The script, `scripts/build_installer.py`, compiles the app with Nuitka (standalone mode) into `dist\KiCadLibraryManager` and wraps that folder in an NSIS installer. It needs NSIS 3.12 or newer (found through the `MAKENSIS` environment variable, `PATH` or the standard NSIS folder) and Visual Studio Build Tools 2022 with the "Desktop development with C++" workload (MSVC 14.3). The first run also needs network access: the four hash-pinned packages of `requirements-build.txt` go into the separate `build-env` folder, never into `env`, and the build downloads one file, Dependency Walker, which it keeps only when its SHA-256 matches the pinned value. A first build takes several minutes. The outputs are in `dist`: the installer, its `.sha256` file and the release notes. `--no-installer` stops after the compile and the selftest, and `--clean` starts from nothing.
+
+A pushed tag `v<version>` (equal to the version in `kicad_lib_manager/_version.py`) makes GitHub Actions build, check and publish the release; `packaging/RELEASE-CHECKLIST.md` lists the steps and the hand test of the installer.
 
 ## Libraries and licences
 
