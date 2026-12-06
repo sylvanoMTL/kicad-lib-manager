@@ -168,7 +168,7 @@ def test_readme_names_the_build_command():
         "scripts/build_installer.py",
         "Nuitka",
         "NSIS",
-        "Visual Studio Build Tools 2022",
+        "Visual Studio Build Tools 2022 or newer",
         "Desktop development with C++",
         "requirements-build.txt",
         "dist",
@@ -650,8 +650,8 @@ def test_claude_md_build_section_states_the_rules():
     section = _section(text, "## Building and Releasing", *CLAUDE_HEADINGS)
     for token in (
         "Nuitka standalone",
-        "MSVC 14.3",
-        "Visual Studio Build Tools 2022",
+        "MSVC 14.3 or newer",
+        "Visual Studio Build Tools 2022 or newer",
         "NSIS 3.12",
         "--no-installer",
         "--clean",

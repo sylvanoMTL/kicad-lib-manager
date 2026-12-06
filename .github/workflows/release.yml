@@ -44,7 +44,7 @@ jobs:
       - name: Install NSIS
         run: choco install nsis --version=3.13.0 -y --no-progress
 
-      # The build uses the runner's own Visual Studio through Nuitka's --msvc=14.3, installs the hash-pinned
+      # The build uses the runner's own Visual Studio through Nuitka's --msvc=latest (any MSVC 14.3 or newer), installs the hash-pinned
       # build packages into build-env, downloads Dependency Walker once (checked against its pinned SHA-256),
       # runs the compiled selftest twice, builds the installer, its SHA-256 file and the release notes.
       # On a tag the build refuses unless the tag is v<version>; a manual run has no tag to compare.
