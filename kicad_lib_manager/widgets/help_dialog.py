@@ -94,8 +94,63 @@ HELP_PAGES["overview"] = _wrap(
     "check for library updates, only write to the log.</p>"
 )
 
+HELP_PAGES["installing"] = _wrap(
+    "<h2>Installing and Updating</h2>"
+    "<p>On Windows the app comes as an installer. The installed app needs no Python and no other "
+    "program; <b>Git for Windows</b> is needed only for the library catalog downloads and the "
+    "Commit steps (see below).</p>"
+    "<h3>Install</h3>"
+    "<ol>"
+    "<li>Download <code>KiCad-Library-Manager-&lt;version&gt;-setup.exe</code> and its "
+    "<code>.sha256</code> file from the releases page: "
+    '<a href="https://github.com/sylvanoMTL/kicad-lib-manager/releases">'
+    "https://github.com/sylvanoMTL/kicad-lib-manager/releases</a>.</li>"
+    "<li>Check the download (next section).</li>"
+    "<li>Run the installer. It installs for your Windows account only, needs no administrator "
+    "rights, and puts the app in <code>%LOCALAPPDATA%\\Programs\\KiCad Library Manager</code> with "
+    "an entry in the Start menu. At the end it asks whether to start the app and whether to add a "
+    "desktop shortcut.</li>"
+    "</ol>"
+    "<h3>Check the download</h3>"
+    "<p>Open PowerShell in the folder that holds the download and run:</p>"
+    "<pre>Get-FileHash .\\KiCad-Library-Manager-&lt;version&gt;-setup.exe -Algorithm SHA256</pre>"
+    "<p>The hash it prints must be exactly the one in the <code>.sha256</code> file. If the two "
+    "differ, do not run the installer: download it again.</p>"
+    "<h3>Windows warnings</h3>"
+    "<p>The installer and the app are not code-signed, so Windows may warn you. Check the hash "
+    "first, as above.</p>"
+    "<ul>"
+    "<li><b>SmartScreen</b> may show &ldquo;Windows protected your PC&rdquo;. Choose "
+    "<b>More info</b>, then <b>Run anyway</b>.</li>"
+    "<li><b>Smart App Control</b> (Windows 11) blocks unsigned apps and offers no Run anyway. It "
+    "has to be off for this app (Windows Security &gt; App &amp; browser control &gt; Smart App "
+    "Control), or you run the app from source instead (see Requirements).</li>"
+    "</ul>"
+    "<h3>Git for Windows</h3>"
+    "<p>The library catalog downloads and the Commit steps need Git, from "
+    '<a href="https://git-scm.com/download/win">https://git-scm.com/download/win</a>. The '
+    "installer says so when Git is missing, and the rest of the app works without it. When the "
+    "app starts and finds no usable Git, the log shows one amber line that begins "
+    "<b>Git was not found.</b> and names the download page; no message box opens. Install Git, "
+    "then start the app again.</p>"
+    "<h3>Updating</h3>"
+    "<p>When a newer release exists, the log says so once and the Help menu shows "
+    "<b>Download Version X.Y.Z...</b>, which opens that release's page in your browser. The Help "
+    "item is not there when no newer release is known, and nothing is shown when GitHub cannot be "
+    "reached. The app never downloads or installs anything itself: download the new installer, "
+    "check it the same way and run it over the old one. It asks you to close the app first (Retry "
+    "once it is closed), and it keeps your settings and your desktop shortcut.</p>"
+    "<h3>Uninstalling</h3>"
+    "<p>Use <b>Settings &gt; Apps &gt; Installed apps</b>. The uninstaller asks, with No as the "
+    "default, before it removes your settings, saved scans and backups. It never removes a library "
+    "collection or KiCad's own settings.</p>"
+)
+
 HELP_PAGES["requirements"] = _wrap(
     "<h2>Requirements</h2>"
+    "<p>The installed app needs no Python. For the library catalog downloads and the Commit steps it "
+    "needs <b>Git for Windows</b> (see Installing and Updating).</p>"
+    "<p><b>From source</b> you need:</p>"
     "<ul>"
     "<li><b>Python 3.14</b> or newer (an older Python stops at start with one line that names the version it needs)</li>"
     "<li><b>PySide6</b> &mdash; install with: <code>pip install -r requirements.txt</code></li>"
@@ -108,7 +163,8 @@ HELP_PAGES["requirements"] = _wrap(
 
 HELP_PAGES["how_to_run"] = _wrap(
     "<h2>How to Run</h2>"
-    "<p>From the repository root directory:</p>"
+    "<p>With the installer, start <b>KiCad Library Manager</b> from the Start menu.</p>"
+    "<p>From source, run this in the repository root directory:</p>"
     "<pre>python kicad_lib_manager.py</pre>"
     "<p>The main window opens and immediately starts scanning the repository.</p>"
 )
@@ -1109,13 +1165,11 @@ HELP_PAGES["roadmap"] = _wrap(
     "<ul>"
     "<li><b>Grow the library collection</b> &mdash; continue adding custom symbols "
     "and footprints for new components</li>"
-    "<li><b>Standalone executable</b> &mdash; package with PyInstaller or Nuitka "
-    "so no Python install is required</li>"
     "<li><b>KiCad plugin</b> &mdash; explore an Action Plugin launcher for "
     "seamless integration inside the KiCad PCB editor</li>"
     "</ul>"
     '<p>Contributions welcome on '
-    '<a href="https://github.com/sylvanoMTL/kicad_libraries">'
+    '<a href="https://github.com/sylvanoMTL/kicad-lib-manager">'
     "GitHub</a>.</p>"
 )
 
@@ -1126,6 +1180,7 @@ TOC_STRUCTURE: list[tuple[str, str, list[tuple[str, str]]]] = [
     # (key, label, children)
     ("overview", "Overview", []),
     ("_getting_started", "Getting Started", [
+        ("installing", "Installing and Updating"),
         ("requirements", "Requirements"),
         ("how_to_run", "How to Run"),
     ]),

@@ -944,6 +944,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
         27 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
+        + len(help_dialog.page_sections("installing"))
     )
     first = outline[0]
     assert (first.key, first.text, first.parent, first.page, first.anchor) == ("overview", "1 Overview", None, "overview", None)
