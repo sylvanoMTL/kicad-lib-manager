@@ -2,8 +2,8 @@
 
 `--selftest` starts the real window offscreen on its own scratch collection, scans it and exits 0 or 1
 with one result line; it never touches the user's settings, KiCad config or collection. The entry file
-runs the Python check first, then creates the running-app marker, then dispatches to the selftest or to
-the normal start. It edits no PATH: a Nuitka build leaves PATH as it was.
+runs the Python check first, creates the running-app marker, imports PySide6 and, in a compiled build only,
+takes the app folder Nuitka puts on PATH off it again, then dispatches to the selftest or to the normal start.
 """
 
 import os
@@ -294,6 +294,32 @@ def test_folder_check(tmp_path):
     with pytest.raises(selftest.CheckFailed) as caught:
         selftest._check_install_folder(str(exe), other, "")
     assert caught.value.check == "folder" and str(other) in caught.value.detail
+
+
+def test_folder_check_sees_a_short_path_entry(tmp_path, monkeypatch):
+    from kicad_lib_manager import procs
+
+    short = "C:\\Apps\\KICADL~1"  # a made-up 8.3 spelling of the app folder
+    app, exe = _app_folder(tmp_path)
+    (app / "PySide6" / "QtCore.pyd").write_bytes(b"")
+    real = procs._long_path
+
+    def long_path(path):
+        if path == short or path.startswith(short + "\\"):
+            return real(str(app) + path[len(short):].replace("\\", os.sep))
+        return real(path)
+
+    monkeypatch.setattr(procs, "_long_path", long_path)
+    (app / "python314.dll").write_bytes(b"")
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_install_folder(str(exe), app, os.pathsep.join(["C:\\Windows", short]))
+    assert caught.value.check == "folder" and short in caught.value.detail
+    # PySide6's own entry stays while it holds no DLL directly, short spelling included
+    selftest._check_install_folder(str(exe), app, short + "\\PySide6")
+    (app / "PySide6" / "qt6core.dll").write_bytes(b"")
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_install_folder(str(exe), app, short + "\\PySide6")
+    assert caught.value.check == "folder" and short + "\\PySide6" in caught.value.detail
 
 
 def _fake_compiled(tmp_path, monkeypatch, env):
