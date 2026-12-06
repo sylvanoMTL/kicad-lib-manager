@@ -1,0 +1,126 @@
+name: release
+
+# A pushed v* tag builds, checks and publishes the installer. A manual run (workflow_dispatch) is the dry run:
+# it tests, builds, checks and uploads the files as a workflow artifact, but never publishes, because the
+# release job below runs only for a push event on a v* tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Everything runs read-only; the one write permission is on the release job, which runs no project code.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Keep line endings as committed, before the checkout writes any file
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      # No cache of any kind in this workflow: a restored cache is one more input that could be poisoned
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Quick test run
+        run: python -m pytest
+
+      - name: Read the version
+        id: version
+        shell: bash
+        run: echo "version=$(python scripts/build_installer.py --print-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install NSIS
+        run: choco install nsis --version=3.13.0 -y --no-progress
+
+      # The build uses the runner's own Visual Studio through Nuitka's --msvc=14.3, installs the hash-pinned
+      # build packages into build-env, downloads Dependency Walker once (checked against its pinned SHA-256),
+      # runs the compiled selftest twice, builds the installer, its SHA-256 file and the release notes.
+      # On a tag the build refuses unless the tag is v<version>; a manual run has no tag to compare.
+      - name: Build the installer
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            python scripts/build_installer.py --expect-tag "$GITHUB_REF_NAME"
+          else
+            python scripts/build_installer.py
+          fi
+
+      # Installs and uninstalls the app for the runner's own user (it refuses to run anywhere else)
+      - name: Check the installer
+        run: python scripts/check_installer.py
+
+      # The Git-missing path: Git is renamed away and its registry key removed, then the check runs again.
+      # Every later step uses the default shell, never bash: Git Bash lives in the hidden folder.
+      - name: Hide Git
+        shell: pwsh
+        run: |
+          $git = Join-Path $env:ProgramFiles "Git"
+          if (Test-Path -LiteralPath $git) { Rename-Item -LiteralPath $git -NewName "Git.hidden" }
+          reg delete "HKLM\SOFTWARE\GitForWindows" /f /reg:64 2>$null
+          $global:LASTEXITCODE = 0
+          $found = Get-Command git -ErrorAction SilentlyContinue
+          if ($found) { throw "Git is still found at $($found.Source)" }
+
+      - name: Check the installer without Git
+        run: python scripts/check_installer.py --git-hidden
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: |
+            dist/KiCad-Library-Manager-*-setup.exe
+            dist/KiCad-Library-Manager-*-setup.exe.sha256
+            dist/release-notes.md
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+
+      # An existing release is never replaced: a second run for the same tag fails here instead of
+      # changing files that people may already have downloaded and checked.
+      - name: Check the tag, the checksum and that no release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          sha256sum -c "KiCad-Library-Manager-$VERSION-setup.exe.sha256"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME already exists and is not replaced."
+            exit 1
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            "KiCad-Library-Manager-$VERSION-setup.exe" \
+            "KiCad-Library-Manager-$VERSION-setup.exe.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "KiCad Library Manager $VERSION" \
+            --notes-file release-notes.md

@@ -2,7 +2,8 @@
 """The one local build command: compile KiCad Library Manager with Nuitka and build the NSIS installer.
 
 Usage:
-    env/Scripts/python.exe scripts/build_installer.py [--no-installer] [--clean]
+    env/Scripts/python.exe scripts/build_installer.py [--no-installer] [--clean] [--expect-tag TAG]
+    env/Scripts/python.exe scripts/build_installer.py --print-version
 
 Steps (each one stops the build with one plain line when it fails):
     1. Check the prerequisites before anything runs: kicad_lib_manager/_version.py equals pyproject.toml,
@@ -24,15 +25,19 @@ Steps (each one stops the build with one plain line when it fails):
     6. Write build/uninstall-files.nsh from the compiled app folder (one Delete per file, one non-recursive RMDir
        per folder; a file name NSIS cannot take safely or an empty folder stops the build) and compile
        packaging/installer.nsi (that file is its UNINSTALL_LIST define) into dist/KiCad-Library-Manager-<version>-setup.exe.
-    7. Write <installer>.sha256 and print the two paths and the installer size.
+    7. Write <installer>.sha256 and dist/release-notes.md (packaging/release-notes.md filled with the version, the
+       installer name and its SHA-256) and print the two paths and the installer size.
 
 --no-installer stops after step 5 (no makensis needed). --clean deletes build/ and dist/ first.
-An installer or checksum of an earlier run is removed before the build starts and again when the build fails,
-so a failed run never leaves a file under the final installer name. A failed Nuitka run also loses the
-nuitka-crash-report.xml it wrote into the repository root.
+--expect-tag TAG (the release workflow passes the pushed tag) refuses with code 2, before any command or download,
+unless TAG is `v` plus the version of kicad_lib_manager/_version.py. --print-version prints that version and
+nothing else (no check, no command), for the workflow.
+An installer, checksum or release notes file of an earlier run is removed before the build starts and again when
+the build fails, so a failed run never leaves a file under the final installer name. A failed Nuitka run also loses
+the nuitka-crash-report.xml it wrote into the repository root.
 
 Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, the uninstall list, makensis,
-an empty scan hash, pip); 2 a prerequisite is missing or wrong (version mismatch, a pin that is not exact or differs from the dev
+an empty scan hash, pip); 2 a prerequisite is missing or wrong (version mismatch, a tag that is not v<version>, a pin that is not exact or differs from the dev
 pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a Dependency
 Walker download that fails or has another SHA-256, a bad options file, a missing notice file, no makensis).
 Standard library only.
@@ -47,6 +52,7 @@ import json
 import os
 import re
 import shutil
+import string
 import subprocess
 import sys
 import tomllib
@@ -77,6 +83,9 @@ REQUIRED_OPTIONS = (
 )
 MAKENSIS_TIMEOUT = 600
 UNINSTALL_LIST = "build/uninstall-files.nsh"
+# The release notes: a tracked template filled with $version, $installer and $sha256 (string.Template), written beside the installer
+NOTES_TEMPLATE = "packaging/release-notes.md"
+NOTES_NAME = "release-notes.md"
 # What NSIS would read as a command or a wildcard inside a quoted path: `$`, a double quote, a backtick, `*`, `?` and control characters
 NSIS_UNSAFE = re.compile(r'[\x00-\x1f$"`*?]')
 STAMP_NAME = "requirements-build.sha256"
@@ -498,6 +507,30 @@ def write_sha256(installer: Path) -> Path:
     return target
 
 
+def read_notes_template(root: Path) -> string.Template:
+    """The release notes template; it must fill with the three known placeholders (checked now, before anything is compiled)."""
+    try:
+        template = string.Template((root / NOTES_TEMPLATE).read_text(encoding="utf-8"))
+        template.substitute(version="0.0.0", installer="installer", sha256="0" * 64)
+    except (OSError, UnicodeDecodeError) as error:
+        raise BuildError(f"cannot read {NOTES_TEMPLATE}: {getattr(error, 'strerror', None) or error}", 2) from error
+    except (KeyError, ValueError) as error:
+        raise BuildError(f"{NOTES_TEMPLATE} holds a placeholder other than $version, $installer and $sha256 ({error!r}); write a literal dollar sign as $$", 2) from error
+    return template
+
+
+def write_release_notes(template: string.Template, installer: Path, version: str, checksum: Path) -> Path:
+    """Write dist/release-notes.md next to the installer from the checked template and the checksum file; returns its path."""
+    try:
+        digest = checksum.read_text(encoding="ascii").split()[0]
+        target = installer.with_name(NOTES_NAME)
+        text = template.substitute(version=version, installer=installer.name, sha256=digest)
+        target.write_bytes(text.encode("utf-8"))
+    except (OSError, IndexError, UnicodeDecodeError, KeyError, ValueError) as error:
+        raise BuildError(f"cannot write the release notes: {getattr(error, 'strerror', None) or error}") from error
+    return target
+
+
 def default_code_hash(package: Path) -> str:
     """The hash of the package files the scan depends on, from scan_cache of the package being built."""
     import importlib
@@ -518,7 +551,7 @@ def default_code_hash(package: Path) -> str:
 def _remove_outputs(installer: Path | None) -> None:
     if installer is None:
         return
-    for path in (installer, installer.with_name(installer.name + ".sha256")):
+    for path in (installer, installer.with_name(installer.name + ".sha256"), installer.with_name(NOTES_NAME)):
         try:
             path.unlink(missing_ok=True)
         except OSError as error:
@@ -603,16 +636,20 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
            fetch: Callable[[str, int], bytes]) -> int:
     version = check_version(root)
     state["installer"] = root / "dist" / INSTALLER_NAME.format(version=version)
+    if args.expect_tag is not None and args.expect_tag != f"v{version}":
+        raise BuildError(f"The tag {args.expect_tag} does not match the app version {version} in kicad_lib_manager/_version.py: tag the commit as v{version}.", 2)
     pins = read_pins(root / BUILD_PINS)
     check_dev_pin(pins, root)
     pin_line(root / BUILD_PINS, "setuptools")
     check_notices(root)
     options = read_nuitka_options(root / NUITKA_OPTIONS)
     makensis = None
+    notes = None
     if not args.no_installer:
         makensis = find_makensis(environ)
         if makensis is None:
             raise BuildError("makensis was not found; install NSIS 3 (for example with choco install nsis) or set the MAKENSIS variable to makensis.exe", 2)
+        notes = read_notes_template(root)
     build_dir, dist = root / "build", root / "dist"
     if args.clean:
         _remove_tree(build_dir)
@@ -663,8 +700,10 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     if not installer.is_file():
         raise BuildError(f"makensis did not write the installer {installer.name}")
     checksum = write_sha256(installer)
+    notes_file = write_release_notes(notes, installer, version, checksum)
     print(f"Installer: {installer} ({installer.stat().st_size / (1024 * 1024):.1f} MB)")
     print(f"SHA-256:   {checksum}")
+    print(f"Notes:     {notes_file}")
     return 0
 
 
@@ -674,12 +713,17 @@ def main(argv: Sequence[str] | None = None, *, root: Path = REPO_ROOT, runner: R
     parser = argparse.ArgumentParser(prog="build_installer.py", description="Build the compiled app and the Windows installer.")
     parser.add_argument("--no-installer", action="store_true", help="compile the app and run the compiled selftest only; no makensis needed")
     parser.add_argument("--clean", action="store_true", help="delete build/ and dist/ before the build")
+    parser.add_argument("--expect-tag", metavar="TAG", help="refuse (exit code 2) unless TAG is v<version> of kicad_lib_manager/_version.py; the release workflow passes the pushed tag")
+    parser.add_argument("--print-version", action="store_true", help="print the app version and nothing else (no check, no command)")
     try:
         args = parser.parse_args(argv)
     except SystemExit as stop:
         return int(stop.code) if isinstance(stop.code, int) else 2
     state: dict = {"installer": None}
     try:
+        if args.print_version:
+            print(read_version(Path(root)))
+            return 0
         return _build(args, Path(root), runner or default_runner, os.environ if environ is None else environ, code_hash or default_code_hash, python, state, fetch or default_fetch)
     except BuildError as error:
         message, code = str(error), error.code

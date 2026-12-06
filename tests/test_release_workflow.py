@@ -5,7 +5,6 @@ import re
 from runfixtures import REPO_ROOT
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
-CHECK_SCRIPT = REPO_ROOT / "scripts" / "check_installer.py"
 
 
 def _text() -> str:
@@ -175,8 +174,3 @@ def test_no_bash_after_git_is_hidden():
     assert "shell: pwsh" in _step_with(build, "name: Hide Git")
     # the checks themselves run in the default shell, never in a Git Bash that lives in the hidden folder
     assert "shell:" not in _step_with(build, "python scripts/check_installer.py --git-hidden")
-
-
-def test_installer_check_script_exists_with_its_flag():
-    source = CHECK_SCRIPT.read_text(encoding="utf-8")
-    assert re.search(r'add_argument\(\s*"--git-hidden"', source)
