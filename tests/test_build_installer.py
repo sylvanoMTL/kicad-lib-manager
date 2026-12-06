@@ -96,7 +96,7 @@ OPTIONS = """# Nuitka options of KiCad Library Manager, one per line (read by sc
 --output-dir=build/nuitka
 --output-folder-name=KiCadLibraryManager
 --output-filename=KiCadLibraryManager.exe
---msvc=14.3
+--msvc=latest
 --company-name=sylvanoMTL
 --product-name=KiCad Library Manager
 --file-description=KiCad Library Manager
@@ -592,15 +592,40 @@ def test_frozen_build_without_a_notice_fails(repo, fake, environ, capsys):
 
 @pytest.mark.parametrize("line, shown", [
     ("Version C compiler: gcc (gcc 14.2.0).", "gcc 14.2.0"),
+    ("Version C compiler: mingw64/bin/gcc.exe (gcc 14.2.0).", "gcc 14.2.0"),
+    ("Version C compiler: clang (clang 19.1.0).", "clang 19.1.0"),
+    ("Version C compiler: zig (zig 0.14.0).", "zig 0.14.0"),
     ("Version C compiler: cl (cl 14.2).", "cl 14.2"),
     (None, "no C compiler line"),
-], ids=["gcc", "old-msvc", "no-line"])
+], ids=["gcc", "mingw", "clang", "zig", "old-msvc", "no-line"])
 def test_missing_msvc_refuses(repo, fake, environ, capsys, line, shown):
     fake.compiler_line = line
     status = run_build(repo, fake, environ)
-    assert_refused(capsys, repo, 2, status, shown, "MSVC 14.3", "Visual Studio Build Tools 2022")
+    assert_refused(capsys, repo, 2, status, shown, "MSVC 14.3 or newer", "Visual Studio Build Tools 2022 or newer",
+                   "Desktop development with C++")
     assert "nuitka" not in fake.kinds and "git" not in fake.kinds
     assert not (repo / "kicad_lib_manager" / "_build_info.py").exists()
+
+
+@pytest.mark.parametrize("line", [
+    "Version C compiler: cl (cl 14.3).",
+    "Version C compiler: cl (cl 14.4).",
+    "Version C compiler: cl (cl 14.5).",
+    "Version C compiler: cl (cl 15.0).",
+], ids=["msvc-14.3", "msvc-14.4", "msvc-14.5", "msvc-15.0"])
+def test_newer_msvc_builds(repo, fake, environ, line):
+    fake.compiler_line = line
+    assert run_build(repo, fake, environ) == 0
+    assert fake.kinds[-4:] == ["nuitka", "selftest", "selftest-reuse", "makensis"]
+    assert "--msvc=latest" in fake.argv_of("nuitka")
+    assert (repo / "dist" / INSTALLER).is_file()
+
+
+def test_preflight_ignores_the_msvc_option_value(repo, fake, environ):
+    (repo / "packaging" / "nuitka-options.txt").write_text(OPTIONS.replace("--msvc=latest", "--msvc=14.4"), encoding="utf-8")
+    fake.compiler_line = "Version C compiler: cl (cl 14.5)."
+    assert run_build(repo, fake, environ) == 0
+    assert "--msvc=14.4" in fake.argv_of("nuitka")
 
 
 def test_nuitka_version_failure_is_a_failure(repo, fake, environ, capsys):
@@ -617,11 +642,12 @@ def test_nuitka_version_runs_with_the_nuitka_environment(repo, fake, environ):
 
 
 def test_check_c_compiler():
-    text = "4.4.1\nFlavor: CPython Official\nVersion C compiler: cl (cl 14.3).\nOS: Windows\n"
-    build.check_c_compiler(text, "14.3")
+    for version in ("14.3", "14.4", "14.5", "15.0"):
+        text = f"4.4.1\nFlavor: CPython Official\nVersion C compiler: cl (cl {version}).\nOS: Windows\n"
+        assert build.check_c_compiler(text) is None
     for bad in ("Version C compiler: gcc (gcc 14.2.0).\n", "Version C compiler: cl (cl 14.2).\n", ""):
         with pytest.raises(build.BuildError) as stop:
-            build.check_c_compiler(bad, "14.3")
+            build.check_c_compiler(bad)
         assert stop.value.code == 2
 
 
@@ -890,13 +916,14 @@ def _without(*unwanted):
     (OPTIONS + "--product-version=1.0.0.0\n", ("--product-version=1.0.0.0",)),
     (OPTIONS + "kicad_lib_manager.py\n", ("kicad_lib_manager.py",)),
     (_without("--mode=standalone"), ("--mode=standalone",)),
-    (_without("--msvc=14.3"), ("--msvc=",)),
+    (_without("--msvc=latest"), ("--msvc=",)),
+    (OPTIONS.replace("--msvc=latest", "--msvc="), ("--msvc=",)),
     (_without("--output-folder-name=KiCadLibraryManager"), ("--output-folder-name=KiCadLibraryManager",)),
     (_without("--output-filename=KiCadLibraryManager.exe"), ("--output-filename=KiCadLibraryManager.exe",)),
     (OPTIONS.replace("--output-dir=build/nuitka", "--output-dir=elsewhere"), ("--output-dir=build/nuitka",)),
 ], ids=[
     "mode-onefile", "onefile", "onefile-option", "download-consent", "file-version", "product-version", "entry-file",
-    "no-standalone", "no-msvc", "no-folder-name", "no-filename", "other-output-dir",
+    "no-standalone", "no-msvc", "empty-msvc", "no-folder-name", "no-filename", "other-output-dir",
 ])
 def test_bad_options_file_refuses(repo, fake, environ, capsys, text, words):
     (repo / "packaging" / "nuitka-options.txt").write_text(text, encoding="utf-8")

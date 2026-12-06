@@ -85,10 +85,12 @@ def test_options_name_the_exe_folder_and_compiler():
     options = _options()
     for wanted in (
         "--output-dir=build/nuitka", "--output-folder-name=KiCadLibraryManager", "--output-filename=KiCadLibraryManager.exe",
-        "--msvc=14.3", "--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico", "--update-check=never",
+        "--msvc=latest", "--windows-icon-from-ico=kicad_lib_manager/resources/app_icon.ico", "--update-check=never",
         "--company-name=sylvanoMTL", "--product-name=KiCad Library Manager", "--file-description=KiCad Library Manager",
     ):
         assert wanted in options
+    # one compiler choice only: Nuitka never falls back to downloading MinGW while --msvc is set
+    assert len([line for line in options if line.startswith("--msvc=")]) == 1
 
 
 def test_options_never_list_the_entry_or_the_version():
