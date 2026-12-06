@@ -4,11 +4,13 @@ It starts the real window offscreen on its own tiny collection and scratch folde
 checks what the scan found, starts the window a second time to see the saved scan reused, checks the icon, the
 User Guide, Git, that every module of the package imports and that the five notice files are there, and,
 in a compiled build (Nuitka: "__compiled__" is a global of every module), that the app folder is the folder of
-the exe with no DLL in a PATH folder of the app and, on Windows, the running-app marker. It ends with one result
-line on stderr (and in the --selftest-report file when given) and exit code 0 or 1. It never touches the
-user's settings, KiCad config or collection.
+the exe and that neither the app folder nor a folder of it with a DLL is on PATH, long and short forms alike, and,
+on Windows, the running-app marker. It ends with one result line on stderr (and in the --selftest-report file
+when given) and exit code 0 or 1. It never touches the user's settings, KiCad config or collection.
 
-Module level imports are stdlib only, so QT_QPA_PLATFORM is set before PySide6 loads.
+Module level imports are stdlib only. The Qt platform is chosen when the QApplication is made, so run() setting
+QT_QPA_PLATFORM still works although the entry has already imported PySide6 (and, in the compiled app, Nuitka's
+PySide6 support loads QtGui and QtWidgets with it).
 """
 
 import importlib
@@ -259,21 +261,22 @@ def _check_notices(compiled: bool) -> None:
 
 
 def _check_install_folder(exe: str, app_dir: Path, path: str) -> None:
-    """Compiled only: app_dir is the folder of the exe, and no PATH folder inside it holds a DLL.
+    """Compiled only: app_dir is the folder of the exe, and PATH holds neither it nor a folder inside it with a DLL.
 
-    PySide6 puts its own folder on PATH when it is imported, so a child process (git, kicad-cli) inherits it;
-    in the compiled app that folder holds only .pyd files and the plugin folders, never a DLL a child could
-    load by name.
+    Entries are compared in their long form through procs.app_path_entries, so an 8.3 short entry is seen.
+    Nuitka's PySide6 support prepends its python_runtime_dir (the app folder, in short form where the volume
+    makes short names) at the first import of PySide6, and the entry takes it off again with
+    procs.drop_app_dir_from_path. PySide6 adds its own package folder, which in the compiled app holds .pyd
+    files and plugin folders but no DLL, so it may stay.
     """
+    from . import procs
+
     here = os.path.normcase(str(Path(exe).resolve().parent))
     if os.path.normcase(str(Path(app_dir).resolve())) != here:
         raise CheckFailed("folder", f"APP_DIR {app_dir} is not the folder of the exe {here}")
-    for entry in path.split(os.pathsep):
-        if not entry:
-            continue
-        absolute = os.path.normcase(os.path.abspath(entry))
-        if (absolute == here or absolute.startswith(here + os.sep)) and any(Path(entry).glob("*.dll")):
-            raise CheckFailed("folder", f"a PATH folder of the app holds a DLL: {entry}")
+    entries = procs.app_path_entries(path, app_dir)
+    if entries:
+        raise CheckFailed("folder", f"the app folder or a folder of it that holds a DLL is on PATH: {entries[0]}")
 
 
 def _run_checks(argv: list[str], work: Path, *, expect_reuse: bool, expect_no_git: bool) -> int:
