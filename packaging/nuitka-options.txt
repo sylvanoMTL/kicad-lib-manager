@@ -10,7 +10,7 @@
 --output-dir=build/nuitka
 --output-folder-name=KiCadLibraryManager
 --output-filename=KiCadLibraryManager.exe
---msvc=14.3
+--msvc=latest
 --company-name=sylvanoMTL
 --product-name=KiCad Library Manager
 --file-description=KiCad Library Manager

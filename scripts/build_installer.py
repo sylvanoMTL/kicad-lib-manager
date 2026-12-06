@@ -13,7 +13,8 @@ Steps (each one stops the build with one plain line when it fails):
     2. Prepare the pinned build environment build-env/ (never the project's env/): create it, install setuptools
        and then requirements-build.txt with --no-deps --require-hashes (Nuitka is a source archive, built with
        --no-build-isolation), run pip check, compare what pip list shows with the pins, and refuse unless
-       `nuitka --version` reports the Microsoft C++ compiler MSVC of the options file's --msvc= line.
+       `nuitka --version` reports the Microsoft C++ compiler MSVC 14.3 or newer (the options file asks for
+       --msvc=latest, the newest installed MSVC).
     3. Put the one download Nuitka needs, Dependency Walker, into the build's own Nuitka cache: fetched over
        https only and kept only when its SHA-256 equals the pinned value (a mismatch or a failed download is
        exit code 2; the zip is never committed). Write kicad_lib_manager/_build_info.py (git-ignored, deleted
@@ -38,7 +39,7 @@ the nuitka-crash-report.xml it wrote into the repository root.
 
 Exit codes: 0 built; 1 a build step failed (Nuitka, the compiled selftest, the uninstall list, makensis,
 an empty scan hash, pip); 2 a prerequisite is missing or wrong (version mismatch, a tag that is not v<version>, a pin that is not exact or differs from the dev
-pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3, a Dependency
+pin or from what build-env holds, a build pin without a SHA-256, Nuitka not finding MSVC 14.3 or newer, a Dependency
 Walker download that fails or has another SHA-256, a bad options file, a missing notice file, no makensis).
 Standard library only.
 """
@@ -94,7 +95,9 @@ PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]
 # A build pin: name==version and one or more sha256 hashes, nothing else (pip --require-hashes)
 HASHED_PIN_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9._+!-]*)((?: --hash=sha256:[0-9a-f]{64})+)")
 COMPILER_RE = re.compile(r"^Version C compiler:(.*)$", re.MULTILINE)
-COMPILER_CL_RE = re.compile(r"\s*cl \(cl (\d+\.\d+)\)\.?\s*")
+COMPILER_CL_RE = re.compile(r"\s*cl \(cl (\d+)\.(\d+)\)\.?\s*")
+# MSVC of Visual Studio Build Tools 2022; newer ones (14.5 of Visual Studio 2026) are accepted, and Nuitka needs 14.3 or newer for Python 3.11 and later
+MIN_MSVC = (14, 3)
 VERSION_TIMEOUT = 300
 # Dependency Walker: the one download Nuitka wants on Windows (closed source, not on PyPI). It is fetched here over
 # https only and kept only with this SHA-256. DEPENDS_PARTS is Nuitka's cache folder for it: its architecture name
@@ -348,14 +351,14 @@ def ensure_build_env(root: Path, runner: Runner, python: str, pins: Mapping[str,
     return build_python
 
 
-def check_c_compiler(output: str, wanted: str) -> None:
-    """Nuitka's `nuitka --version` output must say `Version C compiler: cl (cl <wanted>).`; anything else is a BuildError of code 2."""
+def check_c_compiler(output: str) -> None:
+    """Nuitka's `nuitka --version` output must say `Version C compiler: cl (cl X.Y).` with X.Y of MIN_MSVC or newer; anything else is a BuildError of code 2."""
     match = COMPILER_RE.search(output)
     line = f"Version C compiler:{match.group(1)}".strip() if match else "no C compiler line"
     cl = COMPILER_CL_RE.fullmatch(match.group(1)) if match else None
-    if cl is None or cl.group(1) != wanted:
+    if cl is None or (int(cl.group(1)), int(cl.group(2))) < MIN_MSVC:
         raise BuildError(
-            f"Nuitka does not find the Microsoft C++ compiler MSVC {wanted} (it says: {line}); install Visual Studio Build Tools 2022 "
+            f"Nuitka does not find the Microsoft C++ compiler MSVC 14.3 or newer (it says: {line}); install Visual Studio Build Tools 2022 or newer "
             f'with the "Desktop development with C++" workload, then build again', 2)
 
 
@@ -660,12 +663,12 @@ def _build(args, root: Path, runner: Runner, environ: Mapping[str, str], code_ha
     build_dir.mkdir(exist_ok=True)
     info = root / "kicad_lib_manager" / "_build_info.py"
     nuitka_env = {**environ, "PYTHONDONTWRITEBYTECODE": "1", "NUITKA_CACHE_DIR": str(root / NUITKA_CACHE)}
-    # Nuitka falls back to downloading a MinGW compiler without MSVC: refuse before anything is compiled
+    # Nuitka needs MSVC 14.3 or newer; the options file's --msvc=latest takes the newest installed MSVC and never falls back
+    # to downloading MinGW, so refuse before anything is compiled when Nuitka reports another compiler
     result = _run(runner, [build_python, "-m", "nuitka", "--version"], "Nuitka", cwd=root, env=nuitka_env, timeout=VERSION_TIMEOUT)
     if result.returncode != 0:
         raise BuildError(f"Nuitka could not start: {_last_line(result)}")
-    wanted = next(line[len("--msvc="):] for line in options if line.startswith("--msvc="))
-    check_c_compiler(f"{result.stdout}\n{result.stderr}", wanted)
+    check_c_compiler(f"{result.stdout}\n{result.stderr}")
     ensure_dependency_walker(root / NUITKA_CACHE, fetch, DEPENDS_SHA256)
     built = root / NUITKA_OUTPUT / f"{APP_EXE}.dist"
     _remove_tree(built)
