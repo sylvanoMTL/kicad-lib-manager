@@ -80,7 +80,7 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 ### Build and installer (PKG)
 
-- [x] **PKG-01**: One local command builds the frozen app (PyInstaller onedir) and the NSIS installer
+- [x] **PKG-01**: One local command builds the frozen app (Nuitka standalone) and the NSIS installer
 - [ ] **PKG-02**: The installer is per-user, with a Start menu shortcut, an uninstaller and upgrade in place; it never deletes settings or the library collection
 - [x] **PKG-03**: The installer checks for Git for Windows; if missing it explains and links the download, then lets the user continue; the app checks again at startup
 - [x] **PKG-04**: The frozen app behaves like the source app: the saved scan is reused, no console windows flash for git or kicad-cli, the User Guide opens, imports run

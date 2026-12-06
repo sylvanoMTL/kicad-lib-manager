@@ -461,7 +461,7 @@ Plans:
 **Depends on**: Phase 20 (the declared minimum and the frozen interpreter agree)
 **Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07
 **Success Criteria** (what must be TRUE):
-  1. One local command builds the frozen app (PyInstaller onedir) and the NSIS installer, and pushing a `v*` tag builds the installer in GitHub Actions and attaches it to the release with its SHA-256.
+  1. One local command builds the frozen app (Nuitka standalone) and the NSIS installer, and pushing a `v*` tag builds the installer in GitHub Actions and attaches it to the release with its SHA-256.
   2. The installer installs per user with a Start menu shortcut and an uninstaller, upgrades in place, and never deletes settings or the library collection.
   3. On a machine without Git for Windows, the installer explains, links the download and lets the user continue, and the app checks for Git again at startup.
   4. The installed app behaves like the source app: the saved scan is reused, no console window flashes for git or kicad-cli, the User Guide opens and an import runs.
