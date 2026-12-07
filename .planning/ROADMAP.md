@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 16/23 plans executed
+**Plans:** 17/23 plans executed
 
 Plans:
 **Wave 1**
@@ -618,7 +618,7 @@ Plans:
 - [x] 22-16-PLAN.md — Pull when only the remote has news; Custom alone is read again
 
 **Wave 12** *(blocked on Wave 11 completion)*
-- [ ] 22-17-PLAN.md — Pull when both sides changed: combine different files, refuse the same file, put everything back after a failure
+- [x] 22-17-PLAN.md — Pull when both sides changed: combine different files, refuse the same file, put everything back after a failure
 
 **Wave 13** *(blocked on Wave 12 completion)*
 - [ ] 22-18-PLAN.md — Delete Part... from the tree and the Libraries menu, with the question and Keep Part as the safe answer
