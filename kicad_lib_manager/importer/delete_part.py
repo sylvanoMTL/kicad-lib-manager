@@ -558,7 +558,9 @@ def apply_delete(plan: DeletePlan, *, backup_root: Path | None = None, progress=
         if first.code == "delete.in_use_now":
             return DeleteResult(False, plan, issues=done.issues, backup_dir=done.backup_dir)
         if first.code == "install.stale_plan":
-            lead = Issue(Severity.WARNING, "delete.stale", changed_text(plan.library_path.name))
+            # the applier's sentence starts with the name of the file that changed
+            changed = next((op.path.name for op in plan.ops if first.text.startswith(op.path.name)), plan.library_path.name)
+            lead = Issue(Severity.WARNING, "delete.stale", changed_text(changed))
         else:
             lead = Issue(Severity.ERROR, "delete.failed", delete_failed_text(plan, first.text))
         return DeleteResult(False, plan, issues=(lead, *done.issues), backup_dir=done.backup_dir)
