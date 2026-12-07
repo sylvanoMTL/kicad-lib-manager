@@ -534,7 +534,7 @@ def pending_commit_plan(
         symbol="",
         footprint=None,
         model=None,
-        vendor="Custom",
+        vendor=OWN_DIR,
         package=None,
         date=date.today().isoformat(),
         overwrite=False,
