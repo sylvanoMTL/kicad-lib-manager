@@ -674,3 +674,219 @@ def test_the_texts_of_a_good_push_word_for_word():
     assert gittexts.pushed(HOST, "main", None) == "Pushed to github.com (branch main)."
     assert gittexts.nothing_to_push(HOST) == "Nothing to push: github.com already has all your commits."
     assert gittexts.PUSH_CANCELLED == "Cancelled. Nothing was sent."
+
+
+# -- Push, every refusal and what is certain (plan 22-15, UI-SPEC sections 4 and 4b) ------------------------------------
+
+REJECTED_FETCH_FIRST = "!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)\nDone\n"
+REJECTED_BY_HOOK = "!\trefs/heads/main:refs/heads/main\t[remote rejected] (pre-receive hook declined)\nDone\n"
+GIT_REFUSED_LINES = [
+    "To https://github.com/example-owner/example-parts.git",
+    " ! [rejected]        main -> main (fetch first)",
+    "error: failed to push some refs to 'https://github.com/example-owner/example-parts.git'",
+]
+
+
+def learns(local, *, ahead=2, behind=1):
+    """What the check that follows a refusal because of news reads from Custom: the remote's newest commit is known."""
+    local.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 0, OTHER_SHA + "\n")
+    local.set(f"merge-base HEAD {OTHER_SHA}", 0, SHA + "\n")
+    local.set(f"rev-list --left-right --count HEAD...{OTHER_SHA} --", 0, f"{ahead}\t{behind}\n")
+
+
+def test_a_remote_with_news_refuses_with_the_pull_first_sentence_and_the_counts_are_learned():
+    git, starter, local = pushing(out(1, REJECTED_FETCH_FIRST, GIT_REFUSED_LINES), out(0, heads(OTHER_SHA)))
+    learns(local)
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gittexts.REJECTED_NEWS and not outcome.ok and outcome.level == Severity.ERROR
+    assert outcome.text == (
+        f"{HOST} did not accept the push because it holds commits you do not have. Nothing was sent. "
+        "Use Git > Pull first, then push again."
+    )
+    assert (outcome.ahead, outcome.behind, outcome.tip, outcome.host, outcome.branch) == (2, 1, OTHER_SHA, HOST, "main")
+    subs = [call["argv"][call["argv"].index("-C") + 2] for call in starter.calls]
+    assert subs == ["push", "ls-remote"]  # the one question after the refusal; nothing more is sent
+    assert not outcome.uncertain
+
+
+def test_news_is_refused_the_same_way_when_git_says_non_fast_forward():
+    line = "!\trefs/heads/main:refs/heads/main\t[rejected] (non-fast-forward)\nDone\n"
+    git, _starter, local = pushing(out(1, line, ["error: failed to push some refs"]), out(0, heads(OTHER_SHA)))
+    learns(local)
+    assert push(ROOT, git=git).kind == gittexts.REJECTED_NEWS
+
+
+def test_when_the_question_after_a_refusal_fails_the_refusal_stays_without_counts():
+    git, _starter, _local = pushing(out(1, REJECTED_FETCH_FIRST, GIT_REFUSED_LINES), out(1, "", ["fatal: could not read Username for 'https://github.com': terminal prompts disabled"]))
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gittexts.REJECTED_NEWS and (outcome.ahead, outcome.behind) == (None, None)
+
+
+def test_a_remote_that_was_not_made_from_custom_gets_the_other_sentence():
+    git, _starter, local = pushing(out(1, REJECTED_FETCH_FIRST, GIT_REFUSED_LINES), out(0, heads(OTHER_SHA)))
+    local.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 0, OTHER_SHA + "\n")
+    local.set(f"merge-base HEAD {OTHER_SHA}", 1, "")  # nothing in common
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gitsync.UNRELATED and outcome.text == gittexts.not_made_from_custom(HOST)
+
+
+def test_a_cancel_during_the_question_after_a_refusal_keeps_the_refusal_without_counts():
+    git, _starter, _local = pushing(out(1, REJECTED_FETCH_FIRST, GIT_REFUSED_LINES), out(None, "", [], cancelled=True))
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gittexts.REJECTED_NEWS and outcome.ahead is None
+
+
+def test_the_private_email_refusal_says_what_to_do_in_the_exact_words():
+    lines = ["remote: error: GH007: Your push would publish a private email address.", "To https://github.com/o/r.git"]
+    outcome, _starter, _local = run_push(out(1, REJECTED_BY_HOOK, lines))
+    assert outcome.kind == gittexts.PRIVATE_EMAIL and not outcome.uncertain
+    assert outcome.text == (
+        "GitHub refused the push because your newest commit carries a private email address. Nothing was sent. "
+        "Open Git > Git Name and Email... and use the private address GitHub shows in Settings > Emails "
+        "(it ends in @users.noreply.github.com), make a new commit, then push again."
+    )
+
+
+def test_the_protected_branch_refusal_names_the_host_and_the_branch():
+    lines = ["remote: error: GH006: Protected branch update failed for refs/heads/parts."]
+    stdout = REJECTED_BY_HOOK.replace("main", "parts")
+    outcome, _starter, _local = run_push(out(1, stdout, lines), branch="parts")
+    assert outcome.kind == gittexts.PROTECTED_BRANCH
+    assert outcome.text == (
+        f"{HOST} does not let you push straight to parts. Nothing was sent. "
+        f"Change the protection of that branch on {HOST}, then push again."
+    )
+
+
+def test_the_file_too_large_refusal_points_to_show():
+    lines = ["remote: error: File big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB"]
+    outcome, _starter, _local = run_push(out(1, REJECTED_BY_HOOK, lines))
+    assert outcome.kind == gittexts.TOO_LARGE
+    assert outcome.text == (
+        f"{HOST} refused the push because a file is larger than it accepts (100 MB on GitHub). Nothing was sent. "
+        "Press Show to see which file."
+    )
+    assert any("big.bin" in line for line in outcome.output)
+
+
+def test_any_other_refusal_shows_the_lines_the_host_gave_behind_show():
+    lines = ["Counting objects: 100% (9/9), done.", "remote: this repository is archived", "To https://github.com/o/r.git",
+             "error: failed to push some refs to 'https://github.com/o/r.git'"]
+    outcome, _starter, _local = run_push(out(1, REJECTED_BY_HOOK, lines))
+    assert outcome.kind == gittexts.REJECTED_OTHER and not outcome.ok
+    assert outcome.text == f"{HOST} refused the push. Nothing was sent. Press Show for the reason it gave."
+    assert any("this repository is archived" in line for line in outcome.output)
+    assert any("[remote rejected] (pre-receive hook declined)" in line for line in outcome.output)
+    assert not any(line.startswith(("Counting objects", "To ")) for line in outcome.output)  # progress is not what Show is for
+
+
+def test_a_refusal_git_does_not_explain_by_a_known_phrase_is_still_the_other_sentence():
+    stdout = "!\trefs/heads/main:refs/heads/main\t[rejected] (stale info)\nDone\n"
+    outcome, _starter, _local = run_push(out(1, stdout, ["error: failed to push some refs"]))
+    assert outcome.kind == gittexts.REJECTED_OTHER
+
+
+def test_the_show_box_gets_at_most_eight_lines_and_no_secret():
+    lines = [f"remote: line {n}" for n in range(30)] + [f"error: failed to push some refs to '{USER_PASSWORD_URL}'"]
+    outcome, _starter, _local = run_push(out(1, REJECTED_BY_HOOK, lines))
+    assert len(outcome.output) == 8
+    assert SECRET_WORD not in " ".join((outcome.text, *outcome.output))
+
+
+@pytest.mark.parametrize(
+    ("lines", "key"),
+    [
+        (["fatal: unable to access 'https://h/x.git/': Could not resolve host: h"], gittexts.NOT_REACHABLE),
+        (["fatal: could not read Username for 'https://github.com': terminal prompts disabled"], gittexts.SIGN_IN),
+        (["fatal: repository 'https://github.com/o/r.git/' not found"], gittexts.NOT_FOUND),
+    ],
+)
+def test_not_reachable_sign_in_refused_and_not_found_say_nothing_was_sent_when_no_commit_had_begun_to_go(lines, key):
+    outcome, _starter, _local = run_push(out(128, "", lines))
+    assert outcome.kind == key and not outcome.uncertain
+    assert outcome.text == gittexts.network_failure(key, "push", HOST)
+    assert "Nothing was sent." in outcome.text
+
+
+def test_a_cancel_before_any_commit_began_to_go_says_nothing_was_sent():
+    outcome, _starter, _local = run_push(out(None, "", ["Enumerating objects: 9, done.", "Counting objects: 50% (4/9)"],
+                                             cancelled=True))
+    assert outcome.kind == gitsync.CANCELLED and outcome.level == Severity.INFO and not outcome.uncertain
+    assert outcome.text == "Cancelled. Nothing was sent."
+
+
+def test_a_cancel_after_the_commits_began_to_go_says_it_does_not_know_and_points_to_check_remote():
+    outcome, _starter, _local = run_push(out(None, "", SENDING_LINES, cancelled=True))
+    assert outcome.kind == gitsync.CANCELLED and outcome.uncertain and outcome.level == Severity.WARNING
+    assert outcome.text == (
+        f"Cancelled while your commits were being sent, so it is not known whether {HOST} received them. "
+        f"Press Git > Check Remote to see what {HOST} has."
+    )
+    assert "Nothing was sent" not in outcome.text
+
+
+def test_a_lost_connection_after_the_commits_began_to_go_says_it_does_not_know():
+    lines = [*SENDING_LINES, "error: RPC failed; curl 56 Recv failure: Connection was reset", "fatal: the remote end hung up unexpectedly"]
+    outcome, _starter, _local = run_push(out(128, "", lines))
+    assert outcome.uncertain and outcome.level == Severity.ERROR
+    assert outcome.text == (
+        f"The connection to {HOST} stopped while your commits were being sent, so it is not known whether they arrived. "
+        f"Press Git > Check Remote to see what {HOST} has, then push again if commits are still waiting."
+    )
+    assert "Nothing was sent" not in outcome.text
+
+
+def test_a_stall_after_the_commits_began_to_go_is_not_claimed_either():
+    outcome, _starter, _local = run_push(out(None, "", SENDING_LINES, timed_out=True))
+    assert outcome.uncertain and "not known whether they arrived" in outcome.text
+    outcome, _starter, _local = run_push(out(128, "", [*SENDING_LINES, "error: RPC failed; curl 28 Operation too slow."]))
+    assert outcome.uncertain
+
+
+def test_a_stall_before_anything_was_sent_says_so_in_the_stall_words():
+    outcome, _starter, _local = run_push(out(None, "", [], timed_out=True))
+    assert outcome.kind == gittexts.TIMED_OUT and not outcome.uncertain
+    assert outcome.text == gittexts.network_failure(gittexts.TIMED_OUT, "push", HOST)
+
+
+def test_a_refusal_the_remote_answered_is_certain_even_after_the_commits_were_sent():
+    outcome, _starter, _local = run_push(out(1, REJECTED_BY_HOOK, [*SENDING_LINES, "remote: error: GH006: Protected branch update failed"]))
+    assert outcome.kind == gittexts.PROTECTED_BRANCH and not outcome.uncertain and "Nothing was sent." in outcome.text
+
+
+def test_git_not_started_sends_nothing():
+    def not_started(argv, **kwargs):
+        raise OSError("no such file")
+
+    local = Local()
+    outcome = push(ROOT, git=sync_git(not_started, local))
+    assert outcome.kind == gitsync.GIT_NOT_STARTED and outcome.text == gittexts.GIT_NOT_STARTED and not outcome.uncertain
+
+
+def test_no_text_of_a_push_names_an_address_or_a_secret():
+    cases = [
+        out(1, REJECTED_BY_HOOK, [f"remote: x {USER_PASSWORD_URL}"]),
+        out(128, "", [f"fatal: unable to access '{USER_ONLY_URL}': Could not resolve host: h"]),
+        out(None, "", SENDING_LINES, cancelled=True),
+        out(0, NEW_BRANCH),
+    ]
+    for answer in cases:
+        outcome, _starter, _local = run_push(answer)
+        assert SECRET_WORD not in " ".join((outcome.text, outcome.note, *outcome.output))
+        assert "https://" not in outcome.text
+
+
+def test_the_step_lines_of_a_push_are_the_plain_ones_and_never_repeat():
+    steps: list[str] = []
+    lines = ["Enumerating objects: 9, done.", "Counting objects: 100% (9/9), done.", "Writing objects:  40% (2/5)",
+             "Writing objects: 100% (5/5), done."]
+    run_push(out(0, NEW_BRANCH, lines), on_step=steps.append)
+    assert steps == [f"Contacting {HOST}...", "Sending the new commits..."]
+
+
+def test_every_push_sentence_names_what_to_do_next_or_what_is_certain():
+    for key in (gittexts.REJECTED_NEWS, gittexts.REJECTED_OTHER, gittexts.PRIVATE_EMAIL, gittexts.PROTECTED_BRANCH,
+                gittexts.TOO_LARGE):
+        text = gittexts.network_failure(key, "push", HOST, "main")
+        assert "Nothing was sent." in text and HOST in text or key == gittexts.PRIVATE_EMAIL
+        assert any(word in text for word in ("Use Git >", "Open Git >", "Change the protection", "Press Show"))

@@ -1193,3 +1193,137 @@ def test_closing_the_main_window_while_a_push_runs_cancels_it_and_waits_for_the_
     window.close()
     assert seen == {"stopped": True, "returned": True}
     assert not dialog.isVisible() and not window.isVisible()
+
+
+# -- the event table of UI-SPEC section 1, Push column (plan 22-15) --------------------------------------------------------
+
+
+def check_answer(ahead, behind, branch="main"):
+    from kicad_lib_manager import gitsync
+    from kicad_lib_manager.models import Severity
+
+    return gitsync.SyncOutcome(gitsync.NEWS, Severity.INFO, "example.com: answered.", "example.com", branch, ahead, behind, "a" * 40)
+
+
+@pytest.mark.parametrize(
+    ("ahead", "behind", "text", "enabled", "tip"),
+    [
+        (2, 1, "&Push (2 commits)", False, "example.com has commits you do not have yet. Pull first, then push."),
+        (2, 0, "&Push (2 commits)", True, "Send your 2 new commits to example.com."),
+        (1, 0, "&Push (1 commit)", True, "Send your 1 new commit to example.com."),
+        (0, 0, "&Push", False, "Nothing to push: example.com has all your commits."),
+    ],
+)
+def test_after_check_remote_answered_push_reads_the_table_row(qtbot, make_window, monkeypatch, ahead, behind, text, enabled, tip):
+    steps = FakeSteps(check_answer(ahead, behind))
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    assert window._act_push.text() == "&Push" and window._act_push.isEnabled()  # remote set, nothing checked
+    window._act_check_remote.trigger()
+    qtbot.waitUntil(lambda: window._sync_dialog is None and window._sync_counts is not None, timeout=10000)
+    item = window._act_push
+    assert (item.text(), item.isEnabled(), item.toolTip(), item.statusTip()) == (text, enabled, tip, tip)
+
+
+def test_a_changed_or_removed_remote_and_a_folder_switch_put_push_back_to_its_plain_text(qtbot, make_window, monkeypatch):
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    assert window._act_push.text() == "&Push (2 commits)"
+    # another remote: the answer says nothing about the new one
+    make_window.guard.answer = GitState(True, (2, 49, 0), True, "main", False, 2, 0, "example.com/other/place", "example.com")
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._sync_counts is None, timeout=10000)
+    assert window._act_push.text() == "&Push" and window._act_push.isEnabled()
+    # no remote at all: rule 9
+    kept(window, 2, 0)
+    make_window.guard.answer = READY
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._sync_counts is None, timeout=10000)
+    assert window._act_push.text() == "&Push" and not window._act_push.isEnabled()
+    assert window._act_push.toolTip() == "No remote is set. Use Git > Remote... to add one."
+    # a folder switch
+    make_window.guard.answer = WITH_REMOTE
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    kept(window, 2, 0)
+    window._forget_git_state()
+    assert window._sync_counts is None and window._act_push.text() == "&Push"
+
+
+def test_a_saved_remote_in_the_remote_window_resets_push_at_once(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    dialog._address.setText("https://example.com/owner/other")
+    dialog._address.textEdited.emit("https://example.com/owner/other")
+    dialog._save_button.click()
+    qtbot.waitUntil(lambda: not dialog._busy(), timeout=10000)
+    assert window._act_push.text() == "&Push"
+    dialog._close_button.click()
+
+
+def test_nothing_pushes_by_itself_after_a_commit_an_import_a_scan_a_menu_or_a_folder_switch(
+    qtbot, make_window, monkeypatch, _no_network_git
+):
+    steps = FakeSteps()
+    steps.push_answer = good_push()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    menu = window._act_push.associatedObjects()[0]
+    menu.aboutToShow.emit()  # opening the menu
+    window._on_commit_changes_finished(0)  # a commit of the app ends with this
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    window._start_scan()  # a rescan (an import and a migration end with one)
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    window._forget_git_state()  # a folder switch
+    qtbot.wait(200)
+    assert steps.push_calls == 0 and steps.calls == 0 and window._sync_dialog is None
+    assert _no_network_git.started == [] and _no_network_git.refused == []
+
+
+def test_no_code_path_of_the_commit_or_import_names_push():
+    """The one door to a push is the menu item: nothing else in the app imports gitsync or calls push."""
+    import re
+    from pathlib import Path
+
+    package = Path(main_window.__file__).parent
+    found = {}
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"gitsync\.push\b|\bimport push\b|\.push\(", text):
+            found[path.relative_to(package).as_posix()] = True
+    assert set(found) <= {"main_window.py", "widgets/git_step_dialog.py", "gitsync.py"}, found
+
+
+def test_the_git_menu_fits_a_push_of_1204_commits_and_the_longest_tips_without_clipping(make_window):
+    from menu_helpers import plain_text
+
+    long_host = "a-very-long-host-name-for-a-repository-that-nobody-uses.example.com"
+    state = GitState(True, (2, 49, 0), True, "main", False, 2, 0, f"{long_host}/owner/repository", long_host)
+    window = make_window(state)
+    window._sync_counts = gitstate.SyncCounts(long_host, "main", "a" * 40, 1204, 3)
+    window._sync_counts_remote = state.remote
+    window._refresh_git_controls()
+    assert window._act_push.text() == "&Push (1204 commits)"
+    menu = window._git_menu
+    assert menu.minimumWidth() == 320
+    menu.ensurePolished()
+    menu.resize(menu.sizeHint())
+    assert menu.width() >= 320
+    metrics = menu.fontMetrics()
+    for action in menu.actions():
+        if action.isSeparator():
+            continue
+        geometry = menu.actionGeometry(action)
+        assert geometry.right() <= menu.width(), plain_text(action.text())
+        assert metrics.horizontalAdvance(plain_text(action.text())) <= geometry.width(), plain_text(action.text())
+    assert window._act_push.toolTip().startswith("a-very-long-host-name")  # the tip is a tool tip: never part of the item's width

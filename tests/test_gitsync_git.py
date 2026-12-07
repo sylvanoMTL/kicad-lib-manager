@@ -287,3 +287,49 @@ def test_a_stop_before_the_push_sends_nothing(repos):
     outcome = run_push(repos, stop=lambda: True)
     assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was sent."
     assert remote_heads(repos, bare) == {}
+
+
+@pytest.mark.parametrize(
+    ("message", "key"),
+    [
+        ("error: GH007: Your push would publish a private email address.", gittexts.PRIVATE_EMAIL),
+        ("error: GH006: Protected branch update failed for refs/heads/main.", gittexts.PROTECTED_BRANCH),
+        ("error: File big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB", gittexts.TOO_LARGE),
+    ],
+)
+def test_the_three_refusals_of_a_host_are_told_apart_and_nothing_reaches_the_remote(repos, message, key):
+    bare = make_remote_for(repos)
+    write_hook(repos, bare, "pre-receive", f'#!/bin/sh\necho "{message}" >&2\nexit 1\n')
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == key and not outcome.ok and not outcome.uncertain
+    assert outcome.text == gittexts.network_failure(key, "push", HOST, "main")
+    assert remote_heads(repos, bare) == {}
+
+
+def test_cancel_after_the_commits_began_to_go_does_not_claim_what_it_cannot_know_and_check_remote_tells(repos):
+    bare = make_remote_for(repos)
+    marker = repos.root / "hook_started"
+    # the remote is busy in its hook after it has received everything: the push is cancelled right then
+    write_hook(repos, bare, "pre-receive", "#!/bin/sh\ntouch ../hook_started\nsleep 60\n")
+
+    outcome = run_push(repos, stop=marker.exists)
+
+    assert outcome.kind == gitsync.CANCELLED and outcome.uncertain and outcome.level.value == "warning"
+    assert outcome.text == gittexts.push_cancelled_unknown(HOST)
+    assert "Nothing was sent" not in outcome.text
+    # how to find out: Check Remote answers from the remote itself (the hook was ended with the process tree)
+    write_hook(repos, bare, "pre-receive", "#!/bin/sh\nexit 0\n")
+    asked = run_check(repos)
+    assert asked.kind == gitsync.EMPTY and remote_heads(repos, bare) == {}
+
+
+def test_a_push_never_changes_the_remote_of_a_check_that_follows_and_the_two_agree(repos):
+    bare = make_remote_for(repos)
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    first = run_push(repos)
+    asked = run_check(repos)
+    assert first.kind == gitsync.PUSHED
+    assert asked.kind == gitsync.UP_TO_DATE and (asked.ahead, asked.behind) == (0, 0) and asked.tip == first.tip
+    assert remote_heads(repos, bare) == {"refs/heads/main": first.tip}

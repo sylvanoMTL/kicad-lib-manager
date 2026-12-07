@@ -1989,3 +1989,24 @@ def test_the_git_page_explains_check_address_and_check_remote_in_plain_words():
     assert "Check Remote" in table and table.index("Check Remote") < table.index("Remote...")
     assert "Check Remote never waits either" in table
     assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge", "token", "credential") if re.search(rf"{word}", section)]
+
+
+def test_the_git_page_explains_push_in_plain_words_and_says_what_it_does_not_send():
+    """Plan 22-15: the Push row, what is sent, what is not, the refusals and what Cancel means for a push."""
+    section = _section_text("git", "Remote, push and pull")
+    for text in (
+        "Git → Push", "the commits of the branch Custom is on", "all the missing ones in one step, or nothing",
+        "never overwrites anything on GitHub", "never deletes anything there", "no other branch, no tag and not the parent repository",
+        "creates the branch there and links it", "Pushed 2 commits to github.com (branch main).", "Push (2 commits)",
+        "without asking GitHub", "Nothing to push", "Push does nothing by itself: not after a commit and not after an import",
+        "Push sends only what is committed", "Parts that are not committed yet stay in Custom", "Git → Commit Changes...",
+        "use Git → Pull first, then push again", "private email address", "Git → Git Name and Email...",
+        "@users.noreply.github.com", "protected branch", "more than 100 MB", "Show lists what GitHub said",
+        "does not know whether they arrived", "press Git → Check Remote to see what GitHub has",
+    ):
+        assert text in section, text
+    table = _page_text("git")
+    table = table[table.index("The Git menu"):table.index("Committing your changes")]
+    assert "Push" in table and table.index("Check Remote") < table.index("Push") < table.index("Remote...")
+    assert "Parts that are not committed are not sent" in table
+    assert "Push never waits either" in table
