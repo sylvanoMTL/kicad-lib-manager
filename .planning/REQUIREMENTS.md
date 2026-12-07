@@ -81,7 +81,7 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 ### Build and installer (PKG)
 
 - [x] **PKG-01**: One local command builds the frozen app (Nuitka standalone) and the NSIS installer
-- [ ] **PKG-02**: The installer is per-user, with a Start menu shortcut, an uninstaller and upgrade in place; it never deletes settings or the library collection
+- [x] **PKG-02**: The installer is per-user, with a Start menu shortcut, an uninstaller and upgrade in place; it never deletes settings or the library collection
 - [x] **PKG-03**: The installer checks for Git for Windows; if missing it explains and links the download, then lets the user continue; the app checks again at startup
 - [x] **PKG-04**: The frozen app behaves like the source app: the saved scan is reused, no console windows flash for git or kicad-cli, the User Guide opens, imports run
 - [ ] **PKG-05**: A `v*` tag builds the installer in GitHub Actions and attaches it to the release with a SHA-256
@@ -167,7 +167,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PY-02 | Phase 20 | Complete |
 | PY-03 | Phase 20 | Complete |
 | PKG-01 | Phase 21 | Complete |
-| PKG-02 | Phase 21 | Pending |
+| PKG-02 | Phase 21 | Complete |
 | PKG-03 | Phase 21 | Complete |
 | PKG-04 | Phase 21 | Complete |
 | PKG-05 | Phase 21 | Pending |

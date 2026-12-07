@@ -468,7 +468,7 @@ Plans:
   5. The app says when a newer GitHub release exists (it never installs it), and About shows the Qt/PySide6 LGPL notices that ship with the app.
 **Research flags**: Freeze-tool spike before planning: PyInstaller 6.22.3 onedir (measured in research: 66 s build, 123 MB, 38 MB compressed, started offscreen) against Nuitka 4.3.5 (84 MB, about 5 minutes cold) on Python 3.14.4 and PySide6 6.12, comparing size, start time and Defender on a clean VM; Nuitka only if PyInstaller fails (D8). A PySide6-Essentials-only build is not yet tested against the full suite. Signing was decided by the owner on 2026-11-22: none, ship unsigned and document the SmartScreen warning (D15; SignPath stays FUT-02). Unverified: the frozen saved scan (`_code_signature()` returns "" without `.py` files; use the version plus a build stamp and assert a non-empty signature), the installer's running-app check (mutex or FindWindow), antivirus and SmartScreen behaviour (clean-VM Defender and VirusTotal in the release checklist).
 **Notes**: From research: a `_version.py` single source; `main()` moved into `kicad_lib_manager/app.py` with the root script a shim; the freeze tool is Nuitka standalone with its options in a committed `packaging/nuitka-options.txt` (PySide6-Essentials, licence files as data; D-06 changed by the owner on 2026-12-05, replacing the earlier PyInstaller spec); a `--selftest` frozen smoke test (offscreen start, scan a tiny collection, exit 0); an NSIS 3.13 script (per-user under `$LOCALAPPDATA\Programs`, `RequestExecutionLevel user`, advisory Git check via PATH, HKCU and HKLM InstallPath and Program Files, no bundled Git; the uninstaller removes the program folder only and asks, default No, before settings); `release.yml` on `v*` tags. Child processes go through Phase 15's `run_process()` helper. PITFALLS.md 25-30.
-**Plans**: 13/15 plans executed
+**Plans**: 14/15 plans executed
 
 Plans:
 **Wave 1**
@@ -511,7 +511,7 @@ Plans:
 - [x] 21-13-PLAN.md — README install route and Nuitka build, the release checklist with the D-05 hand test, the User Guide page, CLAUDE.md, PKG-01 wording
 
 **Wave 14** *(blocked on Wave 13 completion)*
-- [ ] 21-14-PLAN.md — Gate: full suite, skip budget, scans, fresh build; the owner pushes and runs the dry run; the D-05 hand test
+- [x] 21-14-PLAN.md — Gate: full suite, skip budget, scans, fresh build; the owner pushes and runs the dry run; the D-05 hand test
 
 **Wave 15** *(blocked on Wave 14 completion)*
 - [ ] 21-15-PLAN.md — Pre-flight and the owner's decision on publishing v3.0.0; read-back of the live release
@@ -546,7 +546,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 18. Project-Local Table Model | v3.0 | 31/31 | Complete    | 2026-12-04 |
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
-| 21. Windows Installer and Release | v3.0 | 13/15 | In Progress | - |
+| 21. Windows Installer and Release | v3.0 | 14/15 | In Progress | - |
 
 ## Backlog
 

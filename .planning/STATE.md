@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 21
 current_phase_name: Windows Installer and Release
-current_plan: 14
+current_plan: 15
 status: executing
-stopped_at: Completed 21-13-PLAN.md
-last_updated: "2026-12-06T13:41:42.408Z"
+stopped_at: Completed 21-14-PLAN.md
+last_updated: "2026-12-07T11:39:59.886Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 466cb69f0eafaa04bd193b8789915218ea94d839
+state_head: 37f9dc23086fd5baa82cd535cfb2dc9bee9d3e2b
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 140
-  completed_plans: 138
+  completed_plans: 139
   percent: 88
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
-Current Plan: 14
+Current Plan: 15
 Total Plans in Phase: 15
 Status: Ready to execute
 Last activity: 2026-12-06 - Completed quick task 261206-if5: Drop the app folder Nuitka puts on PATH in the compiled app
@@ -182,6 +182,7 @@ Progress: [█████████░] 88%
 | Phase 21 P11 | 20min | 3 tasks | 0 files |
 | Phase 21 P12 | 10 min | 2 tasks | 7 files |
 | Phase 21 P13 | 15min | 3 tasks | 9 files |
+| Phase 21 P14 | 3 days elapsed (owner waits) | 3 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -343,6 +344,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-10: the uninstall list refuses names with control characters, $, quote, backtick, * and ? and lists empty folders; upgrade runs the installed uninstaller silently in place (ExecWait uninstall.exe /S _?=$INSTDIR) and recreates a desktop shortcut the user had
 - [Phase 21]: 21-12: the release notes template is checked in the build's prerequisite stage and the uninstaller's _?= argument is never quoted (NSIS reads it verbatim)
 - [Phase 21]: 21-13: docs state only what is built; PKG-02, PKG-05 and PKG-06 stay Pending until the dry run and the hand test
+- [Phase 21]: 2026-12-07: hand test passed; Phase 22 (Git menu, commit later, replace and delete a part) is built before the v3.0.0 release, which waits in plan 21-15
 
 ### Pending Todos
 
@@ -400,8 +402,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-06T10:30:49.605Z
-Stopped at: Completed 21-13-PLAN.md
+Last session: 2026-12-07T11:39:56.435Z
+Stopped at: Completed 21-14-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
