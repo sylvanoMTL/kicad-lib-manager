@@ -224,7 +224,16 @@ def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[
 
     head_blob applies git's filters, so a clean CRLF file under autocrlf matches. Stops early and returns
     what is known once cancelled() is True.
+
+    A plan built from `git status` (cplan.pending) reads the status once instead: a planned path that
+    status does not list equals HEAD, and every listed one differs, so no file costs a git process of its own.
     """
+    if cplan.pending:
+        entries = gitops.status_entries(ctx, cplan.custom_dir)
+        if isinstance(entries, Issue):
+            return frozenset()  # unknown: nothing is claimed identical, so nothing is skipped
+        listed = {path.casefold() for path in entries}
+        return frozenset(file.rel for file in cplan.files if file.rel.casefold() not in listed)
     found = set()
     for file in cplan.files:
         if cancelled is not None and cancelled():
@@ -253,8 +262,10 @@ def _dirty_before(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bo
 
     base_sha256 None means the install created the file: never dirty. Otherwise the hash of what HEAD
     would put in the work tree is compared with the content the install replaced. Stops early and
-    returns what is known once cancelled() is True.
+    returns what is known once cancelled() is True. A plan built from `git status` has no install behind it: empty.
     """
+    if cplan.pending:
+        return frozenset()
     dirty = set()
     for file in cplan.files:
         if _is_cancelled(cancelled):

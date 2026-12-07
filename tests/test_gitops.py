@@ -55,6 +55,7 @@ GIT_MODULES = (
     "widgets/commit_panel.py",
     "widgets/import_dialog.py",
     "importer/migration/precheck.py",
+    "importer/pending.py",
 )
 REPO = Path("repo-for-tests")
 
@@ -532,3 +533,38 @@ def test_full_commit_never_contacts_a_remote(tmp_path):
     assert remote_refs(repos) == refs
     assert upstream_ahead(ctx, repos.custom) == ("origin/main", 1)
     assert upstream_ahead(ctx, repos.parent) == ("origin/main", 1)
+
+
+# -- status_changes: the codes and the paths of one status call (Phase 22, D-01) -----------------
+
+
+def test_status_changes_argv_and_entries():
+    out = b" M Symbols/A.kicad_sym\0?? README.md\0D  3DModels/old.step\0?? dir with space/\xc3\xbc.txt\0"
+    runner, calls = _recorder(stdout=out)
+    entries = gitops.status_changes(GitContext(Path("git"), runner), REPO)
+
+    ((argv, _),) = calls
+    assert argv[6:] == ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]
+    assert entries == [
+        gitops.StatusEntry(" M", "Symbols/A.kicad_sym"),
+        gitops.StatusEntry("??", "README.md"),
+        gitops.StatusEntry("D ", "3DModels/old.step"),
+        gitops.StatusEntry("??", "dir with space/ü.txt"),
+    ]
+
+
+def test_status_changes_of_a_clean_folder_is_empty():
+    runner, _ = _recorder(stdout=b"")
+    assert gitops.status_changes(GitContext(Path("git"), runner), REPO) == []
+
+
+def test_status_changes_failure_is_an_issue():
+    runner, _ = _recorder(returncode=128, stderr=b"fatal: not a git repository")
+    result = gitops.status_changes(GitContext(Path("git"), runner), REPO)
+    assert isinstance(result, Issue) and result.code == "git.failed"
+
+
+def test_status_changes_starts_one_process_whatever_the_number_of_files():
+    runner, calls = _recorder(stdout=b"".join(b"?? f%d.txt\0" % n for n in range(500)))
+    entries = gitops.status_changes(GitContext(Path("git"), runner), REPO)
+    assert len(entries) == 500 and len(calls) == 1

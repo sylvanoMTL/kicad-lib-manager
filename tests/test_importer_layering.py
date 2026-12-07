@@ -178,6 +178,21 @@ ALLOWED: dict[str, set[str]] = {
         "importer.incoming",
         "importer.package",
     },
+    # Phase 22 pending changes by part: reads git status through gitops and decides with the gate's footprint reader
+    "importer.pending": {
+        "models",
+        "collection",
+        "gitops",
+        "gittexts",
+        "counts",
+        "kicad_files",
+        "sexpr",
+        "atomic_check",
+        "importer.commit_plan",
+        "importer.commit_gate",
+        "importer.layout",
+        "importer.package",
+    },
     # Phase 10 forward registrations (plan 10-01 owns this file; the plans that create these modules
     # add nothing here). importer.stems is created by plan 10-01 and is the one name rule of the Atomic_
     # scheme; it reads the atomic prefix from atomic_check. The others are created by later Phase 10 plans.

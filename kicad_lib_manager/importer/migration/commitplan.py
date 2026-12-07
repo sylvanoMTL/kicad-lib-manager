@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from ...models import Issue, Severity
-from ..commit_plan import CommitFile, CommitPlan, sanitize_line
+from ..commit_plan import CommitFile, CommitPlan, kind_of, sanitize_line
 from .applier import MigrationResult
 from .plan import MigrationPlan
 
@@ -28,17 +28,6 @@ def migration_message(plan: MigrationPlan, today: str | None = None) -> str:
     libraries_para = "Libraries:" + (f"\n{lib_lines}" if lib_lines else "")
     trailer_para = f"Migration-Date: {stamp}"
     return "\n\n".join((MIGRATION_SUBJECT, libraries_para, _RELINK_NOTE, trailer_para))
-
-
-def _kind_of(rel: str) -> str:
-    """The CommitFile.kind for a path relative to custom_dir, matching build_commit_plan's own kinds."""
-    if rel.startswith("Symbols/") and rel.endswith(".kicad_sym"):
-        return "symbol_lib"
-    if ".pretty/" in rel and rel.endswith(".kicad_mod"):
-        return "footprint"
-    if rel.startswith("3DModels/"):
-        return "model"
-    return "doc"
 
 
 def _custom_relative(path: Path, custom_real: Path, display: str) -> tuple[str | None, Issue | None]:
@@ -74,7 +63,7 @@ def build_migration_commit_plan(
                 issues.append(problem)
                 continue
             expected = result.sha256.get(op.rel, "")
-            files.append(CommitFile(rel, op.rel, op.path, _kind_of(rel), expected, op.base_sha256))
+            files.append(CommitFile(rel, op.rel, op.path, kind_of(rel), expected, op.base_sha256))
         elif op.kind == "delete":
             if op.rel in bak_files:
                 continue
@@ -82,7 +71,7 @@ def build_migration_commit_plan(
             if problem is not None:
                 issues.append(problem)
                 continue
-            files.append(CommitFile(rel, op.rel, op.path, _kind_of(rel), "", op.base_sha256, deleted=True))
+            files.append(CommitFile(rel, op.rel, op.path, kind_of(rel), "", op.base_sha256, deleted=True))
 
     files.sort(key=lambda f: (f.display.casefold(), f.display))
     stamp = today if today is not None else date.today().isoformat()

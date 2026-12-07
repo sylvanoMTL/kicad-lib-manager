@@ -23,11 +23,19 @@ from zipfixtures import (
     CURRENT_ATOMIC_SYMBOL_LIBS,
     CURRENT_CUSTOM_FOOTPRINT_LIBS,
     CURRENT_CUSTOM_SYMBOL_LIBS,
+    STEP_BYTES,
     footprint_library_for,
     symbol_lib,
 )
 
-from kicad_lib_manager.importer.commit_plan import CommitFile, CommitPlan
+from customfixtures import ATOMIC_FOOTPRINTS, atomic_lib, atomic_part
+from installfixtures import vendor_footprint
+
+from kicad_lib_manager import collection
+from kicad_lib_manager.gitops import GitContext
+from kicad_lib_manager.importer import commit_step
+from kicad_lib_manager.importer.commit_plan import CommitFile, CommitPlan, kind_of
+from kicad_lib_manager.importer.plan import MODEL_DIR_VAR
 
 # The Atomic_ install targets of the scratch Custom/, beside the v1 mirror of the live tree: the nine
 # Phase 13 libraries plus the second connector library the commit tests edit in place
@@ -343,6 +351,77 @@ def import_files(
         backup_dir=None,
         issues=(),
     )
+
+
+# -- a new collection, as the owner's hand test made one (Phase 22) ------------------------------------
+
+AMPLIFIER_LIBRARY = "Atomic_Amplifier_Operational"
+REGULATOR_LIBRARY = "Atomic_Regulator_Linear"
+
+
+def write_atomic_part(custom: Path, library: str, name: str, others: tuple[str, ...] = ()) -> list[str]:
+    """Write the library file holding `others` and then `name`, the part's footprint and its 3D model.
+
+    Every symbol passes the atomic rule: its Footprint is Atomic_Footprints:<its name> and that footprint
+    links ${CUSTOM_3DMODEL_DIR}/<its name>.step, which exists. Returns the three paths relative to
+    Custom, library file first.
+    """
+    symbols = tuple(
+        atomic_part(part, replace={"Footprint": f"{ATOMIC_FOOTPRINTS}:{part}"}) for part in (*others, name)
+    )
+    lib_rel = f"Symbols/{library}.kicad_sym"
+    fp_rel = f"Footprints/{ATOMIC_FOOTPRINTS}.pretty/{name}.kicad_mod"
+    model_rel = f"3DModels/{name}.step"
+    (custom / lib_rel).write_bytes(atomic_lib(symbols))
+    (custom / fp_rel).write_bytes(vendor_footprint(name, models=(f"{MODEL_DIR_VAR}/{name}.step",)))
+    (custom / model_rel).write_bytes(STEP_BYTES)
+    return [lib_rel, fp_rel, model_rel]
+
+
+def plan_of(repos: GitRepos, rels: list[str], *, message: str = "Add parts") -> CommitPlan:
+    """A CommitPlan for files already written under Custom, as an install would hand it over (hashes of the bytes now)."""
+    files = []
+    for rel in rels:
+        path = repos.custom / rel
+        data = path.read_bytes()
+        files.append(CommitFile(rel, f"Custom/{rel}", path, kind_of(rel), hashlib.sha256(data).hexdigest(), None))
+    return CommitPlan(
+        repo_root=repos.parent, custom_dir=repos.custom, custom_rel="Custom", files=tuple(files),
+        library="Custom", new_library=False, symbol="", footprint=None, model=None, vendor="Custom", package=None,
+        date="2026-12-07", overwrite=False, backup_dir=None, issues=(), message=message,
+    )
+
+
+def make_new_collection(root: Path, *, autocrlf: bool = False, commit_first: bool = True) -> tuple[GitRepos, Path]:
+    """The case the owner met: a new collection whose first commit holds LM358N_NOPB, then two more parts imported.
+
+    Runs the app's own create_collection (Custom on branch main, nothing committed), sets a repository-local
+    identity, writes LM358N_NOPB (symbol, footprint, 3D model) and commits those three files through run_commit
+    (commit_first False leaves them uncommitted: a branch with no commit yet), then adds LM324N to the same
+    library file and MCP1703T-1202E_CB to Atomic_Regulator_Linear with their own footprints and 3D models.
+    Returns the GitRepos (parent is the collection root, custom its Custom) and the collection root.
+    """
+    _require_slow()
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "gitconfig").write_text("", encoding="utf-8")
+    target = root / "Libs"
+    issues = collection.create_collection(target, GitContext(Path(GIT)), app_dir=root / "app", environ={})
+    assert issues == [], issues
+    repos = GitRepos(
+        root=root, parent=target, custom=target / "Custom", custom_remote=root / "none.git",
+        parent_remote=root / "none_parent.git", env=_repos(root).env,
+    )
+    _local_config(repos, repos.custom, autocrlf)
+    first = write_atomic_part(repos.custom, AMPLIFIER_LIBRARY, "LM358N_NOPB")
+    if commit_first:
+        outcome = commit_step.run_commit(
+            plan_of(repos, first), "Add LM358N_NOPB to Atomic_Amplifier_Operational", False, git=GitContext(Path(GIT))
+        )
+        assert outcome.committed and not outcome.failed, outcome.issues
+    write_atomic_part(repos.custom, AMPLIFIER_LIBRARY, "LM324N", others=("LM358N_NOPB",))
+    write_atomic_part(repos.custom, REGULATOR_LIBRARY, "MCP1703T-1202E_CB")
+    return repos, target
 
 
 # -- detached-HEAD helpers (fixtures may use any git command: they are not the app) --------------------

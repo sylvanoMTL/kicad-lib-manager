@@ -376,6 +376,32 @@ def status_entries(ctx: GitContext, repo: Path) -> list[str] | Issue:
     return paths
 
 
+@dataclass(frozen=True)
+class StatusEntry:
+    """One path of `git status`: its two-character code (index, work tree; `??` is untracked) and the path under repo."""
+
+    code: str
+    path: str
+
+
+def status_changes(ctx: GitContext, repo: Path) -> list[StatusEntry] | Issue:
+    """Every changed or untracked path with its status code, in git's order (`status --porcelain=v1 -z -uall --no-renames`).
+
+    --no-renames turns a rename into a delete and an add, so the removed name is never hidden behind a
+    rename's second field. One git process, whatever the number of files.
+    """
+    run = run_git(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git status failed (git exit {run.returncode})\n{run.output}")
+    entries = []
+    for field in run.stdout.split("\0"):
+        if len(field) >= 4:  # two code characters, a space and the path; the empty field after the last NUL is skipped
+            entries.append(StatusEntry(field[:2], field[3:]))
+    return entries
+
+
 def log_range(ctx: GitContext, repo: Path, old: str, new: str) -> list[tuple[str, str]] | None:
     """(short hash, subject) of the commits in old..new, oldest first; None when git cannot list them."""
     run = run_git(ctx, repo, "log", "--reverse", "--format=%h%x09%s", f"{old}..{new}")

@@ -54,11 +54,23 @@ class CommitPlan:
     backup_dir: Path | None
     issues: tuple[Issue, ...]
     message: str | None = None  # a plan-supplied commit message; default_message returns it as-is when set (MIG-04)
+    pending: bool = False  # built from `git status` (Commit Changes): every file already differs from HEAD, so no per-file HEAD reads
 
 
 def sanitize_line(text: str) -> str:
     """One line of plain text: control characters become spaces, runs of spaces collapse."""
     return re.sub(r" +", " ", _CONTROL_RE.sub(" ", text)).strip()
+
+
+def kind_of(rel: str) -> str:
+    """The CommitFile.kind for a path relative to Custom: symbol_lib, footprint, model or doc."""
+    if rel.startswith("Symbols/") and rel.endswith(".kicad_sym"):
+        return "symbol_lib"
+    if ".pretty/" in rel and rel.endswith(".kicad_mod"):
+        return "footprint"
+    if rel.startswith("3DModels/"):
+        return "model"
+    return "doc"
 
 
 def _posix_relative(path: Path, base: Path) -> str | None:
