@@ -301,7 +301,7 @@ for lib in loaded.root.children:
         edits.append(Edit(previous.end, child.end, ""))
 return apply_edits(loaded.source.text, edits)
 ```
-Write with `fsutil.encode_source(text, loaded.source.bom)`; when `find_symbols` is empty afterwards, delete the file instead (D-15). **Analog for the rename rule:** `planner._suggest_footprint_rename(default, mpn, taken)` (`planner.py:627-631`). **Keep mine:** existing `_TEXT_OVERRIDES` (`plan.py:42`) via `form.build_options` (`form.py:376-414`), no new engine.
+Write with `fsutil.encode_source(text, loaded.source.bom)`; when `find_symbols` is empty afterwards, delete the file instead (D-15). **Analog for the rename rule:** `planner._suggest_footprint_rename(default, mpn, taken)` (`planner.py:627-631`). **Keep mine:** existing `_TEXT_OVERRIDES` (`plan.py:42`) via `form.build_options` (`form.py:376-414`) for Datasheet, Description, Manufacturer and Keywords; every other field is carried over with the property helpers of `kicad_files.py` (plan 22-11).
 
 ---
 

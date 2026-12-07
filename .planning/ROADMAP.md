@@ -576,7 +576,64 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 0 plans
+**Plans:** 23 plans
 
 Plans:
-- [ ] TBD (run /gsd-plan-phase 22 to break down)
+**Wave 1**
+- [ ] 22-01-PLAN.md — Tracer: no Git name and email gives one plain sentence and the branch of a new collection; the Commit-step texts of UI-SPEC 9b, the counting helper, the banned-word scan
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 22-02-PLAN.md — Tracer: the owner's forgotten parts read from `git status` and committed by part (Qt-free); ties, sorting and the generated message
+- [ ] 22-03-PLAN.md — Counts in the number's form: the scan line, the self check's pinned line, the catalog texts
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 22-04-PLAN.md — Tracer: the Git menu with Commit Changes... (`Ctrl+Shift+C`) commits the two forgotten parts; the shared commit host; the User Guide page Git
+- [ ] 22-05-PLAN.md — Who uses a footprint or 3D model, read from disk; a commit that deletes a used file is refused
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 22-06-PLAN.md — The Commit Changes window complete: reasons, ties, the live message, every state
+- [ ] 22-07-PLAN.md — Delete below the window: the `delete` step with backup and undo, what goes and what stays, the refusals
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 22-08-PLAN.md — The Commit Changes (n) button in the action bar and the one rule list of the Git menu
+- [ ] 22-09-PLAN.md — Replace below the window: overwrite, write beside, keep or remove files; the Replace commit
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 22-10-PLAN.md — Git Name and Email...: for Custom by default, account-wide only with the tick; the guard for the machine's Git settings
+- [ ] 22-11-PLAN.md — Replace below the window: what differs, Keep mine, the refusals, the Removed rows of the preview
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 22-12-PLAN.md — History...: the commits of Custom and their files, read-only
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 22-13-PLAN.md — Remote...: link, change and remove by https address; no secret is stored or shown
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 22-14-PLAN.md — Check Remote and Check Address with Git's own sign-in; the step window; the failure table
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 22-15-PLAN.md — Push with its counts and every refusal in plain words; never forced
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 22-16-PLAN.md — Pull when only the remote has news; Custom alone is read again
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 22-17-PLAN.md — Pull when both sides changed: combine different files, refuse the same file, put everything back after a failure
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 22-18-PLAN.md — Delete Part... from the tree and the Libraries menu, with the question and Keep Part as the safe answer
+
+**Wave 14** *(blocked on Wave 13 completion)*
+- [ ] 22-19-PLAN.md — The Part Deleted window, the emptied library and Generate Tables, the docs of deleting
+
+**Wave 15** *(blocked on Wave 14 completion)*
+- [ ] 22-20-PLAN.md — Replace the installed part in the import window: the box, Replace Part, the result, one surface for a failure
+
+**Wave 16** *(blocked on Wave 15 completion)*
+- [ ] 22-21-PLAN.md — The replace box complete: what differs with Keep mine, removed and kept files, the docs of replacing
+
+**Wave 17** *(blocked on Wave 16 completion)*
+- [ ] 22-22-PLAN.md — Checks across all new windows; README, CLAUDE.md, the collection templates, the release texts
+
+**Wave 18** *(blocked on Wave 17 completion)*
+- [ ] 22-23-PLAN.md — Gate: full suite, skip budget, scans, one local build; the owner checks the sign-in, Push, Pull, the forgotten parts, replace and delete (blocking checkpoint)

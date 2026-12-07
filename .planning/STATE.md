@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v3.0
 milestone_name: Public Library Manager
-current_phase: 21
-current_phase_name: Windows Installer and Release
+current_phase: 22
+current_phase_name: Correcting Parts and Git
 current_plan: 15
 status: executing
 stopped_at: Phase 22 UI-SPEC approved
-last_updated: "2026-12-07T12:15:53.611Z"
+last_updated: "2026-12-07T14:10:26.788Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: b3a7c90f5468f2670a9c5ecae1a5b3ac50810c2a
+state_head: 9904c64ca1d729dfd5be23733a2ba3319f22a9bd
 progress:
   total_phases: 9
   completed_phases: 7
-  total_plans: 140
+  total_plans: 163
   completed_plans: 139
   percent: 78
 ---
@@ -30,9 +30,9 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 ## Current Position
 
-Phase: 21 (Windows Installer and Release) — READY TO EXECUTE
+Phase: 22 (Correcting Parts and Git) — READY TO EXECUTE
 Current Plan: 15
-Total Plans in Phase: 15
+Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-06 - Completed quick task 261206-if5: Drop the app folder Nuitka puts on PATH in the compiled app
 
