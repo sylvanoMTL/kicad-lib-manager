@@ -68,6 +68,26 @@ def test_selftest_failure_is_one_line_and_exit_one(qapp, selftest_env, monkeypat
     assert [p.name for p in selftest_env.work_parent.iterdir() if p.name.startswith("kicad-libmgr-selftest-")] == []
 
 
+def test_check_scan_accepts_the_numbers_form():
+    assert selftest._check_scan("[10:00:00] Found 1 symbol library, 1 footprint library.\n[10:00:01] Done") == 1
+
+
+@pytest.mark.parametrize(
+    "line", ["Found 1 symbol libraries, 1 footprint libraries.", "Found 2 symbol libraries, 1 footprint library."]
+)
+def test_check_scan_names_any_other_found_line(line):
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_scan(f"[10:00:00] Started\n[10:00:02] {line}\n")
+    assert line in str(caught.value)
+    assert "Found 1 symbol library, 1 footprint library." in str(caught.value)
+
+
+def test_check_scan_says_so_when_there_is_no_found_line():
+    with pytest.raises(selftest.CheckFailed) as caught:
+        selftest._check_scan("[10:00:00] Started\n[10:00:01] Scanning Found nothing")
+    assert "no Found line was logged" in str(caught.value)
+
+
 def _run_entry(monkeypatch, argv, events):
     """Run the entry file as __main__ with recorders for require and stub selftest and startup modules."""
     monkeypatch.setattr(_pyversion, "require", lambda *a, **k: events.append("require"))

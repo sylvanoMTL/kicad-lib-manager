@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont
 import PySide6
 import shiboken6
 
-from . import kicad_project, release_check, scan_cache
+from . import counts, kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -2180,7 +2180,7 @@ class MainWindow(QMainWindow):
             sym_count = len(result.symbol_libs)
             fp_count = len(result.footprint_libs)
             self._log.log(
-                f"Found {sym_count} symbol libraries, {fp_count} footprint libraries.",
+                f"Found {counts.library_list(sym_count, fp_count)}.",
                 "success",
             )
 
@@ -2329,7 +2329,7 @@ class MainWindow(QMainWindow):
                 added += 1
         if added and log:
             self._log.log(
-                f"Selected {added} footprint libraries linked to the pre-selected symbols",
+                f"Selected {counts.library_count(added, 'footprint')} linked to the pre-selected symbols",
                 "info",
             )
         return added
@@ -3703,7 +3703,7 @@ class MainWindow(QMainWindow):
             name=check.state.name, stock=self._stock_descriptions(),
         )
         issues = list(written.issues)
-        counts = library_counts(len(written.sym_written), len(written.fp_written))
+        written_counts = library_counts(len(written.sym_written), len(written.fp_written))
         if not written.failed:
             # D-08: a footprint library the list keeps without any symbol library that uses it
             split = kicad_project.split_issue(project.name, kicad_project.split_footprints(
@@ -3714,12 +3714,12 @@ class MainWindow(QMainWindow):
             if written.changed:
                 issues.append(Issue(
                     Severity.SUCCESS, "generate.written",
-                    f"Wrote the library lists of {project.name}: {counts}.",
+                    f"Wrote the library lists of {project.name}: {written_counts}.",
                 ))
             else:
                 issues.append(Issue(
                     Severity.INFO, "generate.unchanged",
-                    f"The library lists of {project.name} are already up to date: {counts}.",
+                    f"The library lists of {project.name} are already up to date: {written_counts}.",
                 ))
             # D-12: the project's own rows win over KiCad's global rows of the same name; advice only, read-only
             shadow = kicad_project.shadow_issue(kicad_project.shadowed_names(

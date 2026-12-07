@@ -950,9 +950,52 @@ def test_failed_user_scan_shows_a_dialog(make_window, qtbot, dialogs, monkeypatc
 def test_busy_state_clears_after_empty_scan_result(make_window):
     w = make_window([ScanResult()])
 
-    assert "Found 0 symbol libraries" in _log_text(w)
+    assert "Found 0 symbol libraries, 0 footprint libraries." in _log_text(w)
     assert w._worker is None
     assert all(c.isEnabled() for c in _scan_controls(w))
+
+
+def _scan_with(symbols, footprints):
+    return ScanResult(
+        symbol_libs=[
+            SymbolLibrary(f"S{i}", f"Custom/Symbols/S{i}.kicad_sym", "Custom") for i in range(symbols)
+        ],
+        footprint_libs=[
+            FootprintLibrary(f"F{i}", f"Custom/Footprints/F{i}.pretty", "Custom") for i in range(footprints)
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("symbols", "footprints", "line"),
+    [
+        (1, 1, "Found 1 symbol library, 1 footprint library."),
+        (2, 3, "Found 2 symbol libraries, 3 footprint libraries."),
+        (0, 0, "Found 0 symbol libraries, 0 footprint libraries."),
+    ],
+)
+def test_scan_finished_line_is_in_the_numbers_form(make_window, symbols, footprints, line):
+    w = make_window([_scan_with(symbols, footprints)])
+
+    assert line in _log_text(w)
+
+
+@pytest.mark.parametrize(
+    ("linked", "line"),
+    [
+        (1, "Selected 1 footprint library linked to the pre-selected symbols"),
+        (2, "Selected 2 footprint libraries linked to the pre-selected symbols"),
+    ],
+)
+def test_preselect_line_is_in_the_numbers_form(make_window, linked, line):
+    w = make_window([ScanResult()])
+    result = _scan_with(1, linked)
+    result.symbol_libs[0].selected = True
+    result.symbol_libs[0].footprint_refs = [FootprintRef(f"F{i}", "X", True) for i in range(linked)]
+
+    assert w._select_linked_footprints(result) == linked
+
+    assert line in _log_text(w)
 
 
 def test_rescan_with_populate_raising_still_clears_busy_state(

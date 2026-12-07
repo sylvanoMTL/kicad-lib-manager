@@ -15,6 +15,7 @@ PySide6 support loads QtGui and QtWidgets with it).
 
 import importlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -119,12 +120,16 @@ def _report_path(argv: list[str]) -> str | None:
     return _option_value(argv, REPORT_OPTION)
 
 
+_LOG_STAMP = re.compile(r"^\s*\[[^\]]*\]\s*")
+
+
 def _check_scan(text: str) -> int:
     """The scan must have found exactly the one symbol library and the one footprint library; returns 1 check."""
-    wanted = "Found 1 symbol libraries, 1 footprint libraries."
+    wanted = "Found 1 symbol library, 1 footprint library."
     if wanted in text:
         return 1
-    found = [line for line in text.splitlines() if "Found " in line and "footprint libraries" in line]
+    # The message part of a log line follows its [HH:MM:SS] stamp; any other wording of the Found line still shows up here
+    found = [line for line in text.splitlines() if _LOG_STAMP.sub("", line).startswith("Found ")]
     detail = f"expected '{wanted}' but the log says: {found[-1].strip()}" if found else (
         f"expected '{wanted}' but no Found line was logged"
     )
