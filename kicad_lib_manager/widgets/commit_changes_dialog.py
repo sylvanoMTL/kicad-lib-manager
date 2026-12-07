@@ -36,6 +36,7 @@ from .atomic_check_dialog import AtomicCheckDialog
 from .commit_host import CommitStepHost
 from .commit_panel import CommitPanel
 from .content_view import ContentViewDialog
+from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .import_dialog import TaskWorker
 from .import_result import _heading
 
@@ -234,6 +235,7 @@ class CommitChangesDialog(QDialog):
         core: CommitChangesCore | None = None,
         show_guide: Callable[[str], None] | None = None,
         atomic_backup_root: Path | None = None,
+        identity_core: IdentityCore | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -242,6 +244,8 @@ class CommitChangesDialog(QDialog):
         self._core = core or CommitChangesCore()
         self._show_guide = show_guide
         self._atomic_backup_root = atomic_backup_root
+        self._identity_core = identity_core
+        self._identity_dialog: GitIdentityDialog | None = None
         self.setWindowTitle(WINDOW_CAPTION)
         self.resize(*_WINDOW_SIZE)
         self.setMinimumSize(*_MINIMUM_SIZE)
@@ -283,6 +287,7 @@ class CommitChangesDialog(QDialog):
         self._panel = CommitPanel(self)
         self._panel.hide()  # a controller: its groups of widgets are placed below, the rest stays hidden
         self._panel.show_reasons_in_tree()  # the rows of the tree are the list of reasons: no second list of lines
+        self._panel.offer_identity(True)  # a commit Git cannot sign offers Git Name and Email... beside Check again
         self._warn_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
         self._build_ui()
         host_core = dataclasses.replace(self._core, run_commit=self._run_commit_noted)
@@ -298,6 +303,7 @@ class CommitChangesDialog(QDialog):
         )
         self._panel.commit_requested.connect(self._on_commit_requested)  # after the host's own slot
         self._panel.message_edited.connect(self._on_message_edited)
+        self._panel.identity_requested.connect(self._on_identity_requested)
         self._load()
 
     # -- layout --------------------------------------------------------------------------------------
@@ -564,6 +570,26 @@ class CommitChangesDialog(QDialog):
             return
         self._panel.begin_reprobe()
         self._load()
+
+    def _on_identity_requested(self):
+        """Git Name and Email... of the no_identity strip: the window opens over this one; closing it checks again."""
+        if self._closing or self._host.is_committing():
+            return
+        if self._identity_dialog is not None:
+            self._identity_dialog.raise_()
+            self._identity_dialog.activateWindow()
+            return
+        self._identity_dialog = open_identity_window(
+            self._root, self, core=self._identity_core, show_guide=self._show_guide,
+            on_log=lambda issues: self.issues_logged.emit(issues), on_closed=self._on_identity_closed,
+        )
+
+    def _on_identity_closed(self):
+        """The Git Name and Email window closed: read Custom again, so a commit that could not be signed can go on."""
+        if self._identity_dialog is None:
+            return  # this window is closing and rejected it
+        self._identity_dialog = None
+        self._on_check_again()
 
     # -- the tree -----------------------------------------------------------------------------------
 
@@ -1081,6 +1107,9 @@ class CommitChangesDialog(QDialog):
             return  # a commit cannot be stopped halfway
         if self._closing:
             return
+        identity, self._identity_dialog = self._identity_dialog, None  # its closing must not read Custom again
+        if identity is not None:
+            identity.reject()
         self._host.shutdown()
         self._probe_timer.stop()
         self._content_session += 1  # a file view still being built is dropped

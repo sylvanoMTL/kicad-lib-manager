@@ -838,3 +838,67 @@ def test_failed_migration_switch_shows_a_dialog(qtbot, make_dialog, tmp_path, di
     (call,) = dialogs.calls
     assert call.parent is dialog
     assert (call.title, call.level, call.lines) == ("Commit", "error", (reason,))
+
+
+def test_the_migration_commit_step_that_cannot_sign_offers_git_name_and_email_and_checks_again_after_it(qtbot, make_dialog, tmp_path):
+    from kicad_lib_manager import gitconfig, gittexts
+    from kicad_lib_manager.gitops import GitContext
+    from kicad_lib_manager.widgets.git_identity_dialog import IdentityCore
+
+    saved: list = []
+
+    def write(ctx, repo, name, email, *, everywhere=False, account_file=None):
+        saved.append((name, email, everywhere))
+
+    def probe(cplan, *, kicad_fp_dir=None, cancelled=None, git=None):
+        if saved:
+            return CommitProbe(state="ready", branch="main", head="abc1234", parent_ok=False)
+        return CommitProbe(state="no_identity", reason=gittexts.IDENTITY_UNKNOWN, branch="main")
+
+    part_a = _part(KEY_A, "Lib", "Atomic_Connector", "P1")
+    commit_plan = CommitPlan(
+        repo_root=tmp_path, custom_dir=tmp_path / "Custom", custom_rel="Custom",
+        files=(
+            CommitFile(
+                "Symbols/Atomic_Connector.kicad_sym", "Custom/Symbols/Atomic_Connector.kicad_sym",
+                tmp_path / "Custom/Symbols/Atomic_Connector.kicad_sym", "symbol_lib", "sha", None,
+            ),
+        ),
+        library="Atomic_ libraries", new_library=False, symbol="", footprint=None, model=None,
+        vendor="Atomic_ migration", package=None, date="2026-01-01", overwrite=False, backup_dir=None,
+        issues=(), message="Migrate Custom parts to Atomic_ libraries",
+    )
+    core = core_with(
+        tmp_path,
+        build_plan=lambda inventory, choices, ctx: _plan_for(inventory, (part_a,)),
+        check_plan=lambda plan, inventory, kicad_fp_dir: GateOutcome((), {}),
+        commit_plan=lambda result, plan: commit_plan,
+        probe_commit=probe,
+        recheck_commit=lambda cplan, *, kicad_fp_dir=None, cancelled=None, git=None: (cplan, probe(cplan)),
+    )
+    dialog = make_dialog(core)
+    dialog._identity_core = IdentityCore(
+        read_identity=lambda ctx, repo, **kw: gitconfig.Identity("", "", gitconfig.SOURCE_NOT_SET), write_identity=write,
+        find_git=lambda root: GitContext(Path("git")),
+    )
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog._run_btn.isEnabled(), timeout=30000)
+    dialog._run_btn.click()
+    qtbot.waitUntil(lambda: dialog._commit_panel is not None and dialog._commit_panel.state() == "no_identity", timeout=30000)
+    panel = dialog._commit_panel
+    assert not panel._identity_button.isHidden() and not panel._check_again_button.isHidden()
+
+    panel._identity_button.click()
+    window = dialog._identity_dialog
+    assert window is not None and window.parent() is dialog
+    qtbot.waitUntil(lambda: window.identity() is not None, timeout=10000)
+    window._name.setText("Alex Example")
+    window._name.textEdited.emit("Alex Example")
+    window._email.setText("alex@example.com")
+    window._email.textEdited.emit("alex@example.com")
+    window._save_button.click()
+    qtbot.waitUntil(lambda: bool(saved), timeout=10000)
+    qtbot.waitUntil(lambda: window._result.isVisibleTo(window), timeout=10000)
+    window._close_button.click()
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=30000)
+    assert panel.commit_button.isEnabled() and dialog._identity_dialog is None

@@ -64,6 +64,7 @@ from ..settings import migration_draft_file
 from . import notify
 from .commit_host import CommitStepHost
 from .commit_panel import CommitPanel
+from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_dialog import ADD_MODEL_TEXT, OFFICIAL_FOOTPRINT_TEXT, TaskWorker, fit_window, official_candidates
@@ -334,12 +335,18 @@ class MigrationDialog(QDialog):
         kicad_fp_dir: Path | None,
         *,
         core: "MigrationCore | None" = None,
+        identity_core: IdentityCore | None = None,
+        show_guide=None,
         parent=None,
     ):
         super().__init__(parent)
         self._repo_root = Path(repo_root)
         self._kicad_fp_dir = kicad_fp_dir
         self._core = core or MigrationCore()
+        # The Git Name and Email window a Commit step that cannot sign opens (GIT-04); None = the real functions
+        self._identity_core = identity_core
+        self._show_guide = show_guide
+        self._identity_dialog: GitIdentityDialog | None = None
         self._layout = RepoLayout.for_repo(self._repo_root)
 
         self.setWindowTitle(WINDOW_TITLE)
@@ -1709,7 +1716,29 @@ class MigrationDialog(QDialog):
             notify=lambda title, lines, level: self._notify(title, lines, level),
         )
         self._commit_host = host
+        panel.offer_identity(True)  # a commit Git cannot sign offers Git Name and Email... beside Check again
+        panel.identity_requested.connect(self._on_identity_requested)
         host.start(cplan)
+
+    def _on_identity_requested(self):
+        """Git Name and Email... of the no_identity strip: the window opens over this one; closing it checks again."""
+        if self._closing or self.is_committing() or self._commit_panel is None:
+            return
+        if self._identity_dialog is not None:
+            self._identity_dialog.raise_()
+            self._identity_dialog.activateWindow()
+            return
+        self._identity_dialog = open_identity_window(
+            self._repo_root, self, core=self._identity_core, show_guide=self._show_guide,
+            on_log=lambda issues: self.issues_logged.emit(list(issues)), on_closed=self._on_identity_closed,
+        )
+
+    def _on_identity_closed(self):
+        """The Git Name and Email window closed: check again, so the commit that could not be signed can go on."""
+        self._identity_dialog = None
+        panel = self._commit_panel
+        if panel is not None and not self._closing:
+            panel.check_again_requested.emit()
 
     def _clear_commit_host(self):
         host, self._commit_host = self._commit_host, None

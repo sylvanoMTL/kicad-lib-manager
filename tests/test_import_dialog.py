@@ -7165,3 +7165,53 @@ def test_hints_show_no_dialog(qtbot, make_install_dialog, dialogs):
     assert [i.text for i in logged_codes(logged, "commit.not_committed")] == [D02_TEXT]
     assert logged_codes(logged, "import.kicad_running")
     assert dialogs.calls == []
+
+
+# -- Git Name and Email... in the no_identity strip of the import's Commit step (plan 22-10, GIT-04) ---------------
+
+
+def test_the_import_commit_step_that_cannot_sign_offers_git_name_and_email_and_checks_again_after_it(qtbot, make_install_dialog):
+    from kicad_lib_manager import gitconfig, gittexts
+    from kicad_lib_manager.gitops import GitContext
+    from kicad_lib_manager.importer.commit_step import CommitProbe
+    from kicad_lib_manager.widgets.git_identity_dialog import IdentityCore
+
+    saved: list = []
+    state = {"identity": gitconfig.Identity("", "", gitconfig.SOURCE_NOT_SET)}
+
+    def write(ctx, repo, name, email, *, everywhere=False, account_file=None):
+        saved.append((name, email, everywhere))
+        state["identity"] = gitconfig.Identity(name, email, gitconfig.SOURCE_CUSTOM, name, email)
+
+    def probe(cplan, **kwargs):
+        if saved:
+            return CommitProbe(state="ready", branch="main", parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main")
+        return CommitProbe(state="no_identity", reason=gittexts.IDENTITY_UNKNOWN, branch="main")
+
+    dialog = make_install_dialog(probe_commit=probe, recheck_commit=lambda cplan, **kw: (cplan, probe(cplan)))
+    dialog._identity_core = IdentityCore(
+        read_identity=lambda ctx, repo, **kw: state["identity"], write_identity=write,
+        find_git=lambda root: GitContext(Path("git")),
+    )
+    install_ul(qtbot, dialog)
+    (panel,) = commit_panel_of(dialog)
+    qtbot.waitUntil(lambda: panel.state() == "no_identity", timeout=30000)
+    assert panel._strip.text() == f"⚠ {gittexts.IDENTITY_UNKNOWN}"
+    assert not panel._identity_button.isHidden() and not panel._check_again_button.isHidden()
+
+    panel._identity_button.click()
+    window = dialog._identity_dialog
+    assert window is not None and window.parent() is dialog
+    qtbot.waitUntil(lambda: window.identity() is not None, timeout=10000)
+    window._name.setText("Alex Example")
+    window._name.textEdited.emit("Alex Example")
+    window._email.setText("alex@example.com")
+    window._email.textEdited.emit("alex@example.com")
+    window._save_button.click()
+    qtbot.waitUntil(lambda: bool(saved), timeout=10000)
+    qtbot.waitUntil(lambda: window._result.isVisibleTo(window), timeout=10000)
+    window._close_button.click()
+    # the Commit step goes on in the same window: it was probed again and Commit is on
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=30000)
+    assert panel.commit_button.isEnabled() and dialog._identity_dialog is None
+    finish_workers(qtbot, dialog)

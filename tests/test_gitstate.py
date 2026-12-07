@@ -124,7 +124,34 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes"}
+    assert set(menu_states(state(1))) == {"commit_changes", "git_identity"}
+
+
+# -- Git > Git Name and Email...: rules 1 to 3 only (plan 22-10) ---------------------------------------------------
+
+
+def identity(given, busy=None):
+    return menu_states(given, busy=busy)[gitstate.GIT_IDENTITY]
+
+
+def test_the_identity_item_is_enabled_with_its_tip_before_any_answer_and_for_a_ready_custom():
+    expected = gitstate.ItemState("Git &Name and Email...", True, "See and set the name and email Git puts on your commits.")
+    assert identity(None) == expected
+    assert identity(state(1)) == expected
+    assert identity(state(0, 0)) == expected  # nothing to commit does not matter to it
+
+
+def test_the_identity_item_follows_rules_1_to_3_in_order():
+    assert identity(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    assert identity(GitState(True, (2, 1), True, "main", False, 0, 0)).tip.startswith("This needs Git 2.25")
+    refused = identity(GitState(True, CHECKED, False, None, False, 0, 0))
+    assert (refused.enabled, refused.tip) == (False, gitstate.NOT_A_REPOSITORY_TIP)
+
+
+@pytest.mark.parametrize("busy", [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG])
+def test_the_identity_item_has_no_busy_rule(busy):
+    assert identity(state(1), busy).enabled
+    assert identity(state(1), busy).tip == gitstate.IDENTITY_TIP
 
 
 # -- the button's text and when it shows -----------------------------------------------------------------------------

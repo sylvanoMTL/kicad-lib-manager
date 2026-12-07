@@ -185,3 +185,58 @@ def test_untick_the_failing_part_and_commit_the_others(qtbot, make_window, dialo
     # what is left stays unticked, and nothing is judged until the user ticks it again
     left = dialog._items[(f"Symbols/{REG_LIB}.kicad_sym", "MCP1703T-1202E_CB")]
     assert left.checkState(0) == Qt.CheckState.Unchecked and dialog._panel.outcome_lines()
+
+
+def test_a_commit_git_cannot_sign_goes_on_after_the_name_is_saved_without_reopening_the_window(qtbot, make_window, tmp_path):
+    """The owner's own case (GIT-04): no identity, so the strip offers Git Name and Email...; Save for Custom, Close, Commit.
+
+    The settings of this machine are not in play: HOME is the test's own, nothing asks for all repositories, and
+    useConfigOnly keeps Git from guessing a name from the Windows account.
+    """
+    import os
+    import sys
+
+    from customfixtures import git_settings_files, git_settings_digest
+
+    repos, root, window = make_window()
+    before = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    for key in ("user.name", "user.email"):
+        repos.git(repos.custom, "config", "--local", "--unset", key)
+    repos.git(repos.custom, "config", "--local", "user.useConfigOnly", "true")
+    account_files = git_settings_files(
+        {name: os.environ.get(name) for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME")}, sys.platform
+    )
+    assert git_settings_digest(account_files) == {}  # this test's own home holds no account settings
+
+    window._act_commit_changes.trigger()
+    dialog = window._commit_changes_dialog
+    qtbot.waitUntil(lambda: dialog._panel.state() == "no_identity", timeout=60000)
+    panel = dialog._panel
+    assert panel._strip.text().startswith("⚠ Git does not know your name and email")
+    assert not dialog._commit_button.isEnabled()
+    assert panel._identity_button.text() == "Git Name and Email..." and panel._identity_button.isVisibleTo(dialog)
+
+    panel._identity_button.click()
+    identity = dialog._identity_dialog
+    assert identity is not None and identity.isVisible()
+    qtbot.waitUntil(lambda: identity.identity() is not None, timeout=30000)
+    assert identity._now_source.text() == "Set for: not set"
+    identity._name.setText("Alex Example")
+    identity._name.textEdited.emit("Alex Example")
+    identity._email.setText("alex@example.com")
+    identity._email.textEdited.emit("alex@example.com")
+    assert identity.save_text() == "Save for Custom"
+    identity._save_button.click()
+    qtbot.waitUntil(lambda: identity._result.isVisibleTo(identity), timeout=30000)
+    assert identity._result.text().startswith("✓ Git will sign your next commits as Alex Example <alex@example.com>")
+    assert repos.git(repos.custom, "config", "--local", "user.name").strip() == "Alex Example"
+    identity._close_button.click()
+
+    # closing the window checked again: the same Commit Changes window is ready, and Commit goes on
+    assert dialog.isVisible() and window._commit_changes_dialog is dialog
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog._panel.committed(), timeout=60000)
+    assert repos.git(repos.custom, "rev-parse", "HEAD~1").strip() == before
+    assert repos.git(repos.custom, "log", "-1", "--format=%an <%ae>").strip() == "Alex Example <alex@example.com>"
+    assert git_settings_digest(account_files) == {}  # the account-wide settings were never written

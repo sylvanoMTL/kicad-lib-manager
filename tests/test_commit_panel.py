@@ -1569,3 +1569,45 @@ def test_idle_is_a_panel_with_no_plan_to_judge(qtbot, tmp_path):
     assert not panel._strip.isVisibleTo(panel) and not panel._gate_lines.isVisibleTo(panel)
     panel.begin_reprobe(make_cplan(tmp_path))
     assert panel.state() == "probing"
+
+def _no_identity_probe():
+    return CommitProbe(
+        state="no_identity", reason=gittexts.IDENTITY_UNKNOWN, branch="main", no_commits=True, parent_mode="none",
+    )
+
+
+def test_panel_identity_button_is_hidden_unless_the_host_asks_for_it(qtbot, tmp_path):
+    """The import and migration windows keep the look they had until they offer the Git Name and Email window (22-10)."""
+    panel, _ = new_panel(qtbot, tmp_path, _no_identity_probe())
+    assert panel.state() == "no_identity"
+    assert panel._identity_button.isHidden() and not panel._check_again_button.isHidden()
+
+
+def test_panel_identity_button_shows_beside_check_again_in_state_no_identity_only(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, _no_identity_probe())
+    panel.offer_identity(True)
+    assert panel._identity_button.text() == "Git Name and Email..." and not panel._identity_button.isHidden()
+    assert not panel._check_again_button.isHidden()
+    for button in (panel._identity_button, panel._check_again_button):
+        assert not button.isDefault() and not button.autoDefault() and button.styleSheet() == ""  # plain buttons
+    # the order of the row: Open Check Atomic Parts, then Git Name and Email, then Check again
+    assert panel.tab_widgets()[-2:] == [panel._identity_button, panel._check_again_button]
+    for other in (make_probe(), CommitProbe(state="unavailable", reason="x"), CommitProbe(state="refused", reason="x")):
+        panel.apply_probe(other)
+        assert panel._identity_button.isHidden(), other.state
+    panel.apply_probe(_no_identity_probe())
+    assert not panel._identity_button.isHidden()
+    panel.offer_identity(False)
+    assert panel._identity_button.isHidden()
+
+
+def test_panel_identity_button_emits_and_never_commits(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, _no_identity_probe())
+    panel.offer_identity(True)
+    asked, committed = [], []
+    panel.identity_requested.connect(lambda: asked.append(True))
+    panel.commit_requested.connect(lambda *args: committed.append(args))
+    panel._identity_button.click()
+    assert asked == [True] and committed == []
+    assert panel.state() == "no_identity" and not panel.commit_button.isEnabled()
+

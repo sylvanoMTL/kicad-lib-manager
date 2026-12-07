@@ -75,6 +75,7 @@ from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
 from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
+from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
@@ -121,6 +122,8 @@ CHECKOUT_CONFIG_BASE: Path | None = None
 MIGRATION_CORE: MigrationCore | None = None
 # None means the real Commit Changes core (git, the probe and the commit); tests pass fakes or a real scratch collection
 COMMIT_CHANGES_CORE: CommitChangesCore | None = None
+# None means the real Git Name and Email functions (they read and write Git's settings); tests pass fakes
+IDENTITY_CORE: IdentityCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
@@ -606,6 +609,7 @@ class MainWindow(QMainWindow):
         self._atomic_dialog: AtomicCheckDialog | None = None
         self._migration_dialog: MigrationDialog | None = None
         self._commit_changes_dialog: CommitChangesDialog | None = None
+        self._git_identity_dialog: GitIdentityDialog | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -873,6 +877,13 @@ class MainWindow(QMainWindow):
         self._act_commit_changes.setStatusTip(gitstate.NOT_KNOWN_TIP)
         self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
         git_menu.addAction(self._act_commit_changes)
+        git_menu.addSeparator()
+        # Git Name and Email follows rules 1 to 3 only (it reads and writes settings, never files of Custom); no shortcut
+        self._act_git_identity = QAction(gitstate.IDENTITY_ITEM_TEXT, self)
+        self._act_git_identity.setToolTip(gitstate.IDENTITY_TIP)
+        self._act_git_identity.setStatusTip(gitstate.IDENTITY_TIP)
+        self._act_git_identity.triggered.connect(lambda: self._open_git_identity())
+        git_menu.addAction(self._act_git_identity)
         # Opening the menu refreshes the items from the answer already kept: no Git process, no network call
         git_menu.aboutToShow.connect(self._refresh_git_controls)
 
@@ -2809,6 +2820,7 @@ class MainWindow(QMainWindow):
             backup_root=IMPORT_BACKUP_ROOT,
             atomic_backup_root=ATOMIC_BACKUP_ROOT,
             show_guide=self.show_guide,
+            identity_core=IDENTITY_CORE,
             parent=self,
         )
         dialog.installed.connect(self._on_import_installed)
@@ -2915,6 +2927,7 @@ class MainWindow(QMainWindow):
             core=COMMIT_CHANGES_CORE,
             show_guide=self.show_guide,
             atomic_backup_root=ATOMIC_BACKUP_ROOT,
+            identity_core=IDENTITY_CORE,
             parent=self,
         )
         dialog.issues_logged.connect(self._log_issues)
@@ -2933,6 +2946,24 @@ class MainWindow(QMainWindow):
         if self._close_after_commit_changes:
             self._close_after_commit_changes = False
             QTimer.singleShot(0, self.close)
+
+    def _open_git_identity(self):
+        """Open the Git Name and Email window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.GIT_IDENTITY]
+        if not item.enabled:
+            return
+        if self._git_identity_dialog is not None:
+            self._git_identity_dialog.raise_()
+            self._git_identity_dialog.activateWindow()
+            return
+        self._git_identity_dialog = open_identity_window(
+            self._root, self, core=IDENTITY_CORE, show_guide=self.show_guide,
+            on_log=self._log_issues, on_closed=self._on_git_identity_closed,
+        )
+
+    def _on_git_identity_closed(self):
+        self._git_identity_dialog = None
+        self._refresh_git_state()  # a commit that could not be signed before may be possible now
 
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
@@ -2958,7 +2989,10 @@ class MainWindow(QMainWindow):
             self._log.log(_NOTHING_TO_MIGRATE, "info")
             self._notify(_MIGRATE_TITLE, [_NOTHING_TO_MIGRATE], "info")
             return
-        dialog = MigrationDialog(self._root, self._kicad_fp_dir, core=MIGRATION_CORE, parent=self)
+        dialog = MigrationDialog(
+            self._root, self._kicad_fp_dir, core=MIGRATION_CORE, identity_core=IDENTITY_CORE,
+            show_guide=self.show_guide, parent=self,
+        )
         dialog.issues_logged.connect(self._log_issues)
         dialog.help_requested.connect(lambda: self.show_guide(_MIGRATION_TOPIC))
         dialog.migrated.connect(self._on_migrated)
@@ -4318,6 +4352,11 @@ class MainWindow(QMainWindow):
         button.setEnabled(item.enabled)
         button.setToolTip(item.tip)
         button.setStatusTip(item.tip)
+        identity = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.GIT_IDENTITY]
+        self._act_git_identity.setText(identity.text)
+        self._act_git_identity.setEnabled(identity.enabled)
+        self._act_git_identity.setToolTip(identity.tip)
+        self._act_git_identity.setStatusTip(identity.tip)
 
     def _start_release_check(self):
         """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""
@@ -4777,6 +4816,13 @@ class MainWindow(QMainWindow):
                 self._close_after_commit_changes = True
                 event.ignore()
                 return
+        # A save in the Git Name and Email window is a moment long and cannot be stopped halfway
+        identity = self._git_identity_dialog
+        if identity is not None:
+            if identity.is_busy():
+                event.ignore()
+                return
+            identity.reject()
         # A migration run or commit cannot be interrupted either (MIG-01, MIG-04)
         migration = self._migration_dialog
         if migration is not None:

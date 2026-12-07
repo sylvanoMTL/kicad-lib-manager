@@ -551,3 +551,39 @@ def kicad_config_digest(root: Path | None) -> dict[str, str]:
             if path.is_file():
                 found[str(path)] = _file_hash(path)
     return found
+
+
+def git_settings_files(env: Mapping[str, str | None], platform: str) -> list[Path]:
+    """The account-wide Git settings files Git could read and write for this user: the real ones when env is the real environment.
+
+    `.gitconfig` and `.config/git/config` in each home folder Git may pick (HOME, then the Windows profile folders)
+    and `git/config` in XDG_CONFIG_HOME. Nothing is read, nothing is created; a folder whose variable is unset is left
+    out. The system-wide file is not listed: it is never written by this app.
+    """
+    homes: list[str] = []
+    for name in ("HOME", "USERPROFILE"):
+        value = env.get(name)
+        if value:
+            homes.append(value)
+    if platform == "win32" and env.get("HOMEDRIVE") and env.get("HOMEPATH"):
+        homes.append(f"{env['HOMEDRIVE']}{env['HOMEPATH']}")
+    files: list[Path] = []
+    for home in homes:
+        files.append(Path(home) / ".gitconfig")
+        files.append(Path(home) / ".config" / "git" / "config")
+    config = env.get("XDG_CONFIG_HOME")
+    if config:
+        files.append(Path(config) / "git" / "config")
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for path in files:
+        key = str(path).lower() if platform == "win32" else str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
+def git_settings_digest(files: Iterable[Path]) -> dict[str, str]:
+    """{str(path): sha256} for each of the files that exists; a file that appears or changes later is a difference."""
+    return {str(path): _file_hash(path) for path in files if path.is_file()}

@@ -276,3 +276,101 @@ def test_the_button_click_while_disabled_is_refused_the_same_way(make_window, di
         assert [c.title for c in dialogs.calls] == ["Commit Changes"]
     finally:
         make_window.release(window)
+
+
+# -- Git > Git Name and Email... (plan 22-10): rules 1 to 3 only, one window, closing counts again ----------------------
+
+
+def make_identity_core(saved):
+    from kicad_lib_manager import gitconfig
+    from kicad_lib_manager.widgets.git_identity_dialog import IdentityCore
+
+    return IdentityCore(
+        read_identity=lambda ctx, repo, **kw: gitconfig.Identity("", "", gitconfig.SOURCE_NOT_SET),
+        write_identity=lambda ctx, repo, name, email, *, everywhere=False, account_file=None: saved.append((name, email, everywhere)),
+        find_git=lambda root: gitops.GitContext(__import__("pathlib").Path("git")),
+    )
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "catalog"])
+def test_the_identity_item_has_no_busy_rule(make_window, monkeypatch, busy):
+    window = make_window(hold_scan=busy == "scan")
+    try:
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", object())
+        if busy == "catalog":
+            monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+        window._refresh_git_controls()
+        assert window._git_busy_reason() is not None
+        item = window._act_git_identity
+        assert item.isEnabled()
+        assert item.toolTip() == item.statusTip() == "See and set the name and email Git puts on your commits."
+    finally:
+        if busy == "scan":
+            make_window.release(window)
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", None)
+
+
+@pytest.mark.parametrize(
+    ("state", "tip"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP),
+        (GitState(True, (2, 1), True, "main", False, 0, 0), "This needs Git 2.25 or newer; Git 2.1 was found. Update Git for Windows."),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP),
+    ],
+)
+def test_the_identity_item_follows_rules_1_to_3(make_window, state, tip):
+    window = make_window(state)
+    item = window._act_git_identity
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == tip
+
+
+def test_the_identity_item_has_no_shortcut_and_its_menu_text(make_window):
+    window = make_window()
+    assert window._act_git_identity.shortcut().isEmpty()
+    assert window._act_git_identity.text() == "Git &Name and Email..."
+
+
+def test_the_item_opens_one_window_and_closing_it_counts_again(qtbot, make_window, monkeypatch):
+    saved: list = []
+    monkeypatch.setattr(main_window, "IDENTITY_CORE", make_identity_core(saved))
+    window = make_window()
+    window.show()
+    reads_before = len(make_window.guard.calls)
+    window._act_git_identity.trigger()
+    dialog = window._git_identity_dialog
+    assert dialog is not None and dialog.isVisible() and dialog.parent() is window
+    window._act_git_identity.trigger()  # a second trigger raises the same window
+    assert window._git_identity_dialog is dialog
+    qtbot.waitUntil(lambda: dialog.identity() is not None, timeout=10000)
+    dialog._close_button.click()
+    assert window._git_identity_dialog is None
+    qtbot.waitUntil(lambda: len(make_window.guard.calls) > reads_before, timeout=10000)
+
+
+def test_the_item_saves_for_custom_only_and_logs_the_sentence(qtbot, make_window, monkeypatch):
+    saved: list = []
+    monkeypatch.setattr(main_window, "IDENTITY_CORE", make_identity_core(saved))
+    window = make_window()
+    window.show()
+    window._act_git_identity.trigger()
+    dialog = window._git_identity_dialog
+    qtbot.waitUntil(lambda: dialog.identity() is not None, timeout=10000)
+    dialog._name.setText("Alex Example")
+    dialog._name.textEdited.emit("Alex Example")
+    dialog._email.setText("alex@example.com")
+    dialog._email.textEdited.emit("alex@example.com")
+    dialog._save_button.click()
+    qtbot.waitUntil(lambda: bool(saved), timeout=10000)
+    qtbot.waitUntil(lambda: dialog._result.isVisibleTo(dialog), timeout=10000)
+    assert saved == [("Alex Example", "alex@example.com", False)]
+    assert "Git will sign your next commits as Alex Example <alex@example.com> (set for Custom only)." in log_lines(window)
+    dialog._close_button.click()
+
+
+def test_a_disabled_identity_item_is_ignored_silently(make_window, dialogs):
+    window = make_window(GitState(False, None, False, None, False, None, None))
+    window._open_git_identity()
+    assert window._git_identity_dialog is None and dialogs.calls == []

@@ -36,6 +36,7 @@ _MANUAL_PREFIX = "Finish it by hand"  # starts both manual labels (with and with
 _WARNING_NOISE = "warning: in the working copy of"  # line-ending notices git prints for every file (Pitfall 6)
 _GLYPHS = {Severity.SUCCESS: "✓ ", Severity.ERROR: "✖ ", Severity.WARNING: "⚠ "}
 _STRIP_PREFIX = {"unavailable": "Commit unavailable: ", "refused": "Commit refused: ", "gated": "Commit refused: "}
+IDENTITY_BUTTON_TEXT = "Git Name and Email..."  # the button of the no_identity strip (the window of plan 22-10)
 _PARENT_ONLY_LABEL = "Commit in Parent Only"  # the button when only the parent repository can be committed (D-14)
 _NOTHING_TO_COMMIT = "Nothing to commit: Custom already holds these files"
 _CHANGED_MARK = "changed since install"  # bare words; the row adds the parentheses
@@ -141,6 +142,7 @@ class CommitPanel(QWidget):
     switch_requested = Signal()
     file_activated = Signal(str)  # CommitFile.rel of a file that had changes before the import
     check_again_requested = Signal()  # the user wants the files and the atomic rule checked again (D-07, D-11)
+    identity_requested = Signal()  # the user wants the Git Name and Email window (state no_identity, offered by the host)
     open_check_requested = Signal(str, str)  # rel_path of the symbol library and the part to show first (D-07)
     message_edited = Signal()  # the user typed in the message box (never emitted for a message the panel or its host set)
 
@@ -164,6 +166,7 @@ class CommitPanel(QWidget):
         self._sections: dict[str, list] = {}  # section name -> its widgets and layouts, in order (take_section)
         self._reasons_in_tree = False  # a host that lists the reasons itself (Commit Changes): no gate lines, no old notes here
         self._strip_extra = ""  # a host's sentence after a refusal (Commit Changes: Untick it to commit the others ...)
+        self._identity_offered = False  # a host that can open the Git Name and Email window asked for its button
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -200,11 +203,13 @@ class CommitPanel(QWidget):
         lay.addWidget(self._old_label)
         gate_row = QHBoxLayout()
         gate_row.setSpacing(theme.SP_SM)
-        # both are secondary buttons: no style sheet, never the default (D-07, D-19)
+        # all are secondary buttons: no style sheet, never the default (D-07, D-19)
         self._open_check_button = QPushButton("Open Check Atomic Parts…")
+        self._identity_button = QPushButton(IDENTITY_BUTTON_TEXT)  # beside Check again in state no_identity (GIT-04)
         self._check_again_button = QPushButton("Check again")
         for button, slot in (
             (self._open_check_button, self._on_open_check_clicked),
+            (self._identity_button, self._on_identity_clicked),
             (self._check_again_button, self._on_check_again_clicked),
         ):
             button.setAutoDefault(False)
@@ -376,7 +381,17 @@ class CommitPanel(QWidget):
 
     def tab_widgets(self) -> list[QWidget]:
         """The panel's focusable controls in the order a host puts them in its Tab chain (message to Check again)."""
-        return [self._message, self._parent_check, self._open_check_button, self._check_again_button]
+        return [self._message, self._parent_check, self._open_check_button, self._identity_button, self._check_again_button]
+
+    def offer_identity(self, offered: bool):
+        """Show the Git Name and Email... button beside Check again while the state is no_identity.
+
+        A host that can open that window asks for it; the others keep the look they had (the strip's sentence names
+        the menu item). Emits identity_requested when the button is pressed; the host opens the window and, when it
+        closes, checks again (the panel never starts Git).
+        """
+        self._identity_offered = offered
+        self._identity_button.setVisible(offered and self._state == "no_identity")
 
     def set_title(self, text: str):
         """The heading of the header (a host with a window of its own names it)."""
@@ -772,6 +787,7 @@ class CommitPanel(QWidget):
         self._gate_lines.setText("\n".join(lines))
         self._gate_lines.setVisible(bool(lines))
         self._check_again_button.setVisible(gated or probe.state == "no_identity")  # the way forward after the name is set
+        self._identity_button.setVisible(self._identity_offered and probe.state == "no_identity")
         self._open_check_button.setVisible(gated and gate is not None and bool(gate.blocking))
         # older failures are only noted; they never touch Commit (D-02)
         notes = old_notes(gate) if gate is not None and probe.state in ("ready", "gated") and not self._reasons_in_tree else []
@@ -888,6 +904,7 @@ class CommitPanel(QWidget):
             self._open_check_button.hide()
             if state != "no_identity":
                 self._check_again_button.hide()
+                self._identity_button.hide()
         self.commit_button.setText(
             {"committing": "Committing...", "done": "Committed", "failed": _COMMITTED_CUSTOM_ONLY}.get(state, "Commit")
         )
@@ -962,6 +979,10 @@ class CommitPanel(QWidget):
         if self._state in ("gated", "no_identity"):
             self._drop_pending()
             self.check_again_requested.emit()
+
+    def _on_identity_clicked(self):
+        if self._state == "no_identity" and self._identity_offered:
+            self.identity_requested.emit()
 
     def _on_open_check_clicked(self):
         gate = self._probe.gate if self._probe is not None else None

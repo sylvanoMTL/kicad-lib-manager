@@ -26,6 +26,7 @@ LOCAL_MIN_GIT = gitops.MIN_GIT_VERSION
 NET_MIN_GIT = (2, 32)
 
 COMMIT_CHANGES = "commit_changes"
+GIT_IDENTITY = "git_identity"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
@@ -34,6 +35,7 @@ BUSY_MIGRATION = "Close the migration window first."
 BUSY_CATALOG = "Wait for the library catalog to finish."
 
 COMMIT_ITEM_TEXT = "&Commit Changes..."
+IDENTITY_ITEM_TEXT = "Git &Name and Email..."
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -53,6 +55,9 @@ NOTHING_TO_COMMIT_TIP = "Nothing to commit: every file in Custom is already comm
 PARTS_TIP = "{count} in Custom {verb} not committed. Review them and commit the ones you want (Ctrl+Shift+C)."
 OTHER_FILES_TIP = "Files in Custom are not committed. Review them and commit them (Ctrl+Shift+C)."
 NOT_KNOWN_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
+
+# The tip of an enabled Git Name and Email item
+IDENTITY_TIP = "See and set the name and email Git puts on your commits."
 
 
 @dataclass(frozen=True)
@@ -149,13 +154,21 @@ def commit_changes_state(state: GitState | None, busy: str | None = None) -> Ite
     return ItemState(COMMIT_ITEM_TEXT, True, _commit_tip(state))
 
 
+def git_identity_state(state: GitState | None) -> ItemState:
+    """Git > Git Name and Email...: rules 1 to 3 only. It reads and writes settings, never files of Custom, so no busy rule."""
+    refusal = _first_failing(state, LOCAL_MIN_GIT)
+    if refusal is not None:
+        return ItemState(IDENTITY_ITEM_TEXT, False, refusal)
+    return ItemState(IDENTITY_ITEM_TEXT, True, IDENTITY_TIP)
+
+
 def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str, ItemState]:
     """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
 
     busy is one of the four sentences BUSY_SCAN, BUSY_IMPORT, BUSY_MIGRATION or BUSY_CATALOG (rules 4 to 7), the first
     that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table.
     """
-    return {COMMIT_CHANGES: commit_changes_state(state, busy)}
+    return {COMMIT_CHANGES: commit_changes_state(state, busy), GIT_IDENTITY: git_identity_state(state)}
 
 
 def commit_button_shown(state: GitState | None) -> bool:

@@ -1390,3 +1390,91 @@ def test_open_check_atomic_parts_opens_on_the_first_failing_part_and_its_fixes_r
     qtbot.waitUntil(lambda: script.read_count == reads + 1, timeout=10000)  # what waits is read again, nothing is committed
     assert fixed == [[note]] and script.commits == []
     FakeCheck.made[0].close()
+
+
+# -- Git Name and Email... in the no_identity strip (plan 22-10, GIT-04) ------------------------------------------
+
+
+def _identity_script(saved: list):
+    """A fake identity core: the name is unknown until a save, and the save is recorded."""
+    from kicad_lib_manager import gitconfig
+    from kicad_lib_manager.gitops import GitContext
+    from kicad_lib_manager.widgets.git_identity_dialog import IdentityCore
+
+    state = {"identity": gitconfig.Identity("", "", gitconfig.SOURCE_NOT_SET)}
+
+    def read(ctx, repo, **kwargs):
+        return state["identity"]
+
+    def write(ctx, repo, name, email, *, everywhere=False, account_file=None):
+        saved.append((name, email, everywhere))
+        state["identity"] = gitconfig.Identity(name, email, gitconfig.SOURCE_CUSTOM, name, email)
+
+    return IdentityCore(read_identity=read, write_identity=write, find_git=lambda root: GitContext(Path("git")))
+
+
+def test_the_no_identity_strip_offers_git_name_and_email_and_closing_it_probes_again(qtbot, tmp_path, dialogs):
+    saved: list = []
+    identity_core = _identity_script(saved)
+    no_identity = state_probe("no_identity", gittexts.IDENTITY_UNKNOWN, issues=(Issue(Severity.WARNING, "commit.no_identity", gittexts.IDENTITY_UNKNOWN),))
+    script = Script([two_parts(tmp_path)], probe_for=lambda plan: ready_probe() if saved else no_identity)
+    dialog = CommitChangesDialog(tmp_path, None, core=script.core(), identity_core=identity_core)
+    qtbot.addWidget(dialog)
+    logged: list = []
+    dialog.issues_logged.connect(lambda issues: logged.extend(issues))
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog._panel.state() == "no_identity", timeout=10000)
+    panel = dialog._panel
+    assert panel._identity_button.isVisibleTo(dialog) and panel._check_again_button.isVisibleTo(dialog)
+    assert not dialog._commit_button.isEnabled()
+    probes_before, reads_before = len(script.probes), script.read_count
+
+    panel._identity_button.click()
+    window = dialog._identity_dialog
+    assert window is not None and window.isVisible() and window.parent() is dialog
+    qtbot.waitUntil(lambda: window.identity() is not None, timeout=10000)
+    window._name.setText("Alex Example")
+    window._name.textEdited.emit("Alex Example")
+    window._email.setText("alex@example.com")
+    window._email.textEdited.emit("alex@example.com")
+    window._save_button.click()
+    qtbot.waitUntil(lambda: window._result.isVisibleTo(window), timeout=10000)
+    assert saved == [("Alex Example", "alex@example.com", False)]
+    assert "Git will sign your next commits as Alex Example <alex@example.com> (set for Custom only)." in [
+        issue.text for issue in logged
+    ]  # the identity window's line reaches this window's log
+
+    # a second press while it is open raises the same window
+    panel._identity_button.click()
+    assert dialog._identity_dialog is window
+
+    window._close_button.click()
+    # the same window checks again by itself: it reads Custom and probes the plan, and Commit goes on
+    wait_ready(qtbot, dialog)
+    assert len(script.probes) > probes_before and script.read_count > reads_before
+    assert dialog._identity_dialog is None and dialog.isVisible()
+    assert dialog._commit_button.isEnabled() and dialogs.calls == []
+
+
+def test_closing_this_window_closes_the_identity_window_without_checking_again(qtbot, tmp_path):
+    saved: list = []
+    no_identity = state_probe("no_identity", gittexts.IDENTITY_UNKNOWN)
+    script = Script([two_parts(tmp_path)], probe=no_identity)
+    dialog = CommitChangesDialog(tmp_path, None, core=script.core(), identity_core=_identity_script(saved))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog._panel.state() == "no_identity", timeout=10000)
+    dialog._panel._identity_button.click()
+    window = dialog._identity_dialog
+    reads = script.read_count
+    dialog.reject()
+    qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=10000)
+    assert not window.isVisible() and dialog._identity_dialog is None
+    qtbot.wait(100)
+    assert script.read_count == reads
+
+
+def test_the_identity_button_is_absent_in_every_other_state(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    assert not dialog._panel._identity_button.isVisibleTo(dialog)
