@@ -33,8 +33,9 @@ NOTHING = outcome(gitsync.NOTHING_TO_PULL, Severity.INFO, "Nothing to pull: Cust
                   ahead=0, behind=0)
 IN_THE_WAY = outcome(gitsync.UNCOMMITTED, Severity.ERROR, gittexts.pull_uncommitted(["Symbols/A.kicad_sym"]),
                      ahead=0, behind=2, files=("Symbols/A.kicad_sym",))
-BOTH = outcome(gitsync.BOTH, Severity.ERROR, gittexts.pull_both_sides(HOST), ahead=1, behind=2)
-FAILED = outcome(gitsync.UPDATE_FAILED, Severity.ERROR, gittexts.PULL_FAILED_CHANGED, ahead=0, behind=2)
+BOTH = outcome(gitsync.SAME_FILE, Severity.ERROR, gittexts.pull_same_file(HOST, ["Symbols/A.kicad_sym"]), ahead=1, behind=2,
+               files=("Symbols/A.kicad_sym",))
+FAILED = outcome(gitsync.UPDATE_FAILED, Severity.ERROR, gittexts.PULL_UNDONE, ahead=0, behind=2)
 NOT_REACHABLE = gitsync.SyncOutcome(
     gittexts.NOT_REACHABLE, Severity.ERROR, gittexts.network_failure(gittexts.NOT_REACHABLE, "pull", HOST), HOST,
 )
@@ -273,7 +274,7 @@ def test_a_failed_update_reads_custom_again_because_files_may_have_changed(qtbot
     pressed(qtbot, window, FakePull(FAILED, applies=True), monkeypatch)
     settled(qtbot, window)
     assert (make_window.world.own_scans, make_window.world.scans, make_window.world.progress_windows) == (1, 0, 0)
-    assert gittexts.PULL_FAILED_CHANGED in log_lines(window)
+    assert gittexts.PULL_UNDONE in log_lines(window)
 
 
 @pytest.mark.parametrize("answer", [NOTHING, IN_THE_WAY, BOTH, NOT_REACHABLE], ids=["nothing", "in the way", "both", "failure"])

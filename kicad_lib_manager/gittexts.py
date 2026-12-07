@@ -325,14 +325,6 @@ def nothing_to_pull(host: str) -> str:
     return f"Nothing to pull: Custom already has everything from {host}."
 
 
-def pull_both_sides(host: str) -> str:
-    """Both Custom and the remote have news: until the update that brings them together exists, nothing is changed."""
-    return (
-        f"Both Custom and {host} have new commits, and this version of the app cannot bring them together yet. "
-        "Nothing was changed."
-    )
-
-
 def pull_uncommitted(files) -> str:
     """Files with changes that are not committed lie where the update would write (UI-SPEC section 4)."""
     return (
@@ -356,10 +348,76 @@ def pull_in_use(files) -> str:
 
 
 PULL_FAILED_UNCHANGED = "Git could not finish the update. Nothing was changed. Press Show to see what Git said, then try again."
-PULL_FAILED_CHANGED = (
-    "Git could not finish the update, and some files of Custom may have been changed. "
-    "Press Show to see what Git said, and look at Git > Commit Changes... before you go on."
+PULL_UNDONE = (
+    "Git could not finish the update, so it was undone and nothing was changed. "
+    "Press Show to see what Git said, then try again."
 )
+UPDATE_WARNING = "The update is complete, but Git did not end normally afterwards. Press Show to see what it said."
+UPDATE_HALFWAY_BRANCH = (
+    "The update stopped halfway, and the app could not move Custom back to where it was. "
+    "Your own files were not touched. Close any other Git program that uses Custom, "
+    "look at Git > History..., then press Git > Pull again."
+)
+
+
+def pulled_combined(host: str, new: int, mine: int, files: int) -> str:
+    """The update when both sides changed different files: the one new commit that holds both (UI-SPEC section 4)."""
+    return (
+        f"Pulled {plural(new, 'commit')} from {host} and combined them with your {plural(mine, 'commit')} (one new commit). "
+        f"{plural(files, 'file')} changed in Custom. Use Git > Push to send yours."
+    )
+
+
+def pull_same_file(host: str, files) -> str:
+    """Both sides changed the same file (D-07): nothing is written, the app never mixes two versions of a library file."""
+    return (
+        f"Nothing was changed. You and {host} both changed {names(list(files), FILES_SHOWN)}. "
+        "The app never mixes two versions of a KiCad library file. "
+        "Combine them with a Git tool outside this app (for example GitHub Desktop), then press Git > Check Remote."
+    )
+
+
+PULL_NO_IDENTITY = "Nothing was changed. " + IDENTITY_UNKNOWN
+
+
+def pull_waiting_for_a_commit(files) -> str:
+    """Files marked for a commit stand in the way of combining two sets of commits (checked before anything is written)."""
+    return (
+        "Nothing was changed. These files are waiting for a commit, and the app cannot combine your commits with the new "
+        f"ones while they are: {names(list(files), FILES_SHOWN)}. "
+        "Commit them first (Git > Commit Changes...), then pull."
+    )
+
+
+def update_undone_in_use(files) -> str:
+    """A file could not be replaced; every file was put back (UI-SPEC section 4b)."""
+    files = list(files)
+    if len(files) == 1:
+        return (
+            f"{files[0]} is in use, so the update was undone and nothing was changed. "
+            "Close the program that has it open, then pull again."
+        )
+    return (
+        f"These files are in use, so the update was undone and nothing was changed: {names(files, FILES_SHOWN)}. "
+        "Close the programs that have them open, then pull again."
+    )
+
+
+def update_halfway(files) -> str:
+    """The update stopped halfway and some files could not be put back: they are named."""
+    return (
+        f"The update stopped halfway and these files could not be put back: {names(list(files), FILES_SHOWN)}. "
+        "Close the programs that use them, then press Git > Pull again."
+    )
+
+
+def parts_no_longer_pass(count: int, parts) -> str:
+    """The line after an update that left parts failing the atomic rule (UI-SPEC section 4b)."""
+    verb = "part no longer passes" if count == 1 else "parts no longer pass"
+    return (
+        f"After this update {count} {verb} the atomic rule: {names(list(parts), FILES_SHOWN)}. "
+        "Open Libraries > Check Atomic Parts... to see why."
+    )
 
 
 # The network check row of the Remote window (Check Address)

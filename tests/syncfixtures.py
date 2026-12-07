@@ -40,7 +40,9 @@ class Local:
             f"merge-base HEAD {SHA}": (0, SHA + "\n"),
             f"rev-list --left-right --count HEAD...{SHA} --": (0, "2\t1\n"),
         }
+        self.errors: dict[str, bytes] = {}  # what a call says on stderr, by call
         self.calls: list[str] = []
+        self.stdin: dict[str, list] = {}  # what a call was given on stdin (the paths of a checkout or a reset), by call
 
     def set(self, key: str, code: int, text: str = "") -> None:
         self.answers[key] = (code, text)
@@ -49,8 +51,10 @@ class Local:
         position = argv.index("-C")
         key = " ".join(argv[position + 2:])
         self.calls.append(key)
+        if kwargs.get("input") is not None:
+            self.stdin.setdefault(key, []).append(kwargs["input"])
         code, text = self.answers.get(key, (1, ""))
-        return SimpleNamespace(returncode=code, stdout=text.encode("utf-8"), stderr=b"")
+        return SimpleNamespace(returncode=code, stdout=text.encode("utf-8"), stderr=self.errors.get(key, b""))
 
 
 class Recorder:
