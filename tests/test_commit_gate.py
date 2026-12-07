@@ -763,6 +763,48 @@ def test_a_plan_without_deleted_footprints_or_models_never_asks_git_for_the_chan
     assert run_gate(_ctx(), cplan, None).refused is False
 
 
+NESTED_REL = "Other/Atomic_Nested.kicad_sym"
+
+
+@pytest.mark.slow
+def test_a_deletion_whose_only_user_is_in_a_nested_library_is_refused(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    commit_file(repos, repos.custom, NESTED_REL, atomic_lib((_linked_part("NESTED-1"),)), "Add a library in a subfolder")
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == ["GENERIC-2PIN.kicad_mod was deleted, but NESTED-1 still uses it."]
+    assert gate.refused is True
+
+
+@pytest.mark.slow
+def test_a_nested_library_is_judged_by_its_last_commit_and_a_new_one_is_not_counted(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    commit_file(repos, repos.custom, NESTED_REL, atomic_lib((_linked_part("NESTED-1"),)), "Add a library in a subfolder")
+    (repos.custom / NESTED_REL).write_bytes(atomic_lib((_linked_part("NESTED-1", "NO-MODEL"),)))  # an uncommitted edit
+    (repos.custom / "Elsewhere").mkdir()
+    (repos.custom / "Elsewhere" / "Atomic_Untracked.kicad_sym").write_bytes(atomic_lib((_linked_part("NEW-1"),)))
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.users for b in gate.broken] == [("NESTED-1",)]  # the last commit's copy counts; the untracked one will not be committed
+
+
+@pytest.mark.slow
+def test_a_deleted_model_whose_only_user_is_a_nested_footprint_is_refused(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    commit_file(
+        repos, repos.custom, "Other/Mine.pretty/NESTED-FP.kicad_mod", vendor_footprint("NESTED-FP", models=(SHARED_MODEL,)), "Add a footprint in a subfolder"
+    )
+    cplan = _deletion_plan(repos, "3DModels/GENERIC-2PIN.step", _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == ["GENERIC-2PIN.step was deleted, but the footprint NESTED-FP still uses it."]
+
+
 def test_a_linked_failure_remembers_the_committed_file_that_brought_it_in():
     first = AtomicFailure("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "P", "model_3d", "text", "Footprints/X.pretty/Y.kicad_mod")
     same = AtomicFailure("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "P", "model_3d", "text")

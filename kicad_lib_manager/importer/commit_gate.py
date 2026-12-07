@@ -44,7 +44,7 @@ from ..collection import FOOTPRINTS_DIR, MODELS_DIR, OWN_DIR, SYMBOLS_DIR
 from ..gitops import GitContext
 from ..models import Issue, ScanResult, Severity, SymbolEntry, SymbolLibrary, Violation
 from . import usage
-from .commit_plan import CommitPlan, kind_of
+from .commit_plan import CommitPlan
 from .incoming import incoming_context
 from .layout import RepoLayout
 from .package import MAX_KICAD_TEXT_BYTES, MAX_KICAD_TEXT_NODES
@@ -462,7 +462,7 @@ def _deleted_in_use(
     overrides: dict[Path, bytes | None] = {custom / c.rel: None for c in cplan.files if c.deleted}
     for entry in entries:
         rel = entry.path
-        if rel.endswith("/") or rel.casefold() in in_plan or kind_of(rel) not in ("symbol_lib", "footprint"):
+        if rel.endswith("/") or rel.casefold() in in_plan or not usage.holds_links(rel):
             continue
         overrides[custom / rel] = gitops.head_blob(ctx, custom, rel)
     layout = RepoLayout(

@@ -10,6 +10,10 @@ listed, are `unread` entries, and `users_after` reports every one of them for ev
 caller deletes, overwrites or commits away a file only when `FileUsers.in_use` is False, so when in doubt the file
 is kept (T-22-55).
 
+Every `*.kicad_sym` and every `*.kicad_mod` in a `.pretty` folder anywhere below Custom is read, as a scan of the
+collection lists them (a walk of the whole folder, `.git` left out). A link or junction to a folder is never followed
+out of Custom and counts as `unread`, and so does a folder reached twice, so a nested library is never ignored.
+
 Links and model names compare with letter case folded, because KiCad on Windows finds the file either way. No path is
 ever built from link text (Pitfall 10): a footprint link is compared with the names the folders list, and a model
 name is compared with the names found in footprint files.
@@ -162,7 +166,7 @@ def _footprint_models(data: bytes) -> tuple[str, ...] | None:
     return tuple(found)
 
 
-# -- reading the folders ---------------------------------------------------------------------------------
+# -- reading Custom --------------------------------------------------------------------------------------
 
 
 def _key(path: Path | str) -> str:
@@ -179,32 +183,115 @@ def _read(path: Path) -> bytes | None:
     return None if len(data) > MAX_KICAD_TEXT_BYTES else data
 
 
-def _is_dir(entry: os.DirEntry, default: bool) -> bool:
+def _folder_id(folder: Path) -> tuple[int, int] | None:
+    """The identity of a folder on its volume, so a folder reached twice is noticed; None when the volume gives none."""
     try:
-        return entry.is_dir()
+        found = os.stat(folder)
     except OSError:
-        return default
+        return None
+    return (found.st_dev, found.st_ino) if found.st_ino else None
 
 
-def _entries(folder: Path, suffix: str, *, folders: bool) -> tuple[list[Path], bool]:
-    """The entries of a folder whose name ends with suffix (letter case ignored), as the folder lists them.
+def _kind(entry: os.DirEntry) -> str:
+    """folder, linked (a link or junction to a folder), file, or unknown (the entry cannot be told apart)."""
+    try:
+        linked = entry.is_symlink() or entry.is_junction()
+        folder = entry.is_dir()
+    except OSError:
+        return "unknown"
+    if folder:
+        return "linked" if linked else "folder"
+    return "file"
 
-    folders=False wants the entries that are not folders (a failed check counts as a file, so it is read and
-    fails there); folders=True wants the folders (a failed check counts as a folder, so listing it fails).
-    A folder that does not exist has none and listed is True; any other failure is listed False.
+
+def _rel(layout: RepoLayout, path: Path) -> str:
+    """The path relative to Custom in posix form; the file name alone for a path outside it."""
+    try:
+        return Path(path).relative_to(layout.custom_dir).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+def _inside(layout: RepoLayout, path: Path) -> bool:
+    return _key(path).startswith(_key(layout.custom_dir) + os.sep)
+
+
+def _folder_label(layout: RepoLayout, folder: Path) -> str:
+    """What the user calls a folder that could not be listed: the Symbols and Footprints folders by their names, else the path."""
+    try:
+        parts = Path(folder).relative_to(layout.custom_dir).parts
+    except ValueError:
+        parts = (Path(folder).name,)
+    if not parts:
+        return f"the {layout.custom_dir.name} folder"
+    symbols, footprints = layout.symbols_dir.name.casefold(), layout.footprints_dir.name.casefold()
+    if len(parts) == 1 and parts[0].casefold() == symbols:
+        return _SYMBOLS_FOLDER
+    if len(parts) == 1 and parts[0].casefold() == footprints:
+        return _FOOTPRINTS_FOLDER
+    if len(parts) == 2 and parts[0].casefold() == footprints and parts[1].casefold().endswith(_PRETTY_SUFFIX):
+        return f"the footprint library {parts[1][: -len(_PRETTY_SUFFIX)]}"
+    return f"the folder {'/'.join(parts)}"
+
+
+@dataclass(frozen=True)
+class _Tree:
+    """Every symbol library and footprint file found below Custom, and what the walk could not enter."""
+
+    symbols: tuple[Path, ...] = ()
+    footprints: tuple[Path, ...] = ()
+    unread: tuple[str, ...] = ()
+
+
+def _walk(layout: RepoLayout) -> _Tree:
+    """Walk Custom the way a scan of the collection does: every folder, only `.git` left out.
+
+    A folder that cannot be listed, a folder reached a second time, a link or junction to a folder (it is never
+    followed out of Custom) and an entry that cannot be told apart are `unread`, never skipped in silence. A Custom
+    that does not exist has nothing in it.
     """
-    found: list[Path] = []
-    try:
-        with os.scandir(folder) as handle:
-            for entry in handle:
-                if entry.name.casefold().endswith(suffix) and _is_dir(entry, folders) == folders:
-                    found.append(Path(entry.path))
-    except FileNotFoundError:
-        return [], True
-    except OSError:
-        return [], False
-    found.sort(key=lambda p: (p.name.casefold(), p.name))
-    return found, True
+    root = layout.custom_dir
+    symbols: list[Path] = []
+    footprints: list[Path] = []
+    unread: list[str] = []
+    seen: set[tuple[int, int]] = set()
+    stack = [root]
+    while stack:
+        folder = stack.pop()
+        folder_id = _folder_id(folder)
+        if folder_id is not None:
+            if folder_id in seen:
+                unread.append(_folder_label(layout, folder))
+                continue
+            seen.add(folder_id)
+        try:
+            with os.scandir(folder) as handle:
+                entries = list(handle)
+        except FileNotFoundError:
+            if folder == root:
+                return _Tree()
+            unread.append(_folder_label(layout, folder))
+            continue
+        except OSError:
+            unread.append(_folder_label(layout, folder))
+            continue
+        in_pretty = folder.name.casefold().endswith(_PRETTY_SUFFIX)
+        for entry in entries:
+            if entry.name == ".git":
+                continue
+            kind = _kind(entry)
+            path = Path(entry.path)
+            if kind == "folder":
+                stack.append(path)
+            elif kind == "file":
+                lowered = entry.name.casefold()
+                if lowered.endswith(_SYMBOL_SUFFIX):
+                    symbols.append(path)
+                elif in_pretty and lowered.endswith(_FOOTPRINT_SUFFIX):
+                    footprints.append(path)
+            else:
+                unread.append(_folder_label(layout, path))
+    return _Tree(tuple(symbols), tuple(footprints), tuple(dict.fromkeys(unread)))
 
 
 Overrides = Mapping[Path, bytes | None]
@@ -217,69 +304,84 @@ def _normal(overrides: Overrides | None) -> dict[str, tuple[Path, bytes | None]]
 @dataclass(frozen=True)
 class _Library:
     stem: str
+    rel: str  # path relative to Custom, posix
+    direct: bool  # the file is directly in Custom/Symbols
+    label: str  # the stem, or rel when another library has the same stem
     links: tuple[tuple[str, frozenset[str]], ...] | None  # None: could not be read
 
 
 @dataclass(frozen=True)
 class _Footprint:
-    library: str
+    library: str  # the .pretty folder's stem
     name: str
+    label: str  # the name, or the path relative to Custom when another footprint file has the same name
     models: tuple[str, ...] | None  # None: could not be read
 
 
-def _symbol_libraries(layout: RepoLayout, overrides: dict[str, tuple[Path, bytes | None]]) -> tuple[list[_Library], list[str]]:
-    """Every .kicad_sym of Custom/Symbols as it will be (the overrides applied), and what could not be read."""
-    listed, ok = _entries(layout.symbols_dir, _SYMBOL_SUFFIX, folders=False)
-    unread = [] if ok else [_SYMBOLS_FOLDER]
-    folder = _key(layout.symbols_dir)
-    paths = {_key(p): p for p in listed}
+def _merged(
+    found: tuple[Path, ...], overrides: dict[str, tuple[Path, bytes | None]], layout: RepoLayout, wanted: Callable[[Path], bool]
+) -> list[tuple[Path, bytes | None | str]]:
+    """The files that will exist as (path, override bytes or "" when the disk is to be read), the overrides applied."""
+    paths = {_key(p): p for p in found}
     for key, (path, data) in overrides.items():
-        if _key(path.parent) != folder or not path.name.casefold().endswith(_SYMBOL_SUFFIX):
+        if not _inside(layout, path) or not wanted(path):
             continue
         if data is None:
             paths.pop(key, None)
         else:
             paths[key] = path
+    return [
+        (path, overrides[key][1] if key in overrides else "")
+        for key, path in sorted(paths.items(), key=lambda item: (_rel(layout, item[1].parent).casefold(), item[1].stem.casefold(), item[1].name))
+    ]
+
+
+def holds_links(rel: str) -> bool:
+    """True for a path relative to Custom that this module reads: a .kicad_sym anywhere, or a .kicad_mod in a .pretty folder."""
+    lowered = rel.casefold()
+    if lowered.endswith(_SYMBOL_SUFFIX):
+        return True
+    parent = lowered.rpartition("/")[0].rpartition("/")[2]
+    return lowered.endswith(_FOOTPRINT_SUFFIX) and parent.endswith(_PRETTY_SUFFIX)
+
+
+def _symbol_libraries(layout: RepoLayout, overrides: dict[str, tuple[Path, bytes | None]], tree: _Tree) -> list[_Library]:
+    """Every .kicad_sym below Custom as it will be (the overrides applied), read and parsed under the caps."""
+    wanted = lambda path: path.name.casefold().endswith(_SYMBOL_SUFFIX)  # noqa: E731
+    files = _merged(tree.symbols, overrides, layout, wanted)
+    stems = [path.name[: -len(_SYMBOL_SUFFIX)] for path, _ in files]
     libraries = []
-    for key, path in sorted(paths.items(), key=lambda item: (item[1].name.casefold(), item[1].name)):
-        data = overrides[key][1] if key in overrides else _read(path)
+    for (path, given), stem in zip(files, stems):
+        data = _read(path) if given == "" else given
         links = _cached("symbols", data, _symbol_links) if data is not None else None
-        libraries.append(_Library(path.name[: -len(_SYMBOL_SUFFIX)], links))
-    return libraries, unread
+        rel = _rel(layout, path)
+        shared = sum(1 for other in stems if other.casefold() == stem.casefold()) > 1
+        libraries.append(_Library(stem, rel, _key(path.parent) == _key(layout.symbols_dir), rel if shared else stem, links))
+    return libraries
 
 
-def _footprint_files(layout: RepoLayout, overrides: dict[str, tuple[Path, bytes | None]]) -> tuple[list[_Footprint], list[str]]:
-    """Every .kicad_mod of every .pretty folder of Custom/Footprints as it will be, and what could not be read."""
-    prettys, ok = _entries(layout.footprints_dir, _PRETTY_SUFFIX, folders=True)
-    unread = [] if ok else [_FOOTPRINTS_FOLDER]
-    footprints_key = _key(layout.footprints_dir)
-    files: dict[str, Path] = {}
-    for pretty in prettys:
-        names, listed = _entries(pretty, _FOOTPRINT_SUFFIX, folders=False)
-        if not listed:
-            unread.append(f"the footprint library {pretty.name[: -len(_PRETTY_SUFFIX)]}")
-        files.update({_key(p): p for p in names})
-    for key, (path, data) in overrides.items():
-        folder = path.parent
-        if (
-            _key(folder.parent) != footprints_key
-            or not folder.name.casefold().endswith(_PRETTY_SUFFIX)
-            or not path.name.casefold().endswith(_FOOTPRINT_SUFFIX)
-        ):
-            continue
-        if data is None:
-            files.pop(key, None)
-        else:
-            files[key] = path
+def _footprint_files(layout: RepoLayout, overrides: dict[str, tuple[Path, bytes | None]], tree: _Tree) -> list[_Footprint]:
+    """Every .kicad_mod in a .pretty folder below Custom as it will be (the overrides applied)."""
+    wanted = lambda path: path.name.casefold().endswith(_FOOTPRINT_SUFFIX) and path.parent.name.casefold().endswith(_PRETTY_SUFFIX)  # noqa: E731
+    files = _merged(tree.footprints, overrides, layout, wanted)
+    names = [path.name[: -len(_FOOTPRINT_SUFFIX)].casefold() for path, _ in files]
     footprints = []
-    for key, path in sorted(files.items(), key=lambda item: (item[1].parent.name.casefold(), item[1].stem.casefold(), item[1].name)):
-        data = overrides[key][1] if key in overrides else _read(path)
+    for (path, given), folded in zip(files, names):
+        data = _read(path) if given == "" else given
         models = _cached("footprints", data, _footprint_models) if data is not None else None
-        footprints.append(_Footprint(path.parent.name[: -len(_PRETTY_SUFFIX)], path.name[: -len(_FOOTPRINT_SUFFIX)], models))
-    return footprints, unread
+        name = path.name[: -len(_FOOTPRINT_SUFFIX)]
+        label = _rel(layout, path) if names.count(folded) > 1 else name
+        footprints.append(_Footprint(path.parent.name[: -len(_PRETTY_SUFFIX)], name, label, models))
+    return footprints
 
 
 # -- the questions ---------------------------------------------------------------------------------------
+
+
+def _skipped(library: _Library, name: str, skip: tuple[str, str] | None) -> bool:
+    """True when this part of this library file is the skip. skip names a library by its stem when the file is
+    directly in Custom/Symbols, or by its path relative to Custom (exactly) for any other file."""
+    return skip is not None and name == skip[1] and (skip[0] == library.rel or (library.direct and skip[0] == library.stem))
 
 
 def _users_of_link(libraries: Iterable[_Library], link: str, skip: tuple[str, str] | None) -> list[PartRef]:
@@ -287,14 +389,14 @@ def _users_of_link(libraries: Iterable[_Library], link: str, skip: tuple[str, st
     found: list[PartRef] = []
     for library in libraries:
         for name, links in library.links or ():
-            ref = PartRef(library.stem, name)
-            if folded in links and (library.stem, name) != skip and ref not in found:
+            ref = PartRef(library.label, name)
+            if folded in links and not _skipped(library, name, skip) and ref not in found:
                 found.append(ref)
     return found
 
 
-def _unread_libraries(libraries: Iterable[_Library], folder: list[str]) -> tuple[str, ...]:
-    return (*folder, *(library.stem for library in libraries if library.links is None))
+def _unread_libraries(libraries: Iterable[_Library], tree: _Tree) -> tuple[str, ...]:
+    return (*tree.unread, *(library.label for library in libraries if library.links is None))
 
 
 def _model_matches(text: str, folded_model: str) -> bool:
@@ -313,31 +415,41 @@ def symbols_linking(
     skip: tuple[str, str] | None = None,
     overrides: Overrides | None = None,
 ) -> LinkScan:
-    """Every symbol of Custom/Symbols whose own or inherited Footprint is link (letter case ignored).
+    """Every symbol of every .kicad_sym below Custom whose own or inherited Footprint is link (letter case ignored).
 
-    skip is (library, symbol) of a part to leave out; overrides give the bytes a library will hold (None: gone)
-    instead of the disk. unread names every library that is over the byte or node cap, damaged or not readable
-    (also one that does not mention the link), and the folder when it cannot be listed.
+    skip is (library, symbol) of a part to leave out: the library is its stem when the file is directly in
+    Custom/Symbols, else its path relative to Custom; a library of the same stem in another folder is no skip.
+    overrides give the bytes a library will hold (None: gone) instead of the disk. The library of a found part is
+    its stem, or its path relative to Custom when two libraries share a stem. unread names every library that is
+    over the byte or node cap, damaged or not readable (also one that does not mention the link), and every folder
+    of Custom that could not be listed or is a link.
     """
-    libraries, folder = _symbol_libraries(layout, _normal(overrides))
-    return LinkScan(tuple(_users_of_link(libraries, link, skip)), _unread_libraries(libraries, folder))
+    tree = _walk(layout)
+    libraries = _symbol_libraries(layout, _normal(overrides), tree)
+    return LinkScan(tuple(_users_of_link(libraries, link, skip)), _unread_libraries(libraries, tree))
+
+
+def _model_users(footprints: Iterable[_Footprint], model: str) -> list[_Footprint]:
+    folded = model.replace("\\", "/").casefold()
+    return [fp for fp in footprints if fp.models is not None and any(_model_matches(text, folded) for text in fp.models)]
+
+
+def _unread_footprints(footprints: Iterable[_Footprint], tree: _Tree) -> tuple[str, ...]:
+    return (*tree.unread, *(f"the footprint {fp.label}" for fp in footprints if fp.models is None))
 
 
 def footprints_linking_model(layout: RepoLayout, model: str, *, overrides: Overrides | None = None) -> LinkScan:
-    """Every footprint of Custom/Footprints that names the 3D model (a path relative to 3DModels, letter case ignored).
+    """Every footprint below Custom (in any .pretty folder) that names the 3D model (a path relative to 3DModels, letter case ignored).
 
-    found holds PartRef(footprint library, footprint name); unread names every footprint file or folder that could
-    not be read in full.
+    found holds PartRef(footprint library, footprint name); unread names every footprint file that could not be
+    read in full and every folder of Custom that could not be listed or is a link.
     """
-    footprints, folder = _footprint_files(layout, _normal(overrides))
-    folded = model.replace("\\", "/").casefold()
-    found = tuple(
-        PartRef(fp.library, fp.name)
-        for fp in footprints
-        if fp.models is not None and any(_model_matches(text, folded) for text in fp.models)
+    tree = _walk(layout)
+    footprints = _footprint_files(layout, _normal(overrides), tree)
+    return LinkScan(
+        tuple(PartRef(fp.library, fp.label) for fp in _model_users(footprints, model)),
+        _unread_footprints(footprints, tree),
     )
-    unread = (*folder, *(f"the footprint {fp.name}" for fp in footprints if fp.models is None))
-    return LinkScan(found, unread)
 
 
 def _display(refs: Iterable[PartRef]) -> list[str]:
@@ -361,10 +473,10 @@ def _relative_to_models(layout: RepoLayout, path: Path) -> str | None:
 
 
 def _footprint_link(layout: RepoLayout, path: Path) -> str | None:
-    """`Library:Name` of a footprint file directly in a .pretty folder of Custom/Footprints; None for any other path."""
+    """`Library:Name` of a footprint file in a .pretty folder anywhere below Custom; None for any other path."""
     folder = path.parent
     if (
-        _key(folder.parent) != _key(layout.footprints_dir)
+        not _inside(layout, path)
         or not folder.name.casefold().endswith(_PRETTY_SUFFIX)
         or not path.name.casefold().endswith(_FOOTPRINT_SUFFIX)
     ):
@@ -381,17 +493,20 @@ def users_after(
 ) -> dict[Path, FileUsers]:
     """Who uses each footprint or 3D model of files, in the state the overrides describe.
 
-    overrides maps a path to the bytes it will hold (None: gone), so the same call answers for a replace or a
-    delete that is not written yet, and for what a commit will hold. skip = (library, symbol) is the part being
-    replaced or deleted: it is no user, and a footprint whose only part is skip is no user of a 3D model. A
-    footprint no part links is a user of its 3D model (`the footprint X`). Every entry that could not be read is in
-    `unread` of every file asked about, so FileUsers.in_use is the one thing to test. A path that is neither a
-    footprint file nor a file below 3DModels has no users.
+    The users are read from every symbol library and footprint file below Custom, in any subfolder, the way a scan
+    of the collection lists them. overrides maps a path to the bytes it will hold (None: gone), so the same call
+    answers for a replace or a delete that is not written yet, and for what a commit will hold. skip = (library,
+    symbol) is the part being replaced or deleted (see symbols_linking for how the library is named): it is no
+    user, and a footprint whose only part is skip is no user of a 3D model. A footprint no part links is a user of
+    its 3D model (`the footprint X`). Every entry that could not be read is in `unread` of every file asked
+    about, so FileUsers.in_use is the one thing to test. A path that is neither a footprint file nor a file below
+    3DModels has no users.
     """
     normal = _normal(overrides)
-    libraries, folder = _symbol_libraries(layout, normal)
-    symbol_unread = _unread_libraries(libraries, folder)
-    footprints: tuple[list[_Footprint], list[str]] | None = None
+    tree = _walk(layout)
+    libraries = _symbol_libraries(layout, normal, tree)
+    symbol_unread = _unread_libraries(libraries, tree)
+    footprints: list[_Footprint] | None = None
     result: dict[Path, FileUsers] = {}
     for path in files:
         link = _footprint_link(layout, path)
@@ -403,18 +518,15 @@ def users_after(
             result[path] = FileUsers()
             continue
         if footprints is None:
-            footprints = _footprint_files(layout, normal)
-        folded = model.casefold()
+            footprints = _footprint_files(layout, normal, tree)
         refs: list[PartRef] = []
         bare: list[str] = []
-        for fp in footprints[0]:
-            if fp.models is None or not any(_model_matches(text, folded) for text in fp.models):
-                continue
-            linked = _users_of_link(libraries, f"{fp.library}:{fp.name}", None)
-            if not linked:
-                bare.append(sanitize_line(f"the footprint {fp.name}"))
-            refs.extend(ref for ref in linked if (ref.library, ref.part) != skip and ref not in refs)
-        unread = (*symbol_unread, *footprints[1], *(f"the footprint {fp.name}" for fp in footprints[0] if fp.models is None))
+        for fp in _model_users(footprints, model):
+            link = f"{fp.library}:{fp.name}"
+            if not _users_of_link(libraries, link, None):
+                bare.append(sanitize_line(f"the footprint {fp.label}"))
+            refs.extend(ref for ref in _users_of_link(libraries, link, skip) if ref not in refs)
+        unread = tuple(dict.fromkeys((*symbol_unread, *_unread_footprints(footprints, tree))))
         result[path] = FileUsers((*_display(refs), *bare), unread)
     return result
 

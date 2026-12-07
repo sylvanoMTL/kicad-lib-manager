@@ -6,6 +6,8 @@ be read in full counts as a possible user of every file, so no file is deleted, 
 
 import builtins
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -397,3 +399,204 @@ def test_the_refusal_texts():
     )
     assert FileUsers().in_use is False
     assert FileUsers(("x",), ()).in_use and FileUsers((), ("y",)).in_use
+
+
+# -- libraries and footprints in subfolders of Custom (a scan of the collection lists them) --------------------------
+
+
+def _nested_library(layout: RepoLayout, rel: str, *parts) -> Path:
+    path = layout.custom_dir / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(atomic_lib(tuple(parts)))
+    return path
+
+
+def _nested_footprint(layout: RepoLayout, rel: str, name: str, *models: str) -> Path:
+    path = layout.custom_dir / rel / f"{name}.kicad_mod"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(vendor_footprint(name, models=tuple(models)))
+    return path
+
+
+def _link_folder(link: Path, target: Path) -> bool:
+    """Make link a link (a junction on Windows, which needs no privilege) to the folder target; False when the platform refuses."""
+    try:
+        if sys.platform == "win32":
+            run = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, check=False)
+            return run.returncode == 0
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.parametrize("rel", ["Symbols/old/Atomic_Old.kicad_sym", "Other/deep/er/Atomic_Elsewhere.kicad_sym"])
+def test_a_nested_symbol_library_that_links_the_footprint_is_a_user(layout, rel):
+    _nested_library(layout, rel, _part("LM358N"))
+    footprint = _footprint(layout, "SOIC-8")
+
+    scan = usage.symbols_linking(layout, f"{SHARED}:SOIC-8")
+    result = usage.users_after(layout, [footprint], None)
+
+    assert scan.found == (PartRef(Path(rel).stem, "LM358N"),)
+    assert result[footprint] == FileUsers(("LM358N",), ())
+    assert result[footprint].in_use
+
+
+@pytest.mark.parametrize("pretty", ["Footprints/old/Atomic_Footprints.pretty", "Other/Mine.pretty"])
+def test_a_nested_pretty_footprint_that_names_the_model_is_a_user(layout, pretty):
+    _nested_footprint(layout, pretty, "LONELY", MODEL_PATH)
+    model = _model(layout)
+
+    scan = usage.footprints_linking_model(layout, "SOIC-8.step")
+    result = usage.users_after(layout, [model], None)
+
+    assert scan.found == (PartRef(Path(pretty).stem, "LONELY"),)
+    assert result[model] == FileUsers(("the footprint LONELY",), ())
+
+
+def test_a_part_in_a_nested_library_that_links_a_nested_footprint_that_names_the_model_is_named(layout):
+    _nested_footprint(layout, "Other/Mine.pretty", "SOIC-8", MODEL_PATH)
+    _nested_library(
+        layout, "Symbols/old/Atomic_Old.kicad_sym", atomic_part("OLD-1", replace={"Footprint": "Mine:SOIC-8"})
+    )
+    model = _model(layout)
+
+    assert usage.users_after(layout, [model], None)[model] == FileUsers(("OLD-1",), ())
+
+
+def test_a_nested_footprint_file_is_found_by_its_link_and_a_loose_kicad_mod_outside_a_pretty_folder_is_not_read(layout):
+    nested = _nested_footprint(layout, "Footprints/old/Atomic_Footprints.pretty", "SOIC-8")
+    loose = layout.custom_dir / "Other" / "stray.kicad_mod"
+    loose.parent.mkdir()
+    loose.write_bytes(b"(footprint")
+    _library(layout, "Atomic_A", _part("LM358N"))
+
+    result = usage.users_after(layout, [nested], None)
+
+    assert result[nested] == FileUsers(("LM358N",), ())
+    assert usage.footprints_linking_model(layout, "SOIC-8.step").unread == ()
+
+
+def test_a_nested_folder_that_cannot_be_listed_is_one_unread_entry(layout, monkeypatch):
+    nested = _nested_library(layout, "Symbols/old/Atomic_Old.kicad_sym", _part("OLD-1", "SOT-23"))
+    _nested_library(layout, "Other/Atomic_Other.kicad_sym", _part("OTHER-1", "SOT-23"))
+    footprint = _footprint(layout, "SOIC-8")
+    _refuse_listing(monkeypatch, nested.parent)
+
+    result = usage.users_after(layout, [footprint], None)
+
+    assert result[footprint] == FileUsers((), ("the folder Symbols/old",))
+    assert result[footprint].in_use
+
+
+def test_a_nested_pretty_folder_that_cannot_be_listed_is_unread_and_named_by_its_path(layout, monkeypatch):
+    _nested_footprint(layout, "Other/Mine.pretty", "X", MODEL_PATH)
+    model = _model(layout)
+    _refuse_listing(monkeypatch, layout.custom_dir / "Other" / "Mine.pretty")
+
+    assert usage.users_after(layout, [model], None)[model] == FileUsers((), ("the folder Other/Mine.pretty",))
+
+
+def test_a_nested_library_with_the_stem_and_part_of_the_skip_is_still_a_user(layout):
+    direct = _library(layout, "Atomic_Amplifier", _part("LM358N"))
+    nested = _nested_library(layout, "Symbols/old/Atomic_Amplifier.kicad_sym", _part("LM358N"))
+    footprint = _footprint(layout, "SOIC-8")
+
+    by_stem = usage.users_after(layout, [footprint], None, skip=("Atomic_Amplifier", "LM358N"))
+    assert by_stem[footprint].parts == ("LM358N",)  # the direct one is the skip, the nested one is a user
+    assert usage.symbols_linking(layout, f"{SHARED}:SOIC-8", skip=("Atomic_Amplifier", "LM358N")).found == (
+        PartRef("Symbols/old/Atomic_Amplifier.kicad_sym", "LM358N"),
+    )
+
+    by_path = usage.symbols_linking(layout, f"{SHARED}:SOIC-8", skip=("Symbols/old/Atomic_Amplifier.kicad_sym", "LM358N"))
+    assert by_path.found == (PartRef("Symbols/Atomic_Amplifier.kicad_sym", "LM358N"),)
+
+    only_nested = usage.users_after(layout, [footprint], {direct: None}, skip=("Atomic_Amplifier", "LM358N"))
+    assert only_nested[footprint].parts == ("LM358N",)  # a stem is the direct file only: it never skips the nested one
+    assert nested.exists()
+
+
+def test_two_libraries_with_one_stem_are_named_by_their_paths(layout):
+    _library(layout, "Atomic_Amplifier", _part("LM358N"))
+    _nested_library(layout, "Symbols/old/Atomic_Amplifier.kicad_sym", _part("LM324N"))
+    (layout.symbols_dir / "old" / "Atomic_Amplifier.kicad_sym").write_bytes(BROKEN_LIBRARY)
+
+    scan = usage.symbols_linking(layout, f"{SHARED}:SOIC-8")
+
+    assert scan.found == (PartRef("Symbols/Atomic_Amplifier.kicad_sym", "LM358N"),)
+    assert scan.unread == ("Symbols/old/Atomic_Amplifier.kicad_sym",)
+
+
+def test_overrides_apply_to_nested_paths(layout):
+    nested = _nested_library(layout, "Other/Atomic_Other.kicad_sym", _part("OTHER-1"))
+    footprint = _footprint(layout, "SOIC-8")
+
+    gone = usage.users_after(layout, [footprint], {nested: None})
+    moved = usage.users_after(layout, [footprint], {nested: atomic_lib((_part("OTHER-1", "SOT-23"),))})
+    added = layout.custom_dir / "Elsewhere" / "Atomic_New.kicad_sym"
+    new = usage.users_after(layout, [footprint], {added: atomic_lib((_part("NEW-1"),))})
+    damaged = usage.users_after(layout, [footprint], {nested: BROKEN_LIBRARY})
+
+    assert gone[footprint] == FileUsers()
+    assert moved[footprint] == FileUsers()
+    assert set(new[footprint].parts) == {"OTHER-1", "NEW-1"}
+    assert damaged[footprint] == FileUsers((), ("Atomic_Other",))
+    assert not added.exists()
+
+
+def test_a_nested_footprint_override_changes_what_names_the_model(layout):
+    nested = _nested_footprint(layout, "Other/Mine.pretty", "X", MODEL_PATH)
+    model = _model(layout)
+
+    assert usage.users_after(layout, [model], {nested: None})[model] == FileUsers()
+    assert usage.users_after(layout, [model], {nested: b"(footprint"})[model].unread == ("the footprint X",)
+
+
+def test_the_git_folder_is_left_out_like_the_scan_leaves_it_out(layout):
+    git = layout.custom_dir / ".git" / "modules"
+    git.mkdir(parents=True)
+    (git / "stray.kicad_sym").write_bytes(BROKEN_LIBRARY)
+    _library(layout, "Atomic_A", _part("LM358N"))
+
+    assert usage.symbols_linking(layout, f"{SHARED}:SOIC-8") == LinkScan((PartRef("Atomic_A", "LM358N"),), ())
+
+
+def test_a_folder_that_is_a_link_is_never_followed_and_counts_as_unread(layout, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Atomic_Out.kicad_sym").write_bytes(atomic_lib((_part("OUT-1"),)))
+    linked = layout.symbols_dir / "linked"
+    if not _link_folder(linked, outside):
+        pytest.skip("this OS refuses to make a link here")
+    footprint = _footprint(layout, "SOIC-8")
+
+    result = usage.users_after(layout, [footprint], None)
+
+    assert result[footprint] == FileUsers((), ("the folder Symbols/linked",))  # not followed, so OUT-1 is not named; the doubt is
+    assert result[footprint].in_use
+
+
+def test_a_folder_reached_twice_ends_the_walk_and_counts_as_unread(layout, monkeypatch):
+    _nested_library(layout, "Symbols/old/Atomic_Old.kicad_sym", _part("OLD-1", "SOT-23"))
+    _nested_library(layout, "Other/Atomic_Other.kicad_sym", _part("OTHER-1", "SOT-23"))
+    footprint = _footprint(layout, "SOIC-8")
+    real = usage._folder_id
+    monkeypatch.setattr(
+        usage, "_folder_id", lambda folder: (1, 1) if folder.name in ("old", "Other") else real(folder)
+    )
+
+    result = usage.users_after(layout, [footprint], None)
+
+    assert result[footprint].in_use
+    assert len(result[footprint].unread) == 1 and result[footprint].unread[0].startswith("the folder ")
+
+
+def test_holds_links_names_the_paths_the_index_reads():
+    assert usage.holds_links("Symbols/Atomic_A.kicad_sym")
+    assert usage.holds_links("Other/x/Y.KICAD_SYM")
+    assert usage.holds_links("Footprints/Atomic_Footprints.pretty/X.kicad_mod")
+    assert usage.holds_links("Other/Mine.pretty/X.kicad_mod")
+    assert not usage.holds_links("Other/stray.kicad_mod")
+    assert not usage.holds_links("3DModels/X.step")
+    assert not usage.holds_links("README.md")
