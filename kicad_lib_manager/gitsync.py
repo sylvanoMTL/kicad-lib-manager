@@ -1028,7 +1028,7 @@ def _update(
     if on_apply is not None:
         on_apply()  # Cancel ends here: the files are written now
     if ahead:
-        args = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", f"Combine changes from {host}", tip]
+        args = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", gittexts.COMBINE_MESSAGE.format(host=host), tip]
     else:
         args = ["--ff-only", tip]
     run = _apply(git, "merge", args, repo=custom)

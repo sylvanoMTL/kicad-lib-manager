@@ -381,6 +381,7 @@ def pull_same_file(host: str, files) -> str:
     )
 
 
+COMBINE_MESSAGE = "Combine changes from {host}"  # the message of the one commit that combines both sides (UI-SPEC 4b)
 PULL_NO_IDENTITY = "Nothing was changed. " + IDENTITY_UNKNOWN
 
 
