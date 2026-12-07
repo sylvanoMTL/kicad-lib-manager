@@ -483,14 +483,45 @@ One small window-modal `QDialog`, title the action (`Check Remote`, `Push`, `Pul
 | Push | not reachable / sign-in / not found | the three Check Remote sentences with `Nothing was sent.` replacing `so nothing was checked` |
 | Push | cancelled | `Cancelled. Nothing was sent.` (info) |
 | Pull | success, fast | `✓ Pulled {n} from {host}. {f} file(s) changed in Custom.` (success; `1 file changed` / `4 files changed`) |
-| Pull | success, combined (different files) | `✓ Pulled {n} from {host} and combined them with your {m}. {f} files changed in Custom. Use Git > Push to send yours.` (success) |
+| Pull | success, combined (different files) | `✓ Pulled {n} from {host} and combined them with your {m} (one new commit). {f} files changed in Custom. Use Git > Push to send yours.` (success) |
 | Pull | nothing to pull | `Nothing to pull: Custom already has everything from {host}.` (info) |
 | Pull | **both sides changed the same file (D-07)** | `✖ Nothing was changed. You and {host} both changed {files}. The app never mixes two versions of a KiCad library file. Combine them with a Git tool outside this app (for example GitHub Desktop), then press Git > Check Remote.` (error; the file list is Mono under the sentence, at most 5) |
 | Pull | **your uncommitted files in the way** | `✖ Nothing was changed. These files have changes that are not committed, and the update would overwrite them: {files}. Commit them first (Git > Commit Changes...), then pull.` (error) |
 | Pull | not reachable / sign-in / not found | as Check Remote, with `Nothing was changed.` |
 | Pull | cancelled | `Cancelled. Nothing was changed.` (info) |
 
-After a Pull that changed files the main window rescans `Custom` quietly (the per-source rescan of a catalog job, no Loading Libraries window), keeps the ticks, and refreshes the Commit Changes count. When wrong checkout applies the amber D-26 sentence is appended as a second line in the result block and the log (warning). A Pull never writes a library file with conflict markers, never changes the branch and never commits for you.
+After a Pull that changed files the main window rescans `Custom` quietly (the per-source rescan of a catalog job, no Loading Libraries window), keeps the ticks, and refreshes the Commit Changes count. When wrong checkout applies the amber D-26 sentence is appended as a second line in the result block and the log (warning). A Pull never writes a library file with conflict markers, never changes the branch and never commits your own files. When you and {host} changed different files, Git records the combination as one new commit (section 4b).
+
+---
+
+## 4b. Cases added after the research (2026-12-07)
+
+> Added by the orchestrator from `22-RESEARCH.md` (A3 to A6, D1, D2, D4, E2) after the checker's approval; the checker has not read this section. Same rules as section 10: one surface, the log keeps the sentence without the glyph.
+
+| Step | Outcome | Line (level) |
+|------|---------|--------------|
+| Check Remote, Push, Pull | the remote was not made from Custom (for example created with a README) | `✖ {host} already holds different work: that repository was not made from Custom (for example, it was created with a README). Nothing was sent or changed. Create a new empty repository (no README, no .gitignore, no licence), then use its address in Git > Remote....` (error) |
+| Check Remote, Push, Pull | the remote set earlier is not an https address | `✖ The remote of Custom is not an https web address, so this app cannot use it. Open Git > Remote... and save the https address of the repository.` (error; nothing is started) |
+| Check Remote, Push, Pull | a second address for sending is set | `✖ Custom sends to a different address than it reads from. Save the address again in Git > Remote..., then try again.` (error; Save Remote clears the second address) |
+| Check Remote | the remote has no branch of this name | `{host} has no branch {branch} yet: you have {a} to push.` (info) |
+| Check Remote, Push, Pull | Custom is not on a branch | `✖ Custom is not on a branch, and Git can only push or pull a branch. Switch Custom to main (Git > Commit Changes... offers it), then try again.` (error) |
+| Check Remote, Push, Pull | Git has no sign-in helper | `✖ Git on this computer has no sign-in helper, so it cannot sign in to {host}. Reinstall Git for Windows and keep the sign-in helper option ticked, then try again.` (error) |
+| Pull | another program uses Custom | `✖ Another program is using Custom right now. Nothing was changed. Close it (or wait a moment), then try again.` (error) |
+| Pull | combine needed, no Git name and email | the nit-3 identity sentence, with `Nothing was changed.` in front (error) |
+| Pull | a file could not be replaced; everything was put back | `✖ {file} is in use, so the update was undone and nothing was changed. Close the program that has it open, then pull again.` (error) |
+| Pull | a file could not be put back | `✖ The update stopped halfway and these files could not be put back: {files}. Close the programs that use them, then press Git > Pull again.` (error) |
+| Pull | parts no longer pass after the update | second line `⚠ After this update {n} parts no longer pass the atomic rule: {names}. Open Libraries > Check Atomic Parts... to see why.` (warning; `1 part no longer passes`) |
+| Push | the newest commit carries a private email | `✖ GitHub refused the push because your newest commit carries a private email address. Nothing was sent. Open Git > Git Name and Email... and use the private address GitHub shows in Settings > Emails (it ends in @users.noreply.github.com), make a new commit, then push again.` (error) |
+| Push | the branch is protected | `✖ {host} does not let you push straight to {branch}. Nothing was sent. Change the protection of that branch on {host}, then push again.` (error) |
+| Push | a file is too large | `✖ {host} refused the push because a file is larger than it accepts (100 MB on GitHub). Nothing was sent. Press Show to see which file.` (error) |
+| Delete Part, Replace Part | other parts are built on this one | `{part} is the base of {names}, so it cannot be deleted on its own. Delete those parts first, or keep it.` (warning; for Replace: `so it cannot be replaced on its own`) |
+| Delete Part, Replace Part | a file gained a user since the question | `Another part now uses {file}. Nothing was changed. Rescan the libraries, then try again.` (warning) |
+| Delete Part, Replace Part | KiCad is open | amber line in the question / the replace box, no refusal: `⚠ KiCad is open and may hold an old copy of this library. Close its Symbol Editor first, or it can write the old part back.` |
+| Commit Changes | a ticked deletion of a file a part still uses | reason row: `{file} was deleted, but {names} still uses it.` (blocks the commit as an atomic failure does) |
+| Git Name and Email... | a rehearsal (`--scratch-root`) | the all-repositories tick is disabled, tooltip `Not available in a rehearsal: your account-wide Git settings are not touched.` |
+
+- **Cancel during Pull** works only while contacting the remote. While files are written, Cancel is disabled with the tooltip `The update cannot be stopped halfway.`
+- **The message of the combining commit** is `Combine changes from {host}`.
 
 ---
 
