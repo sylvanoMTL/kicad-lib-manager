@@ -434,6 +434,69 @@ def property_is_hidden(prop: PropertyRef) -> bool:
     return part is not None and _hide_is_on(part)
 
 
+def _hide_flags(prop: PropertyRef) -> list[Node]:
+    """Every hide flag of a field: a (hide ...) list directly in the field (KiCad 10), then the one inside its effects."""
+    found = [child for child in prop.node.children if child.head == "hide"]
+    effects = _effects_node(prop.node)
+    if effects is not None:
+        part = _hide_part(effects)
+        if part is not None:
+            found.append(part)
+    return found
+
+
+def hide_node(prop: PropertyRef) -> Node | None:
+    """The node that carries a field's hide flag, in either place, or None when the field has none.
+
+    KiCad 10 writes the flag directly in the field, beside (effects ...); older versions write it inside the effects.
+    """
+    flags = _hide_flags(prop)
+    return flags[0] if flags else None
+
+
+def field_is_hidden(prop: PropertyRef) -> bool:
+    """True when the field is hidden, whichever place its hide flag is written in."""
+    return any(_hide_is_on(flag) for flag in _hide_flags(prop))
+
+
+def set_hidden_edit(text: str, prop: PropertyRef, hidden: bool, *, version: int | None) -> Edit | None:
+    """The one edit that hides or shows a field, or None when it already is as asked.
+
+    Showing removes the flag that is on (with the gap before it), as KiCad writes a visible field. Hiding turns a
+    (hide no) on, or adds the flag in the style of `version`: a bare hide inside the effects before 20231120, (hide yes)
+    inside the effects from then on, and directly in the field where the field already is in the KiCad 10 layout.
+    """
+    flags = _hide_flags(prop)
+    if field_is_hidden(prop) == hidden:
+        return None
+    if not hidden:
+        flag = next(item for item in flags if _hide_is_on(item))
+        start = flag.start
+        while start > 0 and text[start - 1] in " \t\r\n":
+            start -= 1
+        return Edit(start, flag.end, "")
+    off = next((item for item in flags if item.kind == "list"), None)
+    if off is not None:
+        value = off.children[1]
+        return Edit(value.start, value.end, "yes")
+    bare = version is not None and version < _HIDE_YES_FROM
+    flag_text = " hide" if bare else " (hide yes)"
+    effects = _effects_node(prop.node)
+    children = prop.node.children
+    direct = not bare and any(child.head in ("show_name", "do_not_autoplace") for child in children)
+    if direct and effects is not None:
+        before = children[children.index(effects) - 1]
+        gap = text[before.end:effects.start]
+        return Edit(effects.start, effects.start, "(hide yes)" + gap)
+    if direct:
+        return Edit(children[-1].end, children[-1].end, " (hide yes)")
+    if effects is None:
+        last = children[-1].end
+        return Edit(last, last, f" (effects (font (size 1.27 1.27)){flag_text})")
+    end = effects.children[-1].end
+    return Edit(end, end, flag_text)
+
+
 def hidden_template(symbol_node: Node) -> PropertyRef | None:
     """Return a hidden property to clone: Datasheet, Footprint, ki_fp_filters, ki_keywords, then any hidden one."""
     for name in _HIDDEN_TEMPLATE_ORDER:

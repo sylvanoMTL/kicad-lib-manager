@@ -29,8 +29,9 @@ from kicad_lib_manager.importer.layout import RepoLayout
 from kicad_lib_manager.importer.package import open_package
 from kicad_lib_manager.importer.plan import InstallOptions, KeptFile, Resolution, ToolContext
 from kicad_lib_manager.importer.planner import build_plan
-from kicad_lib_manager.importer.replace import ReplaceInfo, ReplacePlan, build_replace_plan
+from kicad_lib_manager.importer.replace import Difference, ReplaceInfo, ReplacePlan, build_replace_plan
 from kicad_lib_manager.models import Issue, Severity
+from kicad_lib_manager.sexpr import apply_edits
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LIB = "Atomic_Analog"
@@ -84,10 +85,10 @@ class Scene:
         assert candidate is not None
         return candidate
 
-    def candidate(self, *, units=1, fp="FP", pads=("1", "2"), model=STEP_BYTES, mpn=None, symbol=PART, props=None):
+    def candidate(self, *, units=1, fp="FP", pads=("1", "2"), model=STEP_BYTES, mpn=None, symbol=PART, props=None, **symbol_args):
         fields = {**DESCRIBED, **({"MPN": mpn} if mpn else {}), **(props or {})}
         members = [
-            ("part.kicad_sym", vendor_symbol_lib(symbol, props=fields, units=units)),
+            ("part.kicad_sym", vendor_symbol_lib(symbol, props=fields, units=units, **symbol_args)),
             (f"{fp}.kicad_mod", vendor_footprint(fp, pads=pads)),
         ]
         if model is not None:
@@ -96,12 +97,26 @@ class Scene:
 
     # -- the installed state -----------------------------------------------------------------------------------
 
-    def install(self, **kwargs):
-        """Install a package for PART into Atomic_Analog the way an import does."""
+    def install(self, mpn_now=None, **kwargs):
+        """Install a package for PART into Atomic_Analog the way an import does.
+
+        mpn_now names the MPN the installed part holds afterwards: the files keep the names of the MPN they were
+        installed under (a replace refuses a package with another MPN, plan 22-11), the part's own fields are
+        corrected by hand, as the owner does in KiCad.
+        """
         plan = build_plan(self.candidate(**kwargs), InstallOptions(library=LIB), self.layout, ToolContext())
         assert not plan.blocked, plan.issues
         assert apply_plan(plan, backup_root=self.tmp / "bk0").ok
+        if mpn_now is not None:
+            self.set_fields(MPN=mpn_now, Value=mpn_now)
         return plan
+
+    def set_fields(self, name=PART, **values):
+        """Set the value of fields the installed part already has, the way a hand edit in KiCad does."""
+        loaded = kicad_files.parse_bytes(self.library.read_bytes(), self.library.name)
+        node = kicad_files.find_symbol(loaded.root, name).node
+        edits = [kicad_files.set_property_edit(kicad_files.find_property(node, key), value) for key, value in values.items()]
+        self.library.write_bytes(fsutil.encode_source(apply_edits(loaded.source.text, edits), loaded.source.bom))
 
     def clone(self, name, *, library=LIB, footprint=None, source=PART, source_library=LIB):
         """Add a part to a library as a copy of an installed one (it shares the footprint unless footprint says another)."""
@@ -134,9 +149,16 @@ class Scene:
 
     # -- the replace ---------------------------------------------------------------------------------------------
 
-    def replace(self, git=None, options=None, **kwargs) -> ReplacePlan:
+    def replace(self, git=None, options=None, keep=None, **kwargs) -> ReplacePlan:
         candidate = self.candidate(**kwargs)
-        return build_replace_plan(candidate, options or InstallOptions(library=LIB), self.layout, ToolContext(), git=git or no_git())
+        return build_replace_plan(
+            candidate, options or InstallOptions(library=LIB), self.layout, ToolContext(), git=git or no_git(), keep=keep
+        )
+
+    def fields(self, name=PART) -> dict[str, str]:
+        """The fields of an installed part as the library on disk holds them (own fields only)."""
+        loaded = kicad_files.parse_bytes(self.library.read_bytes(), self.library.name)
+        return {p.name: p.value for p in kicad_files.list_properties(kicad_files.find_symbol(loaded.root, name).node)}
 
     def apply(self, rp: ReplacePlan, name="bk"):
         return apply_plan(rp.plan, backup_root=self.tmp / name)
@@ -350,7 +372,7 @@ def test_another_footprint_name_keeps_the_old_footprint_another_part_uses(scene)
 
 
 def test_a_model_only_the_removed_footprint_linked_is_removed_too(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     assert (scene.models / "OLDMPN.step").is_file()
 
     rp = scene.replace(fp="FP2", model=NEW_STEP)  # the MPN is PART now, so the model is PART.step
@@ -365,7 +387,7 @@ def test_a_model_only_the_removed_footprint_linked_is_removed_too(scene):
 
 
 def test_a_model_another_footprint_links_is_kept_and_named(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     scene.clone("Q")
 
     rp = scene.replace(fp="FP2", model=NEW_STEP)
@@ -586,7 +608,7 @@ def test_a_part_in_another_library_that_begins_to_use_a_model_overwritten_in_pla
 
 
 def test_a_part_in_another_library_that_begins_to_use_a_file_to_be_deleted_stops_the_replace(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     rp = scene.replace(fp="FP2", model=NEW_STEP)
     assert removed_names(rp) == ["FP.kicad_mod", "OLDMPN.step"]
     _other_library_part(scene)
@@ -600,7 +622,7 @@ def test_a_part_in_another_library_that_begins_to_use_a_file_to_be_deleted_stops
 
 
 def test_a_model_to_be_deleted_that_gains_a_user_stops_the_replace(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     rp = scene.replace(fp="FP2", model=NEW_STEP)
     scene.put_footprint("FPX", "OLDMPN.step")
     scene.clone("Q", library="Atomic_Other", footprint="FPX")
@@ -737,7 +759,7 @@ def _flaky_deletes(monkeypatch, fail_on: int) -> dict:
 
 @pytest.mark.parametrize("step", ["write-1", "write-2", "write-3", "delete-1", "delete-2"])
 def test_a_failure_at_every_write_and_delete_puts_every_file_back_byte_for_byte(scene, monkeypatch, step):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     rp = scene.replace(fp="FP2", pads=("1", "2", "3"), model=NEW_STEP, units=2)
     assert len([op for op in rp.plan.ops if op.kind != "delete"]) == 3 and len(ops_of(rp.plan, "delete")) == 2
     before = scene.snapshot()
@@ -755,7 +777,7 @@ def test_a_failure_at_every_write_and_delete_puts_every_file_back_byte_for_byte(
 
 
 def test_a_locked_old_file_is_reported_and_everything_is_put_back(scene, monkeypatch):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     rp = scene.replace(fp="FP2", model=NEW_STEP)
     before = scene.snapshot()
     monkeypatch.setattr(applier, "DELETE_RETRY_DELAYS", (0.0,))
@@ -790,7 +812,7 @@ def test_a_file_that_changed_after_the_plan_stops_the_replace_before_anything_is
 
 
 def test_the_replace_is_committed_with_the_contract_message(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     rp = scene.replace(fp="FP2", model=NEW_STEP)
     result = scene.apply(rp)
     assert result.ok, result.issues
@@ -839,7 +861,7 @@ def test_every_item_of_a_replace_is_settled_so_the_window_has_no_conflict_left_t
 
 
 def test_a_model_name_that_is_another_parts_file_stays_an_open_conflict(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     other = scene.put_model("PART.step", OTHER_STEP)  # another part's model, named like the one this package would write
     scene.put_footprint("FPQ", "PART.step")
     scene.clone("Q", footprint="FPQ")
@@ -871,7 +893,7 @@ def test_an_old_footprint_that_cannot_be_read_stays_and_so_do_the_models_it_name
 
 
 def test_a_replace_that_has_been_applied_leaves_nothing_to_replace_the_second_time(scene):
-    scene.install(mpn="OLDMPN")
+    scene.install(mpn="OLDMPN", mpn_now=PART)
     first = scene.replace(fp="FP2", model=NEW_STEP, units=2)
     assert scene.apply(first).ok
 
@@ -910,3 +932,204 @@ def test_a_library_that_holds_the_part_twice_cannot_be_replaced_from_here(scene)
         f"{LIB} holds {PART} more than once, so it cannot be replaced from here. Repair the library, then try again."
     ]
     assert not scene.apply(rp).ok and scene.snapshot() == before
+
+
+# -- Phase 22, plan 11: what differs, Keep mine and the refusals ---------------------------------------------------------
+
+
+def rows(rp: ReplacePlan) -> dict[str, Difference]:
+    return {row.item: row for row in rp.info.differences}
+
+
+def test_kept_description_survives_the_replace(scene):
+    scene.install()
+    scene.set_fields(Description="Corrected by hand")
+
+    rp = scene.replace(units=2, pads=("1", "2", "3"), keep={"description": True})
+
+    row = rows(rp)["Description"]
+    assert (row.installed, row.new, row.key, row.keepable, row.kept) == ("Corrected by hand", ATOMIC_PROPS["Description"], "description", True, True)
+    assert not rp.plan.blocked, rp.plan.issues
+    assert scene.apply(rp).ok
+    written = scene.fields()
+    assert written["Description"] == "Corrected by hand"
+    assert written["MPN"] == PART and written["Datasheet"] == "https://www.ti.com/lit/gpn/part"
+    assert len([d for d in rows(rp).values() if d.item == "Pins"]) == 1  # the package's pins came in
+    assert "P3" in scene.part_block()  # the drawing is the package's
+
+
+def test_a_differing_field_is_not_kept_unless_ticked(scene):
+    scene.install()
+    scene.set_fields(Description="Corrected by hand")
+
+    rp = scene.replace(units=2, pads=("1", "2", "3"))
+
+    assert rows(rp)["Description"].kept is False
+    assert scene.apply(rp).ok and scene.fields()["Description"] == ATOMIC_PROPS["Description"]
+
+
+def test_a_kept_blank_description_is_written_blank(scene):
+    scene.install()
+    scene.set_fields(Description="")
+
+    rp = scene.replace(units=2, keep={"description": True})
+
+    assert rows(rp)["Description"].installed == "none"
+    assert not rp.plan.blocked or any(i.code.startswith("install.atomic") for i in rp.plan.issues)
+    # the atomic rule asks for a description, so a blank kept one is judged and said, never written quietly
+    assert any(i.code == "install.atomic.description" for i in rp.plan.issues)
+
+
+def test_keywords_are_kept_the_same_way(scene):
+    scene.install()
+    scene.set_fields(ki_keywords="my own words")
+
+    rp = scene.replace(units=2, keep={"keywords": True})
+
+    row = rows(rp)["Keywords"]
+    assert row.installed == "my own words" and row.key == "keywords" and row.kept
+    assert not rp.plan.blocked, rp.plan.issues
+    assert scene.apply(rp).ok and scene.fields()["ki_keywords"] == "my own words"
+
+
+def test_a_named_field_the_package_has_no_value_for_starts_kept(scene):
+    scene.install()
+    scene.set_fields(Datasheet="https://www.ti.com/lit/ds/by_hand.pdf")
+
+    rp = scene.replace(units=2, datasheet="~")
+
+    row = rows(rp)["Datasheet"]
+    assert (row.installed, row.new, row.kept, row.keepable) == ("https://www.ti.com/lit/ds/by_hand.pdf", "none", True, True)
+    assert not rp.plan.blocked, rp.plan.issues
+    assert scene.apply(rp).ok and scene.fields()["Datasheet"] == "https://www.ti.com/lit/ds/by_hand.pdf"
+
+
+def test_untick_a_default_kept_field_gives_the_plain_import_of_the_package(scene):
+    scene.install()
+    scene.set_fields(Datasheet="https://www.ti.com/lit/ds/by_hand.pdf")
+    candidate = scene.candidate(units=2, datasheet="~")
+    options = InstallOptions(library=LIB)
+
+    plain = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=no_git(), keep={"datasheet": False})
+    kept = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=no_git())
+
+    assert rows(plain)["Datasheet"].kept is False and rows(kept)["Datasheet"].kept is True
+    # the package alone has no datasheet, which the atomic rule refuses; keeping the installed one is what repairs it
+    assert "install.atomic.datasheet" in [i.code for i in plain.plan.issues] and plain.plan.blocked
+    assert not kept.plan.blocked, kept.plan.issues
+
+
+def test_every_other_named_field_starts_not_kept(scene):
+    scene.install()
+    scene.set_fields(Description="mine", Manufacturer="Analog Devices", Datasheet="https://www.analog.com/x.pdf")
+
+    rp = scene.replace(units=2)
+
+    assert [(r.item, r.kept) for r in rp.info.differences if r.keepable] == [
+        ("Datasheet", False), ("Description", False), ("Manufacturer", False),
+    ]
+
+
+def test_the_differences_come_in_the_order_of_the_table_and_only_what_differs(scene):
+    scene.install()
+    scene.set_fields(Description="mine")
+
+    rp = scene.replace(units=2, fp="FP2", model=NEW_STEP, pads=("1", "2", "3"))
+
+    assert [r.item for r in rp.info.differences] == ["Pins", "Footprint", "3D model", "Description", "Keywords"]
+    pins, footprint, model, *_ = rp.info.differences
+    assert (pins.installed, pins.new) == ("2 pins", "4 pins") and pins.keepable is False and pins.key == ""
+    assert (footprint.installed, footprint.new) == (LINK, f"{SHARED}:FP2") and not footprint.keepable
+    assert (model.installed, model.new) == ("PART.step", "PART.step (changed)") and not model.keepable
+
+
+def test_pins_with_equal_counts_say_how_many_differ_and_list_them(scene):
+    scene.install()
+
+    rp = scene.replace(pins=(("1", "3"),), units=1)  # the second pin is numbered 3 now
+
+    pins = rows(rp)["Pins"]
+    assert (pins.installed, pins.new) == ("2 pins", "2 pins differ")
+    assert "pin 2: P2  ->  pin 2: none" in pins.detail and "pin 3: none  ->  pin 3: P3" in pins.detail
+
+
+def test_a_missing_3d_model_reads_none(scene):
+    scene.install()
+
+    rp = scene.replace(model=None)
+
+    assert rows(rp)["3D model"].new == "none" and rows(rp)["3D model"].installed == "PART.step"
+
+
+def test_a_key_without_a_row_is_ignored_and_mpn_and_value_raise(scene):
+    scene.install()
+    scene.set_fields(Description="mine")
+    candidate = scene.candidate(units=2)
+    options = InstallOptions(library=LIB)
+
+    plan = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=no_git(), keep={"field:Gone": True, "datasheet": True})
+    plain = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=no_git())
+
+    assert plan.plan.ops == plain.plan.ops
+    for key in ("mpn", "value", "field:MPN", "field:Value", "field:Footprint", "field:Reference", "field:ki_keywords"):
+        with pytest.raises(ValueError):
+            build_replace_plan(candidate, options, scene.layout, ToolContext(), git=no_git(), keep={key: True})
+
+
+def test_an_installed_blank_mpn_is_not_a_different_mpn(scene):
+    scene.install()
+    scene.set_fields(MPN="")
+
+    rp = scene.replace(units=2)
+
+    assert not rp.info.mpn_differs and not rp.plan.blocked, rp.plan.issues
+    assert "MPN" not in rows(rp)
+
+
+def test_another_mpn_refuses_the_replace_and_writes_nothing(scene):
+    scene.install()
+    scene.set_fields(MPN="OTHER-1", Value="OTHER-1")
+    before = scene.snapshot()
+
+    rp = scene.replace(units=2)
+
+    assert rp.info.mpn_differs and rp.plan.blocked and rp.plan.ops == ()
+    assert [i.code for i in rp.plan.issues if i.severity is Severity.ERROR] == ["replace.mpn"]
+    assert "MPN" not in rows(rp)
+    assert not scene.apply(rp).ok and scene.snapshot() == before
+
+
+def test_an_identical_package_has_nothing_to_replace(scene):
+    scene.install()
+
+    rp = scene.replace()
+
+    assert rp.info.identical and rp.info.differences == () and not rp.info.details_only
+    assert rp.plan.is_noop
+
+
+def test_a_package_that_differs_only_in_the_drawing_has_details_only(scene):
+    scene.install()
+    candidate = scene.candidate()
+    # the vendor changes the length of the pins: no listed item differs
+    members = [
+        ("part.kicad_sym", vendor_symbol_lib(PART, props=DESCRIBED).replace(b"(length 2.54)", b"(length 3.81)")),
+        ("FP.kicad_mod", vendor_footprint("FP", pads=("1", "2"))),
+        ("part.step", STEP_BYTES),
+    ]
+    candidate = scene.members_candidate(members)
+
+    rp = build_replace_plan(candidate, InstallOptions(library=LIB), scene.layout, ToolContext(), git=no_git())
+
+    assert rp.info.differences == () and rp.info.details_only and not rp.info.identical
+    assert not rp.plan.is_noop
+
+
+def test_a_part_other_parts_are_built_on_is_refused_with_their_names(scene):
+    scene.library.write_bytes(extends_pair("PART", "CHILD_Y", version=V6, props=ATOMIC_PROPS))
+
+    rp = scene.replace(symbol="PART", units=1)
+
+    assert rp.plan.blocked and rp.plan.ops == ()
+    assert rp.info.base_of == ("CHILD_Y",)
+    assert [i.text for i in rp.plan.issues if i.code == "replace.base"] == [base_of_text("PART", ("CHILD_Y",), "replaced")]
