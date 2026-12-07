@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont
 import PySide6
 import shiboken6
 
-from . import counts, kicad_project, release_check, scan_cache
+from . import counts, gitstate, kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -30,6 +30,7 @@ from .catalog import status as catalog_status
 from .collection import (
     OWN_DIR, PATH_LENGTH_WARNING, THIRD_PARTY_DIR, Source, absolute_folder, check_folder, same_spelling,
 )
+from .gitstate import GitState, read_git_state
 from .importer.layout import RepoLayout
 from .importer.migration.inventory import migration_reason
 from .kicad_process import kicad_running
@@ -688,6 +689,11 @@ class MainWindow(QMainWindow):
         # The start-time Git check of D-04: once per start, a log line only, never a dialog
         self._git_check: BackgroundTask | None = None
         self._git_check_seq = 0
+        # What the Git menu and the Commit Changes (n) button know of Custom (Phase 22, D-03): None until the first
+        # answer; a newer read replaces it, an older answer is dropped by the sequence number
+        self._git_state: GitState | None = None
+        self._git_state_task: BackgroundTask | None = None
+        self._git_state_seq = 0
         # The start-time release check of D-03: once per start, a log line and a Help item, never a dialog
         self._release_check: BackgroundTask | None = None
         self._release_check_seq = 0
@@ -1233,11 +1239,21 @@ class MainWindow(QMainWindow):
         self._rescan_btn.clicked.connect(self._on_rescan)
         # Rescan as tall as the green button (A14); no style sheet, so its look stays the native one
         self._rescan_btn.setMinimumHeight(self._import_bar_button.sizeHint().height())
+        # Commit Changes (n) (Phase 22, D-03): a plain button right after Rescan that reminds of every part not
+        # committed. Hidden until a read of Custom found something waiting; the stretch absorbs it, so the two
+        # buttons to its left never move. It opens the window of the Git menu item and is gated with that item.
+        self._commit_changes_btn = QPushButton(gitstate.BUTTON_TEXT)
+        self._commit_changes_btn.setObjectName("commitChangesButton")
+        self._commit_changes_btn.setAccessibleName(gitstate.BUTTON_TEXT)
+        self._commit_changes_btn.setMinimumHeight(self._import_bar_button.sizeHint().height())
+        self._commit_changes_btn.clicked.connect(lambda: self._open_commit_changes())
+        self._commit_changes_btn.hide()
         self._action_bar = QWidget()
         action_bar_layout = QHBoxLayout(self._action_bar)
         action_bar_layout.setContentsMargins(0, 0, 0, 0)
         action_bar_layout.addWidget(self._import_bar_button)
         action_bar_layout.addWidget(self._rescan_btn)
+        action_bar_layout.addWidget(self._commit_changes_btn)
         action_bar_layout.addStretch(1)
         layout.addWidget(self._action_bar)
 
@@ -1427,6 +1443,7 @@ class MainWindow(QMainWindow):
         self._ticks_for = None
         self._ticks_pending = False
         self._reset_catalog_for_switch()
+        self._forget_git_state()  # the count belongs to the old folder; the scan below reads the new one at its end
         self._startup_pending = True
         self._focus_after_scan = True
         self._offer_vars_after_scan = source is not Source.KICAD
@@ -1902,6 +1919,8 @@ class MainWindow(QMainWindow):
                 if saved is not None:
                     control.setToolTip(saved[0])
                     control.setStatusTip(saved[1])
+        # The Commit Changes (n) button follows its menu item, which was set just above
+        self._refresh_git_controls()
         # Last, so the project term applies to every busy refresh
         self._refresh_generate_controls()
         # Migrate's enabled state also depends on migration_reason(), not just the scan
@@ -2169,6 +2188,11 @@ class MainWindow(QMainWindow):
             if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
                 self._focus_after_scan = False
                 self._apply_focus()
+        # Every scan end counts again what Custom holds that is not committed (a library rescan, a scan that failed
+        # and the scan after a folder switch, an import or a migration included); a scan that started above counts
+        # at its own end
+        if self._worker is None:
+            self._refresh_git_state()
 
     def _offer_path_vars_after_switch(self):
         """Ask the existing path-variable question once the scan of a switch has ended (ROOT-10).
@@ -2796,6 +2820,8 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
         self._refresh_library_actions()
         self._refresh_catalog_block()
+        # A part imported and not committed (the window closed without Commit) is counted by the button (D-03)
+        self._refresh_git_state()
         if self._close_after_dialog:
             self._close_after_dialog = False
             QTimer.singleShot(0, self.close)
@@ -2877,6 +2903,7 @@ class MainWindow(QMainWindow):
         dialog.issues_logged.connect(self._log_issues)
         dialog.atomic_fixes_applied.connect(self._on_atomic_fixes_applied)
         dialog.finished.connect(self._on_commit_changes_finished)
+        dialog.committed.connect(lambda _outcome: self._refresh_git_state())
         self._commit_changes_dialog = dialog
         centre_window(dialog, self)
         dialog.open()
@@ -2885,6 +2912,7 @@ class MainWindow(QMainWindow):
         dialog, self._commit_changes_dialog = self._commit_changes_dialog, None
         if dialog is not None:
             dialog.deleteLater()
+        self._refresh_git_state()  # a commit (or a part left out of it) changed the count
         if self._close_after_commit_changes:
             self._close_after_commit_changes = False
             QTimer.singleShot(0, self.close)
@@ -2967,6 +2995,7 @@ class MainWindow(QMainWindow):
         self._refresh_migrate_action()
         self._refresh_library_actions()
         self._refresh_catalog_block()
+        self._refresh_git_state()  # the migration (and its commit, if made) changed Custom
         if self._close_after_migration:
             self._close_after_migration = False
             QTimer.singleShot(0, self.close)
@@ -4153,6 +4182,75 @@ class MainWindow(QMainWindow):
             self._git_check.cancel()
             self._git_check = None
 
+    # -- what Custom holds that is not committed (Phase 22, D-03) -----------------------------------------------
+
+    def _refresh_git_state(self):
+        """Read what Git says about Custom off the GUI thread (about ten Git processes, never on the GUI thread).
+
+        The last answer stays on show until the new one arrives, so the Commit Changes (n) button never flickers; an
+        older read that answers after a newer one was started is dropped (the sequence number), and nothing here
+        contacts a remote. Called at the end of every scan, after a commit, after the import, migration and Commit
+        Changes windows close and after a folder switch; there is no timer.
+        """
+        if self._closing:
+            return
+        self._git_state_seq += 1
+        seq = self._git_state_seq
+        root = self._root
+        if self._git_state_task is not None:
+            self._git_state_task.cancel()
+
+        def work():
+            # Looked up at call time so tests can replace it
+            return read_git_state(root)
+
+        self._git_state_task = run_in_background(
+            work,
+            lambda state: self._on_git_state(seq, state),
+            lambda text: self._on_git_state_failed(seq),
+            name="git-state",
+        )
+
+    def _on_git_state(self, seq: int, state):
+        if seq != self._git_state_seq or self._closing:
+            return
+        self._git_state_task = None
+        self._git_state = state
+        self._refresh_git_controls()
+
+    def _on_git_state_failed(self, seq: int):
+        # A failed read keeps the last value and says nothing: a reminder is never a reason for a message
+        if seq != self._git_state_seq or self._closing:
+            return
+        self._git_state_task = None
+
+    def _forget_git_state(self):
+        """The folder changed: the old answer says nothing about the new one, and an older read must not return."""
+        self._git_state_seq += 1
+        if self._git_state_task is not None:
+            self._git_state_task.cancel()
+            self._git_state_task = None
+        self._git_state = None
+        self._refresh_git_controls()
+
+    def _stop_git_state(self):
+        self._git_state_seq += 1
+        if self._git_state_task is not None:
+            self._git_state_task.cancel()
+            self._git_state_task = None
+
+    def _refresh_git_controls(self):
+        """Show the Commit Changes (n) button for what the last read found; it follows its menu item."""
+        button = getattr(self, "_commit_changes_btn", None)
+        if button is None:
+            return
+        state = self._git_state
+        button.setText(gitstate.commit_button_text(state))
+        button.setVisible(gitstate.commit_button_shown(state))
+        button.setEnabled(self._act_commit_changes.isEnabled())
+        button.setToolTip(self._act_commit_changes.toolTip())
+        button.setStatusTip(self._act_commit_changes.statusTip())
+
     def _start_release_check(self):
         """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""
         if self._closing:
@@ -4664,6 +4762,7 @@ class MainWindow(QMainWindow):
         # waited for (T-17-34); the catalog window is closed like the User Guide
         self._stop_catalog_check()
         self._stop_git_check()
+        self._stop_git_state()
         self._stop_release_check()
         self._stop_addon_read()
         self._stop_addon_check()

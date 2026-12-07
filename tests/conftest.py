@@ -779,6 +779,41 @@ def _no_start_git_check(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_git_state_read(monkeypatch):
+    """No MainWindow test starts Git to count what is not committed (Phase 22, plan 08).
+
+    `main_window.read_git_state` answers a fixed GitState in which nothing was found (no Git), so the Commit Changes
+    (n) button stays hidden and no window test starts about ten Git processes at every scan end. A quick test sets
+    `_no_git_state_read.answer` to another GitState; a slow test that opens a Git item or reads the count from a real
+    MainWindow asks for the fixture `real_git_state`, which puts `guard.real` back.
+    """
+    from kicad_lib_manager import main_window
+    from kicad_lib_manager.gitstate import GitState
+
+    guard = SimpleNamespace(
+        answer=GitState(False, None, False, None, False, None, None),
+        real=main_window.read_git_state,
+        calls=[],
+    )
+
+    def fixed(repo_root, **kwargs):
+        guard.calls.append(repo_root)
+        return guard.answer
+
+    monkeypatch.setattr(main_window, "read_git_state", fixed)
+    return guard
+
+
+@pytest.fixture
+def real_git_state(monkeypatch, _no_git_state_read):
+    """The way out of `_no_git_state_read`: the window reads the real Git state of its collection."""
+    from kicad_lib_manager import main_window
+
+    monkeypatch.setattr(main_window, "read_git_state", _no_git_state_read.real)
+    return _no_git_state_read
+
+
+@pytest.fixture(autouse=True)
 def _no_release_network(monkeypatch):
     """The release check of D-03 answers as offline in every test: no window test reaches GitHub (Phase 21, T-21-19).
 

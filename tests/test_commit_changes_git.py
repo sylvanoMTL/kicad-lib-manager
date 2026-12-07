@@ -29,8 +29,12 @@ SIX_FILES = {
 
 
 @pytest.fixture
-def make_window(qtbot, monkeypatch, tmp_path):
-    """A MainWindow on a collection built by make_new_collection; the scan and KiCad detection are replaced."""
+def make_window(qtbot, monkeypatch, tmp_path, real_git_state):
+    """A MainWindow on a collection built by make_new_collection; the scan and KiCad detection are replaced.
+
+    The window reads the real Git state of its collection (`real_git_state`: the owner's acceptance test must run
+    against what the menu item and the button really decide) and waits for the first answer to enable the item.
+    """
     fp_dir = tmp_path / "kicad_fp"
     fp_dir.mkdir()
     config_base = tmp_path / "kicad_cfg"
@@ -46,6 +50,7 @@ def make_window(qtbot, monkeypatch, tmp_path):
         window = main_window.MainWindow(root, Source.CHOSEN)
         qtbot.addWidget(window)
         qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        qtbot.waitUntil(lambda: window._git_state is not None and window._act_commit_changes.isEnabled(), timeout=30000)
         return repos, root, window
 
     return make
