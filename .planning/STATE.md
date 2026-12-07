@@ -6,11 +6,11 @@ current_phase: 21
 current_phase_name: Windows Installer and Release
 current_plan: 15
 status: executing
-stopped_at: Phase 22 context gathered
-last_updated: "2026-12-07T11:54:59.240Z"
+stopped_at: Phase 22 UI-SPEC approved
+last_updated: "2026-12-07T12:15:53.611Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 2d58fb0ff709a21c6dba46858c54a531b7aa529c
+state_head: b3a7c90f5468f2670a9c5ecae1a5b3ac50810c2a
 progress:
   total_phases: 9
   completed_phases: 7
@@ -406,9 +406,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T11:54:55.412Z
-Stopped at: Phase 22 context gathered
-Resume file: .planning/phases/22-correcting-parts-and-git/22-CONTEXT.md
+Last session: 2026-12-07T12:15:49.863Z
+Stopped at: Phase 22 UI-SPEC approved
+Resume file: .planning/phases/22-correcting-parts-and-git/22-UI-SPEC.md
 
 ## Operator Next Steps
 
