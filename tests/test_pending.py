@@ -12,6 +12,7 @@ from installfixtures import vendor_footprint
 
 from kicad_lib_manager.gitops import StatusEntry
 from kicad_lib_manager.importer import pending
+from kicad_lib_manager.importer.commit_gate import AtomicFailure, BrokenLink, GateResult
 from kicad_lib_manager.importer.commit_plan import kind_of
 from kicad_lib_manager.importer.pending import (
     ADDED,
@@ -22,8 +23,10 @@ from kicad_lib_manager.importer.pending import (
     PendingPart,
     classify,
     linked_toggle_note,
+    not_checked,
     pending_commit_plan,
     pending_message,
+    reason_rows,
 )
 from kicad_lib_manager.importer.plan import MODEL_DIR_VAR
 
@@ -545,3 +548,120 @@ def test_control_characters_in_a_name_become_spaces_so_no_trailer_can_be_forged(
     assert message == "Add LM Co-Authored-By: x 324N to Atomic_Amplifier_Operational"
     two = _changes([_p(AMP, "A\r\nB"), _p(AMP, "C")])
     assert len(pending_message(two, _all(two), False).splitlines()) == 4  # subject, blank, two part lines
+
+
+# -- where the gate's sentences are shown (plan 22-05) ---------------------------------------------------------
+
+
+def _gate_case():
+    """LM358N and LM324N added to one new library with their footprints and models, a README, and one deleted footprint."""
+    work = {
+        AMP_SYM: lib(part("LM324N"), part("LM358N")),
+        fp_rel("LM324N"): footprint("LM324N", "LM324N.step"),
+        fp_rel("LM358N"): footprint("LM358N", "LM358N.step"),
+    }
+    head = {fp_rel("OLD"): footprint("OLD")}
+    status = [
+        (NEW, AMP_SYM), (NEW, fp_rel("LM324N")), (NEW, fp_rel("LM358N")),
+        (NEW, "3DModels/LM324N.step"), (NEW, "3DModels/LM358N.step"),
+        (NEW, "README.md"), (GONE, fp_rel("OLD")),
+    ]
+    return run(status, work, head)
+
+
+def _failure(library, rel, name, text, via=""):
+    return AtomicFailure(library, f"Custom/{rel}", name, "datasheet", text, via)
+
+
+def test_a_failure_goes_to_its_part_row_without_the_library_and_part_words():
+    changes = _gate_case()
+    gate = GateResult(blocking=(_failure(AMP, AMP_SYM, "LM358N", "no datasheet"),))
+
+    assert reason_rows(changes, gate) == {(AMP_SYM, "LM358N"): ("no datasheet",)}
+
+
+def test_a_failure_of_a_part_without_a_row_goes_to_the_row_that_owns_the_committed_file():
+    changes = _gate_case()
+    other_library = "Symbols/Atomic_Other.kicad_sym"
+    gate = GateResult(
+        blocking=(
+            _failure("Atomic_Other", other_library, "Q1", "its 3D model is missing", via=fp_rel("LM358N")),
+            _failure("Atomic_Other", other_library, "Q2", "no datasheet", via="3DModels/LM324N.step"),
+        )
+    )
+
+    assert reason_rows(changes, gate) == {
+        (AMP_SYM, "LM358N"): ("Q1: its 3D model is missing",),
+        (AMP_SYM, "LM324N"): ("Q2: no datasheet",),
+    }
+
+
+def test_a_failure_with_no_committed_file_goes_to_the_row_of_its_library_file_else_to_other_files():
+    changes = _gate_case()
+    gate = GateResult(
+        blocking=(
+            _failure(AMP, AMP_SYM, "DERIVED", "no datasheet"),  # judged because its parent changed, so it has no row
+            _failure("Atomic_Nowhere", "Symbols/Atomic_Nowhere.kicad_sym", "Q9", "no datasheet"),
+        )
+    )
+
+    rows = reason_rows(changes, gate)
+
+    assert rows == {
+        (AMP_SYM, "LM324N"): ("DERIVED: no datasheet",),
+        pending.OTHER: ("Atomic_Nowhere / Q9: no datasheet",),
+    }
+
+
+def test_a_broken_deletion_goes_to_the_row_that_owns_the_deleted_file_else_to_other_files():
+    changes = _gate_case()
+    text = "OLD.kicad_mod was deleted, but LM358N still uses it."
+    gate = GateResult(broken=(BrokenLink(fp_rel("OLD"), f"Custom/{fp_rel('OLD')}", ("LM358N",), text),))
+    assert reason_rows(changes, gate) == {pending.OTHER: (text,)}  # no part owns the deleted footprint: it is an other file
+
+    removed = run(
+        [(GONE, AMP_SYM), (GONE, fp_rel("A"))], {}, {AMP_SYM: lib(part("A")), fp_rel("A"): footprint("A")}
+    )
+    gone = GateResult(broken=(BrokenLink(fp_rel("A"), f"Custom/{fp_rel('A')}", ("B",), "A.kicad_mod was deleted, but B still uses it."),))
+    assert reason_rows(removed, gone) == {(AMP_SYM, "A"): ("A.kicad_mod was deleted, but B still uses it.",)}
+
+    unknown = GateResult(broken=(BrokenLink("Footprints/X.pretty/Y.kicad_mod", "Custom/x", (), "Y.kicad_mod was deleted, but ..."),))
+    assert list(reason_rows(changes, unknown)) == [pending.OTHER]
+
+
+def test_a_library_that_could_not_be_checked_marks_its_parts_not_checked_and_says_so_on_its_first_row():
+    changes = _gate_case()
+    line = f"{AMP}: the library could not be checked (the file is damaged)"
+    gate = GateResult(problems=(line,))
+
+    assert reason_rows(changes, gate) == {(AMP_SYM, "LM324N"): (line,)}
+    assert not_checked(changes, gate) == frozenset({(AMP_SYM, "LM324N"), (AMP_SYM, "LM358N")})
+    assert not_checked(changes, GateResult()) == frozenset()
+
+
+def test_a_line_about_a_library_outside_the_commit_or_the_symbols_folder_goes_to_other_files():
+    changes = _gate_case()
+    outside = "Atomic_Broken: the parts in this library could not be checked against the committed footprints and 3D models (x)."
+    folder = "Custom/Symbols: the symbol libraries could not be listed (x), so their parts could not be checked."
+    gate = GateResult(problems=(outside, folder))
+
+    assert reason_rows(changes, gate) == {pending.OTHER: (outside, folder)}
+    assert not_checked(changes, gate) == frozenset()
+
+
+def test_every_sentence_of_the_gate_is_on_exactly_one_row():
+    changes = _gate_case()
+    gate = GateResult(
+        blocking=(
+            _failure(AMP, AMP_SYM, "LM358N", "a"),
+            _failure("Atomic_Other", "Symbols/Atomic_Other.kicad_sym", "Q1", "b", via=fp_rel("LM324N")),
+            _failure("Atomic_Nowhere", "Symbols/Atomic_Nowhere.kicad_sym", "Q9", "c"),
+        ),
+        problems=(f"{AMP}: could not be checked", "Atomic_Broken: could not be checked"),
+        broken=(BrokenLink(fp_rel("OLD"), "Custom/x", (), "d"),),
+    )
+
+    rows = reason_rows(changes, gate)
+
+    assert sum(len(lines) for lines in rows.values()) == 6
+    assert len({line for lines in rows.values() for line in lines}) == 6

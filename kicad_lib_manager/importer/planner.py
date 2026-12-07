@@ -51,10 +51,10 @@ from ..kicad_files import (
 )
 from ..manufacturers import canonical
 from ..models import Issue, Severity
-from ..sexpr import Edit, Node, apply_edits, parse, quote, token_stream
+from ..sexpr import Edit, Node, apply_edits, parse, token_stream
 from . import kicad_cli
 from . import package as _package
-from . import stems
+from . import stems, usage
 from .candidate import FootprintItem, ImportCandidate, ModelItem, SymbolItem
 from .fieldrules import DESCRIPTION_FIELDS, FieldRules, clean_description, is_placeholder, is_protected, is_volatile
 from .footprint_index import FULL_CODE_SCORE, FootprintIndex, build_index, footprint_texts, pad_numbers, rank
@@ -590,38 +590,6 @@ def _same_footprint(planned: bytes, existing: Path, digest: str) -> bool:
     if isinstance(then, Issue) or isinstance(now, Issue):
         return False
     return token_stream(then.root) == token_stream(now.root)
-
-
-def _linking_symbols(layout: RepoLayout, link: str, *, skip: tuple[str, str]) -> list[str]:
-    """`<symbol> (<library>)` for every Custom/ symbol whose Footprint field is exactly link, except skip = (library, symbol) (D-19).
-
-    A bytes prefilter rejects every library that never mentions the quoted link; only the rest are parsed, under the
-    usual size and node caps. A library that cannot be read is skipped.
-    """
-    needle = quote(link).encode("utf-8")
-    cap = _package.MAX_KICAD_TEXT_BYTES
-    found: list[str] = []
-    try:
-        paths = sorted(p for p in layout.symbols_dir.iterdir() if p.name.casefold().endswith(".kicad_sym") and p.is_file())
-    except OSError:
-        return found
-    for path in paths:
-        try:
-            with open(path, "rb") as handle:
-                data = handle.read(cap + 1)
-            if len(data) > cap or needle not in data:
-                continue
-            loaded = parse_bytes(data, path.name, max_nodes=_package.MAX_KICAD_TEXT_NODES)
-        except (OSError, MemoryError):
-            continue
-        if isinstance(loaded, Issue):
-            continue
-        for ref in find_symbols(loaded.root):
-            prop = find_property(ref.node, "Footprint")
-            if prop is None or prop.value != link or (path.stem, ref.name) == skip:
-                continue
-            found.append(f"{ref.name} ({path.stem})")
-    return found
 
 
 def _suggest_footprint_rename(default: str, mpn: str, taken: Collection[str]) -> str:
@@ -1305,9 +1273,10 @@ def build_plan(
     def linking_parts(name: str) -> list[str]:
         """The other Custom/ parts whose Footprint field links name in the shared library, looked up once per name."""
         if name not in linking:
-            linking[name] = _linking_symbols(
+            found = usage.symbols_linking(
                 layout, f"{shared}:{name}", skip=(target_library, new_names.get(sym_item.name, sym_item.name))
-            )
+            ).found
+            linking[name] = [f"{ref.part} ({ref.library})" for ref in found]
         return linking[name]
 
     def footprint_spec(index: int) -> _FileSpec:

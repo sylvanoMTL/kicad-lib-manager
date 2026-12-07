@@ -25,7 +25,7 @@ from ..counts import names as _names
 from ..counts import plural
 from ..gitops import GitContext, StatusEntry
 from ..models import Issue, Severity
-from .commit_gate import CANCELLED
+from .commit_gate import CANCELLED, GateResult
 from .commit_plan import CommitFile, CommitPlan, file_sha256, kind_of, sanitize_line
 from .package import MAX_KICAD_TEXT_BYTES, MAX_KICAD_TEXT_NODES
 from .usage import footprint_of
@@ -414,6 +414,73 @@ def read_pending(
         return file_sha256(custom_dir / rel) or ""
 
     return classify(entries, _work_reader(custom_dir), head, custom_dir, repo_root, digest)
+
+
+# -- where the gate's sentences are shown ---------------------------------------------------------------------
+
+OTHER: PartKey = ("", "")  # the key of the Other files group in reason_rows (a real key never has an empty library file)
+
+
+def _below_custom(changes: PendingChanges, rel_path: str) -> str:
+    """A repository-relative path of the gate ("Custom/Symbols/X.kicad_sym") as a path relative to Custom."""
+    prefix = _custom_rel(changes.repo_root, changes.custom_dir) + "/"
+    return rel_path[len(prefix):] if rel_path.casefold().startswith(prefix.casefold()) else rel_path
+
+
+def _owner(changes: PendingChanges, rel: str) -> PartKey | None:
+    """The row that owns a file of Custom: the first part that lists it, else OTHER when it is an other file, else None."""
+    folded = rel.casefold()
+    for part in changes.parts:
+        if any(file.rel.casefold() == folded for file in part.files):
+            return part.key
+    return OTHER if any(file.rel.casefold() == folded for file in changes.other_files) else None
+
+
+def _part_row(changes: PendingChanges, rel: str, name: str) -> PartKey | None:
+    folded = rel.casefold()
+    return next((part.key for part in changes.parts if part.rel_path.casefold() == folded and part.name == name), None)
+
+
+def _problem_library(changes: PendingChanges, problem: str) -> str | None:
+    """The library of a part row that a "could not be checked" line starts with (`{library}: ...`), else None."""
+    return next((part.library for part in changes.parts if problem.startswith(f"{part.library}: ")), None)
+
+
+def reason_rows(changes: PendingChanges, gate: GateResult) -> dict[PartKey, tuple[str, ...]]:
+    """The sentences of the commit gate, each on exactly one row of the Commit Changes tree (D-02: no second rule).
+
+    A failure goes to its part's row without the `{library} / {part}:` words the row already gives. A failure of a
+    part that has no row goes to the row that owns the committed file that brought it in (else the row that owns
+    its library file), with the part's name in front, and with the library too when no row owns anything. A line
+    about a library that could not be checked goes to the first part row of that library, else to OTHER. A deleted
+    file that a part still uses goes to the row that owns the deleted file, else to OTHER. OTHER may therefore
+    hold sentences when the plan has no Other files group; the window shows those in its strip.
+    """
+    rows: dict[PartKey, list[str]] = {}
+    for failure in gate.blocking:
+        rel = _below_custom(changes, failure.rel_path)
+        own = _part_row(changes, rel, failure.part)
+        if own is not None:
+            rows.setdefault(own, []).append(failure.text)
+            continue
+        owner = (_owner(changes, failure.via) if failure.via else None) or _owner(changes, rel)
+        if owner is not None:
+            rows.setdefault(owner, []).append(f"{sanitize_line(failure.part)}: {failure.text}")
+        else:
+            rows.setdefault(OTHER, []).append(f"{sanitize_line(failure.library)} / {sanitize_line(failure.part)}: {failure.text}")
+    for problem in gate.problems:
+        library = _problem_library(changes, problem)
+        first = next((part.key for part in changes.parts if part.library == library), OTHER) if library is not None else OTHER
+        rows.setdefault(first, []).append(problem)
+    for broken in gate.broken:
+        rows.setdefault(_owner(changes, broken.rel) or OTHER, []).append(broken.text)
+    return {key: tuple(lines) for key, lines in rows.items()}
+
+
+def not_checked(changes: PendingChanges, gate: GateResult) -> frozenset[PartKey]:
+    """The part rows whose library the gate could not read: the window marks them `not checked`."""
+    libraries = {library for problem in gate.problems if (library := _problem_library(changes, problem)) is not None}
+    return frozenset(part.key for part in changes.parts if part.library in libraries)
 
 
 # -- the commit plan and its message ---------------------------------------------------------------
