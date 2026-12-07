@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 7
+current_plan: 8
 status: executing
-stopped_at: Completed 22-06-PLAN.md
-last_updated: "2026-12-07T17:14:10.854Z"
+stopped_at: Completed 22-07-PLAN.md
+last_updated: "2026-12-07T17:59:41.485Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: "0bf08e22946ec6615e931fd38b5a025e47a5eb9b"
+state_head: 5dd3e294aa301a2939ebd67e44c8257fcf9c0515
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 145
+  completed_plans: 146
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 7
+Current Plan: 8
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -189,6 +189,7 @@ Progress: [████████░░] 78%
 | Phase 22 P04 | 27 min | 2 tasks | 14 files |
 | Phase 22 P05 | 70min | 2 tasks | 9 files |
 | Phase 22 P06 | 55 min | 2 tasks | 9 files |
+| Phase 22 P07 | 60 min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -362,6 +363,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-05: a deletion is judged against the state the commit leaves (last commit's copy of files outside the plan); anything unreadable counts as a user of every file
 - [Phase 22]: Commit Changes: a tick change rebuilds plan, message, summary and rows at once, shows Checking... and starts the probe after 250 ms of quiet (host.begin_plan then launch_probe); only a fresh probe can enable Commit — UI-SPEC section 3: the gate follows the ticks at once and a stale probe never enables Commit
 - [Phase 22]: Commit Changes: the tree's reason rows are the one list of the gate's sentences (CommitPanel.show_reasons_in_tree); sentences no row can carry go into the strip; a crashed worker is an Issue shown in the strip and the log only — UI-SPEC sections 3 and 10: one list of reasons, one surface per failure
+- [Phase 22]: Delete Part (22-07): a library in a subfolder of Custom/Symbols is deleted from by its exact path, one outside Custom/Symbols is refused; a footprint or 3D model that cannot be read in full, or a link or junction on its path, keeps it
+- [Phase 22]: Delete Part (22-07): the users are asked again in applier.run_ops before_first_write, before the backup folder exists; every delete is backed up first and undone from the backup copy on any failure
 
 ### Pending Todos
 
@@ -424,8 +427,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T17:14:07.136Z
-Stopped at: Completed 22-06-PLAN.md
+Last session: 2026-12-07T17:59:37.920Z
+Stopped at: Completed 22-07-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

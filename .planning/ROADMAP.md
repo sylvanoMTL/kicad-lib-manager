@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 6/23 plans executed
+**Plans:** 7/23 plans executed
 
 Plans:
 **Wave 1**
@@ -592,7 +592,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [x] 22-06-PLAN.md — The Commit Changes window complete: reasons, ties, the live message, every state
-- [ ] 22-07-PLAN.md — Delete below the window: the `delete` step with backup and undo, what goes and what stays, the refusals
+- [x] 22-07-PLAN.md — Delete below the window: the `delete` step with backup and undo, what goes and what stays, the refusals
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 22-08-PLAN.md — The Commit Changes (n) button in the action bar and the one rule list of the Git menu
