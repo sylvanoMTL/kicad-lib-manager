@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 12
+current_plan: 13
 status: executing
-stopped_at: Completed 22-11-PLAN.md
-last_updated: "2026-12-07T20:07:32.847Z"
+stopped_at: Completed 22-12-PLAN.md
+last_updated: "2026-12-07T20:48:10.102Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: b228be18bb08a41d3d32369caacfd7b81fa47970
+state_head: 420c8d4d54a027ab14bc5244a17deed0fd24b75e
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 150
+  completed_plans: 151
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 12
+Current Plan: 13
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -194,6 +194,7 @@ Progress: [████████░░] 78%
 | Phase 22 P09 | 65 min | 2 tasks | 12 files |
 | Phase 22 P10 | 50 min | 2 tasks | 28 files |
 | Phase 22 P11 | 30 min | 3 tasks | 7 files |
+| Phase 22 P12 | 85 min | 2 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -376,6 +377,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-10: a save for all repositories also removes Custom's differing own name and email; a Custom-only save never touches the account settings file; the run-level guard hashes the real account-wide Git files
 - [Phase 22]: 22-10: the identity item follows rules 1 to 3 only and is not in _git_busy_reason (it writes Git settings, never files of Custom); a later window that writes files in Custom is added to it
 - [Phase 22]: 22-11: a package with another MPN is refused (replace.mpn); Keep mine covers every differing field except MPN, Value, Footprint, Reference, ki_ fields and the other spellings of MPN and Manufacturer; a field only the installed part has starts kept
+- [Phase 22]: 22-12: the History files come from log -m --first-parent --name-status, not diff-tree (diff-tree ignores --first-parent and lists every parent); paths are fitted with the file name kept whole; every text from Git is plain text with escaped tooltips
 
 ### Pending Todos
 
@@ -438,8 +440,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T20:07:30.093Z
-Stopped at: Completed 22-11-PLAN.md
+Last session: 2026-12-07T20:48:07.871Z
+Stopped at: Completed 22-12-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
