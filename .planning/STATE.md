@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 16
+current_plan: 17
 status: executing
-stopped_at: Completed 22-15-PLAN.md
-last_updated: "2026-12-07T22:30:11.039Z"
+stopped_at: Completed 22-16-PLAN.md
+last_updated: "2026-12-07T23:07:35.009Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: f2d3f3df85ba93e12ef44af70ad053cd8ac15a1d
+state_head: 38608dfe3ea7afcde19bfb21ee44fb785405f1ef
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 154
+  completed_plans: 155
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 16
+Current Plan: 17
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -198,6 +198,7 @@ Progress: [████████░░] 78%
 | Phase 22 P13 | 27 min | 2 tasks | 20 files |
 | Phase 22 P14 | 62 min | 3 tasks | 22 files |
 | Phase 22 P15 | 40min | 2 tasks | 15 files |
+| Phase 22 P16 | 110 min | 2 tasks | 17 files |
 
 ## Accumulated Context
 
@@ -384,6 +385,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-13: Remote... window answers the owner's 'What does this do?' with a what-to-do line, button tooltips and Save Remote off when it would change nothing — Plan 22-13 chose that gitconfig.read_remote returns Remote, Issue or None, and that a secret is cut out (gitaddress.shown) wherever text becomes visible; 22-14 re-checks a stored address with check_address before any network process
 - [Phase 22]: 22-14: gitsync is a network module with one policy table; a test guard fails any network Git start without the local test permission; the step window's heading becomes the result line
 - [Phase 22]: 22-15: a push that ended after its commits began to be sent says it does not know whether they arrived (uncertain outcome, counts dropped); Check Remote finds out
+- [Phase 22]: 22-16: Pull checks every file it touches before writing (uncommitted work in any letter case, files held open, unfinished step, foreign history) and moves Custom forward with one merge --ff-only of the full id; Custom is read again alone by scan_own; Pull is not for real use before 22-17 (the undo after a failed update)
 
 ### Pending Todos
 
@@ -446,8 +448,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T22:30:08.731Z
-Stopped at: Completed 22-15-PLAN.md
+Last session: 2026-12-07T23:07:32.667Z
+Stopped at: Completed 22-16-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
