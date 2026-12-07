@@ -111,7 +111,7 @@ def test_panel_ready_shows_branch_files_message(qtbot, tmp_path):
     assert panel._files_heading.text() == "Files to commit (3)"
     assert panel.message() == default_message(cplan)
     assert panel._parent_check.isChecked()
-    assert panel._parent_check.text() == "Also commit the Custom ref in the parent repo (feature/part-importer)"
+    assert panel._parent_check.text() == "Also record this version of Custom in the parent repository (feature/part-importer)"
     assert panel.commit_button.isEnabled()
 
 
@@ -391,9 +391,9 @@ def test_panel_step_text(qtbot, tmp_path):
     panel, _ = ready_panel(qtbot, tmp_path)
     panel.set_committing()
 
-    panel.set_step("Committing Custom ref in parent...")
+    panel.set_step("Committing in the parent repository...")
 
-    assert panel._step.text() == "Committing Custom ref in parent..."
+    assert panel._step.text() == "Committing in the parent repository..."
     assert theme.MUTED in panel._step.styleSheet()
 
 
@@ -1142,7 +1142,7 @@ def test_panel_parent_only_bump_label_and_preview(qtbot, tmp_path):
 
     assert panel._strip.text() == _NOTHING
     assert panel.commit_button.isEnabled()
-    assert panel.commit_button.text() == "Commit parent ref"
+    assert panel.commit_button.text() == "Commit in Parent Only"
     expected = parent_only_preview(
         subject_of(panel.message()), "Custom", "1111111aaaa", "abc1234def5678", earlier, listed=True
     )
@@ -1155,7 +1155,7 @@ def test_panel_parent_only_bump_label_and_preview(qtbot, tmp_path):
     assert panel.commit_button.text() == "Commit"
 
     panel._parent_check.setChecked(True)
-    assert panel.commit_button.isEnabled() and panel.commit_button.text() == "Commit parent ref"
+    assert panel.commit_button.isEnabled() and panel.commit_button.text() == "Commit in Parent Only"
     panel.commit_button.click()
     assert requests == [(panel.message(), True)]
 
@@ -1177,7 +1177,7 @@ def test_panel_parent_only_needs_message_and_parent(qtbot, tmp_path):
 
 def test_panel_parent_only_label_resets_after_state_change(qtbot, tmp_path):
     panel, _ = ready_panel(qtbot, tmp_path, all_identical=True, gitlink_old="1111111aaaa", parent_dir=tmp_path)
-    assert panel.commit_button.text() == "Commit parent ref"
+    assert panel.commit_button.text() == "Commit in Parent Only"
 
     panel.set_committing()
     assert panel.commit_button.text() == "Committing..."

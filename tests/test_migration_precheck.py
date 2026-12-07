@@ -155,6 +155,10 @@ def test_detached_head_refuses(tmp_path):
     assert result.ok is False
     assert result.tag_action == ""
     assert result.issues[0].code == "migration.detached"
+    assert result.issues[0].text == (
+        "The migration cannot start: Custom is not on a branch. "
+        "Switch it to main with a Git tool outside this app, then open the migration again."
+    )
 
 
 @pytest.mark.slow
@@ -208,7 +212,50 @@ def test_old_git_refuses(tmp_path):
     assert result.ok is False
     assert result.tag_action == ""
     assert result.issues[0].code == "migration.git_old"
+    assert result.issues[0].text == (
+        "The migration cannot start: "
+        "Commits need Git 2.25 or newer; Git 2.20.0 was found. Update Git for Windows, then try again."
+    )
     assert calls
+
+
+def test_git_without_a_version_refuses_in_plain_words(tmp_path):
+    runner, _ = _fake_git({("--version",): (1, b"", b"")})
+    ctx = GitContext(Path("git"), runner=runner)
+
+    result = check_custom(tmp_path / "Custom", tmp_path / "parent", git=ctx)
+
+    assert result.ok is False and result.issues[0].code == "migration.git_old"
+    assert result.issues[0].text == (
+        "The migration cannot start: "
+        "Git did not answer, so its version is not known. Reinstall Git for Windows, then restart the app."
+    )
+
+
+def test_unfinished_step_and_missing_repository_refuse_in_plain_words(tmp_path):
+    custom_dir = (tmp_path / "Custom").resolve()
+    custom_dir.mkdir()
+    (tmp_path / "busy-marker").write_text("x", encoding="utf-8")
+    base = {("--version",): (0, b"git version 2.49.0\n", b"")}
+
+    runner, _ = _fake_git({**base, ("rev-parse", "--show-toplevel"): (1, b"", b"fatal: not a git repository\n")})
+    not_repo = check_custom(custom_dir, tmp_path / "parent", git=GitContext(Path("git"), runner=runner))
+    assert not_repo.issues[0].code == "migration.not_git"
+    assert not_repo.issues[0].text == (
+        "The migration cannot start: Custom is not a Git repository, so nothing can be committed there. "
+        "Create a new collection (Settings > Library Folder > New Library Collection...) "
+        "or open one whose Custom is set up for Git."
+    )
+
+    top = {("rev-parse", "--show-toplevel"): (0, str(custom_dir).encode() + b"\n", b"")}
+    marker = str(tmp_path / "busy-marker").encode() + b"\n"
+    runner, _ = _fake_git({**base, **top, ("rev-parse", "--git-path"): (0, marker, b"")})
+    busy = check_custom(custom_dir, tmp_path / "parent", git=GitContext(Path("git"), runner=runner))
+    assert busy.issues[0].code == "migration.busy"
+    assert busy.issues[0].text == (
+        "The migration cannot start: An earlier Git step was not finished in Custom. "
+        "Finish or cancel it with a Git tool outside this app, then try again."
+    )
 
 
 @pytest.mark.slow

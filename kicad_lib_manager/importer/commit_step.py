@@ -15,7 +15,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .. import gitops, gittexts
-from ..collection import OWN_DIR
 from ..gitops import GitContext, GitRun
 from ..models import Issue, Severity
 from . import commit_gate
@@ -35,6 +34,8 @@ from .content import MAX_READ, ContentText, binary_text, diff_text
 
 
 DELETED_TEXT = "This file is deleted by this commit."  # pre_import_diff and changed_diff for a CommitFile.deleted (MIG-04)
+_LAST_COMMIT = "(last commit)"  # the side label of the diff views: the file as the last commit holds it
+_NOT_IN_LAST_COMMIT = "(not in the last commit)"
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,11 @@ def _context(cplan: CommitPlan, git: GitContext | None) -> GitContext | Issue:
     return found if isinstance(found, Issue) else GitContext(found)
 
 
+def _git_problem(issue: Issue) -> str:
+    """What the Commit step says when Git could not be started: plain words for a missing Git, gitops' text otherwise."""
+    return gittexts.GIT_NOT_FOUND if issue.code == "git.not_found" else issue.text
+
+
 def _same_dir(a: Path, b: Path) -> bool:
     return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
 
@@ -140,39 +146,27 @@ def _detached_state(ctx: GitContext, cplan: CommitPlan, short: str) -> tuple[str
     custom = cplan.custom_dir
     ref = gitops.main_ref(ctx, custom)
     if ref is None:
-        return "refused", "Custom has no main branch (neither main nor origin/main exists)", None, 0
+        return "refused", gittexts.NO_MAIN_BRANCH, None, 0
     if gitops.is_ancestor(ctx, custom, "HEAD", ref) is True:
         ahead = gitops.count_commits(ctx, custom, f"HEAD..{ref}") or 0
-        where = "main" if ref == _LOCAL_MAIN else "origin/main"
-        reason = (
-            f"Custom is on a detached HEAD at {short} that is on {where}'s history. "
-            f"main is {ahead} commit{'s' if ahead != 1 else ''} ahead."
-        )
-        if ref != _LOCAL_MAIN:
-            reason += " Switching creates a local main that tracks origin/main."
-        return "offer_switch", reason, ref, ahead
+        return "offer_switch", gittexts.detached_offer(short, ahead, ref != _LOCAL_MAIN), ref, ahead
     if (
         ref == _LOCAL_MAIN
         and gitops.has_ref(ctx, custom, _ORIGIN_MAIN)
         and gitops.is_ancestor(ctx, custom, "HEAD", _ORIGIN_MAIN) is True
     ):
-        reason = (
-            f"Custom's local main is behind origin/main and does not contain the checked-out commit {short}. "
-            "Update local main first, then commit the imported files by hand. Nothing was switched or committed."
-        )
-        return "refused", reason, ref, 0
-    reason = f"Custom is on a detached HEAD at {short} that is not on main's history. Nothing was switched or committed."
-    return "refused", reason, ref, 0
+        return "refused", gittexts.detached_behind(short), ref, 0
+    return "refused", gittexts.detached_refused(short), ref, 0
 
 
 def _repository_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
     """Why Custom is not a repository that can be committed to, or None: version, plan errors, top folder (D-05, D-16)."""
     version = gitops.git_version(ctx)
     if version is None:
-        return "git did not report its version"
+        return gittexts.VERSION_UNKNOWN
     if version < gitops.MIN_GIT_VERSION:
         needed = ".".join(str(part) for part in gitops.MIN_GIT_VERSION)
-        return f"git {needed} or newer is needed (found {'.'.join(str(part) for part in version)})"
+        return gittexts.too_old(needed, ".".join(str(part) for part in version))
     errors = [issue for issue in cplan.issues if issue.severity is Severity.ERROR]
     if errors:
         return errors[0].text
@@ -180,14 +174,13 @@ def _repository_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
     top = gitops.show_toplevel(ctx, custom)
     # an uninitialised submodule folder resolves to the parent repo, which must never be committed to (T-06-07)
     if top is None or not _same_dir(top, custom):
-        return "Custom is not a git work tree"
+        return gittexts.NOT_A_REPOSITORY
     return None
 
 
 def _busy_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
     """The reason when an earlier Git step in Custom was not finished, or None."""
-    busy = gitops.busy_operation(ctx, cplan.custom_dir)
-    return f"{busy} is in progress in Custom" if busy else None
+    return gittexts.UNFINISHED_STEP if gitops.busy_operation(ctx, cplan.custom_dir) else None
 
 
 def _parent_mode(ctx: GitContext, cplan: CommitPlan) -> str:
@@ -217,13 +210,13 @@ def _parent_state(ctx: GitContext, cplan: CommitPlan) -> tuple[bool, str, str | 
     branch = gitops.current_branch(ctx, root)
     busy = gitops.busy_operation(ctx, root)
     if busy:
-        return False, f"{busy} is in progress in the parent repo", branch, None
+        return False, gittexts.UNFINISHED_STEP_PARENT, branch, None
     if branch is None:
-        return False, "the parent repo is on a detached HEAD", None, None
+        return False, gittexts.PARENT_NOT_ON_A_BRANCH, None, None
     return True, "", branch, gitops.committed_gitlink(ctx, root, cplan.custom_rel)
 
 
-ALREADY_IN_HEAD = "Already identical to HEAD, not in the commit: "
+ALREADY_IN_HEAD = "Already committed as they are, so not in this commit: "
 
 
 def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bool] | None = None) -> frozenset[str]:
@@ -358,7 +351,7 @@ def probe_commit(
     """
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
-        return _unavailable("unavailable", ctx.text)
+        return _unavailable("unavailable", _git_problem(ctx))
     if _is_cancelled(cancelled):
         return _unavailable("unavailable", CANCELLED)
     reason = _repository_unavailable(ctx, cplan)
@@ -481,7 +474,7 @@ def recheck_commit(
     """
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
-        return cplan, _unavailable("unavailable", ctx.text)
+        return cplan, _unavailable("unavailable", _git_problem(ctx))
     new, failed = _with_linked_files(ctx, rebaseline(cplan), kicad_fp_dir, cancelled)
     probe = probe_commit(new, git=ctx, kicad_fp_dir=kicad_fp_dir, cancelled=cancelled)
     if failed is not None:
@@ -504,11 +497,11 @@ def switch_to_main(cplan: CommitPlan, *, git: GitContext | None = None) -> Switc
     """
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
-        return SwitchOutcome(False, (_probe_issue("unavailable", ctx.text),))
+        return SwitchOutcome(False, (_probe_issue("unavailable", _git_problem(ctx)),))
     custom = cplan.custom_dir
     branch = gitops.current_branch(ctx, custom)
     if branch is not None:
-        return SwitchOutcome(False, (_probe_issue("refused", f"Custom is on branch {branch}, not a detached HEAD"),))
+        return SwitchOutcome(False, (_probe_issue("refused", gittexts.NOTHING_TO_SWITCH.format(branch=branch)),))
     head = gitops.head_commit(ctx, custom) or ""
     short = gitops.short_hash(ctx, custom) or head[:7] or "unknown"
     state, reason, _, _ = _detached_state(ctx, cplan, short)
@@ -517,7 +510,7 @@ def switch_to_main(cplan: CommitPlan, *, git: GitContext | None = None) -> Switc
     run = gitops.switch_branch(ctx, custom, "main")
     output = run.text if isinstance(run, Issue) else run.output
     if _run_failed(run):
-        text = f"git refused to switch Custom to main; nothing was committed\n{output}"
+        text = f"{gittexts.SWITCH_FAILED}\n{output}"  # Git's own lines go to the panel's output box
         return SwitchOutcome(False, (Issue(Severity.ERROR, "commit.switch_failed", text),), output)
     return SwitchOutcome(True, (Issue(Severity.SUCCESS, "commit.switched", "Switched Custom to main"),), output)
 
@@ -526,15 +519,11 @@ def _failed(code: str, text: str, output: str = "") -> CommitOutcome:
     return CommitOutcome(output=output, issues=(Issue(Severity.ERROR, code, text),))
 
 
-def _not_pushed(upstream: tuple[str, int] | None, where: str, branch: str) -> Issue:
-    if upstream is None:
-        return Issue(Severity.INFO, "commit.not_pushed", f"Not pushed — {branch} in {where} has no upstream")
-    name, ahead = upstream
-    plural = "s" if ahead != 1 else ""
-    return Issue(
-        Severity.INFO, "commit.not_pushed",
-        f"Not pushed — {where} is {ahead} commit{plural} ahead of {name} (as last fetched)",
-    )
+def _not_pushed(upstream: tuple[str, int] | None, *, parent: bool = False) -> Issue:
+    """The Not pushed line after a commit. Plan 22-13 teaches Custom's line the difference between no remote and nothing pushed yet."""
+    if parent:
+        return Issue(Severity.INFO, "commit.not_pushed", gittexts.NOT_PUSHED_PARENT)
+    return Issue(Severity.INFO, "commit.not_pushed", gittexts.not_pushed(upstream[1] if upstream else None))
 
 
 def _exit_text(run: GitRun | Issue) -> str:
@@ -571,7 +560,7 @@ def _precheck(
         return Issue(Severity.ERROR, "commit.no_identity", gittexts.IDENTITY_UNKNOWN)
     branch = gitops.current_branch(ctx, custom)
     if branch is None:
-        return Issue(Severity.ERROR, "commit.refused", "Not committed: Custom is on a detached HEAD.")
+        return Issue(Severity.ERROR, "commit.refused", gittexts.NOT_ON_A_BRANCH_COMMIT)
     if expected_branch is not None and branch != expected_branch:
         return Issue(
             Severity.ERROR, "commit.branch_changed",
@@ -611,8 +600,8 @@ def _custom_failure(run: GitRun | Issue, *, committing: bool) -> CommitOutcome:
     output = run.text if isinstance(run, Issue) else run.output
     if committing and isinstance(run, Issue) and run.code == "git.timeout":
         text = (
-            f"Commit in Custom did not finish within {gitops.COMMIT_TIMEOUT:g} s "
-            "(check for a stuck hook or a leftover index.lock); nothing was committed."
+            f"Commit in Custom did not finish within {gitops.COMMIT_TIMEOUT:g} s; nothing was committed. "
+            "Close other programs that use Custom, then try again."
         )
     else:
         text = f"Commit in Custom failed ({_exit_text(run)}); nothing was committed\n{output}"
@@ -748,14 +737,14 @@ def _unfinished_outcome(
     """
     custom = cplan.custom_dir
     short = gitops.short_hash(ctx, custom, after) or after[:7]
-    branch = gitops.current_branch(ctx, custom) or "HEAD"
+    branch = gitops.current_branch(ctx, custom) or "unknown"
     upstream = gitops.upstream_ahead(ctx, custom)
     output = run.text if isinstance(run, Issue) else run.output
     if isinstance(run, Issue) and run.code == "git.timeout":
-        text = f"Committed {short} in Custom, but git did not finish in time (a hook or signing step may still be running)"
+        text = gittexts.unfinished_timeout(short)
     else:
-        text = f"Committed {short} in Custom, but git reported a failure afterwards ({_exit_text(run)})"
-    issues = [Issue(Severity.WARNING, "commit.custom_unfinished", text), _not_pushed(upstream, OWN_DIR, branch)]
+        text = gittexts.unfinished_failure(short, None if isinstance(run, Issue) else run.returncode)
+    issues = [Issue(Severity.WARNING, "commit.custom_unfinished", text), _not_pushed(upstream)]
     fields = _custom_fields(short, branch, upstream)
     manual = label = ""
     if bump_parent:
@@ -772,16 +761,16 @@ def _unfinished_outcome(
 
 
 def pre_import_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) -> ContentText:
-    """The D-09 view of one file: what HEAD holds against what the work tree held before the import.
+    """The D-09 view of one file: what the last commit holds against what the work tree held before the import.
 
     The pre-import side is the Phase 4 backup copy whose hash is base_sha256. Reads files and runs
     read-only git only.
     """
     cfile = next((f for f in cplan.files if f.rel == rel), None)
     if cfile is None:
-        return ContentText(f"{rel} - HEAD vs before this import", rel, f"{rel} is not part of this commit.", "error")
+        return ContentText(f"{rel} - last commit vs before this import", rel, f"{rel} is not part of this commit.", "error")
     shown = cfile.display
-    title = f"{shown} - HEAD vs before this import"
+    title = f"{shown} - last commit vs before this import"
     if cfile.deleted:
         return ContentText(title, shown, DELETED_TEXT, "text")
     if cfile.base_sha256 is None:
@@ -792,17 +781,17 @@ def pre_import_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = Non
         return ContentText(title, shown, f"The copy from before this import was not found in {where}.", "error")
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
-        return ContentText(title, shown, f"Could not read HEAD: {ctx.text}.", "error")
+        return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
     head = gitops.head_blob(ctx, cplan.custom_dir, rel)
     if head is not None and head == pre:
-        return ContentText(title, shown, "The file matched HEAD before this import.", "unchanged")
+        return ContentText(title, shown, "The file matched the last commit before this import.", "unchanged")
     if cfile.kind == "model":
         before = binary_text(f"{shown} (before this import)", len(pre), hashlib.sha256(pre).hexdigest())
         if head is None:
-            return ContentText(title, shown, f"{shown} (not in HEAD)\n\n{before}", "binary")
-        at_head = binary_text(f"{shown} (HEAD)", len(head), hashlib.sha256(head).hexdigest())
+            return ContentText(title, shown, f"{shown} {_NOT_IN_LAST_COMMIT}\n\n{before}", "binary")
+        at_head = binary_text(f"{shown} {_LAST_COMMIT}", len(head), hashlib.sha256(head).hexdigest())
         return ContentText(title, shown, f"{at_head}\n\n{before}", "binary")
-    old_label = f"{shown} (HEAD)" if head is not None else f"{shown} (not in HEAD)"
+    old_label = f"{shown} {_LAST_COMMIT}" if head is not None else f"{shown} {_NOT_IN_LAST_COMMIT}"
     body = diff_text(head or b"", pre, old_label, f"{shown} (before this import)")
     return ContentText(title, shown, body, "diff")
 
@@ -817,9 +806,9 @@ def _read_now(path: Path) -> bytes:
 
 
 def changed_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) -> ContentText:
-    """The D-08 view of one file Check again took: what the install wrote (or HEAD) against what the file holds now.
+    """The D-08 view of one file Check again took: what the install wrote (or the last commit) against what the file holds now.
 
-    A file a fix added is shown as HEAD against now; any other as installed against now. A 3D model, or a
+    A file a fix added is shown as the last commit against now; any other as installed against now. A 3D model, or a
     file whose installed bytes are not kept, is summarised by size and SHA-256. Reads files and runs
     read-only git only.
     """
@@ -828,7 +817,7 @@ def changed_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
         return ContentText(f"{rel} - as installed vs now", rel, f"{rel} is not part of this commit.", "error")
     shown = cfile.display
     added = cfile.note == NOTE_ADDED
-    title = f"{shown} - HEAD vs now" if added else f"{shown} - as installed vs now"
+    title = f"{shown} - last commit vs now" if added else f"{shown} - as installed vs now"
     if cfile.deleted:
         return ContentText(title, shown, DELETED_TEXT, "text")
     try:
@@ -840,15 +829,15 @@ def changed_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
     if added:
         ctx = _context(cplan, git)
         if isinstance(ctx, Issue):
-            return ContentText(title, shown, f"Could not read HEAD: {ctx.text}.", "error")
+            return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
         head = gitops.head_blob(ctx, cplan.custom_dir, rel)
         if cfile.kind == "model":
             now = binary_text(now_label, len(current), sha)
             if head is None:
-                return ContentText(title, shown, f"{shown} (not in HEAD)\n\n{now}", "binary")
-            at_head = binary_text(f"{shown} (HEAD)", len(head), hashlib.sha256(head).hexdigest())
+                return ContentText(title, shown, f"{shown} {_NOT_IN_LAST_COMMIT}\n\n{now}", "binary")
+            at_head = binary_text(f"{shown} {_LAST_COMMIT}", len(head), hashlib.sha256(head).hexdigest())
             return ContentText(title, shown, f"{at_head}\n\n{now}", "binary")
-        old_label = f"{shown} (HEAD)" if head is not None else f"{shown} (not in HEAD)"
+        old_label = f"{shown} {_LAST_COMMIT}" if head is not None else f"{shown} {_NOT_IN_LAST_COMMIT}"
         return ContentText(title, shown, diff_text(head or b"", current, old_label, now_label), "diff")
     if cfile.kind == "model" or cfile.installed is None:
         body = binary_text(now_label, len(current), sha) + "\n\nThe content as installed is not kept for this file."
@@ -890,7 +879,7 @@ def run_commit(
     """
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
-        return _failed("commit.custom_failed", f"Commit unavailable: {ctx.text}")
+        return _failed("commit.custom_failed", f"Commit unavailable: {_git_problem(ctx)}")
     step = progress or (lambda *args: None)
     custom = cplan.custom_dir
     refusal = _precheck(ctx, cplan, expected_branch, bump_parent, kicad_fp_dir)
@@ -926,11 +915,11 @@ def run_commit(
         return _custom_failure(run, committing=True)
 
     short = gitops.short_hash(ctx, custom) or "?"
-    branch = gitops.current_branch(ctx, custom) or "HEAD"
+    branch = gitops.current_branch(ctx, custom) or "unknown"
     upstream = gitops.upstream_ahead(ctx, custom)
     issues = [
         Issue(Severity.SUCCESS, "commit.custom_done", f"Committed {short} on {branch} in Custom"),
-        _not_pushed(upstream, OWN_DIR, branch),
+        _not_pushed(upstream),
     ]
     fields = _custom_fields(short, branch, upstream)
     # the commit holds exactly the planned files, or the user is told it does not (RESEARCH Pitfall 1)
@@ -973,7 +962,7 @@ def _parent_step(
     parent_only is the bump with no new Custom commit (D-14, research Open Question 5): `committed`
     stays False because no Custom commit was made, and `parent_only` tells the dialog and the panel what happened.
     """
-    step("Committing Custom ref in parent...", 0 if parent_only else 1, 1 if parent_only else 2)
+    step("Committing in the parent repository...", 0 if parent_only else 1, 1 if parent_only else 2)
     parent = cplan.repo_root
     parent_short, text, parent_run, parent_issues = commit_parent_ref(
         ctx, cplan, subject_of(message), parent_only=parent_only
@@ -996,12 +985,12 @@ def _parent_step(
     if parent_short is None:  # the parent already points at Custom's HEAD: nothing to commit (D-13)
         return CommitOutcome(issues=tuple(issues), parent_only=parent_only, **fields)
 
-    parent_branch = gitops.current_branch(ctx, parent) or "HEAD"
+    parent_branch = gitops.current_branch(ctx, parent) or "unknown"
     parent_upstream = gitops.upstream_ahead(ctx, parent)
     issues.append(Issue(
         Severity.SUCCESS, "commit.parent_done", f"Committed {parent_short} on {parent_branch} in the parent repo"
     ))
-    issues.append(_not_pushed(parent_upstream, "the parent repo", parent_branch))
+    issues.append(_not_pushed(parent_upstream, parent=True))
     fields.update(
         parent_commit=parent_short,
         parent_branch=parent_branch,

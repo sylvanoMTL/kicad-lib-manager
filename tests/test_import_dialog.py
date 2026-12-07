@@ -3440,7 +3440,7 @@ def test_tracer_commit_end_to_end(qtbot, tmp_path):
     assert "Import-Package: ul_CSD85301Q2.zip" in lines
     assert f"Import-Date: {date.today().isoformat()}" in lines
     assert panel._parent_check.isChecked()
-    assert panel._parent_check.text() == "Also commit the Custom ref in the parent repo (main)"
+    assert panel._parent_check.text() == "Also record this version of Custom in the parent repository (main)"
 
     refs = remote_refs(repos)
     panel.commit_button.click()
@@ -3453,7 +3453,7 @@ def test_tracer_commit_end_to_end(qtbot, tmp_path):
     gitlink = repos.git(repos.parent, "ls-tree", "HEAD", "Custom").split()[2]
     assert gitlink == repos.git(repos.custom, "rev-parse", "HEAD").strip()
     assert remote_refs(repos) == refs
-    assert "Not pushed — Custom is 1 commit ahead of origin/main (as last fetched)" in panel.outcome_lines()
+    assert "Not pushed: 1 commit waits. Use Git > Push to send it." in panel.outcome_lines()
     trailers = repos.git(repos.custom, "log", "-1", "--format=%(trailers:only,unfold)").split("\n")
     assert [t for t in trailers if t] == [
         "Import-Vendor: Ultra Librarian",
@@ -3601,7 +3601,7 @@ def test_commit_switch_flow(qtbot, make_install_dialog, gates):
         probes.append(1)
         if len(probes) == 1:
             return CommitProbe(
-                state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+                state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
                 parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
             )
         return fake_ready_probe()(cplan)
@@ -3636,7 +3636,7 @@ def test_commit_switch_failure_shows_reason(qtbot, make_install_dialog):
     def probe(cplan, **kwargs):
         probes.append(1)
         return CommitProbe(
-            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
             parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
         )
 
@@ -3979,7 +3979,7 @@ def test_switch_reprobe_keeps_message(qtbot, make_install_dialog):
         probes.append(1)
         if len(probes) == 1:
             return CommitProbe(
-                state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+                state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
                 parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
             )
         return fake_ready_probe()(cplan)
@@ -4098,7 +4098,7 @@ def test_changed_file_opens_changed_diff(qtbot, make_install_dialog):
 
     def before_import(cplan, path, **kwargs):
         seen.append(("before", path, threading.get_ident()))
-        return ContentText(title=f"{path} - HEAD vs before this import", header="", body="-a\n+b", kind="diff")
+        return ContentText(title=f"{path} - last commit vs before this import", header="", body="-a\n+b", kind="diff")
 
     probe = fake_ready_probe(stale=(f"Custom/{sym_rel}",), dirty_before=frozenset({fp_rel}))
     dialog = make_install_dialog(probe_commit=probe, changed_diff=changed, pre_import_diff=before_import)
@@ -4142,7 +4142,7 @@ def test_changed_and_dirty_file_opens_both_views(qtbot, make_install_dialog):
 
     def before_import(cplan, path, **kwargs):
         seen.append(("before", path, threading.get_ident()))
-        return ContentText(title=f"{path} - HEAD vs before this import", header=path, body="-x\n+y", kind="diff")
+        return ContentText(title=f"{path} - last commit vs before this import", header=path, body="-x\n+y", kind="diff")
 
     probe = fake_ready_probe(stale=(f"Custom/{sym_rel}",), dirty_before=frozenset({sym_rel}))
     dialog = make_install_dialog(probe_commit=probe, changed_diff=changed, pre_import_diff=before_import)
@@ -4174,7 +4174,7 @@ def test_no_commit_step_for_noop_plan(qtbot, make_install_dialog, tmp_path):
 
 def test_dirty_file_double_click_opens_diff(qtbot, make_install_dialog):
     rel = f"Symbols/{LIB}.kicad_sym"
-    title = f"Custom/{rel} - HEAD vs before this import"
+    title = f"Custom/{rel} - last commit vs before this import"
     main_thread = threading.get_ident()
     seen: list[tuple] = []
 
@@ -6959,7 +6959,7 @@ def test_failed_switch_shows_a_dialog(qtbot, make_install_dialog, dialogs):
 
     def probe(cplan, **kwargs):
         return CommitProbe(
-            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
             parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
         )
 
@@ -6981,7 +6981,7 @@ def test_failed_switch_shows_a_dialog(qtbot, make_install_dialog, dialogs):
 def test_switch_worker_failure_shows_a_dialog(qtbot, make_install_dialog, dialogs):
     def probe(cplan, **kwargs):
         return CommitProbe(
-            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
             parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
         )
 

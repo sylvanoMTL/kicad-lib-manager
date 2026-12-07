@@ -824,7 +824,7 @@ def test_failed_migration_switch_shows_a_dialog(qtbot, make_dialog, tmp_path, di
         qtbot, make_dialog, tmp_path,
         commit_plan=lambda result, plan: cplan,
         probe_commit=lambda cplan, *, kicad_fp_dir=None, cancelled=None, git=None: CommitProbe(
-            state="offer_switch", reason="Custom is on a detached HEAD at abc1234.", head="abc1234" + "0" * 33,
+            state="offer_switch", reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.", head="abc1234" + "0" * 33,
             parent_dir=cplan.repo_root, parent_ok=True, parent_branch="main",
         ),
         switch_to_main=lambda cplan, **kw: SwitchOutcome(

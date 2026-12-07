@@ -65,18 +65,18 @@ def check_custom(custom_dir: Path, repo_root: Path, *, git: GitContext | None = 
         return Precheck(False, (Issue(Severity.ERROR, "migration.git_unavailable", ctx.text),), None, None, "")
 
     version = git_version(ctx)
-    if version is None or version < MIN_GIT_VERSION:
+    if version is None:
+        return _refuse("migration.git_old", gittexts.VERSION_UNKNOWN)
+    if version < MIN_GIT_VERSION:
         needed = ".".join(str(part) for part in MIN_GIT_VERSION)
-        found = ".".join(str(part) for part in version) if version else "unknown"
-        return _refuse("migration.git_old", f"git {needed} or newer is needed (found {found}).")
+        return _refuse("migration.git_old", gittexts.too_old(needed, ".".join(str(part) for part in version)))
 
     top = show_toplevel(ctx, custom_dir)
     if top is None or not _same_dir(top, custom_dir):
-        return _refuse("migration.not_git", "Custom is not a git work tree.")
+        return _refuse("migration.not_git", gittexts.NOT_A_REPOSITORY)
 
-    busy = busy_operation(ctx, custom_dir)
-    if busy:
-        return _refuse("migration.busy", f"{busy} is in progress in Custom.")
+    if busy_operation(ctx, custom_dir):
+        return _refuse("migration.busy", gittexts.UNFINISHED_STEP)
 
     if not identity_known(ctx, custom_dir):
         # one sentence for the import's Commit step, this refusal and the log: no opening words in front of it
@@ -85,7 +85,7 @@ def check_custom(custom_dir: Path, repo_root: Path, *, git: GitContext | None = 
     head = head_commit(ctx, custom_dir)
     branch = current_branch(ctx, custom_dir)
     if branch is None:
-        return _refuse("migration.detached", "Custom is on a detached HEAD.", head, None)
+        return _refuse("migration.detached", gittexts.MIGRATION_NOT_ON_A_BRANCH, head, None)
 
     changed = status_entries(ctx, custom_dir)
     if isinstance(changed, Issue):

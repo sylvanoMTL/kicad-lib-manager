@@ -49,8 +49,8 @@ FP_NEW = f"Footprints/{footprint_library_for(LIB)}.pretty/FP1.kicad_mod"
 SYM_FFC = f"Symbols/{FFC_LIB}.kicad_sym"
 SYM_USB = f"Symbols/{USB_LIB}.kicad_sym"
 STALE_REASON = (
-    "Custom's local main is behind origin/main and does not contain the checked-out commit {short}. "
-    "Update local main first, then commit the imported files by hand. Nothing was switched or committed."
+    "Your main is behind the remote's main and does not contain the commit Custom is on ({short}). "
+    "Nothing was switched or committed. Use Git > Pull to bring main up to date, then try again."
 )
 
 
@@ -139,8 +139,11 @@ def test_probe_detached_on_history_offers_switch(tmp_path):
 
     assert probe.state == "offer_switch"
     assert probe.main_ref == "refs/heads/main" and probe.main_ahead == 2
-    assert probe.branch is None
-    assert _short(repos) in probe.reason and "2 commits ahead" in probe.reason
+    assert probe.branch is None and probe.detached is True and probe.no_commits is False
+    assert probe.reason == (
+        f"Custom is not on a branch: it is on the old commit {_short(repos)}, which is part of main. "
+        "main is 2 commits ahead."
+    )
     assert probe.issues == ()
 
 
@@ -165,8 +168,10 @@ def test_probe_no_local_main_uses_origin_main(tmp_path):
 
     assert probe.state == "offer_switch"
     assert probe.main_ref == "refs/remotes/origin/main" and probe.main_ahead == 0
-    assert "origin/main's history" in probe.reason
-    assert "Switching creates a local main that tracks origin/main." in probe.reason
+    assert probe.reason == (
+        f"Custom is not on a branch: it is on the old commit {_short(repos)}, which is part of main. "
+        "main is 0 commits ahead. Switching creates a main in Custom that follows the remote's main."
+    )
 
 
 # -- detached HEAD: when it is refused -----------------------------------------
@@ -182,9 +187,11 @@ def test_probe_detached_off_history_refused(tmp_path):
 
     assert probe.state == "refused"
     assert probe.reason == (
-        f"Custom is on a detached HEAD at {_short(repos)} that is not on main's history. "
-        "Nothing was switched or committed."
+        f"Custom is not on a branch: it is on the old commit {_short(repos)}, which main does not contain. "
+        "Nothing was switched or committed. "
+        "Switch Custom back to main with a Git tool outside this app, then try again."
     )
+    assert probe.detached is True
     assert [(i.severity, i.code) for i in probe.issues] == [(Severity.WARNING, "commit.refused")]
 
 
@@ -216,7 +223,10 @@ def test_probe_no_main_refused(tmp_path):
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
 
     assert probe.state == "refused"
-    assert probe.reason == "Custom has no main branch (neither main nor origin/main exists)"
+    assert probe.reason == (
+        "Custom has no main branch, so there is nothing to switch to. "
+        "Create one with a Git tool outside this app, then try again."
+    )
     assert [i.code for i in probe.issues] == ["commit.refused"]
 
 
@@ -296,6 +306,7 @@ def test_switch_refuses_when_not_detached(tmp_path):
     outcome = commit_step.switch_to_main(plan, git=ctx)
 
     assert outcome.ok is False and [i.code for i in outcome.issues] == ["commit.refused"]
+    assert outcome.issues[0].text == "Commit refused: Custom is on branch main, so there is nothing to switch."
     assert not [argv for argv in calls if argv[6] == "switch"]
     assert _branch(repos) == "main"
 
@@ -348,8 +359,18 @@ def test_probe_git_missing_unavailable(tmp_path, monkeypatch):
     probe = commit_step.probe_commit(plan)
 
     assert probe.state == "unavailable"
-    assert probe.reason == "git was not found on PATH"
-    assert _issue_triples(probe) == _unavailable_issue("git was not found on PATH")
+    assert probe.reason == (
+        "Git was not found. Install Git for Windows from https://git-scm.com/download/win, then restart the app."
+    )
+    assert _issue_triples(probe) == _unavailable_issue(probe.reason)
+
+
+def test_git_problem_is_plain_for_a_missing_git_and_unchanged_for_other_issues():
+    missing = Issue(Severity.WARNING, "git.not_found", "git was not found on PATH")
+    inside = Issue(Severity.WARNING, "git.inside_repo", "the git found on PATH is inside the repository (x); it is not run")
+
+    assert commit_step._git_problem(missing) == gittexts.GIT_NOT_FOUND
+    assert commit_step._git_problem(inside) == inside.text
 
 
 @pytest.mark.slow
@@ -359,8 +380,18 @@ def test_probe_old_git_unavailable(tmp_path):
     probe = commit_step.probe_commit(_plan(repos), git=_answering({"--version": (0, b"git version 2.20.1\n")}))
 
     assert probe.state == "unavailable"
-    assert probe.reason == "git 2.25 or newer is needed (found 2.20.1)"
+    assert probe.reason == "Commits need Git 2.25 or newer; Git 2.20.1 was found. Update Git for Windows, then try again."
     assert _issue_triples(probe) == _unavailable_issue(probe.reason)
+
+
+@pytest.mark.slow
+@requires_git
+def test_probe_git_without_a_version_unavailable(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    probe = commit_step.probe_commit(_plan(repos), git=_answering({"--version": (1, b"")}))
+
+    assert probe.state == "unavailable"
+    assert probe.reason == "Git did not answer, so its version is not known. Reinstall Git for Windows, then restart the app."
 
 
 @pytest.mark.slow
@@ -384,11 +415,19 @@ def test_probe_uninitialised_custom_unavailable(tmp_path):
     probe = commit_step.probe_commit(plan, git=ctx)
 
     assert probe.state == "unavailable"
-    assert probe.reason == "Custom is not a git work tree"
+    assert probe.reason == (
+        "Custom is not a Git repository, so nothing can be committed there. "
+        "Create a new collection (Settings > Library Folder > New Library Collection...) "
+        "or open one whose Custom is set up for Git."
+    )
     assert _issue_triples(probe) == _unavailable_issue(probe.reason)
     assert not {argv[6] for argv in calls} & {"add", "reset", "commit", "switch"}
 
 
+UNFINISHED_IN_CUSTOM = (
+    "An earlier Git step was not finished in Custom. "
+    "Finish or cancel it with a Git tool outside this app, then try again."
+)
 BUSY_MARKERS = [
     ("MERGE_HEAD", "a merge", False),
     ("rebase-merge", "a rebase", True),
@@ -414,8 +453,9 @@ def test_probe_custom_busy_unavailable(tmp_path, marker, label, is_dir):
     probe = commit_step.probe_commit(plan, git=_ctx())
 
     assert probe.state == "unavailable"
-    assert probe.reason == f"{label} is in progress in Custom"
+    assert probe.reason == UNFINISHED_IN_CUSTOM  # whichever step it is, the words are the same
     assert _issue_triples(probe) == _unavailable_issue(probe.reason)
+    assert probe.branch == "main" and probe.head == _head(repos)  # the branch is read before the busy check
 
 
 @pytest.mark.slow
@@ -428,7 +468,7 @@ def test_probe_custom_real_merge_unavailable(tmp_path):
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
 
     assert probe.state == "unavailable"
-    assert probe.reason == "a merge is in progress in Custom"
+    assert probe.reason == UNFINISHED_IN_CUSTOM
 
 
 @pytest.mark.slow
@@ -587,14 +627,14 @@ def test_probe_parent_states(tmp_path):
     repos.git(repos.parent, "switch", "--detach")
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
     assert probe.state == "ready" and probe.parent_ok is False and probe.parent_mode == "gitlink"
-    assert probe.parent_reason == "the parent repo is on a detached HEAD"
+    assert probe.parent_reason == "the parent repository is not on a branch"
 
     # (c) a merge in the parent
     repos = make_superproject(tmp_path / "git_c")
     start_merge_conflict(repos, repos.parent, "README.md")
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
     assert probe.state == "ready" and probe.parent_ok is False and probe.parent_mode == "gitlink"
-    assert probe.parent_reason == "a merge is in progress in the parent repo"
+    assert probe.parent_reason == "an earlier Git step was not finished in the parent repository"
 
 
 @pytest.mark.slow
@@ -723,7 +763,7 @@ def test_probe_and_commit_in_linked_worktree(tmp_path):
     assert "worktrees" in merge_head.as_posix()
     merge_head.write_text(wt.git(wt.custom, "rev-parse", "HEAD"), encoding="utf-8")
     busy = commit_step.probe_commit(plan, git=_ctx())
-    assert busy.state == "unavailable" and busy.reason == "a merge is in progress in Custom"
+    assert busy.state == "unavailable" and busy.reason == UNFINISHED_IN_CUSTOM
     merge_head.unlink()
 
     outcome = commit_step.run_commit(plan, f"Add FP1 to {LIB}", True, git=_ctx())
@@ -1083,7 +1123,7 @@ def test_run_commit_refuses_detached_at_commit_time(tmp_path):
     outcome = commit_step.run_commit(plan, MESSAGE, False, expected_branch="main", git=ctx)
 
     issue = _single_error(outcome, "commit.refused")
-    assert issue.text == "Not committed: Custom is on a detached HEAD."
+    assert issue.text == "Nothing was committed: Custom is not on a branch. Switch it to main, then try again."
     assert outcome.custom_commit is None and _writes(calls) == []
 
 
@@ -1100,7 +1140,7 @@ def test_run_commit_refuses_parent_not_ok_before_commit(tmp_path):
 
     issue = _single_error(outcome, "commit.parent_unavailable")
     assert issue.text == (
-        "Not committed: the parent repo is on a detached HEAD. Untick the parent option to commit in Custom only."
+        "Not committed: the parent repository is not on a branch. Untick the parent option to commit in Custom only."
     )
     assert _head(repos) == before and _writes(calls) == []
     # the same state does not stop a Custom-only commit
@@ -1322,7 +1362,10 @@ def test_commit_timeout_reported(tmp_path):
     outcome = commit_step.run_commit(plan, MESSAGE, True, git=GitContext(Path(GIT), runner))
 
     issue = _single_error(outcome, "commit.custom_failed")
-    assert "did not finish within 300 s" in issue.text
+    assert issue.text == (
+        "Commit in Custom did not finish within 300 s; nothing was committed. "
+        "Close other programs that use Custom, then try again."
+    )
     assert _subcommands(calls).count("commit") == 1 and _subcommands(calls).count("reset") == 1
     assert _head(repos) == before
     assert f"?? {FP_NEW}" in repos.git(repos.custom, "status", "--porcelain=v1", "-uall").splitlines()
@@ -1342,7 +1385,14 @@ def _late_timeout_ctx():
     return GitContext(Path(GIT), runner), calls
 
 
-UNFINISHED = "Committed {short} in Custom, but git did not finish in time (a hook or signing step may still be running)"
+UNFINISHED = (
+    "Committed {short} in Custom, but Git did not finish in time. "
+    "Wait a moment, then open Git > History... to check that the commit is there."
+)
+UNFINISHED_FAILURE = (
+    "Committed {short} in Custom, but Git reported a problem afterwards (exit code {code}). "
+    "Open Git > History... to check that the commit is there."
+)
 
 
 @pytest.mark.slow
@@ -1370,6 +1420,24 @@ def test_commit_timeout_after_head_moved_reports_commit(tmp_path):
     parent_warning = next(i for i in outcome.issues if i.code == "commit.parent_not_started")
     assert parent_warning.severity is Severity.WARNING
     assert f"{outcome.manual_label} {outcome.manual_command}" in parent_warning.text
+
+
+@pytest.mark.slow
+@requires_git
+def test_commit_failure_after_head_moved_reports_commit_in_plain_words(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+
+    def runner(argv, **kwargs):
+        done = subprocess.run(argv, **kwargs)
+        if argv[6] == "commit" and "-F" in argv and "--pathspec-from-file=-" in argv:
+            return subprocess.CompletedProcess(argv, 3, stdout=done.stdout, stderr=done.stderr)  # a hook failed after the commit
+        return done
+
+    outcome = commit_step.run_commit(_plan(repos), MESSAGE, False, git=GitContext(Path(GIT), runner))
+
+    assert outcome.committed and not outcome.failed
+    (warning,) = [i for i in outcome.issues if i.code == "commit.custom_unfinished"]
+    assert warning.text == UNFINISHED_FAILURE.format(short=_short(repos), code=3)
 
 
 @pytest.mark.slow
@@ -1609,7 +1677,7 @@ def test_post_commit_file_check_reports_mismatch(tmp_path):
     assert outcome.custom_commit in issue.text or _short(repos) in issue.text
 
 
-ALREADY = "Already identical to HEAD, not in the commit: "
+ALREADY = "Already committed as they are, so not in this commit: "
 
 
 def _same_as_head(repos, rel=SYM_FFC):
@@ -1783,16 +1851,33 @@ def test_ahead_counts_and_not_pushed_lines(tmp_path):
     assert outcome.parent_upstream == "origin/main" and outcome.parent_ahead == 1
     infos = [i.text for i in outcome.issues if i.severity is Severity.INFO]
     assert infos == [
-        f"Not pushed {EM_DASH} Custom is 1 commit ahead of origin/main (as last fetched)",
-        f"Not pushed {EM_DASH} the parent repo is 1 commit ahead of origin/main (as last fetched)",
+        "Not pushed: 1 commit waits. Use Git > Push to send it.",
+        "Not pushed: push the parent repository with a Git tool outside this app.",
     ]
 
     other = make_superproject(tmp_path / "git_b")
     other.git(other.custom, "switch", "-c", "feature/z")
     alone = commit_step.run_commit(_plan(other), MESSAGE, False, git=_ctx())
     assert [i.text for i in alone.issues if i.severity is Severity.INFO] == [
-        f"Not pushed {EM_DASH} feature/z in Custom has no upstream"
+        "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
     ]
+
+
+@pytest.mark.parametrize(
+    ("ahead", "text"),
+    [
+        (None, "Not pushed: Custom has no remote yet. Set one with Git > Remote..."),
+        (1, "Not pushed: 1 commit waits. Use Git > Push to send it."),
+        (2, "Not pushed: 2 commits wait. Use Git > Push to send them."),
+    ],
+)
+def test_not_pushed_sentence_counts_commits(ahead, text):
+    upstream = None if ahead is None else ("origin/main", ahead)
+
+    assert commit_step._not_pushed(upstream).text == text
+    assert commit_step._not_pushed(upstream, parent=True).text == (
+        "Not pushed: push the parent repository with a Git tool outside this app."
+    )
 
 
 @pytest.mark.slow
@@ -1811,7 +1896,7 @@ def test_pre_import_diff_head_vs_backup(tmp_path):
     content = commit_step.pre_import_diff(plan, SYM_FFC, git=_ctx())
 
     assert content.kind == "diff"
-    assert content.title == f"Custom/{SYM_FFC} - HEAD vs before this import"
+    assert content.title == f"Custom/{SYM_FFC} - last commit vs before this import"
     lines = content.body.splitlines()
     assert any(line.startswith("-") and not line.startswith("---") for line in lines)
     assert any(line.startswith("+") and "; edited before the import" in line for line in lines)
@@ -2166,7 +2251,7 @@ def test_changed_diff_added_file_shows_head_against_now(tmp_path):
 
     content = commit_step.changed_diff(added, other, git=_ctx())
 
-    assert content.kind == "diff" and content.title == f"Custom/{other} - HEAD vs now"
+    assert content.kind == "diff" and content.title == f"Custom/{other} - last commit vs now"
     assert any(line.startswith("+") and "a fix wrote this" in line for line in content.body.splitlines())
 
 
@@ -2184,15 +2269,17 @@ def test_combined_view_holds_both_sections():
     from kicad_lib_manager.importer.content import ContentText
 
     a = ContentText("X - as installed vs now", "X", "-a\n+b", "diff")
-    b = ContentText("X - HEAD vs before this import", "X", "The file matched HEAD before this import.", "unchanged")
+    b = ContentText(
+        "X - last commit vs before this import", "X", "The file matched the last commit before this import.", "unchanged"
+    )
 
     both = commit_step.combined_view(a, b)
 
     assert both.title == "X - changed since install and before this import"
     assert both.header == "X"
     assert both.body == (
-        "X - as installed vs now\n\n-a\n+b\n\nX - HEAD vs before this import\n\n"
-        "The file matched HEAD before this import."
+        "X - as installed vs now\n\n-a\n+b\n\nX - last commit vs before this import\n\n"
+        "The file matched the last commit before this import."
     )
     assert both.kind == "diff"
 
