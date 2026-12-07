@@ -1167,3 +1167,344 @@ def test_backup_stamp_is_utc(hand_layout, monkeypatch):
 
     assert result.ok, result.issues
     assert result.backup_dir.name.startswith("20260329-013000")
+
+
+# -- deletes in the one transaction (Phase 22, plan 07: Delete Part and Replace Part) -----------------------------
+
+OLD_FOOTPRINT = b"(footprint OLD1)"
+OLD_MODEL = b"OLD STEP MODEL BYTES"
+
+
+def _delete_plan(layout: RepoLayout) -> tuple[InstallPlan, Path, Path]:
+    """_hand_plan (three writes) plus two delete operations of files that exist: a footprint and a 3D model."""
+    plan = _hand_plan(layout, new_library=False)
+    old_footprint = layout.footprints_dir / f"{footprint_library_for(LIB)}.pretty" / "OLD1.kicad_mod"
+    old_model = layout.models_dir / "OLD2.step"
+    old_footprint.write_bytes(OLD_FOOTPRINT)
+    old_model.write_bytes(OLD_MODEL)
+    deletes = (
+        FileOp("delete", old_footprint, base_sha256=_sha(OLD_FOOTPRINT)),
+        FileOp("delete", old_model, base_sha256=_sha(OLD_MODEL)),
+    )
+    return dataclasses.replace(plan, ops=(*plan.ops, *deletes)), old_footprint, old_model
+
+
+def test_a_delete_operation_needs_a_hash_and_no_content(tmp_path):
+    with pytest.raises(ValueError):
+        FileOp("delete", tmp_path / "x.step")
+    with pytest.raises(ValueError):
+        FileOp("delete", tmp_path / "x.step", data=b"x", base_sha256=_sha(b"x"))
+
+
+def test_delete_ops_are_backed_up_removed_and_reported(hand_layout, tmp_path):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert result.ok, result.issues
+    assert result.removed == (old_footprint, old_model)
+    assert old_footprint not in result.touched and old_model not in result.touched
+    assert not old_footprint.exists() and not old_model.exists()
+    assert (hand_layout.models_dir / "X.stp").exists()
+    # each deleted file is in the backup folder, byte for byte
+    assert (result.backup_dir / "OLD1.kicad_mod_backup_1").read_bytes() == OLD_FOOTPRINT
+    assert (result.backup_dir / "OLD2.step_backup_1").read_bytes() == OLD_MODEL
+
+
+def test_deletes_run_after_every_write(hand_layout, tmp_path):
+    plan, _, _ = _delete_plan(hand_layout)
+    messages = []
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk", progress=lambda message, current, total: messages.append(message))
+
+    assert result.ok, result.issues
+    assert messages == ["Writing X.stp", "Writing FP.kicad_mod", f"Writing {LIB}.kicad_sym", "Deleting OLD1.kicad_mod", "Deleting OLD2.step"]
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_delete_plan_failure_at_each_write_puts_everything_back(n, hand_layout, tmp_path, snapshot, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    before = snapshot(hand_layout.custom_dir)
+    state = _flaky_writes(monkeypatch, fail_on=n)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert state["failed"] and not result.ok
+    assert _codes(_errors(result.issues)) == ["fs.write_failed", "install.rolled_back"]
+    assert result.touched == () and result.removed == ()
+    assert old_footprint.read_bytes() == OLD_FOOTPRINT and old_model.read_bytes() == OLD_MODEL
+    assert snapshot(hand_layout.custom_dir) == before
+
+
+def _flaky_deletes(monkeypatch, fail_on: int) -> dict:
+    """Make the fail_on-th delete fail as a refused unlink does; the deletes before it really happen."""
+    real = applier._unlink_with_retry
+    state = {"calls": 0, "failed": False}
+
+    def flaky(path):
+        state["calls"] += 1
+        if state["calls"] == fail_on:
+            state["failed"] = True
+            return Issue(Severity.ERROR, "install.delete_failed", f"{path.name} could not be deleted (injected)")
+        return real(path)
+
+    monkeypatch.setattr(applier, "_unlink_with_retry", flaky)
+    return state
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_delete_plan_failure_at_each_delete_puts_everything_back(n, hand_layout, tmp_path, snapshot, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    before = snapshot(hand_layout.custom_dir)
+    state = _flaky_deletes(monkeypatch, fail_on=n)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert state["failed"] and not result.ok
+    assert _codes(_errors(result.issues)) == ["install.delete_failed", "install.rolled_back"]
+    assert result.touched == () and result.removed == ()
+    # the first delete really happened for n=2 and is undone, byte for byte
+    assert old_footprint.read_bytes() == OLD_FOOTPRINT and old_model.read_bytes() == OLD_MODEL
+    assert snapshot(hand_layout.custom_dir) == before
+    assert not list(hand_layout.custom_dir.rglob("*.tmp"))
+    assert (result.backup_dir / "OLD1.kicad_mod_backup_1").read_bytes() == OLD_FOOTPRINT
+    assert (result.backup_dir / "OLD2.step_backup_1").read_bytes() == OLD_MODEL
+
+
+def test_a_failed_restore_of_a_deleted_file_is_reported_with_the_backup_folder(hand_layout, tmp_path, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    _flaky_deletes(monkeypatch, fail_on=2)
+    real = fsutil.atomic_write_bytes
+
+    def write(path, data, **kwargs):
+        if Path(path) == old_footprint:  # the undo of the first delete
+            return Issue(Severity.ERROR, "fs.write_failed", "injected")
+        return real(path, data, **kwargs)
+
+    monkeypatch.setattr(fsutil, "atomic_write_bytes", write)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert "install.rollback_failed" in _codes(result.issues)
+    leftover = next(i for i in result.issues if i.code == "install.rollback_failed")
+    assert "OLD1.kicad_mod" in leftover.text and str(result.backup_dir) in leftover.text
+    assert (result.backup_dir / "OLD1.kicad_mod_backup_1").read_bytes() == OLD_FOOTPRINT
+    assert old_model.read_bytes() == OLD_MODEL
+
+
+def test_a_file_another_program_holds_is_in_use_and_everything_is_put_back(hand_layout, tmp_path, snapshot, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    before = snapshot(hand_layout.custom_dir)
+    monkeypatch.setattr(applier, "DELETE_RETRY_DELAYS", (0.0, 0.0))
+    real_unlink = Path.unlink
+    attempts = []
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "OLD2.step":
+            attempts.append(self)
+            raise PermissionError(13, "in use")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    (error, rolled) = _errors(result.issues)
+    assert error.code == "install.in_use" and error.text.startswith("OLD2.step is in use and could not be deleted")
+    assert rolled.code == "install.rolled_back"
+    assert len(attempts) == 3  # one per retry delay and the last try
+    assert snapshot(hand_layout.custom_dir) == before
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a file another handle has open")
+def test_a_file_held_open_by_another_handle_is_in_use(hand_layout, tmp_path, snapshot, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    before = snapshot(hand_layout.custom_dir)
+    monkeypatch.setattr(applier, "DELETE_RETRY_DELAYS", (0.0,))
+
+    with open(old_model, "rb"):
+        result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert "install.in_use" in _codes(_errors(result.issues))
+    assert snapshot(hand_layout.custom_dir) == before
+
+
+def _delete_only(layout: RepoLayout, path: Path, data: bytes = b"x") -> tuple[InstallPlan, tuple[FileOp, ...]]:
+    ops = (FileOp("delete", path, base_sha256=_sha(data)),)
+    return dataclasses.replace(_hand_plan(layout, new_library=True), ops=ops, new_symbol_lib=False, symbol_names=()), ops
+
+
+def test_a_delete_through_a_junction_inside_custom_is_refused_before_any_backup(hand_layout, tmp_path, snapshot):
+    real_folder = hand_layout.models_dir / "real"
+    real_folder.mkdir()
+    (real_folder / "x.step").write_bytes(b"x")
+    link = hand_layout.models_dir / "linked"
+    _link_dir(link, real_folder)
+    plan, _ = _delete_only(hand_layout, link / "x.step")
+    before = snapshot(hand_layout.custom_dir)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert _codes(_errors(result.issues)) == ["install.link_refused"]
+    assert snapshot(hand_layout.custom_dir) == before
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_that_resolves_outside_custom_is_refused_and_the_outside_file_stays(hand_layout, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "precious.txt").write_bytes(b"precious")
+    link = hand_layout.models_dir / "out"
+    _link_dir(link, outside)
+    plan, _ = _delete_only(hand_layout, link / "precious.txt", b"precious")
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert "install.path_outside_custom" in _codes(_errors(result.issues))
+    assert (outside / "precious.txt").read_bytes() == b"precious"
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_with_a_dot_dot_in_its_path_is_refused_even_when_it_lands_inside_custom(hand_layout, tmp_path):
+    (hand_layout.models_dir / "sub").mkdir()
+    target = hand_layout.models_dir / "x.step"
+    target.write_bytes(b"x")
+    plan, _ = _delete_only(hand_layout, hand_layout.models_dir / "sub" / ".." / "x.step")
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert "install.path_outside_custom" in _codes(_errors(result.issues))
+    assert target.read_bytes() == b"x"
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_whose_file_is_a_link_is_refused(hand_layout, tmp_path, monkeypatch):
+    target = hand_layout.models_dir / "x.step"
+    target.write_bytes(b"x")
+    plan, _ = _delete_only(hand_layout, target)
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: True if self.name == "x.step" else real(self))
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert _codes(_errors(result.issues)) == ["install.link_refused"]
+    assert target.read_bytes() == b"x"
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_whose_file_changed_is_stale_before_any_backup(hand_layout, tmp_path, snapshot):
+    plan, old_footprint, _ = _delete_plan(hand_layout)
+    old_footprint.write_bytes(OLD_FOOTPRINT + b" edited")
+    before = snapshot(hand_layout.custom_dir)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert _codes(_errors(result.issues)) == ["install.stale_plan"]
+    assert snapshot(hand_layout.custom_dir) == before
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_whose_file_vanished_is_stale(hand_layout, tmp_path):
+    plan, _, old_model = _delete_plan(hand_layout)
+    old_model.unlink()
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert _codes(_errors(result.issues)) == ["install.stale_plan"]
+    assert not (tmp_path / "bk").exists()
+
+
+def test_a_delete_whose_file_changes_right_before_it_is_stale_and_everything_is_put_back(hand_layout, tmp_path):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    state, progress = _change_before_write(plan, "delete", lambda: old_footprint.write_bytes(b"someone else's change"))
+    original_library = plan.symbol_lib_path.read_bytes()
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk", progress=progress)
+
+    assert state["ran"] == 1 and not result.ok
+    assert _codes(_errors(result.issues)) == ["install.stale_plan", "install.rolled_back"]
+    assert old_footprint.read_bytes() == b"someone else's change"  # the other program's file is never touched
+    assert old_model.read_bytes() == OLD_MODEL
+    assert plan.symbol_lib_path.read_bytes() == original_library
+    assert not (hand_layout.models_dir / "X.stp").exists()
+
+
+def test_a_deleted_path_that_is_back_after_the_check_is_an_error_and_is_undone(hand_layout, tmp_path, monkeypatch):
+    plan, old_footprint, old_model = _delete_plan(hand_layout)
+    real = applier.verify.verify_install
+
+    def bring_it_back(checked):
+        old_model.write_bytes(b"came back")
+        return real(checked)
+
+    monkeypatch.setattr(applier.verify, "verify_install", bring_it_back)
+
+    result = apply_plan(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok
+    assert _codes(_errors(result.issues)) == ["install.still_there", "install.rolled_back"]
+    assert old_footprint.read_bytes() == OLD_FOOTPRINT and old_model.read_bytes() == OLD_MODEL
+
+
+def test_run_ops_asks_the_last_question_before_the_backup_folder_is_made(hand_layout, tmp_path, snapshot):
+    old = hand_layout.models_dir / "OLD.step"
+    old.write_bytes(OLD_MODEL)
+    ops = (FileOp("delete", old, base_sha256=_sha(OLD_MODEL)),)
+    before = snapshot(hand_layout.custom_dir)
+    seen = []
+
+    def refuse():
+        seen.append((tmp_path / "bk").exists())
+        return Issue(Severity.WARNING, "delete.in_use_now", "Another part now uses OLD.step.")
+
+    done = applier.run_ops(hand_layout, ops, library=LIB, backup_root=tmp_path / "bk", before_first_write=refuse)
+
+    assert seen == [False] and not done.ok
+    assert _codes(done.issues) == ["delete.in_use_now"]
+    assert not (tmp_path / "bk").exists()  # a refusal leaves no backup folder
+    assert snapshot(hand_layout.custom_dir) == before
+
+
+def test_run_ops_undoes_everything_and_reports_an_unexpected_error_in_the_check(hand_layout, tmp_path, snapshot):
+    old = hand_layout.models_dir / "OLD.step"
+    old.write_bytes(OLD_MODEL)
+    ops = (FileOp("delete", old, base_sha256=_sha(OLD_MODEL)),)
+    before = snapshot(hand_layout.custom_dir)
+
+    def explode():
+        raise RuntimeError("injected")
+
+    done = applier.run_ops(hand_layout, ops, library=LIB, backup_root=tmp_path / "bk", check=explode)
+
+    assert not done.ok
+    assert _codes(done.issues) == ["install.unexpected", "install.rolled_back"]
+    assert snapshot(hand_layout.custom_dir) == before
+    assert (done.backup_dir / "OLD.step_backup_1").read_bytes() == OLD_MODEL
+
+
+def test_the_undo_of_a_delete_writes_the_file_back_under_its_on_disk_spelling(hand_layout, tmp_path, monkeypatch):
+    listed = hand_layout.models_dir / "OLD.STEP"
+    listed.write_bytes(OLD_MODEL)
+    second = hand_layout.models_dir / "second.step"
+    second.write_bytes(b"second")
+    ops = (
+        FileOp("delete", hand_layout.models_dir / "old.step", base_sha256=_sha(OLD_MODEL), listed_path=listed),
+        FileOp("delete", second, base_sha256=_sha(b"second")),
+    )
+    _flaky_deletes(monkeypatch, fail_on=2)
+
+    done = applier.run_ops(hand_layout, ops, library=LIB, backup_root=tmp_path / "bk")
+
+    assert not done.ok
+    assert "OLD.STEP" in os.listdir(hand_layout.models_dir)
+    assert "old.step" not in os.listdir(hand_layout.models_dir)
+    assert listed.read_bytes() == OLD_MODEL and second.read_bytes() == b"second"

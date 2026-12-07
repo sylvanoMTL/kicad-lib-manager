@@ -150,6 +150,29 @@ def build_commit_plan(
         seen_rel.add(rel)
         display = _posix_relative(spelled, repo_root) or spelled.as_posix()
         files.append(CommitFile(rel, display, path, op.kind, expected, op.base_sha256, installed=op.data))
+    # The files a `delete` operation took away: the commit removes them (deleted), each with the hash it had before
+    seen_removed: set[Path] = set()
+    for path in result.removed:
+        path = Path(path)
+        if path in seen_removed:
+            continue
+        seen_removed.add(path)
+        op = ops.get(path)
+        shown = _posix_relative(path, repo_root) or path.as_posix()
+        if op is None or op.kind != "delete" or op.base_sha256 is None:
+            issues.append(Issue(Severity.ERROR, "commit.unknown_file", f"{shown} was deleted but is not part of the install plan"))
+            continue
+        spelled = _disk_spelling(op.listed_path if op.listed_path is not None else path, custom_dir)
+        resolved = spelled.resolve()
+        if not resolved.is_relative_to(custom_real):
+            issues.append(Issue(Severity.ERROR, "commit.outside_custom", f"{shown} is outside {custom_rel}; it is not committed"))
+            continue
+        rel = _posix_relative(spelled, custom_dir) or resolved.relative_to(custom_real).as_posix()
+        if rel in seen_rel:
+            continue
+        seen_rel.add(rel)
+        display = _posix_relative(spelled, repo_root) or spelled.as_posix()
+        files.append(CommitFile(rel, display, path, kind_of(rel), "", op.base_sha256, deleted=True))
     files.sort(key=lambda f: (f.display.casefold(), f.display))
     overwrite = any(
         c.kind == "symbol" and c.resolution is not None and c.resolution.action == "overwrite"

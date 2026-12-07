@@ -594,3 +594,73 @@ def test_parent_only_preview_falls_back_to_head_without_pairs():
 def test_subject_of():
     assert commit_plan.subject_of("\n\n  Add X  \nbody") == "Add X"
     assert commit_plan.subject_of("   ") == ""
+
+
+# -- removed files (Phase 22, plan 07: the files a delete operation took away) ---------------------------------------
+
+
+def delete_op(path: Path, data: bytes) -> FileOp:
+    return FileOp("delete", path, base_sha256=sha(data))
+
+
+def test_removed_files_become_deleted_entries_sorted_with_the_written_ones(install):
+    old_model = install.layout.models_dir / "OLD.step"
+    old_footprint = install.pretty / "OLD.kicad_mod"
+    ops = (*install.ops, delete_op(old_model, b"old model"), delete_op(old_footprint, b"old footprint"))
+    result = replace(install.result(), removed=(old_model, old_footprint))
+
+    cplan = commit_plan.build_commit_plan(result, make_plan(install.layout, ops), vendor_label="Custom", today=TODAY)
+
+    assert cplan.issues == ()
+    assert [f.rel for f in cplan.files] == [
+        "3DModels/OLD.step",
+        "3DModels/P1.step",
+        f"Footprints/{FP_LIB}.pretty/FP1.kicad_mod",
+        f"Footprints/{FP_LIB}.pretty/OLD.kicad_mod",
+        f"Symbols/{LIB}.kicad_sym",
+    ]
+    removed = {f.rel: f for f in cplan.files if f.deleted}
+    assert set(removed) == {"3DModels/OLD.step", f"Footprints/{FP_LIB}.pretty/OLD.kicad_mod"}
+    entry = removed["3DModels/OLD.step"]
+    assert entry.expected_sha256 == "" and entry.base_sha256 == sha(b"old model")
+    assert entry.kind == "model" and entry.display == "Custom/3DModels/OLD.step" and entry.installed is None
+    assert removed[f"Footprints/{FP_LIB}.pretty/OLD.kicad_mod"].kind == "footprint"
+    assert not any(f.deleted for f in cplan.files if f.rel.endswith(("P1.step", "FP1.kicad_mod", ".kicad_sym")))
+
+
+def test_a_removed_path_without_a_delete_operation_is_unknown(install):
+    stray = install.layout.models_dir / "STRAY.step"
+    result = replace(install.result(), removed=(stray, install.model))  # a written file is no delete either
+
+    cplan = commit_plan.build_commit_plan(result, install.plan(), vendor_label="Custom", today=TODAY)
+
+    assert [i.code for i in cplan.issues] == ["commit.unknown_file", "commit.unknown_file"]
+    assert all(i.severity is Severity.ERROR for i in cplan.issues)
+    assert not any(f.deleted for f in cplan.files)
+
+
+def test_a_removed_path_outside_custom_is_never_committed(install, tmp_path):
+    outside = tmp_path / "elsewhere" / "x.step"
+    ops = (*install.ops, delete_op(outside, b"x"))
+    result = replace(install.result(), removed=(outside,))
+
+    cplan = commit_plan.build_commit_plan(result, make_plan(install.layout, ops), vendor_label="Custom", today=TODAY)
+
+    assert [i.code for i in cplan.issues] == ["commit.outside_custom"]
+    assert not any(f.deleted for f in cplan.files)
+
+
+def test_a_removed_path_is_listed_once(install):
+    old_model = install.layout.models_dir / "OLD.step"
+    ops = (*install.ops, delete_op(old_model, b"old model"))
+    result = replace(install.result(), removed=(old_model, old_model))
+
+    cplan = commit_plan.build_commit_plan(result, make_plan(install.layout, ops), vendor_label="Custom", today=TODAY)
+
+    assert [f.rel for f in cplan.files].count("3DModels/OLD.step") == 1
+
+
+def test_a_result_without_removed_files_plans_what_it_did_before(install):
+    cplan = install.commit_plan()
+
+    assert not any(f.deleted for f in cplan.files) and cplan.issues == ()
