@@ -715,3 +715,28 @@ def test_a_line_added_under_the_result_is_tinted_by_its_level_and_shows_no_addre
     # the lines are readable, not collapsed to an empty box (the picture of the first version showed that)
     qtbot.waitUntil(lambda: all(label.height() >= label.fontMetrics().height() for label in labels), timeout=3000)
     assert labels[0].height() >= 2 * labels[0].fontMetrics().height()  # the long sentence wraps onto a second line
+
+
+def test_a_complete_update_that_git_did_not_end_normally_shows_the_success_then_the_warning_and_what_git_said(qtbot, make_pull):
+    warned = gitsync.SyncOutcome(
+        gitsync.PULLED, Severity.SUCCESS, "Pulled 1 commit from example.com. 3 files changed in Custom.", HOST, "main", 0, 0,
+        "b" * 40, files=("a.step",), output=("error: the script failed",), note=gittexts.UPDATE_WARNING,
+    )
+    dialog = make_pull(PullStep(warned, applies=False, hold=False))
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "✓ Pulled 1 commit from example.com. 3 files changed in Custom."
+    assert dialog.extra_lines() == [
+        "⚠ The update is complete, but Git did not end normally afterwards. Press Show to see what it said."
+    ]
+    assert dialog._output.toPlainText() == "error: the script failed"
+
+
+def test_an_update_that_could_not_be_put_back_is_an_error_block_that_names_the_files(qtbot, make_pull):
+    halfway = gitsync.SyncOutcome(
+        gitsync.UPDATE_HALFWAY, Severity.ERROR, gittexts.update_halfway(["Symbols/A.kicad_sym"]), HOST, "main", 0, 2,
+        "b" * 40, files=("Symbols/A.kicad_sym",),
+    )
+    dialog = make_pull(PullStep(halfway, applies=False, hold=False))
+    ended(qtbot, dialog)
+    assert dialog._heading.text().startswith("✖ The update stopped halfway and these files could not be put back: Symbols/A.kicad_sym.")
+    assert theme.ERROR_TINT in dialog._heading.styleSheet() and dialog.extra_lines() == []

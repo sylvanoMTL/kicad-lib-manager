@@ -354,9 +354,13 @@ PULL_UNDONE = (
 )
 UPDATE_WARNING = "The update is complete, but Git did not end normally afterwards. Press Show to see what it said."
 UPDATE_HALFWAY_BRANCH = (
-    "The update stopped halfway, and the app could not move Custom back to where it was. "
-    "Your own files were not touched. Close any other Git program that uses Custom, "
-    "look at Git > History..., then press Git > Pull again."
+    "The update stopped halfway, and the app could not move Custom back to where it was, so it stays on the newer commit "
+    "and some files may differ from it. Your own files were not touched. Close any other Git program that uses Custom, "
+    "then look at Git > Commit Changes... and Git > History... before you go on."
+)
+UPDATE_HALFWAY_OPEN = (
+    "The update stopped halfway, and Git still has an unfinished step open in Custom. Your own files were not touched. "
+    "Finish or cancel that step with a Git tool outside this app (GitHub Desktop, for example), then try again."
 )
 
 

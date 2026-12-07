@@ -3215,6 +3215,8 @@ class MainWindow(QMainWindow):
         else:
             level = "info"
         self._log.log(outcome.text, level)
+        if outcome.note and outcome.kind == gitsync.PULLED:  # a complete update that Git did not end well (the window shows it)
+            self._log.log(outcome.note, "warning")
         sync = self._sync_dialog
         is_pull = outcome.kind in gitsync.PULL_KINDS or (sync is not None and sync.action == gittexts.STEP_PULL)
         if getattr(outcome, "uncertain", False):
@@ -3236,14 +3238,48 @@ class MainWindow(QMainWindow):
     def _after_pull(self, outcome):
         """A Pull ended, whatever its outcome (UI-SPEC section 2): read again what Custom holds that is not committed.
 
-        When files of Custom changed (a good update, or one that stopped after writing some) Custom is read again quietly
-        first, so the trees show the new parts with the ticks kept; its end counts again. Nothing is read again for a
-        refusal that wrote nothing, and nothing here contacts the remote.
+        When files of Custom changed (a good update, or one that stopped halfway with files it could not put back) Custom is
+        read again quietly first, so the trees show the new parts with the ticks kept; its end counts again, and then the
+        lines that follow an update are added (the parts that no longer pass the atomic rule, the wrong checkout). Nothing
+        is read again for a refusal, a failure that was undone or an update that wrote nothing, but the count is read
+        again for every one of them, and nothing here contacts the remote.
         """
-        if outcome.kind == gitsync.UPDATE_FAILED or (outcome.kind == gitsync.PULLED and outcome.files):
-            self._rescan_own()  # its end counts again what Custom holds that is not committed
+        if outcome.kind == gitsync.UPDATE_HALFWAY or (outcome.kind == gitsync.PULLED and outcome.files):
+            before = self._failing_parts()
+            dialog = self._sync_dialog
+            self._rescan_own(on_done=lambda: self._add_lines_after_pull(outcome, before, dialog))
         else:
             self._refresh_git_state()
+
+    def _failing_parts(self) -> dict[tuple[str, str], str]:
+        """{(library path, part name): part name} of every part of an atomic library that fails the rule, in the last scan."""
+        result = self._scan_result
+        if result is None:
+            return {}
+        return {
+            (lib.rel_path, entry.name): entry.name
+            for lib in result.symbol_libs if lib.atomic for entry in lib.symbols if entry.failing
+        }
+
+    def _add_lines_after_pull(self, outcome, before, dialog):
+        """After the read of Custom that follows an update: the parts that fail the atomic rule now and did not before (a
+        footprint or 3D model the other side deleted while a part still uses it), then the wrong-checkout sentence (D-26).
+
+        Nothing is undone for them. The lines go to the log and, while the step window of this Pull is still open, under
+        its result; a window that was closed gets the log only.
+        """
+        after = self._failing_parts()
+        names = sorted({name for key, name in after.items() if key not in before}, key=str.casefold)
+        shown = dialog if dialog is not None and self._sync_dialog is dialog else None
+        if names:
+            text = gittexts.parts_no_longer_pass(len(names), names)
+            self._log.log(text, "warning")
+            if shown is not None:
+                shown.add_result_line(text, Severity.WARNING)
+        if outcome.kind == gitsync.PULLED:
+            text = self._check_checkout("install")  # logs the sentence itself
+            if text and shown is not None:
+                shown.add_result_line(text, Severity.WARNING)
 
     def _on_sync_closed(self):
         self._sync_dialog = None

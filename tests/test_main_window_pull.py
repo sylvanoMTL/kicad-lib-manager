@@ -14,7 +14,7 @@ from collectionfixtures import make_collection
 from kicad_lib_manager import gitstate, gittexts, gitsync, main_window
 from kicad_lib_manager.collection import Source
 from kicad_lib_manager.gitstate import GitState
-from kicad_lib_manager.models import Issue, ScanResult, Severity, SymbolLibrary
+from kicad_lib_manager.models import Issue, ScanResult, Severity, SymbolEntry, SymbolLibrary, Violation
 from kicad_lib_manager.settings import scan_cache_file
 from kicad_lib_manager.widgets.git_step_dialog import SyncCore
 
@@ -36,6 +36,10 @@ IN_THE_WAY = outcome(gitsync.UNCOMMITTED, Severity.ERROR, gittexts.pull_uncommit
 BOTH = outcome(gitsync.SAME_FILE, Severity.ERROR, gittexts.pull_same_file(HOST, ["Symbols/A.kicad_sym"]), ahead=1, behind=2,
                files=("Symbols/A.kicad_sym",))
 FAILED = outcome(gitsync.UPDATE_FAILED, Severity.ERROR, gittexts.PULL_UNDONE, ahead=0, behind=2)
+HALFWAY = outcome(gitsync.UPDATE_HALFWAY, Severity.ERROR, gittexts.update_halfway(["Symbols/A.kicad_sym"]), ahead=0, behind=2,
+                  files=("Symbols/A.kicad_sym",))
+COMBINED = outcome(gitsync.PULLED, Severity.SUCCESS, gittexts.pulled_combined(HOST, 1, 1, 2), ahead=2, behind=0,
+                   files=("Symbols/A.kicad_sym", "3DModels/c.step"))
 NOT_REACHABLE = gitsync.SyncOutcome(
     gittexts.NOT_REACHABLE, Severity.ERROR, gittexts.network_failure(gittexts.NOT_REACHABLE, "pull", HOST), HOST,
 )
@@ -76,12 +80,21 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read):
     fp_dir.mkdir()
     world = SimpleNamespace(
         libraries=["Atomic_A"], scans=0, own_scans=0, progress_windows=0, hold_scan=None, hold_own=None, own_answer=None,
-        own_args=[],
+        own_args=[], parts={},
     )
 
     def libraries():
+        """The scan: a library with parts (world.parts: {nickname: [(part, fails the atomic rule)]}) is an atomic one."""
+
+        def entries(name):
+            return [
+                SymbolEntry(part, violations=[Violation("footprint", "No footprint")] if fails else [])
+                for part, fails in world.parts.get(name, ())
+            ]
+
         return ScanResult(symbol_libs=[
-            SymbolLibrary(nickname=name, rel_path=f"Custom/Symbols/{name}.kicad_sym", source="Custom")
+            SymbolLibrary(nickname=name, rel_path=f"Custom/Symbols/{name}.kicad_sym", source="Custom",
+                          atomic=name in world.parts, symbols=entries(name))
             for name in world.libraries
         ])
 
@@ -269,12 +282,142 @@ def test_after_a_pull_the_next_push_and_pull_read_the_new_counts(qtbot, make_win
     assert window._act_push.text() == "&Push" and not window._act_push.isEnabled()
 
 
-def test_a_failed_update_reads_custom_again_because_files_may_have_changed(qtbot, make_window, monkeypatch):
+def test_an_update_that_stopped_halfway_reads_custom_again_because_files_are_not_as_they_were(qtbot, make_window, monkeypatch):
     window = make_window()
-    pressed(qtbot, window, FakePull(FAILED, applies=True), monkeypatch)
+    pressed(qtbot, window, FakePull(HALFWAY, applies=True), monkeypatch)
     settled(qtbot, window)
     assert (make_window.world.own_scans, make_window.world.scans, make_window.world.progress_windows) == (1, 0, 0)
+    assert HALFWAY.text in log_lines(window)
+
+
+def test_an_update_that_was_undone_reads_the_count_again_but_not_custom(qtbot, make_window, monkeypatch, _no_git_state_read):
+    window = make_window()
+    reads = len(_no_git_state_read.calls)
+    pressed(qtbot, window, FakePull(FAILED, applies=True), monkeypatch)
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert (make_window.world.own_scans, make_window.world.scans) == (0, 0)  # Custom is as before: nothing to read
+    assert len(_no_git_state_read.calls) == reads + 1  # the count of what is not committed is read again
     assert gittexts.PULL_UNDONE in log_lines(window)
+
+
+def test_a_combine_reads_custom_again_and_the_count_is_read_again(qtbot, make_window, monkeypatch, _no_git_state_read):
+    window = make_window()
+    reads = len(_no_git_state_read.calls)
+    dialog = pressed(qtbot, window, FakePull(COMBINED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    assert make_window.world.own_scans == 1 and len(_no_git_state_read.calls) == reads + 1
+    assert dialog._heading.text() == "✓ " + COMBINED.text
+    assert window._sync_counts == gitstate.SyncCounts(HOST, "main", TIP, 2, 0)  # the combining commit waits for a push
+    assert window._act_push.text() == "&Push (2 commits)" and window._act_push.isEnabled()
+
+
+def spy_log(window):
+    lines = []
+    real = window._log.log
+
+    def log(text, level="info", *args, **kwargs):
+        lines.append((text, level))
+        return real(text, level, *args, **kwargs)
+
+    window._log.log = log
+    return lines
+
+
+def test_a_part_that_no_longer_passes_the_atomic_rule_after_the_update_is_named_and_not_one_that_failed_before(
+    qtbot, make_window, monkeypatch
+):
+    world = make_window.world
+    world.parts = {"Atomic_A": [("LM324N", False), ("OLD-FAILING", True), ("FINE", False)]}
+    window = make_window()
+    lines = spy_log(window)
+    # the other side deleted a footprint that LM324N uses: the scan after the update finds it failing
+    world.parts = {"Atomic_A": [("LM324N", True), ("OLD-FAILING", True), ("FINE", False)]}
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    sentence = (
+        "After this update 1 part no longer passes the atomic rule: LM324N. Open Libraries > Check Atomic Parts... to see why."
+    )
+    assert dialog.extra_lines() == ["⚠ " + sentence]
+    assert (sentence, "warning") in lines
+    assert "OLD-FAILING" not in sentence
+
+
+def test_several_parts_are_named_in_the_same_line_and_nothing_is_undone(qtbot, make_window, monkeypatch):
+    world = make_window.world
+    world.parts = {"Atomic_A": [(f"P{n}", False) for n in range(7)]}
+    window = make_window()
+    world.parts = {"Atomic_A": [(f"P{n}", True) for n in range(7)]}
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    (line,) = dialog.extra_lines()
+    assert line.startswith("⚠ After this update 7 parts no longer pass the atomic rule: P0, P1, P2, P3, P4 and 2 more.")
+    assert dialog._heading.text() == "✓ " + PULLED.text  # the update itself stays a success
+
+
+def test_no_atomic_line_when_nothing_got_worse_and_none_for_a_pull_that_changed_no_file(qtbot, make_window, monkeypatch):
+    world = make_window.world
+    world.parts = {"Atomic_A": [("OLD-FAILING", True)]}
+    window = make_window()
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    assert dialog.extra_lines() == []
+    dialog.close()
+    qtbot.waitUntil(lambda: window._sync_dialog is None, timeout=10000)
+    window._drop_sync_counts()  # the next press is a new question
+    world.parts = {"Atomic_A": [("OLD-FAILING", True), ("NEW", True)]}
+    dialog = pressed(qtbot, window, FakePull(NOTHING), monkeypatch)
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert dialog.extra_lines() == [] and make_window.world.own_scans == 1  # nothing was read again for it
+
+
+def write_wrong_checkout(tmp_path, window):
+    base = main_window.CHECKOUT_CONFIG_BASE
+    folder = base / "10.0"
+    folder.mkdir(parents=True, exist_ok=True)
+    elsewhere = tmp_path / "the_folder_kicad_reads"
+    (folder / "kicad_common.json").write_text(
+        '{"environment": {"vars": {"KICAD_LIB_GITHUB": "' + str(elsewhere).replace("\\", "/") + '"}}}', encoding="utf-8"
+    )
+
+
+def test_the_wrong_checkout_sentence_follows_a_pull_that_changed_files_and_never_an_unchanged_custom(
+    qtbot, make_window, monkeypatch, tmp_path
+):
+    window = make_window()
+    lines = spy_log(window)
+    write_wrong_checkout(tmp_path, window)
+    dialog = pressed(qtbot, window, FakePull(NOTHING), monkeypatch)
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert dialog.extra_lines() == [] and not [text for text, _level in lines if text.startswith("KiCad reads its libraries")]
+    dialog.close()
+    qtbot.waitUntil(lambda: window._sync_dialog is None, timeout=10000)
+    window._drop_sync_counts()  # the next press is a new question
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    (line,) = dialog.extra_lines()
+    assert line.startswith("⚠ KiCad reads its libraries from ") and "this app is working on" in line
+    assert [level for text, level in lines if text.startswith("KiCad reads its libraries")] == ["warning"]
+
+
+def test_the_lines_go_to_the_log_only_when_the_step_window_was_closed_before_the_read_ended(
+    qtbot, make_window, monkeypatch, tmp_path
+):
+    world = make_window.world
+    world.parts = {"Atomic_A": [("LM324N", False)]}
+    window = make_window()
+    lines = spy_log(window)
+    write_wrong_checkout(tmp_path, window)
+    world.parts = {"Atomic_A": [("LM324N", True)]}
+    world.hold_own = threading.Event()
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    qtbot.waitUntil(lambda: window._own_worker is not None, timeout=10000)
+    dialog.close()
+    qtbot.waitUntil(lambda: window._sync_dialog is None, timeout=10000)
+    world.hold_own.set()
+    settled(qtbot, window)
+    assert any(text.startswith("After this update 1 part no longer passes") for text, _level in lines)
+    assert any(text.startswith("KiCad reads its libraries") for text, _level in lines)
+    assert dialog.extra_lines() == []  # the window was gone: nothing was added to it
 
 
 @pytest.mark.parametrize("answer", [NOTHING, IN_THE_WAY, BOTH, NOT_REACHABLE], ids=["nothing", "in the way", "both", "failure"])
@@ -526,3 +669,49 @@ def test_rescan_own_with_the_real_scan_keeps_a_catalog_librarys_libraries_and_ti
     assert ticked(window, "Alpha") is True and ticked(window, "Atomic_Pulled") is False
     assert [issue for issue in window._scan_result.issues if "Alpha" in issue.text] == before
     assert "Rescanned Custom: no warnings" in log_lines(window) or any(line.startswith("Rescanned Custom:") for line in log_lines(window))
+
+
+@pytest.mark.parametrize("deleted", ["footprint", "3D model"])
+def test_a_footprint_or_model_the_other_side_deleted_while_a_part_uses_it_is_named_by_the_real_atomic_check(
+    qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read, deleted
+):
+    """No stand-in for the scan: the atomic check itself finds the part whose footprint or 3D model is gone."""
+    from customfixtures import atomic_lib, atomic_part, write_fake_kicad
+    from installfixtures import vendor_footprint
+    from zipfixtures import STEP_BYTES
+
+    from kicad_lib_manager.importer.plan import MODEL_DIR_VAR
+
+    config_base = tmp_path / "kicad_cfg"
+    config_base.mkdir()
+    footprints, _models = write_fake_kicad(tmp_path)
+    root = make_collection(tmp_path / "lib")
+    custom = root / "Custom"
+    pretty = custom / "Footprints" / "Atomic_Footprints.pretty"
+    pretty.mkdir(parents=True, exist_ok=True)
+    (custom / "3DModels").mkdir(parents=True, exist_ok=True)
+    (pretty / "PULLED-FP.kicad_mod").write_bytes(vendor_footprint("PULLED-FP", models=(f"{MODEL_DIR_VAR}/PULLED-FP.step",)))
+    (custom / "3DModels" / "PULLED-FP.step").write_bytes(STEP_BYTES)
+    part = atomic_part("LM324N", replace={"Footprint": "Atomic_Footprints:PULLED-FP"})
+    (custom / "Symbols").mkdir(parents=True, exist_ok=True)
+    (custom / "Symbols" / "Atomic_Pulled.kicad_sym").write_bytes(atomic_lib((part,)))
+    make_project(tmp_path / "project")
+    monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
+    monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: footprints)
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda repo_root, **kwargs: [])
+    monkeypatch.setattr(main_window, "kicad_running", lambda: [])
+    _no_git_state_read.answer = READY
+    window = main_window.MainWindow(root, Source.CHOSEN)
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window._worker is None and window._git_state_task is None, timeout=60000)
+    assert window._failing_parts() == {}  # the part passes before the update
+    # the update the other side made: it deleted the footprint (or its 3D model) while this part still uses it
+    victim = pretty / "PULLED-FP.kicad_mod" if deleted == "footprint" else custom / "3DModels" / "PULLED-FP.step"
+    victim.unlink()
+
+    dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
+    settled(qtbot, window)
+    assert dialog.extra_lines() == [
+        "⚠ After this update 1 part no longer passes the atomic rule: LM324N. "
+        "Open Libraries > Check Atomic Parts... to see why."
+    ]

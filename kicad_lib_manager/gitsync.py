@@ -1095,6 +1095,8 @@ def _undo(git: SyncGit, prepared: Prepared, tip: str, rec: _Record) -> None:
     that commit); the added paths leave Git's list of files and, when they were not on the disk before, the disk (with the
     folders the update created); the other paths are checked out from `rec.before`, one by one when the whole fails.
     Only the paths of the update are touched: the user's own changed, staged and untracked files are never in these lists.
+    When the branch cannot be moved back the files are left as they are: Custom then stays on the newer commit, a state
+    Git understands, instead of an old copy of the files under a new commit that a later commit would record by mistake.
     """
     ctx, custom = prepared.ctx, prepared.custom
     if gitops.busy_operation(ctx, custom) == "a merge":
@@ -1102,6 +1104,8 @@ def _undo(git: SyncGit, prepared: Prepared, tip: str, rec: _Record) -> None:
     current = gitops.head_commit(ctx, custom)
     if current != rec.before and gitops.current_branch(ctx, custom) == rec.branch and _is_the_update(ctx, custom, rec, tip, current):
         _apply(git, "update-ref", [f"refs/heads/{rec.branch}", rec.before, current], repo=custom)
+    if gitops.head_commit(ctx, custom) != rec.before:
+        return
     added = [path for letter, path in rec.changes if letter == "A"]
     if added:
         _apply(git, "reset", ["-q", rec.before, *_PATHS_FROM_STDIN], repo=custom, paths=added)
@@ -1165,8 +1169,11 @@ def _after_update(
     _undo(git, prepared, tip, rec)
     on_before, differing = _differences(ctx, custom, rec)
     if not on_before:
-        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.UPDATE_HALFWAY_BRANCH, host, branch, *kept,
-                           files=tuple(differing), output=output)
+        if gitops.head_commit(ctx, custom) == rec.before and gitops.busy_operation(ctx, custom) is not None:
+            text = gittexts.UPDATE_HALFWAY_OPEN  # the commit is back, but Git still holds the combine open
+        else:
+            text = gittexts.UPDATE_HALFWAY_BRANCH
+        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, text, host, branch, *kept, files=(), output=output)
     if differing:
         return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.update_halfway(differing), host, branch, *kept,
                            files=tuple(differing), output=output)

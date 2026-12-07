@@ -2010,3 +2010,30 @@ def test_the_git_page_explains_push_in_plain_words_and_says_what_it_does_not_sen
     assert "Push" in table and table.index("Check Remote") < table.index("Push") < table.index("Remote...")
     assert "Parts that are not committed are not sent" in table
     assert "Push never waits either" in table
+
+
+def test_the_git_page_explains_pull_the_combine_the_same_file_refusal_the_undo_and_the_lines_after_it():
+    """Plan 22-17: the Pull row and paragraphs, in plain words (no merge, no conflict jargon beyond the words the window uses)."""
+    section = _section_text("git", "Remote, push and pull")
+    for text in (
+        "Git → Pull", "It applies only clean updates", "contacts GitHub only when you press it",
+        "Custom moves forward to what GitHub holds", "nothing is committed",
+        "your own changes that are not committed stay as they are",
+        "Pulled 1 commit from github.com. 3 files changed in Custom.", "Pull (1 commit)", "Nothing to pull",
+        "combines them in one new commit named Combine changes from github.com", "Git → Git Name and Email...",
+        "Your own commits are never rewritten", "Git → Push sends yours afterwards",
+        "nothing is changed: the app never mixes two versions of a KiCad library file",
+        "no library file ever holds conflict marks", "for example GitHub Desktop", "then press Check Remote",
+        "differ only by capital letters", "a file and a folder of the same name",
+        "puts Custom back exactly as it was before the pull, the branch included",
+        "your own files that are not committed or not tracked are never touched", "names it and says what to do",
+        "Cancel works while the app contacts GitHub", "cannot be stopped halfway",
+        "Custom is read again and your ticks stay", "no longer passes the atomic rule", "nothing is undone for them",
+        "naming both folders", "another program has open (KiCad, for example)",
+    ):
+        assert text in section, text
+    table = _page_text("git")
+    table = table[table.index("The Git menu"):table.index("Committing your changes")]
+    assert table.index("Push") < table.index("Pull") < table.index("Remote...")
+    assert "Pull (1 commit)" in table and "Pull waits like Commit Changes..." in table
+    assert "while the Commit Changes window is open" in table
