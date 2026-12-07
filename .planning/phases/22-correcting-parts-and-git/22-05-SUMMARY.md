@@ -19,7 +19,7 @@ affects: [22-06, 22-07, 22-09, 22-11, 22-18, delete-part, replace-part, commit-c
 actuals:
   tokens: 18900
   tasks: 2
-  commits: 2
+  commits: 4
 
 tech-stack:
   added: []
@@ -102,9 +102,9 @@ coverage:
 duration: 70min
 completed: 2026-12-07
 status: complete
-commits: 2
+commits: 4
 plan_head_before: 82c02acf124239fe646e040d6a16632f2cde8cc7
-plan_head_after: 7c949c9c78898ab6ea3b3e80016dab11bbb4537f
+plan_head_after: 930e2b9 (the follow-up fix; the commit that records this line follows it)
 ---
 
 # Phase 22 Plan 05: Who Uses a File, and the Deleted-File Rule of the Gate Summary
@@ -236,4 +236,4 @@ For later plans: nothing in the signatures changed. `skip` for a nested library 
 - Created files exist: importer/usage.py, tests/test_usage.py.
 - Commits 3b7dff6 and 7c949c9 are on `main` and ancestors of HEAD; `git rev-list --count 82c02ac..HEAD` was 2 before the docs commit.
 - Acceptance: `grep -c` of the four functions in usage.py prints 4; `commit.still_used` appears in commit_gate.py; `def _linking_symbols` is gone from planner.py (0); `def reason_rows` and `def not_checked` in pending.py (2).
-- Quick gate: 6990 passed, 4 skipped (skip budget 10). Slow and plan modules with `--full`: test_usage, test_commit_gate, test_commit_deletions, test_migration_commit, test_pending_git, test_importer_layering, test_plain_language 111 passed; test_commit_changes_git, test_pending_git, test_commit_step, test_commit_panel 238 passed; test_commit_gate serial 42 passed.
+- Quick gate: 6990 passed, 4 skipped (skip budget 10); after the follow-up fix 7006 passed, 4 skipped; the touched modules with `--full` 588 passed. Slow and plan modules with `--full`: test_usage, test_commit_gate, test_commit_deletions, test_migration_commit, test_pending_git, test_importer_layering, test_plain_language 111 passed; test_commit_changes_git, test_pending_git, test_commit_step, test_commit_panel 238 passed; test_commit_gate serial 42 passed.
