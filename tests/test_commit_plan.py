@@ -664,3 +664,71 @@ def test_a_result_without_removed_files_plans_what_it_did_before(install):
     cplan = install.commit_plan()
 
     assert not any(f.deleted for f in cplan.files) and cplan.issues == ()
+
+
+# ── The replace message (Phase 22, D-16) ────────────────────────────────────────────────────
+
+
+def _replace_plan(install, *removed: tuple[str, str, bytes]):
+    """A replace of P1 that also deleted the given files (a footprint or a model: folder, name, old bytes)."""
+    ops = list(install.ops)
+    paths = []
+    for folder, name, data in removed:
+        path = (install.pretty if folder == "footprint" else install.layout.models_dir) / name
+        ops.append(delete_op(path, data))
+        paths.append(path)
+    plan = replace(make_plan(install.layout, ops), replace_skip=(LIB, "P1"))
+    return plan, replace(install.result(), removed=tuple(paths))
+
+
+def test_a_replace_says_replace_and_names_the_removed_files(install):
+    plan, result = _replace_plan(install, ("footprint", "SOIC-8_old.kicad_mod", b"old fp"), ("model", "LM324N_old.step", b"old model"))
+
+    cplan = commit_plan.build_commit_plan(result, plan, vendor_label="Ultra Librarian", today=TODAY)
+
+    assert cplan.replaced and cplan.removed == ("SOIC-8_old.kicad_mod", "LM324N_old.step")
+    assert commit_plan.default_message(cplan) == (
+        f"Replace P1 in {LIB}\n"
+        "\n"
+        "Symbol: P1\n"
+        f"Footprint: {FP_LIB}:FP1\n"
+        "3D model: P1.step\n"
+        "Removed: SOIC-8_old.kicad_mod, LM324N_old.step\n"
+        "\n"
+        "Import-Vendor: Ultra Librarian\n"
+        "Import-Package: ul_P1.zip\n"
+        "Import-Date: 2026-10-22"
+    )
+
+
+def test_a_replace_that_removed_nothing_has_no_removed_line(install):
+    plan, result = _replace_plan(install)
+
+    cplan = commit_plan.build_commit_plan(result, plan, vendor_label="V", today=TODAY)
+
+    message = commit_plan.default_message(cplan)
+    assert message.splitlines()[0] == f"Replace P1 in {LIB}" and "Removed:" not in message
+
+
+def test_a_replace_wins_over_the_update_verb(install):
+    conflict = Conflict("symbol:P1", "symbol", "P1", "existing", resolution=Resolution("overwrite"))
+    plan, result = _replace_plan(install)
+    plan = replace(plan, conflicts=(conflict,))
+
+    cplan = commit_plan.build_commit_plan(result, plan, vendor_label="V", today=TODAY)
+
+    assert cplan.overwrite and commit_plan.default_message(cplan).splitlines()[0] == f"Replace P1 in {LIB}"
+
+
+def test_a_plain_install_keeps_its_message_and_marks_nothing_replaced(install):
+    cplan = install.commit_plan()
+
+    assert not cplan.replaced and cplan.removed == ()
+    assert "Removed:" not in commit_plan.default_message(cplan)
+    assert commit_plan.default_message(cplan).splitlines()[0] == f"Add P1 to {LIB}"
+
+
+def test_a_removed_name_is_cleaned_like_every_other_line(install):
+    cplan = replace(install.commit_plan(), replaced=True, removed=("A.kicad_mod", "B\nsecond line.step"))
+
+    assert "Removed: A.kicad_mod, B second line.step\n" in commit_plan.default_message(cplan)

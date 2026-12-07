@@ -132,6 +132,7 @@ ALLOWED: dict[str, set[str]] = {
         "importer.kicad_cli",
         "importer.verify",
         "importer.layout",
+        "importer.usage",
     },
     # Phase 5 Qt-free helpers. importer.preview is created by plan 05-01; form, content and downloads
     # are forward registrations for plans 05-05, 05-06 and 05-07 (layering_errors only checks modules
@@ -205,6 +206,29 @@ ALLOWED: dict[str, set[str]] = {
         "importer.package",
         "importer.applier",
         "importer.usage",
+        "importer.commit_plan",
+    },
+    # Phase 22 Replace Part: plans with build_plan (importer.planner), decides overwrite or rename from who uses the old
+    # files (importer.usage) and reads the old part and its files through the helpers Delete Part shares (importer.delete_part).
+    # importer.fieldrules, importer.verify, counts, fsutil and sexpr are forward registrations for plan 22-11.
+    "importer.replace": {
+        "models",
+        "gitops",
+        "changes",
+        "counts",
+        "fsutil",
+        "kicad_files",
+        "sexpr",
+        "importer.plan",
+        "importer.planner",
+        "importer.candidate",
+        "importer.layout",
+        "importer.usage",
+        "importer.fieldrules",
+        "importer.verify",
+        "importer.package",
+        "importer.stems",
+        "importer.delete_part",
         "importer.commit_plan",
     },
     # Phase 22 pending changes by part: reads git status through gitops and decides with the gate's footprint reader

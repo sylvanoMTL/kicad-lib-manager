@@ -212,6 +212,18 @@ class InstallPlan:
     footprint_target: str = "shared"
     generated_text: PartText = PartText()
     part_text: PartText = PartText()
+    # The default names (before any rename) of this install's symbols that the target library already holds
+    installed_symbols: tuple[str, ...] = ()
+    # Phase 22, Replace Part: every footprint and 3D model file the replace deletes or overwrites in place because only
+    # the replaced part uses it. apply_plan asks who uses each of them once more right before the backup folder is made.
+    sole_use: tuple[Path, ...] = ()
+    # (library, part) of the part this plan replaces, in the form usage.users_after takes as `skip`; empty for an import
+    replace_skip: tuple[str, ...] = ()
+
+    @property
+    def is_replace(self) -> bool:
+        """True when the plan replaces an installed part (Phase 22) instead of adding one."""
+        return bool(self.replace_skip)
 
     @property
     def footprint_link(self) -> str | None:

@@ -55,6 +55,8 @@ class CommitPlan:
     issues: tuple[Issue, ...]
     message: str | None = None  # a plan-supplied commit message; default_message returns it as-is when set (MIG-04)
     pending: bool = False  # built from `git status` (Commit Changes): every file already differs from HEAD, so no per-file HEAD reads
+    replaced: bool = False  # the install replaced an installed part (Phase 22, D-16): the subject says Replace
+    removed: tuple[str, ...] = ()  # the names of the footprint and 3D model files a replace deleted, for the Removed: line
 
 
 def sanitize_line(text: str) -> str:
@@ -194,6 +196,8 @@ def build_commit_plan(
         overwrite=overwrite,
         backup_dir=result.backup_dir,
         issues=tuple(issues),
+        replaced=plan.is_replace,
+        removed=tuple(Path(path).name for path in result.removed) if plan.is_replace else (),
     )
 
 
@@ -316,7 +320,9 @@ def default_message(cplan: CommitPlan) -> str:
     footprint = sanitize_line(cplan.footprint or "")
     model = sanitize_line(cplan.model or "")
     package = sanitize_line(cplan.package or "")  # the base name only: never a path (T-06-18)
-    if cplan.overwrite:
+    if cplan.replaced:
+        subject = f"Replace {symbol} in {library}"
+    elif cplan.overwrite:
         subject = f"Update {symbol} in {library}"
     elif cplan.new_library:
         subject = f"Add {symbol} to new library {library}"
@@ -329,6 +335,8 @@ def default_message(cplan: CommitPlan) -> str:
         body.append(f"Footprint: {footprint}")
     if model:
         body.append(f"3D model: {model}")
+    if cplan.removed:
+        body.append(f"Removed: {', '.join(sanitize_line(name) for name in cplan.removed)}")
     trailers = [f"Import-Vendor: {sanitize_line(cplan.vendor) or 'Unknown vendor'}"]
     if package:
         trailers.append(f"Import-Package: {package}")

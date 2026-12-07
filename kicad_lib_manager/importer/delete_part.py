@@ -200,7 +200,7 @@ def _refuse(code: str, text: str, severity: Severity = Severity.WARNING) -> Issu
     return Issue(severity, code, text)
 
 
-def _is_link(path: Path) -> bool:
+def is_link(path: Path) -> bool:
     is_junction = getattr(os.path, "isjunction", lambda p: False)
     try:
         return path.is_symlink() or is_junction(path)
@@ -215,7 +215,7 @@ def _listing(folder: Path) -> list[str] | None:
         return None
 
 
-def _find(folder: Path, name: str) -> Path | None:
+def find_entry(folder: Path, name: str) -> Path | None:
     """The entry of folder called name: the exact spelling first, else letter case ignored.
 
     None when it is absent, when two entries differ only by case and none is exact, or when the folder cannot be
@@ -230,7 +230,7 @@ def _find(folder: Path, name: str) -> Path | None:
     return folder / folded[0] if len(folded) == 1 else None
 
 
-def _read(path: Path) -> bytes | None:
+def read_capped(path: Path) -> bytes | None:
     """The bytes of a file; None when it cannot be read or is over the size cap."""
     try:
         with open(path, "rb") as handle:
@@ -240,7 +240,7 @@ def _read(path: Path) -> bytes | None:
     return None if len(data) > MAX_KICAD_TEXT_BYTES else data
 
 
-def _sha(data: bytes) -> str:
+def sha256_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
@@ -262,16 +262,16 @@ def _locate_library(layout: RepoLayout, rel_path: str, part: str) -> tuple[Path,
         return _refuse("delete.not_own", not_own_text(name or rel_path))
     current = layout.custom_dir
     for piece in parts:
-        found = _find(current, piece)
+        found = find_entry(current, piece)
         if found is None:
             return _refuse("delete.not_found", not_in_text(part, name[: -len(_SYMBOL_SUFFIX)]))
         current = found
-    if _is_link(current) or applier.link_on_path(current, layout.custom_dir) or not current.is_file():
+    if is_link(current) or applier.link_on_path(current, layout.custom_dir) or not current.is_file():
         return _refuse("delete.link", link_text(name))
     return current, current.relative_to(layout.custom_dir).as_posix()
 
 
-def _footprint_file(layout: RepoLayout, link: str) -> tuple[Path, str, str] | Issue | None:
+def footprint_file(layout: RepoLayout, link: str) -> tuple[Path, str, str] | Issue | None:
     """The footprint file a Footprint link names inside Custom/Footprints, with its library and name; None when there is none.
 
     Only a `.pretty` folder directly in Custom/Footprints is looked at, and the file only in its exact listing.
@@ -280,24 +280,24 @@ def _footprint_file(layout: RepoLayout, link: str) -> tuple[Path, str, str] | Is
     library, colon, name = link.partition(":")
     if not colon or not library or not name:
         return None
-    pretty = _find(layout.footprints_dir, library + _PRETTY_SUFFIX)
+    pretty = find_entry(layout.footprints_dir, library + _PRETTY_SUFFIX)
     if pretty is None or not pretty.is_dir():
         return None
-    found = _find(pretty, name + _FOOTPRINT_SUFFIX)
+    found = find_entry(pretty, name + _FOOTPRINT_SUFFIX)
     if found is None or not found.is_file():
         return None
-    if _is_link(pretty) or _is_link(found) or _is_link(layout.footprints_dir):
+    if is_link(pretty) or is_link(found) or is_link(layout.footprints_dir):
         return _refuse("delete.link", link_text(found.name))
     return found, library, name
 
 
-def _model_files(layout: RepoLayout, footprint: Path) -> tuple[list[Path], bool] | Issue:
+def model_files(layout: RepoLayout, footprint: Path) -> tuple[list[Path], bool] | Issue:
     """The 3D model files in Custom/3DModels that the footprint links, and whether the footprint could be read.
 
     Only a link of the form ${CUSTOM_3DMODEL_DIR}/<file name> is followed, and the file is found in the exact listing
     of the folder; any other path (KiCad's own models, a project path, a sub folder) is left alone.
     """
-    data = _read(footprint)
+    data = read_capped(footprint)
     loaded = kicad_files.parse_bytes(data, footprint.name, max_nodes=MAX_KICAD_TEXT_NODES) if data is not None else None
     ref = kicad_files.footprint_name(loaded.root) if isinstance(loaded, kicad_files.LoadedFile) else None
     if ref is None:
@@ -311,17 +311,17 @@ def _model_files(layout: RepoLayout, footprint: Path) -> tuple[list[Path], bool]
         wanted = text[len(prefix):]
         if not wanted or "/" in wanted:
             continue
-        path = _find(layout.models_dir, wanted)
+        path = find_entry(layout.models_dir, wanted)
         if path is None or not path.is_file():
             continue
-        if _is_link(path) or _is_link(layout.models_dir):
+        if is_link(path) or is_link(layout.models_dir):
             return _refuse("delete.link", link_text(path.name))
         if path not in found:
             found.append(path)
     return found, True
 
 
-def _is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, block: str) -> bool:
+def is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, block: str) -> bool:
     """True when the last commit of Custom holds this very part (the same text); False when it does not or Git cannot say."""
     if ctx is None:
         return False
@@ -343,7 +343,7 @@ def _is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: st
     return ref is not None and kicad_files.block_text(loaded.source.text, ref.node) == block
 
 
-def _git_context(layout: RepoLayout, git: GitContext | None) -> GitContext | None:
+def git_context(layout: RepoLayout, git: GitContext | None) -> GitContext | None:
     if git is not None:
         return git
     found = gitops.find_git(layout.repo_root)
@@ -381,7 +381,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         return found
     lib_path, rel = found
     library = lib_path.name[: -len(_SYMBOL_SUFFIX)]
-    data = _read(lib_path)
+    data = read_capped(lib_path)
     loaded = kicad_files.parse_bytes(data, lib_path.name, max_nodes=MAX_KICAD_TEXT_NODES) if data is not None else None
     if data is None or isinstance(loaded, Issue) or loaded is None:
         return _refuse("delete.unreadable", unreadable_text(part, library), Severity.ERROR)
@@ -397,7 +397,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         return _refuse("delete.base", base_of_text(part, dependants))
     others = [other for other in symbols if other is not ref]
     last_part = not others
-    base_sha = _sha(data)
+    base_sha = sha256_of(data)
 
     new_data: bytes | None = None
     if not last_part:
@@ -415,7 +415,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
 
     index = {symbol.name: symbol for symbol in symbols}
     link = usage.footprint_of(ref, index)
-    located = _footprint_file(layout, link) if link else None
+    located = footprint_file(layout, link) if link else None
     if isinstance(located, Issue):
         return located
 
@@ -429,7 +429,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         fp_path, fp_library, fp_name = located
         fp_users = usage.users_after(layout, [fp_path], overrides, skip=skip)[fp_path]
         fp_goes = not fp_users.in_use
-        models = _model_files(layout, fp_path)
+        models = model_files(layout, fp_path)
         if isinstance(models, Issue):
             return models
         model_paths, readable = models
@@ -466,7 +466,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         )
 
     block = kicad_files.block_text(loaded.source.text, ref.node)
-    uncommitted = not _is_committed(_git_context(layout, git), layout, rel, part, block)
+    uncommitted = not is_committed(git_context(layout, git), layout, rel, part, block)
     return DeletePlan(
         layout=layout,
         library=library,
@@ -605,7 +605,7 @@ def delete_commit_plan(result: DeleteResult, *, today: date | None = None) -> Co
             if op.path in removed:
                 files.append(CommitFile(rel, display, op.path, kind_of(rel), "", op.base_sha256, deleted=True))
         elif op.data is not None and op.path in result.written:
-            files.append(CommitFile(rel, display, op.path, "symbol_lib", _sha(op.data), op.base_sha256, installed=op.data))
+            files.append(CommitFile(rel, display, op.path, "symbol_lib", sha256_of(op.data), op.base_sha256, installed=op.data))
     files.sort(key=lambda f: (f.display.casefold(), f.display))
     return CommitPlan(
         repo_root=layout.repo_root,

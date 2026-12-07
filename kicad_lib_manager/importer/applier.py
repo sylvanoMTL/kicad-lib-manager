@@ -19,7 +19,7 @@ from typing import NamedTuple, Protocol
 
 from .. import fsutil
 from ..models import Issue, Severity
-from . import kicad_cli, verify
+from . import kicad_cli, usage, verify
 from .layout import RepoLayout
 from .plan import FileOp, InstallPlan, InstallResult
 
@@ -403,6 +403,34 @@ def apply_plan(
     return _transaction(plan, backup_root, progress)
 
 
+def _ask_sole_use(plan: InstallPlan) -> Callable[[], Issue | None]:
+    """The last question of a replace (T-22-61), asked before the backup folder is made.
+
+    Every footprint and 3D model the replace deletes or overwrites in place (plan.sole_use) was decided on the
+    ground that only the replaced part uses it. The plan's hashes cover only the planned files, so a part in
+    another library that began to use one of them since is seen only by asking again, against the disk, in the
+    state the replace leaves: the planned bytes in place, the planned deletions gone, the replaced part left out.
+    A user, or anything that cannot be read, refuses with nothing written and no backup folder.
+    """
+
+    def ask() -> Issue | None:
+        overrides: dict[Path, bytes | None] = {}
+        for op in plan.ops:
+            if op.kind == "delete":
+                overrides[op.path] = None
+            elif op.data is not None:
+                overrides[op.path] = op.data
+        skip = (plan.replace_skip[0], plan.replace_skip[1]) if len(plan.replace_skip) == 2 else None
+        found = usage.users_after(plan.layout, list(plan.sole_use), overrides, skip=skip)
+        for path in plan.sole_use:
+            users = found[path]
+            if users.in_use:
+                return Issue(Severity.WARNING, "replace.in_use_now", usage.now_used_text(path.name, users))
+        return None
+
+    return ask
+
+
 def _transaction(plan: InstallPlan, backup_root: Path | None, progress: Callable | None) -> InstallResult:
     """Run the plan's operations through run_ops with the KiCad load check before and the install's own verify after."""
     symbol_index = next((i for i, op in enumerate(plan.ops) if op.kind == "symbol_lib"), None)
@@ -418,6 +446,7 @@ def _transaction(plan: InstallPlan, backup_root: Path | None, progress: Callable
         library=plan.library,
         backup_root=backup_root,
         progress=progress,
+        before_first_write=_ask_sole_use(plan) if plan.sole_use else None,
         load_check=load_check,
         check=lambda: verify.verify_install(plan),
         unexpected_text="The install stopped unexpectedly",

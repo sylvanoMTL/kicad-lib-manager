@@ -1356,6 +1356,8 @@ def build_plan(
         link = f"{stems.SHARED_FOOTPRINT_LIBRARY}:{linked}"
         filters = " ".join(final_fps)
     existing_syms = {} if target is None else {ref.name: ref for ref in find_symbols(target.root)}
+    # The default names of this unit that the library already holds, before any rename is applied (Replace Part)
+    installed_symbols = tuple(new_names[ref.name] for ref in unit if new_names[ref.name] in existing_syms)
 
     def plain(text: str) -> str:
         return fsutil.normalize_eol(text, "\n")
@@ -1575,4 +1577,14 @@ def build_plan(
         footprint_target=options.footprint_target,
         generated_text=PartText(rendered.keywords[0], generated_description, generated_fp_tags),
         part_text=PartText(rendered.keywords[1], written_description, written_fp_tags),
+        installed_symbols=installed_symbols,
     )
+
+
+def default_symbol_name(candidate: ImportCandidate, options: InstallOptions) -> str | None:
+    """The name the chosen symbol takes when no rename is applied: the vendor name, cleaned. None when no symbol is chosen."""
+    symbol, _footprints, _model, _problems = _select(candidate, options)
+    if symbol is None:
+        return None
+    checked = sanitize_name(symbol.name)
+    return None if any(i.code == "naming.empty" for i in checked.issues) else checked.sanitized

@@ -1837,3 +1837,59 @@ def test_resolution_unknown_action_is_refused(tmp_path):
     assert plan.blocked
     assert "install.bad_resolution" in _codes(plan)
     assert [c.resolution for c in plan.conflicts] == [None]
+
+
+# -- installed_symbols: the names the target library already holds (Phase 22, Replace Part) ------------------------
+
+
+def test_installed_symbols_is_empty_for_a_new_part(tmp_path):
+    layout = _target_layout(tmp_path, V6)
+
+    plan = _plan(tmp_path, layout, ToolContext())
+
+    assert not plan.blocked, plan.issues
+    assert plan.installed_symbols == ()
+
+
+def test_installed_symbols_names_an_identical_part(tmp_path):
+    layout = _target_layout(tmp_path, V6)
+    _install(tmp_path, layout)
+
+    plan = _plan(tmp_path, layout, ToolContext())
+
+    assert plan.is_noop
+    assert plan.installed_symbols == (VENDOR,)
+
+
+def test_installed_symbols_names_a_different_part_with_the_same_name(tmp_path):
+    layout = _clashing_layout(tmp_path, footprint=False, model=False)
+
+    plan = _plan(tmp_path, layout, ToolContext())
+
+    assert [c.key for c in plan.unresolved_conflicts] == [SYM_KEY]
+    assert plan.installed_symbols == (VENDOR,)
+
+
+def test_installed_symbols_keeps_the_default_name_when_the_part_is_renamed(tmp_path):
+    layout = _clashing_layout(tmp_path, footprint=False, model=False)
+
+    plan = _plan(tmp_path, layout, ToolContext(), options=_with({SYM_KEY: _res("rename")}))
+
+    assert plan.symbol_names == ("PART_2",)
+    assert plan.installed_symbols == (VENDOR,)
+
+
+def test_installed_symbols_of_a_refused_plan_is_empty(tmp_path):
+    layout = _target_layout(tmp_path, V6, (VENDOR,))
+
+    plan = _plan(tmp_path, layout, ToolContext(), options=InstallOptions(library="IC_SubCategory_TI"))
+
+    assert plan.blocked and plan.installed_symbols == ()
+
+
+def test_default_symbol_name_is_the_cleaned_vendor_name(tmp_path):
+    layout = _target_layout(tmp_path, V6)
+    with _open(tmp_path, _vendor()) as (_, candidate):
+        assert planner.default_symbol_name(candidate, InstallOptions(library=LIBRARY)) == VENDOR
+        assert planner.default_symbol_name(candidate, InstallOptions(library=LIBRARY, symbol="NOPE")) is None
+    assert layout.custom_dir.is_dir()
