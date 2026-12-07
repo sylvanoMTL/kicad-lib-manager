@@ -409,6 +409,17 @@ def _classify(name: str) -> tuple[str, str]:
     return "ignored", ext
 
 
+def member_kind(name: str) -> str | None:
+    """The kind of a member the intake would use (symbol, footprint, model), "zip" for a nested package, else None.
+
+    Names alone, no byte is read: the Downloads offer judges a zip with it (junk, legacy and other files give None).
+    """
+    what, ext = _classify(name)
+    if what == "stage":
+        return STAGE_KINDS[ext]
+    return "zip" if what == "nested" else None
+
+
 def _copy_member(
     zf: zipfile.ZipFile, info: zipfile.ZipInfo, name: str, target: Path, label: str, budget: _Budget, sha=None
 ) -> tuple[int | None, Issue | None]:

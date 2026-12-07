@@ -151,7 +151,7 @@ ALLOWED: dict[str, set[str]] = {
         "importer.stems",
     },
     "importer.content": {"models", "fsutil", "importer.plan"},
-    "importer.downloads": set(),
+    "importer.downloads": {"importer.package"},  # the kinds and the hostile-name rule come from the intake, never a second list
     # Phase 6 commit step. commit_plan is pure (no git); commit_step is the orchestration and may use
     # gitops (a top-level foundation module). importer.content is a forward registration for
     # pre_import_diff in plan 06-07.
