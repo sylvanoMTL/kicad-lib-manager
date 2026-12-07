@@ -286,3 +286,24 @@ None beyond the plan's register. T-22-24: the box is never pre-ticked, the amber
 ---
 *Phase: 22-correcting-parts-and-git*
 *Completed: 2026-12-07*
+
+
+## Follow-up: say that nothing needs doing, enable Save only for a real change, say what the box reaches (coordinator request, after the owner's look)
+
+**Why:** the owner opened the window on an account where Git already had a name and an email for all repositories: both fields were filled, Save for Custom was on, and the owner asked "What does this do?" and "will it affect all the git".
+
+**What changed** (commit `fix(22-10): ...`):
+
+- A line in the normal text colour under the lead while Git has a name and an email and the fields equal them: `Git already has your name and email, so you can close this window. Change them only if you want different ones.` It goes when a field is edited or when either value is missing, and returns when the fields equal Git's values again.
+- Save is enabled only when pressing it would change something. Unticked: the fields must differ from the name and email Git already uses for Custom (from Custom, the account or the computer) and from Custom's own values; otherwise it is disabled with the tooltip `Nothing to save: Git already uses this name and email.` Ticked: the account-wide values must differ from the fields or be unset, or Custom must hold its own differing values (the save removes them, so a name set for Custom only plus a ticked box is a change). A wrong text keeps its own problem tooltip.
+- The box keeps its text. The muted line under it follows the tick. Unticked: `Only your Custom library will use them. Your other repositories keep theirs.` Ticked: `Every Git repository on this Windows account will use them, Custom included, also in other programs. Other repositories with their own name and email keep them.` (true for what Save does to Custom itself). In a rehearsal, where the box is off, the unticked sentence shows. The amber line and the three Save texts are unchanged.
+- `MainWindow._stop_git_state` disconnects `applicationStateChanged` only while connected (`_app_state_connected`), so the `RuntimeWarning: Failed to disconnect` of the quick gate is gone (a full run printed no such line).
+- UI-SPEC section 6 (items 1, 4 and 6 and the picture) marked as changed after the owner's look, the User Guide section, and the CLAUDE.md bullet carry the new texts.
+
+**Tests (each fails before the change):** `tests/test_git_identity_dialog.py` +11 (notice shown, plain colour, gone on edit and back; off for not set and for a missing name or email; shown for a Custom-only and an outside identity; Save off with its tooltip for equal fields; the wrong-text tooltip kept; ticked box cases: equal account, Custom-only name, Custom's differing own values; the line under the box in all three states; the three Save texts and the amber line as before), two older tests changed (the hint constant name; `test_an_account_value_still_has_to_be_saved_for_custom` asserted the behaviour the owner found misleading and was replaced by the Save-off test). `tests/test_main_window_commit_button.py` +1 (stopping twice disconnects once, warns about nothing, and a closed window no longer listens). `tests/test_help_dialog.py` +1.
+
+**Tests run:** touched modules with `--full` (identity dialog, git menu, commit button, commit changes git and dialog, gitconfig, help, plain language, menu regroup, main window): 524 passed. Quick gate: 7555 passed, 4 skipped. Pre-publish scan clean.
+
+**Picture:** `shots22/git_identity_2.png` (scratchpad, never committed): set for all and untouched (notice, Save off), ticked and untouched (Save off, account-wide line), edited (Save on), edited and ticked (amber line, Replace for All Repositories), nothing set (no notice, Save off), nothing set typed and ticked (Save for All Repositories).
+
+**What later plans must know:** nothing changes in the signatures; `git_identity_dialog.TICK_HINT` is now `TICK_HINT_CUSTOM` and `TICK_HINT_ACCOUNT`, plus `ALREADY_SET` and `NOTHING_TO_SAVE`.
