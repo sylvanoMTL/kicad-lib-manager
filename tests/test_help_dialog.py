@@ -416,11 +416,11 @@ def test_help_import_page_describes_commit_step(qtbot, tmp_path):
     ready_texts = _panel_texts(panel)
     panel.apply_probe(CommitProbe(
         state="offer_switch", head="abc1234def",
-        reason="Custom is on a detached HEAD at abc1234 that is on main's history.",
+        reason="Custom is not on a branch: it is on the old commit abc1234, which is part of main.",
     ))
     offer_texts = _panel_texts(panel)
     shown = ready_texts + offer_texts
-    for label in ("Files to commit", "Also commit the Custom ref in the parent repo", "Switch to main"):
+    for label in ("Files to commit", "Also record this version of Custom in the parent repository", "Switch to main"):
         assert any(text.startswith(label) for text in shown), f"the panel no longer shows {label!r}"
         assert label in page, label
     assert panel.commit_button.text() == "Commit"
@@ -445,7 +445,7 @@ def test_help_import_page_describes_commit_step(qtbot, tmp_path):
     assert raw.index("<h3>Install and result</h3>") < raw.index("<h3>Commit</h3>") < raw.index("<h3>Library tables</h3>")
 
     lowered = page.lower()
-    for claim in ("never pushed", "hooks", "detached", "uncommitted"):
+    for claim in ("never pushed", "hooks", "not on a branch", "uncommitted", "commits wait", "push"):
         assert claim in lowered, claim
 
     # Commit and Switch to main keep the window open; the first check does not (IN-02)
@@ -457,6 +457,21 @@ def test_help_import_page_describes_commit_step(qtbot, tmp_path):
     section = raw[raw.index("<h3>Commit</h3>"):raw.index("<h3>Library tables</h3>")]
     assert "{" not in section and "%s" not in section
     assert str(tmp_path) not in section and "Ultra Librarian" not in section
+
+
+def test_help_commit_texts_use_plain_words():
+    """The Commit section and the migration's sentence about the parent hold no Git jargon (Phase 22, section 9b)."""
+    from test_plain_language import banned_in
+
+    commit = _section("Commit")
+    afterwards = _section_text("migrating", "Afterwards")
+    for text in (commit, afterwards):
+        assert banned_in(text) == [], text
+    assert "Also record this version of Custom in the parent repository" in commit
+    assert "not on a branch" in commit and "Git → Push" in commit
+    assert "records this version of Custom in the parent repository" in afterwards
+    for old in ("Custom ref", "detached HEAD", "origin/main"):
+        assert old not in commit and old not in afterwards
 
 
 def test_help_dialog_opens_importing_page(qtbot):

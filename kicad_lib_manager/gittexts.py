@@ -3,8 +3,10 @@
 Every text here is copied word for word from sections 9 and 9b of the Phase 22 UI contract: plain
 language, no Git jargon (the scan in tests/test_plain_language.py keeps it so). The import's Commit step,
 the migration's refusal line, the Commit Changes window and the log all read these constants, so one
-sentence has one source. Qt-free and free of Git calls: pure text.
+sentence has one source. Qt-free and free of Git calls: pure text (it imports only the counting helper).
 """
+
+from .counts import plural
 
 IDENTITY_UNKNOWN = (
     "Git does not know your name and email, so it cannot sign the commit. "
@@ -48,10 +50,6 @@ NOT_PUSHED_NO_REMOTE = "Not pushed: Custom has no remote yet. Set one with Git >
 NOT_PUSHED_PARENT = "Not pushed: push the parent repository with a Git tool outside this app."
 
 
-def _commits(count: int) -> str:
-    return f"{count} commit" if count == 1 else f"{count} commits"
-
-
 def too_old(needed: str, found: str) -> str:
     return f"Commits need Git {needed} or newer; Git {found} was found. Update Git for Windows, then try again."
 
@@ -69,7 +67,7 @@ def detached_offer(short: str, ahead: int, creates_main: bool) -> str:
     """Custom is on an old commit that is part of main: a switch is offered. The panel adds "Switch to main before committing."."""
     text = (
         f"Custom is not on a branch: it is on the old commit {short}, which is part of main. "
-        f"main is {_commits(ahead)} ahead."
+        f"main is {plural(ahead, 'commit')} ahead."
     )
     if creates_main:
         text += " Switching creates a main in Custom that follows the remote's main."
@@ -104,5 +102,5 @@ def not_pushed(ahead: int | None) -> str:
     if ahead is None:
         return NOT_PUSHED_NO_REMOTE
     if ahead == 1:
-        return "Not pushed: 1 commit waits. Use Git > Push to send it."
-    return f"Not pushed: {ahead} commits wait. Use Git > Push to send them."
+        return f"Not pushed: {plural(1, 'commit')} waits. Use Git > Push to send it."
+    return f"Not pushed: {plural(ahead, 'commit')} wait. Use Git > Push to send them."

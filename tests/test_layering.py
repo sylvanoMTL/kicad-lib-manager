@@ -25,7 +25,9 @@ ALLOWED = {
     # the GitHub release lookup of D-03 (Phase 21); stdlib only, Qt-free
     "release_check": set(),
     # the Git sentences the commit step, the precheck and the Git windows share (Phase 22); pure text
-    "gittexts": set(),
+    "gittexts": {"counts"},
+    # the one counting helper (Phase 22); stdlib only
+    "counts": set(),
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},
@@ -72,7 +74,7 @@ import kicad_lib_manager.changes, kicad_lib_manager.atomic_fixes, kicad_lib_mana
 import kicad_lib_manager.kicad_setup, kicad_lib_manager.procs, kicad_lib_manager.collection
 import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
 import kicad_lib_manager._version, kicad_lib_manager.notices, kicad_lib_manager.running_marker
-import kicad_lib_manager.release_check, kicad_lib_manager.gittexts
+import kicad_lib_manager.release_check, kicad_lib_manager.gittexts, kicad_lib_manager.counts
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)
