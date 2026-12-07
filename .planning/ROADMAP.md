@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 10/23 plans executed
+**Plans:** 11/23 plans executed
 
 Plans:
 **Wave 1**
@@ -600,7 +600,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [x] 22-10-PLAN.md — Git Name and Email...: for Custom by default, account-wide only with the tick; the guard for the machine's Git settings
-- [ ] 22-11-PLAN.md — Replace below the window: what differs, Keep mine, the refusals, the Removed rows of the preview
+- [x] 22-11-PLAN.md — Replace below the window: what differs, Keep mine, the refusals, the Removed rows of the preview
 
 **Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 22-12-PLAN.md — History...: the commits of Custom and their files, read-only
