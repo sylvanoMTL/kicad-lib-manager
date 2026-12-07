@@ -13,6 +13,7 @@ from syncfixtures import (
 )
 
 from kicad_lib_manager import gitsync, gittexts
+from kicad_lib_manager.collection import OWN_DIR
 from kicad_lib_manager.gitsync import SYNC_SUBCOMMANDS, SyncRun, check_address_online, check_remote, classify, preflight
 from kicad_lib_manager.models import Severity
 
@@ -539,4 +540,4 @@ def test_preflight_is_what_push_and_pull_will_reuse():
     ready = preflight(ROOT, sync_git(Recorder(), Local()))
     assert isinstance(ready, gitsync.Prepared)
     assert (ready.host, ready.branch, ready.url) == (HOST, "main", URL)
-    assert ready.custom == ROOT / "Custom"
+    assert ready.custom == ROOT / OWN_DIR
