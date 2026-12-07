@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 4
+current_plan: 5
 status: executing
-stopped_at: Completed 22-03-PLAN.md
-last_updated: "2026-12-07T15:25:01.159Z"
+stopped_at: Completed 22-04-PLAN.md
+last_updated: "2026-12-07T15:52:31.828Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 3fd1b237b85c7382ba9f38b85dc0a17239531892
+state_head: 435ab798aa5b86949dea240a51b38047bb4ad85b
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 142
+  completed_plans: 143
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -186,6 +186,7 @@ Progress: [████████░░] 78%
 | Phase 22 P01 | 28 min | 3 tasks | 16 files |
 | Phase 22 P02 | 29 min | 2 tasks | 11 files |
 | Phase 22 P03 | 25 min | 2 tasks | 20 files |
+| Phase 22 P04 | 27 min | 2 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -354,6 +355,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: A part owns only files git listed: its library file, the footprint its Footprint field names and that footprint's model; nothing is joined from link text
 - [Phase 22]: pending.py gives the CommitPlan with pending=True so the commit step reads status once; the proposed message is built whole by pending_message
 - [Phase 22]: Counts of libraries are written only by counts.py; verb-carrying sentences pick is/are from the same number (catalog.ops.clash_sentence, catalog_dialog.in_your_scan)
+- [Phase 22]: Commit Changes window: CommitStepHost shared by the migration window and the Commit Changes window; CommitPanel.take_section moves the panel's own widgets to a host (22-04)
+- [Phase 22]: Commit Changes: ticks locked only in committing/unavailable/refused; outcome of a commit stays through the next probes; Enter outside the tree is the default button Close (22-04)
 
 ### Pending Todos
 
@@ -415,8 +418,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T15:24:57.204Z
-Stopped at: Completed 22-03-PLAN.md
+Last session: 2026-12-07T15:52:27.616Z
+Stopped at: Completed 22-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
