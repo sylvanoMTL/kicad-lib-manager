@@ -163,3 +163,15 @@ def test_commit_step_texts_use_plain_words(name):
 def test_scanned_texts_use_plain_words(name):
     found = offences(PACKAGE_DIR / name)
     assert found == [], f"{name}: " + "; ".join(found)
+
+
+def test_the_git_page_of_the_user_guide_uses_plain_words():
+    """The guide page of the Git menu is text a user reads: it holds none of the banned words (plan 22-04)."""
+    import html
+    import re
+
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    text = html.unescape(re.sub(r"<[^>]+>", " ", HELP_PAGES["git"]))
+    assert len(text.split()) > 150
+    assert banned_in(text) == []

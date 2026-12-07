@@ -1009,6 +1009,46 @@ HELP_PAGES["catalog"] = _wrap(
     "a change, restart KiCad so that all your projects see it.</p>"
 )
 
+HELP_PAGES["git"] = _wrap(
+    "<h2>Git</h2>"
+    "<p>The <b>Git</b> menu looks after the commits of <code>Custom</code>, the folder that holds your own "
+    "libraries. Git is the program that keeps a history of your files. The app asks it to save a version of what "
+    "you choose and never saves anything by itself.</p>"
+    "<h3>The Git menu</h3>"
+    "<p>The menu sits between <b>Libraries</b> and <b>KiCad</b>. The menu itself is never greyed out, so you can "
+    "always read the tip of each item; an item that has to wait says why in its tip.</p>"
+    "<table>"
+    "<tr><th>Item</th><th>What it does</th><th>Shortcut</th></tr>"
+    "<tr><td><b>Commit Changes...</b></td><td>Shows everything in Custom that is not committed, part by part, "
+    "and commits the parts you tick.</td><td><code>Ctrl+Shift+C</code></td></tr>"
+    "</table>"
+    "<p>Commit Changes... waits the way Import Part does: while a scan runs, while the import window or the "
+    "migration window is open and while the library catalog works on the collection.</p>"
+    "<h3>Committing your changes</h3>"
+    "<p>Open <b>Git &rarr; Commit Changes...</b> (<code>Ctrl+Shift+C</code>) after you imported parts without "
+    "committing them, or at any time you want to see what is waiting. The window opens at once, reads Custom in "
+    "the background and says <i>Checking Custom and the parent repo...</i> while it looks.</p>"
+    "<p>The list on the left has one row for each part that was added, changed or removed, with its library and "
+    "its status. Open a row to see the files that belong to it. Every row starts ticked. The last row, <b>Other "
+    "files</b>, holds the files that belong to no part: the README, <code>.gitignore</code> and the starter "
+    "files of a new collection. Untick what you want to keep for later; only the ticked parts and files are "
+    "committed.</p>"
+    "<p>Parts whose changes are in the same library file are committed together: ticking one ticks the others, "
+    "and the window says why. A footprint or a 3D model that two parts share does not tie them.</p>"
+    "<p>The message on the right is built from the ticked parts, for example <code>Add LM324N, "
+    "MCP1703T-1202E_CB</code>. It follows your ticks until you type in it; after that it is yours. If your "
+    "collection has a parent repository, the option <b>Also record this version of Custom in the parent "
+    "repository</b> works as in the Commit step of an import.</p>"
+    "<p>The same check as in an import's Commit step runs before anything is committed: a ticked part that "
+    "breaks the atomic rule keeps <b>Commit</b> switched off until you untick it or fix it. A file outside "
+    "Custom is never committed.</p>"
+    "<p>Nothing is committed until you click <b>Commit</b>. No key does it for you: Enter does not commit, and "
+    "neither does <code>Ctrl+Return</code>. <b>Close</b> is the default button, and Esc closes the window, "
+    "except while a commit runs. After a commit the committed parts leave the list, the parts you left unticked "
+    "stay, and the window says what was committed. When nothing is left it shows <i>Nothing to commit</i>. "
+    "<b>Help</b> (<code>F1</code>) opens this page.</p>"
+)
+
 HELP_PAGES["migrating"] = _wrap(
     "<h2>Migrating to Atomic Libraries</h2>"
     "<p>Move every part still in an old-style Custom library into the "
@@ -1136,9 +1176,9 @@ HELP_PAGES["filter"] = _wrap(
 
 HELP_PAGES["shortcuts"] = _wrap(
     "<h2>Keyboard Shortcuts</h2>"
-    "<p>The menu bar has five menus: <b>File</b> holds Import Part and Exit; <b>Libraries</b> holds the "
+    "<p>The menu bar has six menus: <b>File</b> holds Import Part and Exit; <b>Libraries</b> holds the "
     "libraries and their ticks (Rescan, Select All, Deselect All, Check Atomic Parts, Migrate and the Library "
-    "Catalog); <b>KiCad</b> holds the library lists of the project (Generate Tables and Restore Backup); "
+    "Catalog); <b>Git</b> holds the commits of Custom (Commit Changes); <b>KiCad</b> holds the library lists of the project (Generate Tables and Restore Backup); "
     "<b>Settings</b> holds the library folder, KiCad's paths and the pins; <b>Help</b> holds the User Guide "
     "and About.</p>"
     "<table>"
@@ -1149,6 +1189,7 @@ HELP_PAGES["shortcuts"] = _wrap(
     "<tr><td><code>Ctrl+Shift+A</code></td><td>Check Atomic Parts</td><td>Libraries</td></tr>"
     "<tr><td><code>Ctrl+Shift+M</code></td><td>Migrate to Atomic Libraries</td><td>Libraries</td></tr>"
     "<tr><td><code>Ctrl+Shift+L</code></td><td>Library Catalog...</td><td>Libraries</td></tr>"
+    "<tr><td><code>Ctrl+Shift+C</code></td><td>Commit Changes...</td><td>Git</td></tr>"
     "<tr><td><code>Ctrl+G</code></td><td>Generate Tables</td><td>KiCad</td></tr>"
     "<tr><td><code>Ctrl+R</code></td><td>Restore Backup</td><td>KiCad</td></tr>"
     "<tr><td><code>Ctrl+K</code></td><td>Set KiCad Footprint Path</td><td>Settings</td></tr>"
@@ -1196,6 +1237,7 @@ TOC_STRUCTURE: list[tuple[str, str, list[tuple[str, str]]]] = [
         ("generating", "Generating Tables"),
         ("importing", "Importing Parts"),
         ("catalog", "Library Catalog"),
+        ("git", "Git"),
         ("migrating", "Migrating to Atomic Libraries"),
         ("restoring", "Restoring Backups"),
     ]),

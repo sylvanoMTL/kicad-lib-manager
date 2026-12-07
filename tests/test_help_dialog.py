@@ -93,10 +93,12 @@ def test_help_shortcuts_complete():
         ("Ctrl+K", "Set KiCad Footprint Path"), ("Ctrl+Q", "Exit"), ("F1", "User Guide"),
         ("Ctrl+Shift+A", "Check Atomic Parts"), ("Ctrl+Shift+K", "Pin Atomic Libraries in KiCad"),
         ("Ctrl+Shift+M", "Migrate to Atomic Libraries"), ("Ctrl+Shift+L", "Library Catalog"),
+        ("Ctrl+Shift+C", "Commit Changes"),
     ):
         assert shortcut in page, shortcut
         assert action in page, action
-    # plan 19-06: every row names the menu the action is in, and the paragraph above the table names the five menus
+    # plan 19-06: every row names the menu the action is in, and the paragraph above the table names the menus (six
+    # since Phase 22 added Git)
     assert "<th>Menu</th>" in page
     rows = {
         shortcut: menu for shortcut, menu in re.findall(
@@ -106,14 +108,15 @@ def test_help_shortcuts_complete():
     assert rows == {
         "Ctrl+I": "File", "Ctrl+Q": "File",
         "Ctrl+Shift+R": "Libraries", "Ctrl+Shift+A": "Libraries", "Ctrl+Shift+M": "Libraries",
-        "Ctrl+Shift+L": "Libraries",
+        "Ctrl+Shift+L": "Libraries", "Ctrl+Shift+C": "Git",
         "Ctrl+G": "KiCad", "Ctrl+R": "KiCad",
         "Ctrl+K": "Settings", "Ctrl+Shift+K": "Settings",
         "F1": "Help",
     }
     text = _page_text("shortcuts")
     before_table = text[:text.index("ShortcutActionMenu")]
-    for menu in ("File", "Libraries", "KiCad", "Settings", "Help"):
+    assert "six menus" in before_table
+    for menu in ("File", "Libraries", "Git", "KiCad", "Settings", "Help"):
         assert menu in before_table, menu
     assert "<code>Ctrl+K</code></td><td>Set KiCad Footprint Path</td><td>Settings</td>" in page
 
@@ -892,7 +895,8 @@ MENU_NUMBERS = {
     "overview": "1", "_getting_started": "2", "installing": "2.1", "requirements": "2.2", "how_to_run": "2.3",
     "_on_launch": "3", "library_folder": "3.1", "kicad_detection": "3.2", "repo_scan": "3.3",
     "_how_to_use": "4", "library_tree": "4.1", "selecting": "4.2", "generating": "4.3", "importing": "4.4",
-    "catalog": "4.5", "migrating": "4.6", "restoring": "4.7", "filter": "5", "shortcuts": "6", "roadmap": "7",
+    "catalog": "4.5", "git": "4.6", "migrating": "4.7", "restoring": "4.8", "filter": "5", "shortcuts": "6",
+    "roadmap": "7",
 }
 IMPORTING_SECTIONS = [
     "Start", "Items", "Target library", "Footprint", "Fields", "Atomic check", "Conflicts",
@@ -959,7 +963,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
         27 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
-        + len(help_dialog.page_sections("installing"))
+        + len(help_dialog.page_sections("installing")) + len(help_dialog.page_sections("git"))
     )
     first = outline[0]
     assert (first.key, first.text, first.parent, first.page, first.anchor) == ("overview", "1 Overview", None, "overview", None)
@@ -1707,6 +1711,7 @@ PINNED_SECTIONS = [
     ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
     ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
     ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
+    ("git", "the-git-menu"), ("git", "committing-your-changes"),
     ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
     ("migrating", "afterwards"),
     ("restoring", "restore-process"),
@@ -1715,7 +1720,7 @@ PINNED_SECTIONS = [
 PINNED_KEYS = [
     "overview", "_getting_started", "installing", "requirements", "how_to_run", "_on_launch", "library_folder",
     "kicad_detection", "repo_scan", "_how_to_use", "library_tree", "selecting", "generating", "importing",
-    "catalog", "migrating", "restoring", "filter", "shortcuts", "roadmap",
+    "catalog", "git", "migrating", "restoring", "filter", "shortcuts", "roadmap",
 ]
 
 
@@ -1723,7 +1728,21 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 50 and len(PINNED_KEYS) == 20
+    assert len(PINNED_SECTIONS) == 52 and len(PINNED_KEYS) == 21
+
+
+def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
+    page = _page_text("git")
+    assert help_dialog.page_sections("git") == [
+        ("the-git-menu", "The Git menu"), ("committing-your-changes", "Committing your changes"),
+    ]
+    for text in ("Git → Commit Changes...", "Ctrl+Shift+C", "Other files", "Nothing to commit", "Commit"):
+        assert text in page, text
+    # the old label and the jargon of the Commit step are not on this page
+    assert "Also record this version of Custom in the parent repository" in page
+    assert "ref in the parent" not in page and "detached" not in page
+    how_to_use = dict((key, children) for key, _label, children in help_dialog.TOC_STRUCTURE)["_how_to_use"]
+    assert how_to_use[how_to_use.index(("catalog", "Library Catalog")) + 1] == ("git", "Git")  # right after the catalog
 
 
 # -- Phase 21 (plan 21-13): installing and updating ---------------------------------------------------------
