@@ -7,7 +7,10 @@ the plan leaves unchanged.
 
 Seven sections in a fixed order: Files, Renames, Path rewrites, Field changes, Format, Conflicts,
 Issues. An empty section is hidden, except Files. Field changes lists each incoming property the
-plan drops, cleans or renames, as a pure function of plan.field_changes. Values the plan does not
+plan drops, cleans or renames, as a pure function of plan.field_changes (a field a replace keeps from the
+installed part is a Set row with the reason "kept from the installed part"). A replace also puts a row for each
+file it deletes into Files, after the written files, with the detail "removed" and the warning tone, and counts them
+(FileCounts.removed). Values the plan does not
 carry (the old side of a path rewrite, the vendor model file name, the kicad-cli action) come from
 the candidate, the options and the plan's Issue codes (RESEARCH Pitfall 1); the new side of every
 rewrite is the text the planner wrote into the planned bytes.
@@ -55,6 +58,8 @@ class FileCounts:
     new: int
     modified: int
     unchanged: int
+    # Phase 22: the files a replace deletes; a default, so every caller that reads three counts keeps working
+    removed: int = 0
 
 
 _NONE = "(none)"
@@ -115,6 +120,12 @@ def _op_row(plan: InstallPlan, index: int, op: FileOp) -> tuple[PreviewRow, str]
             path=op.path, op_index=index,
         )
         return row, "mkdir"
+    if op.kind == "delete":
+        # Phase 22, D-11: a replace deletes the old files nobody uses any more; each is a row, in the warning tone
+        removal = PreviewRow(
+            text=f"- {rel}", detail="removed", glyph="-", tone="warning", kind="file", path=op.path, op_index=index,
+        )
+        return removal, "removed"
     new = op.base_sha256 is None
     word = "new" if new else "modified"
     detail = f"{word}, {_size_kib(op.source.size)}" if op.kind == "model" and op.source is not None else word
@@ -259,6 +270,7 @@ _SET_REASON = {
     "canonical": "canonical spelling",
     "datasheet_host": "found from the datasheet link",
     "generated": "generated",
+    "kept": "kept from the installed part",
 }
 # The names KiCad shows for the hidden ki_ properties, so a row never reads as a raw field name
 _FIELD_LABELS = {
@@ -413,10 +425,11 @@ def preview_sections(
 
 
 def file_counts(plan: InstallPlan, candidate: ImportCandidate, options: InstallOptions) -> FileCounts:
-    """Count the new, modified and unchanged files of the Files section; folders are not files."""
+    """Count the new, modified, unchanged and removed files of the Files section; folders are not files."""
     categories = [category for _, category in _file_rows(plan)]
     return FileCounts(
         new=categories.count("new"),
         modified=categories.count("modified"),
         unchanged=categories.count("unchanged"),
+        removed=categories.count("removed"),
     )

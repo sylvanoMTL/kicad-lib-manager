@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from fakecli import FakeCli
 from installfixtures import ATOMIC_PROPS, UL_DESCRIPTION, target_lib, vendor_footprint, vendor_symbol_lib
+from test_replace_fields import add_field
+from test_replace_plan import LIB, NEW_STEP, PART, _fresh_cache, scene  # noqa: F401  (fixtures of the replace tests)
 from zipfixtures import STEP_BYTES, footprint, footprint_library_for, make_zip, symbol_lib, write_custom_layout
 
 from kicad_lib_manager.importer import kicad_cli
@@ -22,6 +24,7 @@ from kicad_lib_manager.importer.package import open_package
 from kicad_lib_manager.importer.plan import InstallOptions, Resolution, ToolContext
 from kicad_lib_manager.importer.planner import build_plan
 from kicad_lib_manager.importer.preview import FileCounts, file_counts, preview_sections
+from kicad_lib_manager.importer.replace import build_replace_plan
 from kicad_lib_manager.kicad_files import find_models, find_property, find_symbol, footprint_name, parse_bytes
 from kicad_lib_manager.models import Issue, Severity
 
@@ -425,3 +428,65 @@ def test_sections_order_and_empty_hidden(layout, tmp_path, ul_package, ul_layout
     positions = [ORDER.index(name) for name in ul_names]
     assert positions == sorted(positions) and ul_names[0] == "Files"
     assert "Renames" in ul_names and "Conflicts" not in ul_names
+
+
+# -- Replace Part: the Removed rows, the fourth count and the kept fields (Phase 22, plan 11) -----------------------------
+
+
+def _replace(scene, **kwargs):
+    """The candidate and the replace plan for the installed PART, with the options the preview reads."""
+    candidate = scene.candidate(**kwargs)
+    options = InstallOptions(library=LIB)
+    rp = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=None)
+    return rp, candidate, options
+
+
+def test_a_deleted_file_is_a_removed_row_after_the_written_files_and_is_counted(scene):
+    scene.install(mpn="OLDMPN", mpn_now=PART)
+    rp, candidate, options = _replace(scene, fp="FP2", model=NEW_STEP)
+
+    sections = {s.name: s for s in preview_sections(rp.plan, candidate, options)}
+    files = sections["Files"].rows
+
+    removed = [row for row in files if row.detail == "removed"]
+    assert [row.text.rsplit("/", 1)[-1] for row in removed] == ["FP.kicad_mod", "OLDMPN.step"]
+    assert all(row.glyph == "-" and row.tone == "warning" and row.kind == "file" for row in removed)
+    assert all(row.text.startswith("- ") and row.path is not None and row.op_index is not None for row in removed)
+    assert [row.detail for row in files][-2:] == ["removed", "removed"]  # after every written file
+    counts = file_counts(rp.plan, candidate, options)
+    assert counts.removed == 2 and counts.new == 2 and counts.modified == 1
+    assert (counts.new, counts.modified, counts.unchanged) == (2, 1, 0)
+
+
+def test_a_replace_that_removes_nothing_counts_none_and_a_plain_import_is_unchanged(scene):
+    scene.install()
+    rp, candidate, options = _replace(scene, units=2)
+
+    counts = file_counts(rp.plan, candidate, options)
+
+    assert counts.removed == 0 and counts == FileCounts(new=0, modified=1, unchanged=2)
+    assert FileCounts(1, 2, 3) == FileCounts(new=1, modified=2, unchanged=3, removed=0)
+
+
+def test_a_kept_field_is_a_set_row_that_says_where_the_value_comes_from(scene):
+    scene.install()
+    add_field(scene, "House PN", "HP-1")
+    rp, candidate, options = _replace(scene, units=2)
+
+    rows = {row.text: row for row in next(s for s in preview_sections(rp.plan, candidate, options) if s.name == "Field changes").rows}
+
+    assert rows["Set House PN"].detail == "(empty) → HP-1: kept from the installed part"
+
+
+def test_a_kept_keywords_row_says_keywords_and_never_the_internal_field_name(scene):
+    scene.install()
+    scene.set_fields(ki_keywords="my own words")
+    candidate = scene.candidate(units=2)
+    options = InstallOptions(library=LIB)
+    rp = build_replace_plan(candidate, options, scene.layout, ToolContext(), git=None, keep={"keywords": True})
+
+    section = next(s for s in preview_sections(rp.plan, candidate, options) if s.name == "Field changes")
+
+    texts = [row.text for row in section.rows]
+    assert "Set Keywords" in texts and not any("ki_" in text for text in texts)
+    assert next(row for row in section.rows if row.text == "Set Keywords").detail.endswith("my own words: kept from the installed part")
