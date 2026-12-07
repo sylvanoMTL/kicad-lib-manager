@@ -124,7 +124,7 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "history", "git_identity"}
+    assert set(menu_states(state(1))) == {"commit_changes", "remote", "history", "git_identity"}
 
 
 # -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
@@ -214,7 +214,9 @@ def test_the_network_minimum_equals_the_catalogs_and_the_local_one_the_commit_pa
 # -- read_git_state with a fake runner -------------------------------------------------------------------------------
 
 
-def fake_git(root: Path, *, version="git version 2.49.0.windows.1", toplevel=None, head="abc1234", status="", crash=False):
+def fake_git(
+    root: Path, *, version="git version 2.49.0.windows.1", toplevel=None, head="abc1234", status="", crash=False, remote_url=None
+):
     """A GitContext whose runner answers like git does for the calls read_git_state makes; returns it with its calls."""
     calls: list[list[str]] = []
     custom = root / "Custom"
@@ -223,6 +225,10 @@ def fake_git(root: Path, *, version="git version 2.49.0.windows.1", toplevel=Non
         calls.append(list(argv))
         if crash:
             raise RuntimeError("the runner broke")
+        if argv[5] == "config":  # the remote of Custom is read from its local settings (gitconfig, plan 22-13)
+            if remote_url and argv[-1] == "remote.origin.url":
+                return subprocess.CompletedProcess(argv, 0, stdout=f"{remote_url}\n".encode("utf-8"), stderr=b"")
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"")
         sub = argv[6] if len(argv) > 6 else ""
         out, code = "", 0
         if sub == "--version":
@@ -246,7 +252,10 @@ def test_read_a_clean_custom(tmp_path):
     root = make_collection(tmp_path / "lib")
     ctx, calls = fake_git(root)
     assert gitstate.read_git_state(root, git=ctx) == GitState(True, (2, 49, 0), True, "main", False, 0, 0)
-    assert {argv[6] for argv in calls} <= {"--version", "rev-parse", "symbolic-ref", "status", "cat-file"}
+    assert {argv[6] for argv in calls if argv[5] != "config"} <= {"--version", "rev-parse", "symbolic-ref", "status", "cat-file"}
+    # the one other command is the read of the remote's settings: local only, never a network command
+    assert {argv[5] for argv in calls if argv[5] == "config"} == {"config"}
+    assert not any(argv[5] in ("fetch", "push", "pull", "ls-remote", "clone") for argv in calls)
 
 
 def test_read_a_custom_with_a_file_waiting(tmp_path):
@@ -311,3 +320,55 @@ def test_the_read_takes_no_optional_lock(tmp_path, monkeypatch):
     gitstate.read_git_state(root, git=GitContext(ctx.exe, spy))
     assert envs and all(env["GIT_OPTIONAL_LOCKS"] == "0" for env in envs)
     assert all("GIT_INDEX_FILE" not in env for env in envs)
+
+
+# -- Git > Remote...: rules 1 to 3 only (plan 22-13) ----------------------------------------------------------------
+
+
+def remote_item(given, busy=None):
+    return menu_states(given, busy=busy)[gitstate.REMOTE]
+
+
+def test_the_remote_item_without_a_remote_offers_to_set_one_up():
+    expected = gitstate.ItemState(
+        "&Remote...", True, "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
+    )
+    assert remote_item(None) == expected  # before the first answer
+    assert remote_item(state(1)) == expected
+    assert remote_item(state(0, 0)) == expected
+
+
+def test_the_remote_item_with_a_remote_names_it_in_its_tip():
+    got = remote_item(state(1, remote="github.com/owner/repository", remote_host="github.com"))
+    assert got == gitstate.ItemState(
+        "&Remote...", True, "Custom is linked to github.com/owner/repository. Change or remove the link."
+    )
+
+
+def test_the_remote_item_follows_rules_1_to_3_in_order():
+    assert remote_item(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    assert remote_item(GitState(True, (2, 1), True, "main", False, 0, 0)).tip.startswith("This needs Git 2.25")
+    refused = remote_item(GitState(True, CHECKED, False, None, False, 0, 0))
+    assert (refused.enabled, refused.tip) == (False, gitstate.NOT_A_REPOSITORY_TIP)
+
+
+@pytest.mark.parametrize("busy", [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG])
+def test_the_remote_item_has_no_busy_rule(busy):
+    assert remote_item(state(1), busy).enabled
+    assert remote_item(state(1), busy).tip == gitstate.REMOTE_NONE_TIP
+
+
+def test_read_the_remote_of_custom_as_it_may_be_shown(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, remote_url="https://user:sample-word@example.com/owner/repository.git")
+    got = gitstate.read_git_state(root, git=ctx)
+    assert (got.remote, got.remote_host) == ("example.com/owner/repository", "example.com")
+    assert "sample-word" not in repr(got)
+    assert gitstate.read_git_state(root, git=fake_git(root)[0]).remote is None
+
+
+def test_a_remote_that_is_not_an_https_address_is_still_a_remote(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, remote_url="git@example.com:owner/repository.git")
+    got = gitstate.read_git_state(root, git=ctx)
+    assert got.remote == "git@example.com:owner/repository" and got.remote_host is None

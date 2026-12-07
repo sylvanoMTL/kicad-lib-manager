@@ -1,4 +1,4 @@
-"""The only module that reads and writes Git settings: the name and email now, the remote later (Phase 22, GIT-04).
+"""The only module that reads and writes Git settings: the name and email (GIT-04) and the remote of Custom (GIT-03), Phase 22.
 
 It has its own runner and its own exact subcommand list (config, remote, var), because gitops keeps `config` and
 `remote` out of its allow-list on purpose. The runner copies gitops' argv and environment shape (every GIT_* variable
@@ -8,14 +8,18 @@ The name and email are written for Custom only (the repository's own settings) u
 repositories of the Windows account, and then only outside a rehearsal (a scratch folder is set). An account-wide
 value is replaced only by that request: a Custom-only save never touches the account settings file, not even to create it.
 Values are checked before a process starts and travel as separate argv items, never as part of a longer text.
-Qt-free; imports only models, gitops, procs (through gitops' environment), userdirs.
+
+The remote is `origin` of Custom (D-05). Setting, changing and removing it are local and instant: nothing here starts a
+network process (D-08). An address is checked by gitaddress before it is written, goes after the option end, and a user
+name, password or access key is never written, returned in a reason or shown (D-06).
+Qt-free; imports only models, gitops, gitaddress, procs (through gitops' environment), userdirs.
 """
 
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gitops, userdirs
+from . import gitaddress, gitops, userdirs
 from .gitops import DEFAULT_TIMEOUT, GitContext, GitRun
 from .models import Issue, Severity
 from .procs import ProcessError, run_process
@@ -113,14 +117,14 @@ def run_config(
 def _reason(run: GitRun | Issue) -> str:
     """One short line that says why a call failed: Git's own first line, or the Issue's text."""
     if isinstance(run, Issue):
-        return run.text
+        return gitaddress.shown(run.text)
     for line in run.stderr.splitlines():
         text = line.strip()
         for prefix in ("error: ", "fatal: "):
             if text.startswith(prefix):
                 text = text[len(prefix):]
         if text:
-            return text[:_REASON_LIMIT]
+            return gitaddress.shown(text)[:_REASON_LIMIT]  # Git may name an address; a secret in it is never passed on
     return f"git exited with code {run.returncode}"
 
 
@@ -237,3 +241,113 @@ def write_identity(
                 changes.append((_LOCAL, key, None))
         return _apply(ctx, repo, changes, account_file)
     return _apply(ctx, repo, [(_LOCAL, NAME_KEY, name), (_LOCAL, EMAIL_KEY, email)], None)
+
+
+# -- the remote of Custom (plan 22-13) -------------------------------------------------------------------------------
+
+REMOTE_NAME = "origin"  # D-05: the one remote this app handles
+_URL_KEY = f"remote.{REMOTE_NAME}.url"
+_PUSH_URL_KEY = f"remote.{REMOTE_NAME}.pushurl"
+_HELPER_KEY = "credential.helper"
+REMOTE_INVALID = "gitconfig.remote_invalid"
+
+
+@dataclass(frozen=True)
+class Remote:
+    """What Custom's remote is set to, as stored.
+
+    url may hold a user part or an access key that another tool wrote: show it only through gitaddress.shown or
+    gitaddress.display. push_url is a second address for sending ("" when there is none), more_urls says the
+    settings hold more than one address for reading. The text form hides any secret, so a failed test never prints one.
+    """
+
+    url: str
+    push_url: str = ""
+    more_urls: bool = False
+
+    def __repr__(self) -> str:
+        return (
+            f"Remote(url={gitaddress.shown(self.url)!r}, push_url={gitaddress.shown(self.push_url)!r}, "
+            f"more_urls={self.more_urls!r})"
+        )
+
+
+def _values(ctx: GitContext, repo: Path, key: str) -> list[str] | Issue:
+    """Every value of one Custom-only setting (`config --local --get-all`); [] when it is not set."""
+    run = run_config(ctx, repo, "config", _LOCAL, "--get-all", key)
+    if isinstance(run, Issue):
+        return run
+    if run.returncode == 1:
+        return []
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "gitconfig.read_failed", _reason(run))
+    return [line.rstrip("\r") for line in run.stdout.split("\n") if line.strip()]
+
+
+def read_remote(ctx: GitContext, repo: Path) -> Remote | Issue | None:
+    """The remote of Custom, None when it has none, or an Issue when Git could not be asked. Reads local settings only."""
+    urls = _values(ctx, repo, _URL_KEY)
+    if isinstance(urls, Issue):
+        return urls
+    if not urls:
+        return None
+    pushes = _values(ctx, repo, _PUSH_URL_KEY)
+    if isinstance(pushes, Issue):
+        return pushes
+    return Remote(urls[0], pushes[-1] if pushes else "", len(urls) > 1)
+
+
+def set_remote(ctx: GitContext, repo: Path, address: str) -> Issue | None:
+    """Make address the remote of Custom: add it, or change the one that is set, and drop a second address for sending.
+
+    None when it is saved, or an Issue (the first refusal is the form sentence of an address that fails
+    gitaddress.check_address, before any process starts). Local and instant: nothing contacts the remote (D-08). The
+    address goes after the option end, so Git can never read it as an option.
+    """
+    checked = gitaddress.check_address(address)
+    if isinstance(checked, str):
+        return Issue(Severity.ERROR, REMOTE_INVALID, checked)
+    url = checked.url
+    current = read_remote(ctx, repo)
+    if isinstance(current, Issue):
+        return current
+    if current is not None and current.more_urls:
+        # several addresses for reading: set-url refuses that, so every value is replaced by the one that was asked for
+        args = ["config", _LOCAL, "--replace-all", _URL_KEY, url]
+    else:
+        args = ["remote", "add" if current is None else "set-url", "--", REMOTE_NAME, url]
+    run = run_config(ctx, repo, *args)
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
+    # the second address for sending would send somewhere else than Custom reads from: it goes with every save (D-05)
+    run = run_config(ctx, repo, "config", _LOCAL, "--unset-all", _PUSH_URL_KEY)
+    if isinstance(run, Issue):
+        return run
+    if run.returncode not in (0, 5):  # 5: there was none, which is what was asked
+        return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
+    after = read_remote(ctx, repo)
+    if isinstance(after, Issue):
+        return after
+    if after is None or after.url != url or after.push_url or after.more_urls:
+        return Issue(Severity.ERROR, "gitconfig.write_failed", "Git did not keep the address")
+    return None
+
+
+def remove_remote(ctx: GitContext, repo: Path) -> Issue | None:
+    """Unlink Custom from its remote (its commits stay, nothing on the host is touched). None when done or when none was set."""
+    run = run_config(ctx, repo, "remote", "remove", "--", REMOTE_NAME)
+    if isinstance(run, Issue):
+        return run
+    if run.returncode == 2:  # Git's code for "No such remote": already what was asked
+        return None
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
+    return None
+
+
+def sign_in_helper(ctx: GitContext, repo: Path) -> bool:
+    """True when Git on this computer has a sign-in helper (credential.helper) for the network steps; a failed read is False."""
+    run = run_config(ctx, repo, "config", "--get", _HELPER_KEY)
+    return not isinstance(run, Issue) and run.returncode == 0 and bool(run.stdout.strip())

@@ -77,6 +77,7 @@ from .widgets.migration_dialog import MigrationCore, MigrationDialog
 from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
+from .widgets.remote_dialog import RemoteCore, RemoteDialog, open_remote_window
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
@@ -127,6 +128,8 @@ COMMIT_CHANGES_CORE: CommitChangesCore | None = None
 IDENTITY_CORE: IdentityCore | None = None
 # None means the real History reads (git log and diff-tree of Custom); tests pass fakes
 HISTORY_CORE: HistoryCore | None = None
+# None means the real Remote functions (they read and write Custom's Git settings, never the network); tests pass fakes
+REMOTE_CORE: RemoteCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
@@ -614,6 +617,7 @@ class MainWindow(QMainWindow):
         self._commit_changes_dialog: CommitChangesDialog | None = None
         self._git_identity_dialog: GitIdentityDialog | None = None
         self._history_dialog: HistoryDialog | None = None
+        self._remote_dialog: RemoteDialog | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -882,6 +886,14 @@ class MainWindow(QMainWindow):
         self._act_commit_changes.setStatusTip(gitstate.NOT_KNOWN_TIP)
         self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
         git_menu.addAction(self._act_commit_changes)
+        git_menu.addSeparator()
+        # Remote... links Custom to a copy on GitHub: local and instant, rules 1 to 3 only, no busy rule, no shortcut.
+        # Check Remote, Push and Pull (plans 22-14 to 22-16) join it in this block
+        self._act_remote = QAction(gitstate.REMOTE_ITEM_TEXT, self)
+        self._act_remote.setToolTip(gitstate.REMOTE_NONE_TIP)
+        self._act_remote.setStatusTip(gitstate.REMOTE_NONE_TIP)
+        self._act_remote.triggered.connect(lambda: self._open_remote())
+        git_menu.addAction(self._act_remote)
         git_menu.addSeparator()
         # History reads the commits of Custom and writes nothing: rules 1 to 3 only, no busy rule, no shortcut
         self._act_history = QAction(gitstate.HISTORY_ITEM_TEXT, self)
@@ -2976,6 +2988,24 @@ class MainWindow(QMainWindow):
         self._git_identity_dialog = None
         self._refresh_git_state()  # a commit that could not be signed before may be possible now
 
+    def _open_remote(self):
+        """Open the Remote window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.REMOTE]
+        if not item.enabled:
+            return
+        if self._remote_dialog is not None:
+            self._remote_dialog.raise_()
+            self._remote_dialog.activateWindow()
+            return
+        self._remote_dialog = open_remote_window(
+            self._root, self, core=REMOTE_CORE, show_guide=self.show_guide,
+            on_log=self._log_issues, on_closed=self._on_remote_closed,
+        )
+
+    def _on_remote_closed(self):
+        self._remote_dialog = None
+        self._refresh_git_state()  # the menu tip names the remote: read it again (local settings only, no network)
+
     def _open_history(self):
         """Open the History window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
         item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.HISTORY]
@@ -4388,6 +4418,11 @@ class MainWindow(QMainWindow):
         self._act_git_identity.setEnabled(identity.enabled)
         self._act_git_identity.setToolTip(identity.tip)
         self._act_git_identity.setStatusTip(identity.tip)
+        remote = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.REMOTE]
+        self._act_remote.setText(remote.text)
+        self._act_remote.setEnabled(remote.enabled)
+        self._act_remote.setToolTip(remote.tip)
+        self._act_remote.setStatusTip(remote.tip)
         history = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
         self._act_history.setText(history.text)
         self._act_history.setEnabled(history.enabled)
@@ -4859,6 +4894,13 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             identity.reject()
+        # A save in the Remote window is a moment long and cannot be stopped halfway; nothing there reaches the network
+        remote = self._remote_dialog
+        if remote is not None:
+            if remote.is_busy():
+                event.ignore()
+                return
+            remote.reject()
         # The History window only reads: it closes with the main window and drops its reads
         history = self._history_dialog
         if history is not None:

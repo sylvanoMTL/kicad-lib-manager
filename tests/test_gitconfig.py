@@ -402,3 +402,169 @@ def test_a_timeout_and_an_os_error_come_back_as_issues_not_exceptions():
     missing = run_config(GitContext(Path("git"), broken), Path("."), "config", "--get", "user.name")
     assert isinstance(missing, Issue) and missing.code == "git.not_run"
     assert isinstance(write_identity(GitContext(Path("git"), slow), Path("."), "Alex", "a@example.com"), Issue)
+
+
+# -- the remote of Custom (plan 22-13, GIT-03) ------------------------------------------------------------------------
+# Every address is a made-up one on example.com; a planted secret is an obvious sample.
+
+PLANTED = "sample-word-1234"
+GOOD = "https://example.com/owner/repository"
+
+
+def test_a_bad_address_is_refused_before_any_process_starts():
+    runner, calls = recorder()
+    ctx = GitContext(Path("git"), runner)
+    for text in ("git@example.com:o/r.git", "ssh://example.com/o/r", "/some/folder", "-x", "", "https://example.com/o/r x",
+                 f"https://user:{PLANTED}@example.com/o/r"):
+        issue = gitconfig.set_remote(ctx, Path("."), text)
+        assert isinstance(issue, Issue) and issue.code == gitconfig.REMOTE_INVALID, text
+        assert PLANTED not in issue.text
+    assert calls == []
+
+
+def test_a_new_remote_is_added_with_the_address_after_the_option_end():
+    seen = []
+    stored = []  # what the fake settings hold for remote.origin.url
+
+    def runner(argv, **kwargs):
+        args = [str(item) for item in argv]
+        args = args[args.index("-C") + 2:]
+        seen.append(args)
+        if args[:2] == ["remote", "add"]:
+            stored.append(args[-1])
+        if "--get-all" in args and args[-1] == "remote.origin.url":
+            lines = "".join(url + "\n" for url in stored)
+            return SimpleNamespace(returncode=0 if stored else 1, stdout=lines.encode(), stderr=b"")
+        if "--get-all" in args:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    assert gitconfig.set_remote(GitContext(Path("git"), runner), Path("."), "  https://Example.com/owner/repository/ ") is None
+    assert ["remote", "add", "--", "origin", "https://example.com/owner/repository"] in seen
+    assert ["config", "--local", "--unset-all", "remote.origin.pushurl"] in seen
+
+
+def test_the_subcommands_of_the_remote_are_all_in_the_list():
+    assert {"remote", "config"} <= CONFIG_SUBCOMMANDS
+
+
+def test_the_text_of_a_remote_hides_a_secret():
+    remote = gitconfig.Remote(f"https://user:{PLANTED}@example.com/o/r", f"https://other:{PLANTED}@example.com/o/r")
+    assert PLANTED not in repr(remote) and PLANTED not in str(remote)
+    assert "example.com/o/r" in repr(remote)
+
+
+def test_a_reason_that_names_an_address_never_carries_its_secret():
+    run = gitconfig.GitRun(1, "", f"fatal: unable to access 'https://user:{PLANTED}@example.com/o/r.git/'\n", b"")
+    assert PLANTED not in gitconfig._reason(run)
+
+
+def test_the_sign_in_helper_is_read_from_the_settings():
+    runner, calls = recorder(stdout=b"manager\n")
+    assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path(".")) is True
+    assert calls[0][0][calls[0][0].index("config"):] == ["config", "--get", "credential.helper"]
+    for returncode, stdout in ((1, b""), (0, b"\n"), (128, b"manager\n")):
+        runner, _calls = recorder(returncode=returncode, stdout=stdout)
+        assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path(".")) is False
+
+
+class Recording:
+    """A GitContext over a scratch repository that remembers every Git command it started."""
+
+    def __init__(self, scratch):
+        self.subcommands: list[str] = []
+        real = scratch.ctx.runner
+
+        def runner(argv, **kwargs):
+            flat = [str(item) for item in argv]
+            self.subcommands.append(flat[flat.index("-C") + 2])
+            return real(argv, **kwargs)
+
+        self.ctx = GitContext(Path(GIT), runner)
+
+
+@pytest.mark.slow
+@requires_git
+def test_the_remote_is_added_changed_and_removed_without_a_network_process(scratch):
+    seen = Recording(scratch)
+    assert gitconfig.read_remote(seen.ctx, scratch.repo) is None
+    assert gitconfig.set_remote(seen.ctx, scratch.repo, "https://Example.com/owner/repository.git/") is None
+    found = gitconfig.read_remote(seen.ctx, scratch.repo)
+    assert (found.url, found.push_url, found.more_urls) == ("https://example.com/owner/repository.git", "", False)
+    assert scratch.git("remote") == "origin"
+    assert gitconfig.set_remote(seen.ctx, scratch.repo, "https://example.com/other/place") is None  # a change
+    assert gitconfig.read_remote(seen.ctx, scratch.repo).url == "https://example.com/other/place"
+    assert scratch.git("remote") == "origin"  # still the one remote
+    assert gitconfig.remove_remote(seen.ctx, scratch.repo) is None
+    assert gitconfig.read_remote(seen.ctx, scratch.repo) is None
+    assert scratch.git("remote") == ""
+    assert gitconfig.remove_remote(seen.ctx, scratch.repo) is None  # none set: already what was asked
+    # only the local settings were read and written: no fetch, push, pull, ls-remote or clone ever started
+    assert set(seen.subcommands) <= {"config", "remote"}
+
+
+@pytest.mark.slow
+@requires_git
+def test_a_second_sending_address_goes_with_a_save(scratch):
+    scratch.git("remote", "add", "origin", GOOD)
+    scratch.git("config", "--local", "remote.origin.pushurl", "https://example.com/elsewhere/place")
+    found = gitconfig.read_remote(scratch.ctx, scratch.repo)
+    assert found.push_url == "https://example.com/elsewhere/place"
+    assert gitconfig.set_remote(scratch.ctx, scratch.repo, GOOD) is None
+    after = gitconfig.read_remote(scratch.ctx, scratch.repo)
+    assert (after.url, after.push_url) == (GOOD, "")
+    assert scratch.git("config", "--local", "--get-all", "remote.origin.pushurl", check=False) == ""
+
+
+@pytest.mark.slow
+@requires_git
+def test_several_reading_addresses_become_the_one_saved(scratch):
+    scratch.git("remote", "add", "origin", "https://example.com/a/one")
+    scratch.git("config", "--local", "--add", "remote.origin.url", "https://example.com/a/two")
+    assert gitconfig.read_remote(scratch.ctx, scratch.repo).more_urls
+    assert gitconfig.set_remote(scratch.ctx, scratch.repo, GOOD) is None
+    found = gitconfig.read_remote(scratch.ctx, scratch.repo)
+    assert (found.url, found.more_urls) == (GOOD, False)
+
+
+@pytest.mark.slow
+@requires_git
+def test_a_stored_address_with_a_user_part_is_read_as_stored_and_replaced_by_a_save(scratch):
+    scratch.git("remote", "add", "origin", f"https://user:{PLANTED}@example.com/o/r")
+    found = gitconfig.read_remote(scratch.ctx, scratch.repo)
+    assert PLANTED in found.url  # read as stored: only the shown text hides it
+    assert PLANTED not in repr(found)
+    assert gitconfig.set_remote(scratch.ctx, scratch.repo, "https://example.com/o/r") is None
+    assert PLANTED not in (scratch.repo / ".git" / "config").read_text(encoding="utf-8")
+
+
+@pytest.mark.slow
+@requires_git
+def test_an_address_that_looks_like_an_option_is_refused_and_nothing_is_written(scratch):
+    before = (scratch.repo / ".git" / "config").read_bytes()
+    for text in ("--upload-pack=calc", "-oProxyCommand=calc", "ext::sh -c calc", "file:///tmp/r"):
+        assert isinstance(gitconfig.set_remote(scratch.ctx, scratch.repo, text), Issue)
+    assert (scratch.repo / ".git" / "config").read_bytes() == before
+
+
+@pytest.mark.slow
+@requires_git
+def test_a_settings_file_that_cannot_be_written_keeps_the_remote_as_it_was(scratch):
+    scratch.git("remote", "add", "origin", GOOD)
+    lock = scratch.repo / ".git" / "config.lock"
+    lock.write_text("held by another program", encoding="utf-8")
+    try:
+        issue = gitconfig.set_remote(scratch.ctx, scratch.repo, "https://example.com/other/place")
+        removed = gitconfig.remove_remote(scratch.ctx, scratch.repo)
+    finally:
+        lock.unlink()
+    assert isinstance(issue, Issue) and isinstance(removed, Issue)
+    assert gitconfig.read_remote(scratch.ctx, scratch.repo).url == GOOD
+
+
+@pytest.mark.slow
+@requires_git
+def test_the_sign_in_helper_follows_the_computers_settings(scratch):
+    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo) is False
+    scratch.system.write_text("[credential]\n\thelper = manager\n", encoding="utf-8")
+    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo) is True

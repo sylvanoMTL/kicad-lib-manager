@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gitops
+from . import gitaddress, gitconfig, gitops
 from .collection import OWN_DIR
 from .counts import plural
 from .gitops import GitContext
@@ -28,6 +28,7 @@ NET_MIN_GIT = (2, 32)
 COMMIT_CHANGES = "commit_changes"
 HISTORY = "history"
 GIT_IDENTITY = "git_identity"
+REMOTE = "remote"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
@@ -38,6 +39,7 @@ BUSY_CATALOG = "Wait for the library catalog to finish."
 COMMIT_ITEM_TEXT = "&Commit Changes..."
 HISTORY_ITEM_TEXT = "&History..."
 IDENTITY_ITEM_TEXT = "Git &Name and Email..."
+REMOTE_ITEM_TEXT = "&Remote..."
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -64,6 +66,10 @@ HISTORY_TIP = "Look at the commits of Custom. Nothing can be changed there."
 # The tip of an enabled Git Name and Email item
 IDENTITY_TIP = "See and set the name and email Git puts on your commits."
 
+# The tips of an enabled Remote item: without a remote, and with one ({address} is host/owner/repository, never a secret)
+REMOTE_NONE_TIP = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
+REMOTE_SET_TIP = "Custom is linked to {address}. Change or remove the link."
+
 
 @dataclass(frozen=True)
 class GitState:
@@ -76,6 +82,10 @@ class GitState:
     no_commits: bool
     parts: int | None
     other_files: int | None
+    # the remote of Custom as it may be shown (`host/owner/repository`, no user part or key) and its host; None without a
+    # remote or when it could not be read (a later plan's rule 9 reads the first)
+    remote: str | None = None
+    remote_host: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +99,14 @@ class ItemState:
 
 def _same_dir(a: Path, b: Path) -> bool:
     return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
+
+
+def _read_remote_text(ctx: GitContext, custom_dir: Path) -> tuple[str | None, str | None]:
+    """(address to show, host) of Custom's remote from its local settings, or (None, None). Local only: no network call."""
+    found = gitconfig.read_remote(ctx, custom_dir)
+    if not isinstance(found, gitconfig.Remote):
+        return None, None
+    return gitaddress.display(found.url), gitaddress.host_of(found.url) or None
 
 
 def read_git_state(repo_root: Path, *, git: GitContext | None = None) -> GitState:
@@ -112,10 +130,13 @@ def read_git_state(repo_root: Path, *, git: GitContext | None = None) -> GitStat
             return GitState(True, version, False, None, False, None, None)
         branch = gitops.current_branch(ctx, custom_dir)
         no_commits = gitops.head_commit(ctx, custom_dir) is None
+        remote, remote_host = _read_remote_text(ctx, custom_dir)
         changes = pending.read_pending(repo_root, git=ctx)
         if isinstance(changes, Issue):
-            return GitState(True, version, True, branch, no_commits, None, None)
-        return GitState(True, version, True, branch, no_commits, changes.count, len(changes.other_files))
+            return GitState(True, version, True, branch, no_commits, None, None, remote, remote_host)
+        return GitState(
+            True, version, True, branch, no_commits, changes.count, len(changes.other_files), remote, remote_host
+        )
     except Exception:  # a read for a button must never take the window down; the answer is "not known"
         return GitState(True, None, True, None, False, None, None)
 
@@ -175,6 +196,16 @@ def git_identity_state(state: GitState | None) -> ItemState:
     return ItemState(IDENTITY_ITEM_TEXT, True, IDENTITY_TIP)
 
 
+def remote_state(state: GitState | None) -> ItemState:
+    """Git > Remote...: rules 1 to 3 only. It writes Git settings, never files of Custom, and contacts nobody (D-08)."""
+    refusal = _first_failing(state, LOCAL_MIN_GIT)
+    if refusal is not None:
+        return ItemState(REMOTE_ITEM_TEXT, False, refusal)
+    if state is not None and state.remote:
+        return ItemState(REMOTE_ITEM_TEXT, True, REMOTE_SET_TIP.format(address=state.remote))
+    return ItemState(REMOTE_ITEM_TEXT, True, REMOTE_NONE_TIP)
+
+
 def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str, ItemState]:
     """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
 
@@ -183,6 +214,7 @@ def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str,
     """
     return {
         COMMIT_CHANGES: commit_changes_state(state, busy),
+        REMOTE: remote_state(state),
         HISTORY: history_state(state),
         GIT_IDENTITY: git_identity_state(state),
     }

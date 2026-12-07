@@ -427,14 +427,18 @@ def test_the_history_item_follows_rules_1_to_3(make_window, state, tip):
     assert item.toolTip() == item.statusTip() == tip
 
 
-def test_the_history_item_has_no_shortcut_and_sits_between_the_separator_and_git_name_and_email(make_window):
+def test_the_history_item_has_no_shortcut_and_sits_between_the_second_separator_and_git_name_and_email(make_window):
     from menu_helpers import menu_layout
 
     window = make_window()
     assert window._act_history.shortcut().isEmpty()
     assert window._act_history.text() == "&History..."
     git = [path for path in menu_layout(window) if path.startswith("Git > ")]
-    assert git == ["Git > Commit Changes...", "Git > ---", "Git > History...", "Git > Git Name and Email..."]
+    # plan 22-13 put its own block (Remote...) and a second separator before History...
+    assert git == [
+        "Git > Commit Changes...", "Git > ---", "Git > Remote...", "Git > ---", "Git > History...",
+        "Git > Git Name and Email...",
+    ]
 
 
 def test_the_item_opens_one_window_and_closing_it_changes_nothing_in_the_count(qtbot, make_window, monkeypatch):
@@ -487,3 +491,130 @@ def test_a_disabled_history_item_is_ignored_silently(make_window, dialogs):
     window = make_window(GitState(False, None, False, None, False, None, None))
     window._open_history()
     assert window._history_dialog is None and dialogs.calls == []
+
+
+# -- Git > Remote... (plan 22-13): rules 1 to 3 only, one window, no busy rule, no shortcut -----------------------------
+
+
+def make_remote_core(script=None):
+    """A RemoteCore of fakes: `script` is a list the set and remove calls append to; the remote starts as none."""
+    from pathlib import Path
+
+    from kicad_lib_manager.gitconfig import Remote
+    from kicad_lib_manager.widgets.remote_dialog import RemoteCore
+
+    calls = script if script is not None else []
+    held = {"remote": None}
+
+    def set_remote(ctx, repo, address):
+        calls.append(("set", address))
+        held["remote"] = Remote(address)
+
+    def remove_remote(ctx, repo):
+        calls.append(("remove",))
+        held["remote"] = None
+
+    return RemoteCore(
+        read_remote=lambda ctx, repo: held["remote"], set_remote=set_remote, remove_remote=remove_remote,
+        find_git=lambda root: gitops.GitContext(Path("git")),
+    )
+
+
+def test_the_remote_item_has_no_shortcut_and_its_menu_text_and_tip(make_window):
+    window = make_window()
+    assert window._act_remote.shortcut().isEmpty()
+    assert window._act_remote.text() == "&Remote..."
+    assert window._act_remote.isEnabled()
+    tip = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
+    assert window._act_remote.toolTip() == window._act_remote.statusTip() == tip
+
+
+def test_the_remote_item_names_the_remote_in_its_tip(make_window):
+    window = make_window(GitState(True, (2, 49, 0), True, "main", False, 2, 0, "example.com/owner/repository", "example.com"))
+    tip = "Custom is linked to example.com/owner/repository. Change or remove the link."
+    assert window._act_remote.toolTip() == window._act_remote.statusTip() == tip
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "catalog"])
+def test_the_remote_item_has_no_busy_rule(make_window, monkeypatch, busy):
+    window = make_window(hold_scan=busy == "scan")
+    try:
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", object())
+        if busy == "catalog":
+            monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+        window._refresh_git_controls()
+        assert window._git_busy_reason() is not None
+        assert window._act_remote.isEnabled()
+    finally:
+        if busy == "scan":
+            make_window.release(window)
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", None)
+
+
+@pytest.mark.parametrize(
+    ("state", "tip"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP),
+        (GitState(True, (2, 1), True, "main", False, 0, 0), "This needs Git 2.25 or newer; Git 2.1 was found. Update Git for Windows."),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP),
+    ],
+)
+def test_the_remote_item_follows_rules_1_to_3(make_window, state, tip):
+    window = make_window(state)
+    item = window._act_remote
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == tip
+
+
+def test_the_item_opens_one_window_and_closing_it_reads_the_state_again(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core())
+    window = make_window()
+    window.show()
+    reads_before = len(make_window.guard.calls)
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    assert dialog is not None and dialog.isVisible() and dialog.parent() is window
+    window._act_remote.trigger()  # a second trigger raises the same window
+    assert window._remote_dialog is dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    dialog._close_button.click()
+    assert window._remote_dialog is None
+    qtbot.waitUntil(lambda: len(make_window.guard.calls) > reads_before, timeout=10000)  # the tip names the remote
+
+
+def test_a_save_in_the_window_is_logged_and_opens_no_dialog(qtbot, make_window, monkeypatch, dialogs):
+    calls: list = []
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core(calls))
+    window = make_window()
+    window.show()
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    dialog._address.setText("https://example.com/owner/repository")
+    dialog._address.textEdited.emit("https://example.com/owner/repository")
+    dialog._save_button.click()
+    qtbot.waitUntil(lambda: not dialog._busy(), timeout=10000)
+    assert calls == [("set", "https://example.com/owner/repository")]
+    sentence = "Custom is linked to example.com/owner/repository. Press Git > Check Remote to see what is waiting."
+    assert sentence in log_lines(window)
+    assert dialogs.calls == []
+    dialog._close_button.click()
+
+
+def test_closing_the_main_window_closes_the_remote_window(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core())
+    window = make_window()
+    window.show()
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    window.close()
+    assert not dialog.isVisible()
+
+
+def test_a_disabled_remote_item_is_ignored_silently(make_window, dialogs):
+    window = make_window(GitState(False, None, False, None, False, None, None))
+    window._open_remote()
+    assert window._remote_dialog is None and dialogs.calls == []
