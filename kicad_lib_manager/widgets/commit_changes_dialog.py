@@ -14,23 +14,28 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QKeyEvent, QKeySequence
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QKeyEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
-    QStyle, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..counts import names, plural
-from ..importer.commit_gate import scan_result_for
-from ..importer.commit_plan import CommitPlan
-from ..importer.commit_step import CommitProbe, probe_commit, run_commit, switch_to_main
-from ..importer.pending import PartKey, PendingChanges, pending_commit_plan, pending_message, read_pending
+from ..importer.commit_gate import GateResult, scan_result_for
+from ..importer.commit_plan import CommitPlan, sanitize_line
+from ..importer.commit_step import CommitProbe, pending_diff, probe_commit, run_commit, switch_to_main
+from ..importer.content import ContentText
+from ..importer.pending import (
+    OTHER, PartKey, PendingChanges, linked_toggle_note, not_checked, old_failure_notes, pending_commit_plan,
+    pending_message, read_pending, reason_rows,
+)
 from ..models import Issue, Severity
 from . import theme
 from .atomic_check_dialog import AtomicCheckDialog
 from .commit_host import CommitStepHost
 from .commit_panel import CommitPanel
+from .content_view import ContentViewDialog
 from .import_dialog import TaskWorker
 from .import_result import _heading
 
@@ -49,9 +54,22 @@ EMPTY_HEADING = "Nothing to commit"
 EMPTY_BODY = "Every file in Custom is already committed."
 EMPTY_HINT = "Import a part, replace one or delete one, then come back."
 NOTHING_TICKED = "Nothing is ticked."
+VIEW_FAILED = "The view of the file could not be built: {reason}. Close it and try again."
 COULD_NOT_READ = "Custom could not be read: {reason}. Close this window, then open Git > Commit Changes... again."
 COMMITTING_NOTE = "Committing cannot be stopped halfway."
+WRITE_AGAIN_TEXT = "Write Message Again"
+WRITE_AGAIN_TIP = "Replace the message with one built from the ticked parts. Your own text is lost."
+UNTICK_ONE = "Untick it to commit the others, or fix it first."
+UNTICK_MANY = "Untick them to commit the others, or fix them first."
+OTHER_CHANGE_ONE = "1 other change in Custom stays uncommitted"
+OTHER_CHANGES = "{count} other changes in Custom stay uncommitted"
+NOT_CHECKED_TEXT = "not checked"
+CHANGED_MARK = "changed since install"  # the panel's own words for a file that changed after the plan was made
 _STATUS_TEXT = {"added": "Added", "changed": "Changed", "removed": "Removed"}
+_TICK_QUIET_MS = 250  # a tick change starts the new probe after this quiet time
+_REASON_ROLE = Qt.ItemDataRole.UserRole + 1  # the gate's sentence on a reason row
+_FILE_ROLE = Qt.ItemDataRole.UserRole + 2  # the CommitFile.rel of a file row
+_SUFFIX_ROLE = Qt.ItemDataRole.UserRole + 3  # the muted words at the end of a file row's text
 _NAMES_IN_OUTCOME = 3
 _WINDOW_SIZE = (900, 640)
 _MINIMUM_SIZE = (760, 520)
@@ -100,6 +118,72 @@ class CommitChangesCore:
     probe_commit: Callable = probe_commit
     run_commit: Callable = run_commit
     switch_to_main: Callable = switch_to_main
+    pending_diff: Callable = pending_diff
+
+
+class _SpanDelegate(QStyledItemDelegate):
+    """Draws the text of a file row and of a reason row across the Part and the empty Library column.
+
+    Column 0 of a child row is painted over columns 0 and 1; column 1 of a child row paints nothing, so it cannot
+    cover the long text; the Status column keeps its own text. The text is elided in the middle, but the muted
+    suffix of a file row (`(shared with LM358N)`, `(changed since install)`) is always drawn whole after it, so the
+    path is what gives way. Every other row is painted as usual.
+    """
+
+    def __init__(self, tree: QTreeWidget):
+        super().__init__(tree)
+        self._tree = tree
+
+    @staticmethod
+    def _split(index) -> tuple[str, str]:
+        full = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        suffix = index.data(_SUFFIX_ROLE) or ""
+        if suffix and full.endswith(suffix):
+            return full[: -len(suffix)].rstrip(), suffix
+        return full, ""
+
+    def layout(self, option, index) -> tuple[QStyleOptionViewItem, str, str, QRect]:
+        """(the option widened over column 1, the path as drawn, the muted suffix, the rectangle of the text).
+
+        Painting and the tests of the look both read this, so what the test measures is what is drawn.
+        """
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.rect.setRight(opt.rect.right() + self._tree.columnWidth(1))
+        text, suffix = self._split(index)
+        opt.text = ""
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+        metrics = QFontMetrics(opt.font)
+        taken = metrics.horizontalAdvance(f"  {suffix}") if suffix else 0
+        shown = metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, max(rect.width() - taken, 0))
+        return opt, shown, suffix, rect
+
+    def paint(self, painter, option, index):
+        if not index.parent().isValid() or index.column() == 2:
+            super().paint(painter, option, index)
+            return
+        if index.column() == 1:
+            return  # the Library cell of a child row belongs to the text of the Part cell
+        opt, shown, suffix, rect = self.layout(option, index)
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)  # row, selection, focus; no text
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        group = QPalette.ColorGroup.Active if opt.state & QStyle.StateFlag.State_Active else QPalette.ColorGroup.Inactive
+        role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
+        metrics = QFontMetrics(opt.font)
+        flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(opt.palette.color(group, role))
+        painter.drawText(rect, flags, shown)
+        if suffix:
+            painter.setPen(opt.palette.color(group, role) if selected else QColor(theme.MUTED))
+            after = rect.adjusted(metrics.horizontalAdvance(f"{shown}  "), 0, 0, 0)
+            painter.drawText(after, flags, suffix)
+        painter.restore()
 
 
 class _ChangesTree(QTreeWidget):
@@ -163,6 +247,7 @@ class CommitChangesDialog(QDialog):
         self.setMinimumSize(*_MINIMUM_SIZE)
 
         self._changes: PendingChanges | None = None
+        self._part_by_key: dict[PartKey, object] = {}
         self._ticks: dict[PartKey, bool] = {}
         self._other = True  # the Other files group is ticked
         self._items: dict[PartKey, QTreeWidgetItem] = {}
@@ -180,15 +265,31 @@ class CommitChangesDialog(QDialog):
         self._atomic_dialog: AtomicCheckDialog | None = None
         self._help_dialog = None
         self._focused_once = False
+        self._gate: GateResult | None = None  # what the newest probe's gate found (its sentences go on the rows)
+        self._stale: frozenset[str] = frozenset()  # display paths the newest probe found changed after the read
+        self._reason_items: dict[PartKey, list[QTreeWidgetItem]] = {}  # the reason rows now under each row
+        self._reason_texts: dict[PartKey, tuple[str, ...]] = {}
+        self._file_rows: list[tuple[QTreeWidgetItem, str, str]] = []  # (file row, display path, its `(shared with ...)` note)
+        self._all_rels: frozenset[str] = frozenset()  # every file the window lists, letter case folded
+        self._static_ties = ""  # the muted sentence about parts that share a library file
+        self._content_views: list[ContentViewDialog] = []
+        self._content_session = 0
+        self._warn_icon = QIcon()
+        self._probe_timer = QTimer(self)
+        self._probe_timer.setSingleShot(True)
+        self._probe_timer.setInterval(_TICK_QUIET_MS)
+        self._probe_timer.timeout.connect(self._launch_probe)
 
         self._panel = CommitPanel(self)
         self._panel.hide()  # a controller: its groups of widgets are placed below, the rest stays hidden
+        self._panel.show_reasons_in_tree()  # the rows of the tree are the list of reasons: no second list of lines
+        self._warn_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
         self._build_ui()
         host_core = dataclasses.replace(self._core, run_commit=self._run_commit_noted)
         self._host = CommitStepHost(
             self._panel, host_core, kicad_fp_dir, self._spawn,
             log=lambda issues: self.issues_logged.emit(issues),
-            run_content=lambda build: None,  # the file views of a waiting file come with plan 22-06
+            run_content=self._run_content,
             open_check=self._open_atomic_check,
             notify=None,  # the window's own strip and outcome are the one surface (UI-SPEC section 10)
             probe_applied=self._on_probe_applied,
@@ -196,6 +297,7 @@ class CommitChangesDialog(QDialog):
             recheck=self._on_check_again,
         )
         self._panel.commit_requested.connect(self._on_commit_requested)  # after the host's own slot
+        self._panel.message_edited.connect(self._on_message_edited)
         self._load()
 
     # -- layout --------------------------------------------------------------------------------------
@@ -254,7 +356,7 @@ class CommitChangesDialog(QDialog):
         outer.addLayout(bar)
 
         # Tab order: Select All, Deselect All, the tree, the message, the parent option, the gate buttons, Commit, Close, Help
-        chain = [self._select_all, self._deselect_all, self._tree, *panel.tab_widgets(), self._commit_button]
+        chain = [self._select_all, self._deselect_all, self._tree, self._write_again, *panel.tab_widgets(), self._commit_button]
         chain += [self._close_button, self._help_button]
         for first, second in zip(chain, chain[1:]):
             QWidget.setTabOrder(first, second)
@@ -303,6 +405,10 @@ class CommitChangesDialog(QDialog):
         self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._on_tree_menu)
         self._tree.itemChanged.connect(self._on_item_changed)
+        self._tree.itemActivated.connect(self._on_item_activated)
+        delegate = _SpanDelegate(self._tree)  # file rows and reason rows draw their text across the Library column
+        self._tree.setItemDelegateForColumn(0, delegate)
+        self._tree.setItemDelegateForColumn(1, delegate)
         self._stack.addWidget(self._tree)
         self._stack.addWidget(self._build_empty_page())
         column.addWidget(self._stack, 1)
@@ -310,6 +416,12 @@ class CommitChangesDialog(QDialog):
         self._tie_label = _muted()
         self._tie_label.hide()
         column.addWidget(self._tie_label)
+        self._other_label = _muted()  # what stays uncommitted: follows the ticks at once
+        self._other_label.hide()
+        column.addWidget(self._other_label)
+        self._old_label = _muted()  # parts that fail the rule and are not in this commit: a note, never a refusal
+        self._old_label.hide()
+        column.addWidget(self._old_label)
         return left
 
     def _build_empty_page(self) -> QWidget:
@@ -337,6 +449,13 @@ class CommitChangesDialog(QDialog):
         row.setSpacing(theme.SP_SM)
         row.addWidget(_heading("Message"))
         row.addStretch(1)
+        self._write_again = QPushButton(WRITE_AGAIN_TEXT)
+        self._write_again.setAutoDefault(False)
+        self._write_again.setDefault(False)
+        self._write_again.setToolTip(WRITE_AGAIN_TIP)
+        self._write_again.hide()  # until the user has typed over the message
+        self._write_again.clicked.connect(self._on_write_again)
+        row.addWidget(self._write_again)
         column.addLayout(row)
         for name in ("message", "parent", "gate"):
             column.addWidget(panel.take_section(name))
@@ -397,6 +516,8 @@ class CommitChangesDialog(QDialog):
         """Custom cannot be read: the panel's strip says why (Commit unavailable), the tree stays empty."""
         self.issues_logged.emit([issue])
         self._changes = None
+        self._gate = None
+        self._stale = frozenset()
         self._fill_tree()
         self._host.replace_plan(None)
         self._panel.apply_probe(CommitProbe(state="unavailable", reason=issue.text))
@@ -407,25 +528,34 @@ class CommitChangesDialog(QDialog):
         """Show what waits: part rows ticked as before (new ones ticked), the Other files group, the plan and message."""
         known = self._ticks
         self._changes = changes
+        self._part_by_key = {part.key: part for part in changes.parts}
         self._ticks = {part.key: known.get(part.key, True) for part in changes.parts}
         if not changes.other_files:
             self._other = True
+        self._gate = None  # a gate belongs to the plan it judged: the next probe brings a new one
+        self._stale = frozenset()
         self._fill_tree()
         if changes.is_empty:
             self._stack.setCurrentIndex(1)
             self._right_scroll.hide()
             self._commit_button.hide()
             self._summary.hide()
+            self._other_label.hide()
+            self._write_again.hide()
             self._select_all.setEnabled(False)
             self._deselect_all.setEnabled(False)
+            self._probe_timer.stop()
             self._host.replace_plan(None, keep_outcome=self._outcome_kept)
+            if self._outcome_kept:
+                self._commit_button.setText("Committed")  # nothing is left: the (hidden) button says so
             self._set_locked(False)
+            self._close_button.setFocus()  # the only thing left to do is Close
             return
         self._stack.setCurrentIndex(0)
         self._right_scroll.show()
         self._commit_button.show()
         self._summary.show()
-        self._ticks_changed(first=not self._started)
+        self._ticks_changed(first=not self._started, immediate=True)
         self._focus_first_row()
 
     def _on_check_again(self):
@@ -444,31 +574,45 @@ class CommitChangesDialog(QDialog):
             tree.clear()
             self._items = {}
             self._other_item = None
+            self._reason_items = {}
+            self._reason_texts = {}
+            self._file_rows = []
             changes = self._changes
             if changes is None:
                 self._count_label.setText(parts_text(0))
+                self._all_rels = frozenset()
+                self._static_ties = ""
+                self._show_tie_note()
                 return
             mono = _mono()
             muted = QBrush(QColor(theme.MUTED))
+            users: dict[str, list] = {}  # every file by letter-case-folded path -> the parts that list it, in part order
             for part in changes.parts:
-                item = QTreeWidgetItem([part.name, part.library, _STATUS_TEXT[part.status]])
+                for file in part.files:
+                    users.setdefault(file.rel.casefold(), []).append(part)
+            for part in changes.parts:
+                name, library = sanitize_line(part.name), sanitize_line(part.library)
+                item = QTreeWidgetItem([name, library, _STATUS_TEXT[part.status]])
                 item.setFlags(
                     Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable
                 )
                 item.setCheckState(0, Qt.CheckState.Checked if self._ticks.get(part.key, True) else Qt.CheckState.Unchecked)
                 item.setData(0, Qt.ItemDataRole.UserRole, part.key)
-                item.setToolTip(0, part.name)
-                item.setToolTip(1, part.library)
+                item.setToolTip(0, name)
+                item.setToolTip(1, library)
+                item.setToolTip(2, _STATUS_TEXT[part.status])
                 item.setForeground(1, muted)
                 tree.addTopLevelItem(item)
                 for file in part.files:
-                    shared = changes.shared_with(part.key, file.rel)
-                    text = f"{file.display}  (shared with {', '.join(shared)})" if shared else file.display
-                    child = QTreeWidgetItem([text, "", _STATUS_TEXT[file.status]])
+                    shared = [sanitize_line(user.name) for user in users[file.rel.casefold()] if user.key != part.key]
+                    note = f"(shared with {', '.join(shared)})" if shared else ""
+                    child = QTreeWidgetItem([file.display, "", _STATUS_TEXT[file.status]])
                     child.setFont(0, mono)
                     child.setToolTip(0, file.display)
+                    child.setData(0, _FILE_ROLE, file.rel)
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                     item.addChild(child)
+                    self._file_rows.append((child, file.display, note))
                 if changes.tied_with(part.key):
                     item.setExpanded(True)  # tied parts start open: what they share is visible
                 self._items[part.key] = item
@@ -485,16 +629,29 @@ class CommitChangesDialog(QDialog):
                     child = QTreeWidgetItem([file.display, "", _STATUS_TEXT[file.status]])
                     child.setFont(0, mono)
                     child.setToolTip(0, file.display)
+                    child.setData(0, _FILE_ROLE, file.rel)
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                     other.addChild(child)
+                    self._file_rows.append((child, file.display, ""))
                 self._other_item = other
+            self._all_rels = frozenset(
+                [file.rel.casefold() for part in changes.parts for file in part.files]
+                + [file.rel.casefold() for file in changes.other_files]
+            )
             self._count_label.setText(parts_text(changes.count))
             notes = [changes.tie_note(group_key) for group_key in (sorted(group)[0] for group in changes.ties())]
-            self._tie_label.setText("\n".join(notes))
-            self._tie_label.setVisible(bool(notes))
+            self._static_ties = "\n".join(notes)
+            self._show_tie_note()
         finally:
             self._updating = False
+        self._refresh_rows()
         self._apply_item_locks()
+
+    def _show_tie_note(self, live: str = ""):
+        """The line under the tree about shared library files: the live note of the last click, else the standing one."""
+        text = live or self._static_ties
+        self._tie_label.setText(text)
+        self._tie_label.setVisible(bool(text))
 
     def _focus_first_row(self):
         if self._tree.topLevelItemCount() and self._tree.currentItem() is None:
@@ -505,12 +662,19 @@ class CommitChangesDialog(QDialog):
             return
         key = item.data(0, Qt.ItemDataRole.UserRole)
         ticked = item.checkState(0) == Qt.CheckState.Checked
+        live = ""
         if key == _OTHER:
             self._other = ticked
         elif key in self._ticks:
+            others = self._changes.tied_with(key)
             self._set_part_tick(key, ticked)
+            if others:
+                live = linked_toggle_note(
+                    self._part_by_key[key].name, [self._part_by_key[member].name for member in others], ticked
+                )
         else:
             return
+        self._show_tie_note(live)
         self._ticks_changed()
 
     def _set_part_tick(self, key: PartKey, ticked: bool):
@@ -539,13 +703,18 @@ class CommitChangesDialog(QDialog):
                 self._other_item.setCheckState(0, Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
         finally:
             self._updating = False
+        self._show_tie_note()
         self._ticks_changed()
 
-    def _on_tree_menu(self, position):
+    def _tree_menu(self) -> QMenu:
+        """The right-click menu: Expand All and Collapse All, nothing else."""
         menu = QMenu(self._tree)
         menu.addAction("Expand All", self._tree.expandAll)
         menu.addAction("Collapse All", self._tree.collapseAll)
-        menu.exec(self._tree.viewport().mapToGlobal(position))
+        return menu
+
+    def _on_tree_menu(self, position):
+        self._tree_menu().exec(self._tree.viewport().mapToGlobal(position))
 
     def _apply_item_locks(self):
         """The tick boxes cannot be changed while locked; the tree still scrolls, expands and selects."""
@@ -567,6 +736,109 @@ class CommitChangesDialog(QDialog):
         enabled = not locked and self._changes is not None and not self._changes.is_empty
         self._select_all.setEnabled(enabled)
         self._deselect_all.setEnabled(enabled)
+        self._write_again.setEnabled(not locked)
+
+    # -- why a row is blocked ---------------------------------------------------------------------------
+
+    def _visible_reasons(self) -> tuple[dict[PartKey, tuple[str, ...]], frozenset[PartKey]]:
+        """The gate's sentences by row, for the rows that are ticked now (a row unticked since the probe shows none)."""
+        changes, gate = self._changes, self._gate
+        if changes is None or gate is None:
+            return {}, frozenset()
+        ticked = self._ticked_keys()
+        other_shown = self._other_item is None or self._other_ticked()
+        rows = {
+            key: lines for key, lines in reason_rows(changes, gate).items()
+            if key in ticked or (key == OTHER and other_shown)
+        }
+        return rows, not_checked(changes, gate) & ticked
+
+    def _refresh_rows(self):
+        """Status, colour, icon and reason rows of every row, from the newest gate and the ticks as they are now."""
+        rows, unchecked = self._visible_reasons()
+        amber = QBrush(QColor(theme.AMBER))
+        muted = QBrush(QColor(theme.MUTED))
+        self._updating = True
+        try:
+            for key, item in self._items.items():
+                part = self._part_by_key[key]
+                reasons = rows.get(key, ())
+                failing = bool(reasons) or key in unchecked
+                status = _STATUS_TEXT[part.status]
+                if key in unchecked:
+                    status += f" · {NOT_CHECKED_TEXT}"
+                elif reasons:
+                    status += f" · {plural(len(reasons), 'rule')}"
+                item.setText(2, status)
+                item.setToolTip(2, status)
+                item.setIcon(2, self._warn_icon if failing else QIcon())
+                for column in range(3):
+                    if failing:
+                        item.setForeground(column, amber)
+                    elif column == 1:
+                        item.setForeground(column, muted)
+                    else:
+                        item.setData(column, Qt.ItemDataRole.ForegroundRole, None)
+                self._set_reasons(item, key, reasons, amber)
+            if self._other_item is not None:
+                reasons = rows.get(OTHER, ())
+                item = self._other_item
+                item.setIcon(2, self._warn_icon if reasons else QIcon())
+                for column in range(3):
+                    if reasons:
+                        item.setForeground(column, amber)
+                    else:
+                        item.setData(column, Qt.ItemDataRole.ForegroundRole, None)
+                self._set_reasons(item, OTHER, reasons, amber)
+            for child, display, note in self._file_rows:
+                marked = display in self._stale
+                suffix = "  ".join(part for part in (note, f"({CHANGED_MARK})" if marked else "") if part)
+                shown = f"{'⚠ ' if marked else ''}{display}" + (f"  {suffix}" if suffix else "")
+                if child.text(0) != shown:
+                    child.setText(0, shown)
+                    child.setData(0, _SUFFIX_ROLE, suffix)
+                    if marked:
+                        child.setForeground(0, amber)
+                        child.setToolTip(0, f"{display} changed after this window read it. Click Check again.")
+                    else:
+                        child.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+                        child.setToolTip(0, shown)
+        finally:
+            self._updating = False
+
+    def _set_reasons(self, item: QTreeWidgetItem, key: PartKey, reasons: tuple[str, ...], amber: QBrush):
+        """Put one amber reason row per sentence before the file rows; nothing changes when the sentences are the same."""
+        if self._reason_texts.get(key, ()) == reasons:
+            return
+        for old in self._reason_items.pop(key, []):
+            item.removeChild(old)
+        made = []
+        for index, text in enumerate(reasons):
+            line = sanitize_line(text)
+            child = QTreeWidgetItem([f"⚠ {line}", "", ""])
+            child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            child.setForeground(0, amber)
+            child.setToolTip(0, line)
+            child.setData(0, _REASON_ROLE, text)
+            item.insertChild(index, child)
+            made.append(child)
+        self._reason_items[key] = made
+        self._reason_texts[key] = reasons
+        if reasons:
+            item.setExpanded(True)  # a row with a problem opens: the reason is never hidden
+
+    def _strip_extra(self, probe: CommitProbe) -> str:
+        """The window's sentence after a refusal in the strip, and the sentences that no row can carry."""
+        gate = probe.gate
+        if probe.state != "gated" or gate is None or not gate.refused:
+            return ""
+        rows, _ = self._visible_reasons()
+        tickable = len([key for key in rows if key != OTHER]) + (1 if OTHER in rows and self._other_item is not None else 0)
+        lines = list(rows.get(OTHER, ())) if self._other_item is None else []
+        advice = "" if not tickable else UNTICK_ONE if tickable == 1 else UNTICK_MANY
+        if lines:
+            return advice + "\n" + "\n".join(sanitize_line(line) for line in lines)
+        return advice
 
     # -- the plan and the message ---------------------------------------------------------------------
 
@@ -576,8 +848,9 @@ class CommitChangesDialog(QDialog):
     def _other_ticked(self) -> bool:
         return self._other and self._changes is not None and bool(self._changes.other_files)
 
-    def _ticks_changed(self, *, first: bool = False):
-        """The ticks decide the plan, the message and the summary line; the new plan is probed before Commit can enable."""
+    def _ticks_changed(self, *, first: bool = False, immediate: bool = False):
+        """The ticks decide the plan, the message, the summary and the rows at once; the new plan is probed after a quiet
+        moment (at once when immediate), and only that probe can enable Commit."""
         changes = self._changes
         if changes is None:
             return
@@ -586,6 +859,7 @@ class CommitChangesDialog(QDialog):
         message = self._core.pending_message(changes, keys, other)
         self._remember_plan(plan, keys, other)
         self._refresh_summary(plan)
+        self._refresh_rows()
         if first and plan is not None and not self._started:
             self._started = True
             self._host.start(plan)
@@ -594,10 +868,20 @@ class CommitChangesDialog(QDialog):
         if self._fresh_message:
             self._fresh_message = False
             self._panel.set_message_text(message, reset_typed=True)
+            self._write_again.hide()
         elif not self._panel.message_typed():
             self._panel.set_message_text(message)
-        self._host.replace_plan(plan, keep_outcome=self._outcome_kept)
+        self._probe_timer.stop()
+        if immediate or plan is None:
+            self._host.replace_plan(plan, keep_outcome=self._outcome_kept)
+        elif self._host.begin_plan(plan, keep_outcome=self._outcome_kept):
+            self._probe_timer.start()
         self._set_locked(False)
+
+    def _launch_probe(self):
+        """The ticks have been quiet: probe the plan the host is showing."""
+        if not self._closing:
+            self._host.launch_probe()
 
     def _remember_plan(self, plan: CommitPlan | None, keys: set[PartKey], other: bool):
         self._plan_notes = {}
@@ -609,10 +893,27 @@ class CommitChangesDialog(QDialog):
     def _refresh_summary(self, plan: CommitPlan | None):
         if self._changes is None:
             self._summary.setText("")
+            self._other_label.hide()
             return
         parts = sum(1 for ticked in self._ticks.values() if ticked)
         files = len(plan.files) if plan is not None else 0
         self._summary.setText(summary_text(parts, files, self._other_ticked()))
+        left = len(self._all_rels - {file.rel.casefold() for file in plan.files}) if plan is not None else len(self._all_rels)
+        text = "" if left == 0 else OTHER_CHANGE_ONE if left == 1 else OTHER_CHANGES.format(count=left)
+        self._other_label.setText(text)
+        self._other_label.setVisible(bool(text))
+
+    def _on_message_edited(self):
+        """The user typed over the message: a tick no longer rewrites it, and the way back is on show."""
+        self._write_again.setVisible(True)
+
+    def _on_write_again(self):
+        """Replace the message with the one built from the ticked parts."""
+        if self._changes is None:
+            return
+        text = self._core.pending_message(self._changes, self._ticked_keys(), self._other_ticked())
+        self._panel.set_message_text(text, reset_typed=True)
+        self._write_again.hide()
 
     def _run_commit_noted(self, plan: CommitPlan, message: str, bump_parent: bool, **kwargs):
         """The real commit, then one info line that names what was committed (runs on the worker)."""
@@ -629,7 +930,15 @@ class CommitChangesDialog(QDialog):
     # -- host hooks -----------------------------------------------------------------------------------
 
     def _on_probe_applied(self, probe: CommitProbe):
+        judged = probe.state in ("ready", "gated")
+        self._gate = probe.gate if judged else None
+        self._stale = frozenset(probe.stale) if judged else frozenset()
         self._set_locked(self._panel.state() in _LOCKED_STATES)
+        self._refresh_rows()
+        self._panel.set_strip_extra(self._strip_extra(probe))
+        notes = old_failure_notes(self._gate) if self._gate is not None else []
+        self._old_label.setText("\n".join(notes))
+        self._old_label.setVisible(bool(notes))
 
     def _on_commit_requested(self, message: str, bump_parent: bool):
         """The host started the commit: the ticks stay as they are until it ends."""
@@ -648,6 +957,52 @@ class CommitChangesDialog(QDialog):
             self._load()
         else:
             self._outcome_kept = False
+
+    # -- the file views ---------------------------------------------------------------------------------
+
+    def _on_item_activated(self, item: QTreeWidgetItem, column: int = 0):
+        """Enter or a double click on a file row opens what changed in it (last commit against now)."""
+        rel = item.data(0, _FILE_ROLE)
+        if rel is not None and self._changes is not None and not self._closing:
+            self._open_file(rel)
+
+    def _open_file(self, rel: str):
+        changes = self._changes
+        plan = self._core.pending_commit_plan(changes, {part.key for part in changes.parts}, True)  # every waiting file
+        if plan is None:
+            return
+        core = self._core
+        self._run_content(lambda cp=plan, r=rel: core.pending_diff(cp, r))
+
+    def _run_content(self, build: Callable[[], ContentText]):
+        """Build a ContentText on a worker (reading and diffing never run on the GUI thread), then show it."""
+        session = self._content_session
+        worker = self._spawn(lambda progress: build())
+        worker.result.connect(lambda content, w=worker: self._on_content_ready(session, content))
+        worker.failed.connect(lambda text, w=worker: self._on_content_failed(session, text))
+        worker.start()
+
+    def _on_content_ready(self, session: int, content: ContentText):
+        if not self._closing and session == self._content_session:
+            self._show_content(content)
+
+    def _on_content_failed(self, session: int, text: str):
+        if self._closing or session != self._content_session:
+            return
+        sentence = VIEW_FAILED.format(reason=text)
+        self.issues_logged.emit([Issue(Severity.ERROR, "commit.view_failed", sentence)])
+        self._show_content(ContentText(title="Changes in the file", header="", body=sentence, kind="error"))
+
+    def _show_content(self, content: ContentText):
+        view = ContentViewDialog(content, parent=self)
+        self._content_views.append(view)
+        view.finished.connect(lambda _result=0, v=view: self._on_view_closed(v))
+        view.open()
+
+    def _on_view_closed(self, view: ContentViewDialog):
+        if view in self._content_views:
+            self._content_views.remove(view)
+        view.deleteLater()
 
     # -- Check Atomic Parts, Help ---------------------------------------------------------------------
 
@@ -727,6 +1082,8 @@ class CommitChangesDialog(QDialog):
         if self._closing:
             return
         self._host.shutdown()
+        self._probe_timer.stop()
+        self._content_session += 1  # a file view still being built is dropped
         self._read_gen += 1  # an answer still on its way is dropped
         if any(w.isRunning() for w in self._workers):
             self._closing = True

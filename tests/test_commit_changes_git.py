@@ -6,6 +6,7 @@ exactly their files. Every test here builds a real git repository, so each is ma
 """
 
 import pytest
+from customfixtures import ATOMIC_FOOTPRINTS, atomic_lib, atomic_part
 from gitfixtures import make_new_collection
 from PySide6.QtCore import Qt
 
@@ -135,3 +136,47 @@ def test_the_window_commits_nothing_by_itself(qtbot, make_window):
     qtbot.keyClick(dialog._panel.tab_widgets()[1], Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=10000)
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == before
+
+
+def test_untick_the_failing_part_and_commit_the_others(qtbot, make_window, dialogs):
+    """D-02 on real git: a part without a description blocks Commit with its reason row; unticked, the others commit."""
+    repos, root, window = make_window()
+    before = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    # MCP1703T-1202E_CB loses its description after it was imported: it no longer passes the atomic rule
+    broken = atomic_part(
+        "MCP1703T-1202E_CB", replace={"Footprint": f"{ATOMIC_FOOTPRINTS}:MCP1703T-1202E_CB"}, drop=("Description",)
+    )
+    (repos.custom / f"Symbols/{REG_LIB}.kicad_sym").write_bytes(atomic_lib((broken,)))
+
+    window._act_commit_changes.trigger()
+    dialog = window._commit_changes_dialog
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=60000)
+
+    item = dialog._items[(f"Symbols/{REG_LIB}.kicad_sym", "MCP1703T-1202E_CB")]
+    assert item.text(2) == "Added · 1 rule" and item.isExpanded()
+    assert "escription" in item.child(0).text(0) and item.child(0).text(0).startswith("⚠ ")
+    assert dialog._panel._strip.text().endswith("Untick it to commit the others, or fix it first.")
+    assert not dialog._commit_button.isEnabled()
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)  # a refused commit does nothing
+    qtbot.wait(100)
+    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == before
+
+    item.setCheckState(0, Qt.CheckState.Unchecked)
+    dialog._other_item.setCheckState(0, Qt.CheckState.Unchecked)
+    wait_ready(qtbot, dialog)
+    assert item.text(2) == "Added" and dialog._summary.text() == "Will commit 1 part (3 files)."
+    assert dialog._panel.message().splitlines()[0] == "Add LM324N to Atomic_Amplifier_Operational"
+
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog._panel.committed(), timeout=60000)
+    qtbot.waitUntil(lambda: [p.name for p in dialog._changes.parts] == ["MCP1703T-1202E_CB"], timeout=60000)
+
+    assert committed_files(repos) == {
+        f"Symbols/{AMP_LIB}.kicad_sym", "Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod", "3DModels/LM324N.step",
+    }
+    status = repos.git(repos.custom, "status", "--porcelain")
+    assert "MCP1703T-1202E_CB.kicad_mod" in status and f"{REG_LIB}.kicad_sym" in status  # the failing part's files wait
+    assert dialogs.calls == []
+    # what is left stays unticked, and nothing is judged until the user ticks it again
+    left = dialog._items[(f"Symbols/{REG_LIB}.kicad_sym", "MCP1703T-1202E_CB")]
+    assert left.checkState(0) == Qt.CheckState.Unchecked and dialog._panel.outcome_lines()

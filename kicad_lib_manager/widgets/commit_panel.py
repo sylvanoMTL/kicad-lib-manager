@@ -162,6 +162,8 @@ class CommitPanel(QWidget):
         self._message_typed = False  # True once the user typed over the message (a host stops rewriting it)
         self._outcome_held = False  # True while an outcome stays on show through the next probe (a window that commits again)
         self._sections: dict[str, list] = {}  # section name -> its widgets and layouts, in order (take_section)
+        self._reasons_in_tree = False  # a host that lists the reasons itself (Commit Changes): no gate lines, no old notes here
+        self._strip_extra = ""  # a host's sentence after a refusal (Commit Changes: Untick it to commit the others ...)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -324,7 +326,7 @@ class CommitPanel(QWidget):
             "strip": [strip_row],
             "gate": [self._gate_lines, self._old_label, gate_row],
             "files": [heading_row, self._files_list, self._changed_hint, self._dirty_hint, self._other_label],
-            "message": [self._message],
+            "message": [self._message, self._blank_label],
             "parent": [
                 self._parent_check, self._parent_reason, self._earlier_label, self._preview_heading, self._parent_preview,
             ],
@@ -379,6 +381,18 @@ class CommitPanel(QWidget):
     def set_title(self, text: str):
         """The heading of the header (a host with a window of its own names it)."""
         self._title.setText(text)
+
+    def show_reasons_in_tree(self):
+        """A host that lists the gate's reasons on its own rows: the panel shows no gate lines and no older-failure notes."""
+        self._reasons_in_tree = True
+        self._gate_lines.hide()
+        self._old_label.hide()
+
+    def set_strip_extra(self, text: str):
+        """One more sentence after a refusal in the strip (the strip of a gated probe only); "" removes it."""
+        if text != self._strip_extra:
+            self._strip_extra = text
+            self._apply_strip()
 
     def set_message_text(self, text: str, *, reset_typed: bool = False):
         """Put a generated message into the box and open it on its first line.
@@ -752,7 +766,7 @@ class CommitPanel(QWidget):
         """The refusal lines and the two ways forward of a gated probe (D-06, D-07)."""
         gated = probe.state == "gated"
         gate = probe.gate
-        lines = failure_lines(gate) if gated and gate is not None and gate.refused else []
+        lines = failure_lines(gate) if gated and gate is not None and gate.refused and not self._reasons_in_tree else []
         if len(lines) > _GATE_LINES_SHOWN:
             lines = [*lines[:_GATE_LINES_SHOWN], f"…and {len(lines) - _GATE_LINES_SHOWN} more"]
         self._gate_lines.setText("\n".join(lines))
@@ -760,7 +774,7 @@ class CommitPanel(QWidget):
         self._check_again_button.setVisible(gated or probe.state == "no_identity")  # the way forward after the name is set
         self._open_check_button.setVisible(gated and gate is not None and bool(gate.blocking))
         # older failures are only noted; they never touch Commit (D-02)
-        notes = old_notes(gate) if gate is not None and probe.state in ("ready", "gated") else []
+        notes = old_notes(gate) if gate is not None and probe.state in ("ready", "gated") and not self._reasons_in_tree else []
         self._old_label.setText("\n".join(notes))
         self._old_label.setVisible(bool(notes))
 
@@ -839,6 +853,8 @@ class CommitPanel(QWidget):
             text, alert = "Switching Custom to main...", False
         elif state in _STRIP_PREFIX:
             text, alert = f"⚠ {_STRIP_PREFIX[state]}{reason}", True
+            if state == "gated" and self._strip_extra:
+                text += self._strip_extra if self._strip_extra.startswith("\n") else f" {self._strip_extra}"
         elif state == "no_identity":
             text, alert = f"⚠ {reason}", True  # the sentence is the whole message: no prefix in front of it
         elif state == "offer_switch":

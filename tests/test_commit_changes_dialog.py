@@ -11,7 +11,9 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
-from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe
+from kicad_lib_manager.importer.commit_gate import AtomicFailure, BrokenLink, GateResult, refusal_summary
+from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe, SwitchOutcome
+from kicad_lib_manager.importer.content import ContentText
 from kicad_lib_manager.importer.pending import PendingChanges, PendingFile, PendingPart
 from kicad_lib_manager.models import Issue, Severity
 from kicad_lib_manager.widgets import theme
@@ -53,8 +55,11 @@ def two_parts(tmp_path: Path) -> PendingChanges:
 class Script:
     """The fake core's record: what it was asked and what it answers next."""
 
-    def __init__(self, reads, probe=None, outcome=None):
+    def __init__(self, reads, probe=None, outcome=None, probe_for=None):
         self.reads = list(reads)  # the last answer repeats
+        self.probe_for = probe_for  # a function plan -> CommitProbe that replaces `probe`
+        self.diffs: list = []
+        self.switches: list = []
         self.read_count = 0
         self.probes: list = []
         self.commits: list = []
@@ -70,6 +75,8 @@ class Script:
 
     def probe_commit(self, plan, **kwargs):
         self.probes.append(plan)
+        if self.probe_for is not None:
+            return self.probe_for(plan)
         return self.probe
 
     def run_commit(self, plan, message, bump_parent, **kwargs):
@@ -84,10 +91,20 @@ class Script:
             issues=(Issue(Severity.SUCCESS, "commit.custom_done", "Committed abc1234 on main in Custom"),),
         )
 
+    def pending_diff(self, plan, rel, **kwargs):
+        self.diffs.append((plan, rel))
+        return ContentText(f"{rel} - last commit vs now", rel, f"+ the new text of {rel}", "diff")
+
+    def switch_to_main(self, plan):
+        self.switches.append(plan)
+        return self.switch_outcome
+
+    switch_outcome = None
+
     def core(self) -> CommitChangesCore:
         return CommitChangesCore(
             read_pending=self.read_pending, probe_commit=self.probe_commit, run_commit=self.run_commit,
-            switch_to_main=lambda plan: None,
+            switch_to_main=self.switch_to_main, pending_diff=self.pending_diff,
         )
 
 
@@ -406,13 +423,17 @@ def test_parts_that_share_a_library_file_are_never_separated(qtbot, make_dialog,
     wait_ready(qtbot, dialog)
     first, second, third = (dialog._tree.topLevelItem(i) for i in range(3))
     assert first.isExpanded() and second.isExpanded() and not third.isExpanded()
+    assert dialog._tie_label.text() == (
+        f"LM324N and LM358N are in the same library file ({AMP}.kicad_sym), so they are committed together."
+    )
     first.setCheckState(0, Qt.CheckState.Unchecked)
     assert second.checkState(0) == Qt.CheckState.Unchecked and third.checkState(0) == Qt.CheckState.Checked
+    assert dialog._tie_label.text() == "Unticking LM324N also unticked LM358N: they share a library file."
     wait_ready(qtbot, dialog)
     assert dialog.ticked_parts() == ["MCP"]
     second.setCheckState(0, Qt.CheckState.Checked)
     assert first.checkState(0) == Qt.CheckState.Checked
-    assert "LM324N and LM358N are in the same library file" in dialog._tie_label.text()
+    assert dialog._tie_label.text() == "Ticking LM358N also ticked LM324N: they share a library file."
 
 
 def test_the_commit_holds_the_ticked_plan_and_the_message_of_the_box(qtbot, make_dialog, tmp_path):
@@ -484,3 +505,484 @@ def test_the_read_that_answers_after_the_window_closed_is_dropped(qtbot, make_di
     gate.set()
     qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=10000)
     assert script.probes == []
+
+
+# -- why a part is blocked (plan 22-06, D-02) ------------------------------------------------------------------
+
+
+def failure(library: str, name: str, text: str, rule: str = "description") -> AtomicFailure:
+    return AtomicFailure(library, f"Custom/Symbols/{library}.kicad_sym", name, rule, text)
+
+
+def gated(gate: GateResult, **fields) -> CommitProbe:
+    fields.setdefault("reason", refusal_summary(gate) + ".")
+    return CommitProbe(state="gated", branch="main", head="abc1234def", parent_mode="none", gate=gate, **fields)
+
+
+def ready_probe() -> CommitProbe:
+    return CommitProbe(state="ready", branch="main", head="abc1234def", parent_mode="none")
+
+
+def key_of(library: str, name: str) -> tuple[str, str]:
+    return (f"Symbols/{library}.kicad_sym", name)
+
+
+def three_parts(tmp_path: Path) -> PendingChanges:
+    return changes_of(
+        tmp_path,
+        [part(tmp_path, AMP, "LM324N"), part(tmp_path, REG, "MCP1703T-1202E_CB"), part(tmp_path, "Atomic_Connector", "USB-C")],
+    )
+
+
+def failing_script(tmp_path: Path, *failing: tuple[str, str], texts=("Description is empty",)) -> Script:
+    """A script whose probe refuses exactly while one of the failing parts is in the plan."""
+
+    def probe_for(plan):
+        broken = [item for item in failing if f"Symbols/{item[0]}.kicad_sym" in {f.rel for f in plan.files}]
+        if not broken:
+            return ready_probe()
+        gate = GateResult(blocking=tuple(failure(library, name, text) for library, name in broken for text in texts))
+        return gated(gate)
+
+    return Script([three_parts(tmp_path)], probe_for=probe_for)
+
+
+def test_a_failing_part_is_amber_names_its_reasons_and_keeps_commit_off(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(failing_script(tmp_path, (REG, "MCP1703T-1202E_CB"), texts=("Description is empty", "Datasheet is missing")))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    item = dialog._items[key_of(REG, "MCP1703T-1202E_CB")]
+    assert item.text(2) == "Added · 2 rules"
+    assert not item.icon(2).isNull() and item.isExpanded()
+    assert all(item.foreground(column).color().name().lower() == theme.AMBER.lower() for column in range(3))
+    # one amber reason row per broken rule, before the file rows, each without the library and part words
+    texts = [item.child(i).text(0) for i in range(item.childCount())]
+    assert texts[:2] == ["⚠ Description is empty", "⚠ Datasheet is missing"]
+    assert texts[2] == f"Custom/Symbols/{REG}.kicad_sym" and item.childCount() == 5
+    assert item.child(0).foreground(0).color().name().lower() == theme.AMBER.lower()
+    assert item.child(0).data(0, Qt.ItemDataRole.UserRole + 2) is None  # a reason row opens no file view
+    # the others are plain, and the strip carries the contract's advice; the tree is the list (no second list)
+    other = dialog._items[key_of(AMP, "LM324N")]
+    assert other.text(2) == "Added" and not other.isExpanded() and other.icon(2).isNull()
+    assert dialog._panel._strip.text() == (
+        "⚠ Commit refused: 1 part breaks the atomic rule. Untick it to commit the others, or fix it first."
+    )
+    assert not dialog._panel._gate_lines.isVisibleTo(dialog)
+    assert not dialog._commit_button.isEnabled()
+    assert dialog._panel._open_check_button.isVisibleTo(dialog) and dialog._panel._check_again_button.isVisibleTo(dialog)
+    # every row starts ticked, the failing one too (D-01)
+    assert all(item.checkState(0) == Qt.CheckState.Checked for item in dialog._items.values())
+
+
+def test_unticking_the_failing_part_removes_the_refusal_at_once_and_the_new_probe_enables_commit(qtbot, make_dialog, tmp_path):
+    script = failing_script(tmp_path, (REG, "MCP1703T-1202E_CB"))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    item = dialog._items[key_of(REG, "MCP1703T-1202E_CB")]
+    probes = len(script.probes)
+    item.setCheckState(0, Qt.CheckState.Unchecked)
+    # at once: the refusal and the reason rows are gone, the strip says it is checking, Commit is still off
+    assert item.text(2) == "Added" and item.child(0).text(0).startswith("Custom/")
+    assert dialog._panel.state() == "probing" and "refused" not in dialog._panel._strip.text()
+    assert dialog._panel._strip.text() == "Checking Custom and the parent repo..."
+    assert not dialog._commit_button.isEnabled()
+    assert len(script.probes) == probes  # the probe waits for the ticks to be quiet
+    wait_ready(qtbot, dialog)
+    assert len(script.probes) == probes + 1 and dialog._commit_button.isEnabled()
+    assert {f.rel for f in script.probes[-1].files}.isdisjoint({f.rel for f in part(tmp_path, REG, "MCP1703T-1202E_CB").files})
+    # ticking it again is refused again, once the new probe answered
+    item.setCheckState(0, Qt.CheckState.Checked)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    assert item.text(2) == "Added · 1 rule" and item.child(0).text(0) == "⚠ Description is empty"
+
+
+def test_a_burst_of_tick_changes_starts_one_probe_and_a_stale_answer_is_dropped(qtbot, make_dialog, tmp_path):
+    script = Script([three_parts(tmp_path)])
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    before = len(script.probes)
+    for key in (key_of(AMP, "LM324N"), key_of(REG, "MCP1703T-1202E_CB"), key_of(AMP, "LM324N")):
+        item = dialog._items[key]
+        item.setCheckState(0, Qt.CheckState.Unchecked if item.checkState(0) == Qt.CheckState.Checked else Qt.CheckState.Checked)
+    wait_ready(qtbot, dialog)
+    qtbot.wait(400)
+    assert len(script.probes) == before + 1  # three clicks, one check, of the last ticks
+    assert dialog.ticked_parts() == ["LM324N", "USB-C"]
+
+
+def test_several_failing_parts_say_untick_them(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(failing_script(tmp_path, (AMP, "LM324N"), (REG, "MCP1703T-1202E_CB")))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    assert dialog._panel._strip.text() == (
+        "⚠ Commit refused: 2 parts break the atomic rule. Untick them to commit the others, or fix them first."
+    )
+    assert dialog._items[key_of(AMP, "LM324N")].text(2) == "Added · 1 rule"
+    assert dialog._items[key_of(REG, "MCP1703T-1202E_CB")].text(2) == "Added · 1 rule"
+
+
+def test_a_part_that_could_not_be_checked_reads_not_checked(qtbot, make_dialog, tmp_path):
+    sentence = f"{REG}: the library could not be read, so its parts were not checked."
+    gate = GateResult(problems=(sentence,))
+    script = Script([three_parts(tmp_path)], probe=gated(gate))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    item = dialog._items[key_of(REG, "MCP1703T-1202E_CB")]
+    assert item.text(2) == "Added · not checked" and item.child(0).text(0) == f"⚠ {sentence}"
+    assert dialog._items[key_of(AMP, "LM324N")].text(2) == "Added"
+    assert not dialog._commit_button.isEnabled()
+
+
+def test_a_broken_deletion_is_shown_under_the_row_that_owns_the_file(qtbot, make_dialog, tmp_path):
+    removed = part(tmp_path, AMP, "LM324N", "removed")
+    changes = changes_of(tmp_path, [removed, part(tmp_path, REG, "MCP1703T-1202E_CB")])
+    rel = "Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod"
+    text = "Custom/Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod was deleted, but USB-C still uses it."
+    gate = GateResult(broken=(BrokenLink(rel, f"Custom/{rel}", ("USB-C",), text),))
+    dialog = make_dialog(Script([changes], probe=gated(gate)))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    item = dialog._items[removed.key]
+    assert item.child(0).text(0) == f"⚠ {text}" and item.isExpanded()
+    assert dialog._items[key_of(REG, "MCP1703T-1202E_CB")].childCount() == 3
+    assert dialog._panel._strip.text().endswith("Untick it to commit the others, or fix it first.")
+    assert not dialog._commit_button.isEnabled()
+
+
+def test_a_sentence_that_no_row_can_carry_is_in_the_strip(qtbot, make_dialog, tmp_path):
+    sentence = "the Symbols folder could not be listed, so the parts in it were not checked."
+    changes = changes_of(tmp_path, [part(tmp_path, AMP, "LM324N")], others=())
+    dialog = make_dialog(Script([changes], probe=gated(GateResult(problems=(sentence,)))))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    strip = dialog._panel._strip.text()
+    assert strip.startswith("⚠ Commit refused: ") and strip.endswith(sentence) and "Untick" not in strip
+    assert dialog._other_item is None and not dialog._commit_button.isEnabled()
+
+
+def test_the_other_files_group_carries_its_own_reasons(qtbot, make_dialog, tmp_path):
+    changes = changes_of(tmp_path, [part(tmp_path, AMP, "LM324N")])
+    rel = "README.md"
+    sentence = "Custom/README.md was deleted, but the footprint X still uses it."
+    gate = GateResult(broken=(BrokenLink(rel, f"Custom/{rel}", ("the footprint X",), sentence),))
+    dialog = make_dialog(Script([changes], probe=gated(gate)))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    group = dialog._other_item
+    assert group.child(0).text(0) == f"⚠ {sentence}" and group.isExpanded() and not group.icon(2).isNull()
+    assert "Untick it to commit the others" in dialog._panel._strip.text()
+    group.setCheckState(0, Qt.CheckState.Unchecked)  # the reason goes with the tick
+    assert group.child(0).text(0) == "Custom/README.md" and group.icon(2).isNull()
+
+
+def test_old_failures_are_a_muted_note_that_never_touches_commit(qtbot, make_dialog, tmp_path):
+    gate = GateResult(old=(failure("Atomic_Connector", "A", "x"), failure("Atomic_Connector", "B", "y"), failure(REG, "C", "z")))
+    probe = CommitProbe(state="ready", branch="main", head="abc1234def", parent_mode="none", gate=gate)
+    dialog = make_dialog(Script([two_parts(tmp_path)], probe=probe))
+    wait_ready(qtbot, dialog)
+    assert dialog._old_label.isVisibleTo(dialog) and dialog._commit_button.isEnabled()
+    assert dialog._old_label.text().splitlines() == [
+        "Atomic_Connector also holds 2 parts that fail the atomic rule and are not in this commit.",
+        f"{REG} also holds 1 part that fails the atomic rule and is not in this commit.",
+    ]
+    assert not dialog._panel._old_label.isVisibleTo(dialog)
+
+
+def test_the_other_changes_line_counts_what_stays_uncommitted_and_follows_the_ticks(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    assert not dialog._other_label.isVisibleTo(dialog)
+    dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._other_label.text() == "3 other changes in Custom stay uncommitted"
+    dialog._other_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._other_label.text() == "5 other changes in Custom stay uncommitted"
+    dialog._other_item.setCheckState(0, Qt.CheckState.Checked)
+    dialog._items[key_of(AMP, "LM324N")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._other_label.text() == "6 other changes in Custom stay uncommitted"
+    qtbot.mouseClick(dialog._select_all, Qt.MouseButton.LeftButton)
+    assert not dialog._other_label.isVisibleTo(dialog)
+    one = changes_of(tmp_path, [part(tmp_path, AMP, "LM324N")], others=("README.md",))
+    dialog2 = make_dialog(Script([one]))
+    wait_ready(qtbot, dialog2)
+    dialog2._other_item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog2._other_label.text() == "1 other change in Custom stays uncommitted"
+
+
+# -- ties and shared files -------------------------------------------------------------------------------------
+
+
+def test_select_all_and_deselect_all_follow_the_ties(qtbot, make_dialog, tmp_path):
+    shared = changes_of(tmp_path, [part(tmp_path, AMP, "LM324N"), part(tmp_path, AMP, "LM358N"), part(tmp_path, REG, "MCP")])
+    dialog = make_dialog(Script([shared]))
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._deselect_all, Qt.MouseButton.LeftButton)
+    assert dialog.ticked_parts() == [] and dialog._other_item.checkState(0) == Qt.CheckState.Unchecked
+    qtbot.mouseClick(dialog._select_all, Qt.MouseButton.LeftButton)
+    assert dialog.ticked_parts() == ["LM324N", "LM358N", "MCP"]
+    assert dialog._tie_label.text().startswith("LM324N and LM358N are in the same library file")  # the standing note is back
+
+
+def test_three_tied_parts_name_two_and_count_the_rest(qtbot, make_dialog, tmp_path):
+    shared = changes_of(tmp_path, [part(tmp_path, AMP, name) for name in ("A", "B", "C", "D")])
+    dialog = make_dialog(Script([shared]))
+    wait_ready(qtbot, dialog)
+    assert dialog._tie_label.text() == (
+        f"A, B and 2 more are in the same library file ({AMP}.kicad_sym), so they are committed together."
+    )
+    dialog._items[key_of(AMP, "C")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._tie_label.text() == "Unticking C also unticked A, B and 1 more: they share a library file."
+    assert dialog.ticked_parts() == []
+
+
+def test_a_file_two_parts_share_reads_shared_with_and_does_not_tie_them(qtbot, make_dialog, tmp_path):
+    first, second = part(tmp_path, AMP, "A"), part(tmp_path, REG, "B")
+    common = first.files[1]  # B lists the same footprint file
+    second = PendingPart(second.library, second.rel_path, second.name, second.status, (second.files[0], common, second.files[2]))
+    dialog = make_dialog(Script([changes_of(tmp_path, [first, second])]))
+    wait_ready(qtbot, dialog)
+    row = dialog._items[first.key].child(1)
+    assert row.text(0) == f"{common.display}  (shared with B)"
+    assert row.data(0, Qt.ItemDataRole.UserRole + 3) == "(shared with B)"
+    assert dialog._items[second.key].child(1).text(0).endswith("(shared with A)")
+    assert dialog._tie_label.isHidden()
+    dialog._items[first.key].setCheckState(0, Qt.CheckState.Unchecked)  # no tie: B stays ticked
+    assert dialog._items[second.key].checkState(0) == Qt.CheckState.Checked
+    wait_ready(qtbot, dialog)
+    assert common.rel in {f.rel for f in dialog._host.plan.files}  # the shared file goes with the part that stays
+
+
+# -- the look of file rows and reason rows --------------------------------------------------------------------
+
+
+def row_option(tree, child, column=0):
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    index = tree.indexFromItem(child, column)
+    option = QStyleOptionViewItem()
+    option.initFrom(tree.viewport())
+    option.widget = tree
+    option.rect = tree.visualRect(index)
+    return index, option
+
+
+def test_file_and_reason_rows_draw_their_text_across_the_library_column(qtbot, make_dialog, tmp_path):
+    script = failing_script(tmp_path, (REG, "MCP1703T-1202E_CB"))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    tree = dialog._tree
+    delegate = tree.itemDelegateForColumn(0)
+    assert delegate is tree.itemDelegateForColumn(1)
+    amp = dialog._items[key_of(AMP, "LM324N")]
+    amp.setExpanded(True)
+    qtbot.wait(50)
+    status_left = tree.columnViewportPosition(2)
+    for row, full in (
+        (0, "Custom/Symbols/Atomic_Amplifier_Operational.kicad_sym"),
+        (1, "Custom/Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod"),
+    ):
+        child = amp.child(row)
+        assert child.text(0) == full
+        index, option = row_option(tree, child)
+        opt, shown, suffix, rect = delegate.layout(option, index)
+        assert suffix == "" and rect.right() <= status_left and rect.left() >= tree.columnViewportPosition(0)
+        assert rect.right() > tree.columnViewportPosition(1)  # it really uses the Library column too
+        from PySide6.QtGui import QFontMetrics
+
+        metrics = QFontMetrics(opt.font)
+        assert metrics.horizontalAdvance(shown) <= rect.width()
+        assert metrics.horizontalAdvance(shown) > tree.columnWidth(0)  # more than the Part column alone could hold
+        # the old look was `Custom/S...icad_sym`. In pixels, not characters: the offscreen platform has no system fonts, and
+        # at Consolas 9pt (7 px a character) 300 px hold 42 characters, which leaves the last 20 of the name drawn
+        assert rect.width() >= 300 and shown == metrics.elidedText(full, Qt.TextElideMode.ElideMiddle, rect.width())
+    reason = dialog._items[key_of(REG, "MCP1703T-1202E_CB")].child(0)
+    index, option = row_option(tree, reason)
+    _, shown, _, rect = delegate.layout(option, index)
+    assert shown == "⚠ Description is empty" and rect.right() <= status_left
+    # the Library cell of a child row draws nothing, and nothing of the Part text lands in the Status column
+    status_cell = tree.visualRect(tree.indexFromItem(amp.child(1), 2))
+    tree.setCurrentItem(amp)
+    qtbot.wait(50)
+    with_text = tree.viewport().grab().toImage().copy(status_cell)
+    amp.child(1).setText(0, "x")
+    qtbot.wait(50)
+    without_text = tree.viewport().grab().toImage().copy(status_cell)
+    assert with_text == without_text
+
+
+def test_a_shared_path_gives_way_and_its_note_stays_whole(qtbot, make_dialog, tmp_path):
+    shared = changes_of(tmp_path, [part(tmp_path, AMP, "LM324N"), part(tmp_path, AMP, "LM358N")])
+    dialog = make_dialog(Script([shared]))
+    wait_ready(qtbot, dialog)
+    tree = dialog._tree
+    delegate = tree.itemDelegateForColumn(0)
+    child = dialog._items[key_of(AMP, "LM324N")].child(0)
+    index, option = row_option(tree, child)
+    _, shown, suffix, rect = delegate.layout(option, index)
+    assert suffix == "(shared with LM358N)" and shown.startswith("Cu") and "…" in shown  # the path gives way, not the note
+    from PySide6.QtGui import QFontMetrics
+
+    metrics = QFontMetrics(child.font(0))
+    assert metrics.horizontalAdvance(shown + "  " + suffix) <= rect.width()
+
+
+# -- the file view ---------------------------------------------------------------------------------------------
+
+
+def test_enter_and_double_click_on_a_file_row_open_the_view_and_never_a_button(qtbot, make_dialog, tmp_path):
+    script = Script([two_parts(tmp_path)])
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    first = dialog._items[key_of(AMP, "LM324N")]
+    first.setExpanded(True)
+    child = first.child(1)
+    dialog._tree.setCurrentItem(child)
+    qtbot.keyClick(dialog._tree, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: len(dialog._content_views) == 1, timeout=10000)
+    view = dialog._content_views[0]
+    plan, rel = script.diffs[0]
+    assert view.windowTitle() == f"{rel} - last commit vs now"
+    assert rel == "Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod"
+    assert len(plan.files) == 8  # the view reads from a plan that holds every waiting file, ticked or not
+    view.close()
+    qtbot.waitUntil(lambda: not dialog._content_views, timeout=5000)
+    # a double click does the same
+    dialog._tree.scrollToItem(child)
+    pos = dialog._tree.visualItemRect(child).center()
+    qtbot.mouseClick(dialog._tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)  # the test tool needs the press first
+    qtbot.mouseDClick(dialog._tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    qtbot.waitUntil(lambda: len(dialog._content_views) == 1, timeout=10000)
+    dialog._content_views[0].close()
+    qtbot.waitUntil(lambda: not dialog._content_views, timeout=5000)
+    # a part row, a reason row and the Other files group open nothing
+    for item in (first, dialog._other_item):
+        dialog._tree.itemActivated.emit(item, 0)
+    qtbot.wait(100)
+    assert len(script.diffs) == 2 and script.commits == [] and dialog.isVisible()
+
+
+def test_a_file_view_that_cannot_be_built_is_the_view_and_the_log(qtbot, make_dialog, tmp_path, dialogs):
+    script = Script([two_parts(tmp_path)])
+
+    def boom(plan, rel, **kwargs):
+        raise OSError("the disk went away")
+
+    script.pending_diff = boom
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    first = dialog._items[key_of(AMP, "LM324N")]
+    first.setExpanded(True)
+    dialog._tree.itemActivated.emit(first.child(0), 0)
+    qtbot.waitUntil(lambda: len(dialog._content_views) == 1, timeout=10000)
+    sentence = "The view of the file could not be built: OSError: the disk went away. Close it and try again."
+    assert dialog._content_views[0]._content.body == sentence
+    assert [issue.text for issue in dialog.logged] == [sentence] and dialogs.calls == []
+    dialog._content_views[0].close()
+
+
+def test_the_context_menu_holds_only_expand_all_and_collapse_all(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    menu = dialog._tree_menu()
+    assert [action.text() for action in menu.actions()] == ["Expand All", "Collapse All"]
+    assert dialog._tree.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+    menu.actions()[0].trigger()
+    assert all(item.isExpanded() for item in dialog._items.values())
+    menu.actions()[1].trigger()
+    assert not any(item.isExpanded() for item in dialog._items.values())
+
+
+# -- the message -----------------------------------------------------------------------------------------------
+
+
+def test_write_message_again_brings_the_generated_message_back(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    button = dialog._write_again
+    assert button.text() == "Write Message Again" and button.isHidden()
+    assert button.toolTip() == "Replace the message with one built from the ticked parts. Your own text is lost."
+    generated = dialog._panel.message()
+    dialog._panel._message.setPlainText("My own words")
+    assert button.isVisibleTo(dialog)
+    dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Unchecked)
+    wait_ready(qtbot, dialog)
+    assert dialog._panel.message() == "My own words" and button.isVisibleTo(dialog)
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert dialog._panel.message() == (
+        "Add LM324N\n\nAdd LM324N to Atomic_Amplifier_Operational\nAdd README.md, .gitignore"
+    )
+    assert button.isHidden() and dialog._panel.message() != generated and not dialog._panel.message_typed()
+    # and the message follows the ticks again
+    dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Checked)
+    wait_ready(qtbot, dialog)
+    assert dialog._panel.message() == generated
+
+
+def test_a_blank_message_says_so_and_keeps_commit_off(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    dialog._panel._message.setPlainText("   ")
+    assert dialog._panel._blank_label.text() == "Enter a commit message"
+    assert dialog._panel._blank_label.isVisibleTo(dialog) and not dialog._commit_button.isEnabled()
+    dialog._panel._message.setPlainText("Add parts")
+    assert not dialog._panel._blank_label.isVisibleTo(dialog) and dialog._commit_button.isEnabled()
+
+
+def test_the_summary_and_heading_follow_every_tick(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([three_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    assert dialog._count_label.text() == "(3 parts)"
+    assert dialog._summary.text() == "Will commit 3 parts and the other files (11 files)."
+    dialog._items[key_of("Atomic_Connector", "USB-C")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._summary.text() == "Will commit 2 parts and the other files (8 files)."
+    dialog._other_item.setCheckState(0, Qt.CheckState.Unchecked)
+    dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._summary.text() == "Will commit 1 part (3 files)."
+    dialog._items[key_of(AMP, "LM324N")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog._summary.text() == "Nothing is ticked."
+
+
+# -- a refused commit never reaches a dialog -------------------------------------------------------------------
+
+
+def test_a_refused_commit_is_the_strip_and_the_log_and_no_dialog(qtbot, make_dialog, tmp_path, dialogs):
+    sentence = "Commit refused: Custom has changed since the list was read. Click Check again, then try again."
+    outcome = CommitOutcome(issues=(Issue(Severity.ERROR, "commit.refused", sentence),))
+    dialog = make_dialog(Script([two_parts(tmp_path)], outcome=outcome))
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: any(line.startswith("✖") for line in dialog._panel.outcome_lines()), timeout=10000)
+    assert dialog._panel.outcome_lines() == [f"✖ {sentence}"]
+    assert sentence in [issue.text for issue in dialog.logged]
+    assert dialogs.calls == []
+    wait_ready(qtbot, dialog)  # the window probes again; only that probe can enable Commit
+    assert dialog._panel.outcome_lines() == [f"✖ {sentence}"]  # the refusal stays on top of the next probe
+
+
+def test_a_worker_that_crashes_is_shown_in_the_window_and_the_log_only(qtbot, make_dialog, tmp_path, dialogs):
+    script = Script([two_parts(tmp_path)])
+
+    def crash(plan, message, bump_parent, **kwargs):
+        raise RuntimeError("the disk went away")
+
+    script.run_commit = crash
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    sentence = "The Git step stopped unexpectedly: RuntimeError: the disk went away. Open Git > Commit Changes... again to see what is still waiting."
+    qtbot.waitUntil(lambda: bool(dialog._panel.outcome_lines()), timeout=10000)
+    assert dialog._panel.outcome_lines() == [f"✖ {sentence}"]
+    assert sentence in [issue.text for issue in dialog.logged] and dialogs.calls == []
+    assert not dialog.is_committing()
+    dialog.close()
+    qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=5000)  # the window is not stuck committing
+
+
+def test_a_probe_that_crashes_is_commit_unavailable_in_the_strip(qtbot, make_dialog, tmp_path, dialogs):
+    script = Script([two_parts(tmp_path)])
+
+    def crash(plan, **kwargs):
+        raise RuntimeError("no git")
+
+    script.probe_commit = crash
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "unavailable", timeout=10000)
+    assert dialog._panel._strip.text() == (
+        "⚠ Commit unavailable: The Git step stopped unexpectedly: RuntimeError: no git. "
+        "Open Git > Commit Changes... again to see what is still waiting."
+    )
+    assert dialogs.calls == [] and not dialog._commit_button.isEnabled()

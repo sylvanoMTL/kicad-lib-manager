@@ -858,6 +858,47 @@ def changed_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
     return ContentText(title, shown, diff_text(cfile.installed, current, f"{shown} (as installed)", now_label), "diff")
 
 
+def pending_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) -> ContentText:
+    """The view of one waiting file in the Commit Changes window: the last commit against what the folder holds now.
+
+    A file that is not in the last commit shows as all added. A removed file shows what was removed (the last
+    commit's text, every line marked removed). A 3D model is summarised by size and SHA-256. Reads files and runs
+    read-only git only; a caller runs it on a worker thread.
+    """
+    cfile = next((f for f in cplan.files if f.rel == rel), None)
+    if cfile is None:
+        return ContentText(f"{rel} - last commit vs now", rel, f"{rel} is not part of this commit.", "error")
+    shown = cfile.display
+    title = f"{shown} - removed" if cfile.deleted else f"{shown} - last commit vs now"
+    ctx = _context(cplan, git)
+    if isinstance(ctx, Issue):
+        return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
+    head = gitops.head_blob(ctx, cplan.custom_dir, rel)
+    at_head = f"{shown} {_LAST_COMMIT}"
+    if cfile.deleted:
+        if head is None:
+            return ContentText(title, shown, DELETED_TEXT, "text")
+        if cfile.kind == "model":
+            summary = binary_text(at_head, len(head), hashlib.sha256(head).hexdigest())
+            return ContentText(title, shown, f"{summary}\n\n{DELETED_TEXT}", "binary")
+        return ContentText(title, shown, diff_text(head, b"", at_head, f"{shown} (removed)"), "diff")
+    try:
+        current = _read_now(cfile.path)
+    except OSError as e:
+        return ContentText(title, shown, f"Could not read {shown}: {e.strerror or e}.", "error")
+    now_label = f"{shown} (now)"
+    if cfile.kind == "model":
+        now = binary_text(now_label, len(current), hashlib.sha256(current).hexdigest())
+        if head is None:
+            return ContentText(title, shown, f"{shown} {_NOT_IN_LAST_COMMIT}\n\n{now}", "binary")
+        before = binary_text(at_head, len(head), hashlib.sha256(head).hexdigest())
+        return ContentText(title, shown, f"{before}\n\n{now}", "binary")
+    if head is not None and head == current:
+        return ContentText(title, shown, "The file matches the last commit.", "unchanged")
+    old_label = at_head if head is not None else f"{shown} {_NOT_IN_LAST_COMMIT}"
+    return ContentText(title, shown, diff_text(head or b"", current, old_label, now_label), "diff")
+
+
 def combined_view(since_install: ContentText, before_import: ContentText) -> ContentText:
     """One view holding the change since the install and the pre-import change of one file (D-08, D-09, WR-02)."""
     shown = since_install.header or before_import.header

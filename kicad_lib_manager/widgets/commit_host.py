@@ -12,10 +12,10 @@ closes calls shutdown() so no QThread is destroyed while it runs.
 import threading
 from collections.abc import Callable
 
-from ..gittexts import SWITCH_FAILED
+from ..gittexts import STEP_CRASHED, SWITCH_FAILED
 from ..importer.commit_plan import CommitPlan
-from ..importer.commit_step import CommitProbe, combined_view
-from ..models import Severity
+from ..importer.commit_step import CommitOutcome, CommitProbe, SwitchOutcome, combined_view
+from ..models import Issue, Severity
 from .commit_panel import CommitPanel
 from .import_dialog import TaskWorker
 from .notify import level_for
@@ -101,6 +101,18 @@ class CommitStepHost:
         None means nothing is left to commit: no probe runs and the panel shows no refusal. Returns False (and
         changes nothing) while a commit or a switch runs, because the files are in use then.
         """
+        if not self.begin_plan(plan, keep_outcome=keep_outcome):
+            return False
+        if plan is not None:
+            self._launch_probe()
+        return True
+
+    def begin_plan(self, plan: CommitPlan | None, *, keep_outcome: bool = False) -> bool:
+        """Show another plan as "checking" and drop every older probe, but start no probe yet.
+
+        A window whose ticks change quickly calls launch_probe() once they stop; until then Commit stays off.
+        Same rules and return value as replace_plan.
+        """
         if self._closing or self._git_worker is not None:
             return False
         self._plan = plan
@@ -113,8 +125,13 @@ class CommitStepHost:
             self._panel.show_idle(keep_outcome=keep_outcome)
             return True
         self._panel.begin_reprobe(plan, keep_outcome=keep_outcome)
-        self._launch_probe()
         return True
+
+    def launch_probe(self):
+        """Probe the plan begin_plan showed (nothing happens while a commit runs, or when there is no plan)."""
+        if self._closing or self._git_worker is not None or self._plan is None:
+            return
+        self._launch_probe()
 
     def shutdown(self):
         """Stop any running probe/check (never a commit itself) when the window is torn down."""
@@ -151,6 +168,7 @@ class CommitStepHost:
         worker = self._spawn(task)
         self._probe_worker = worker
         worker.result.connect(lambda probe, w=worker: self._on_probe_done(w, probe))
+        worker.failed.connect(lambda text, w=worker: self._on_probe_failed(w, text))
         worker.start()
 
     def _on_probe_done(self, worker: TaskWorker, probe: CommitProbe):
@@ -165,6 +183,15 @@ class CommitStepHost:
             self._log(list(probe.issues))
         if self._probe_applied is not None:
             self._probe_applied(probe)
+
+    @staticmethod
+    def _crash_issue(text: str) -> Issue:
+        return Issue(Severity.ERROR, "commit.step_crashed", STEP_CRASHED.format(reason=text))
+
+    def _on_probe_failed(self, worker: TaskWorker, text: str):
+        """A probe or a re-read that stopped with an error is shown like any other unavailable state, and logged."""
+        issue = self._crash_issue(text)
+        self._on_probe_done(worker, CommitProbe(state="unavailable", reason=issue.text, issues=(issue,)))
 
     def _on_check_again(self):
         if self._git_worker is not None or self._probe_worker is not None or self._closing or self._plan is None:
@@ -182,6 +209,7 @@ class CommitStepHost:
         worker = self._spawn(task)
         self._probe_worker = worker
         worker.result.connect(lambda result, w=worker: self._on_recheck_done(w, result))
+        worker.failed.connect(lambda text, w=worker: self._on_probe_failed(w, text))
         worker.start()
 
     def _on_recheck_done(self, worker: TaskWorker, result):
@@ -210,6 +238,7 @@ class CommitStepHost:
         worker = self._spawn(lambda progress: core.switch_to_main(plan))
         self._git_worker = worker
         worker.result.connect(lambda outcome, w=worker: self._on_switch_done(w, outcome))
+        worker.failed.connect(lambda text, w=worker: self._on_switch_done(w, SwitchOutcome(False, (self._crash_issue(text),))))
         worker.start()
 
     def _on_switch_done(self, worker: TaskWorker, outcome):
@@ -243,6 +272,7 @@ class CommitStepHost:
         self._git_worker = worker
         worker.progress.connect(self._on_commit_progress)
         worker.result.connect(lambda outcome, w=worker: self._on_commit_done(w, outcome))
+        worker.failed.connect(lambda text, w=worker: self._on_commit_done(w, CommitOutcome(issues=(self._crash_issue(text),))))
         worker.start()
 
     def _on_commit_progress(self, message: str, current: int, total: int):

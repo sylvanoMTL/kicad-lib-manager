@@ -2289,3 +2289,139 @@ def test_combined_view_holds_both_sections():
     unchanged = ContentText("t", "H", "same", "unchanged")
     assert commit_step.combined_view(error, unchanged).kind == "text"
     assert commit_step.combined_view(ContentText("t", "", "x", "text"), unchanged).header == "H"
+
+
+# -- the view of one waiting file of the Commit Changes window (Phase 22, plan 06) ---------------------------
+
+
+def _pending_plan(repos, *rels, deleted=()):
+    """A pending plan of files of Custom: the bytes on disk are the expected ones, `deleted` files are gone from disk."""
+    plan = import_files(repos, {})
+    files = []
+    for rel in (*rels, *deleted):
+        gone = rel in deleted
+        path = repos.custom / rel
+        sha = "" if gone else hashlib.sha256(path.read_bytes()).hexdigest()
+        files.append(commit_plan.CommitFile(rel, f"Custom/{rel}", path, commit_plan.kind_of(rel), sha, None, deleted=gone))
+    return dataclasses.replace(plan, files=tuple(files), pending=True)
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_a_changed_file_is_the_last_commit_against_now(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    (repos.custom / SYM_FFC).write_bytes((repos.custom / SYM_FFC).read_bytes() + b"; a new line\n")
+    plan = _pending_plan(repos, SYM_FFC)
+
+    content = commit_step.pending_diff(plan, SYM_FFC, git=_ctx())
+
+    assert content.kind == "diff" and content.title == f"Custom/{SYM_FFC} - last commit vs now"
+    assert content.header == f"Custom/{SYM_FFC}"
+    lines = content.body.splitlines()
+    assert lines[0] == f"--- Custom/{SYM_FFC} (last commit)" and lines[1] == f"+++ Custom/{SYM_FFC} (now)"
+    assert any(line.startswith("+") and "a new line" in line for line in lines)
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_an_added_file_shows_every_line_added(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    (repos.custom / "README.md").write_bytes(b"# Custom\nSecond line\n")
+    plan = _pending_plan(repos, "README.md")
+
+    content = commit_step.pending_diff(plan, "README.md", git=_ctx())
+
+    assert content.kind == "diff"
+    lines = content.body.splitlines()
+    assert lines[0] == "--- Custom/README.md (not in the last commit)"
+    assert [line for line in lines[3:] if line.startswith("+")] == ["+# Custom", "+Second line"]
+    assert not any(line.startswith("-") for line in lines[2:])
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_a_removed_file_shows_what_was_removed(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    (repos.custom / SYM_FFC).unlink()
+    plan = _pending_plan(repos, deleted=(SYM_FFC,))
+
+    content = commit_step.pending_diff(plan, SYM_FFC, git=_ctx())
+
+    assert content.kind == "diff" and content.title == f"Custom/{SYM_FFC} - removed"
+    lines = content.body.splitlines()
+    assert lines[0] == f"--- Custom/{SYM_FFC} (last commit)" and lines[1] == f"+++ Custom/{SYM_FFC} (removed)"
+    removed = [line for line in lines[2:] if line.startswith("-")]
+    assert removed and any(FFC_LIB in line for line in removed)  # the text the last commit holds
+    assert not any(line.startswith("+") for line in lines[2:])
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_a_3d_model_is_a_size_and_a_hash(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    commit_file(repos, repos.custom, "3DModels/m.step", b"first model\n", "Add model")
+    (repos.custom / "3DModels/m.step").write_bytes(b"second model, a bit longer\n")
+    (repos.custom / "3DModels/new.step").write_bytes(b"a new model\n")
+    plan = _pending_plan(repos, "3DModels/m.step", "3DModels/new.step")
+
+    changed = commit_step.pending_diff(plan, "3DModels/m.step", git=_ctx())
+    added = commit_step.pending_diff(plan, "3DModels/new.step", git=_ctx())
+
+    assert changed.kind == "binary" and "KiB" in changed.body
+    assert hashlib.sha256(b"first model\n").hexdigest() in changed.body
+    assert hashlib.sha256(b"second model, a bit longer\n").hexdigest() in changed.body
+    assert "(last commit)" in changed.body and "(now)" in changed.body
+    assert added.kind == "binary" and "(not in the last commit)" in added.body
+    assert hashlib.sha256(b"a new model\n").hexdigest() in added.body
+    assert "first model" not in changed.body  # never decoded as text
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_a_removed_3d_model_names_its_last_commit_hash(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    commit_file(repos, repos.custom, "3DModels/m.step", b"first model\n", "Add model")
+    (repos.custom / "3DModels/m.step").unlink()
+    plan = _pending_plan(repos, deleted=("3DModels/m.step",))
+
+    content = commit_step.pending_diff(plan, "3DModels/m.step", git=_ctx())
+
+    assert content.kind == "binary" and content.title == "Custom/3DModels/m.step - removed"
+    assert hashlib.sha256(b"first model\n").hexdigest() in content.body
+    assert content.body.endswith(commit_step.DELETED_TEXT)
+
+
+@pytest.mark.slow
+@requires_git
+def test_pending_diff_of_an_unchanged_or_unknown_or_unreadable_file(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    plan = _pending_plan(repos, SYM_FFC)
+
+    same = commit_step.pending_diff(plan, SYM_FFC, git=_ctx())
+    unknown = commit_step.pending_diff(plan, "Symbols/Nope.kicad_sym", git=_ctx())
+    (repos.custom / SYM_FFC).unlink()
+    gone = commit_step.pending_diff(plan, SYM_FFC, git=_ctx())
+
+    assert same.kind == "unchanged" and same.body == "The file matches the last commit."
+    assert unknown.kind == "error" and "not part of this commit" in unknown.body
+    assert gone.kind == "error" and gone.body.startswith(f"Could not read Custom/{SYM_FFC}")
+
+
+def test_pending_diff_without_git_says_it_could_not_read_the_last_commit(tmp_path, monkeypatch):
+    path = tmp_path / "Custom" / "README.md"
+    path.parent.mkdir()
+    path.write_bytes(b"x\n")
+    file = commit_plan.CommitFile("README.md", "Custom/README.md", path, "doc", "a" * 64, None)
+    plan = dataclasses.replace(
+        commit_plan.CommitPlan(
+            repo_root=tmp_path, custom_dir=tmp_path / "Custom", custom_rel="Custom", files=(file,), library="Custom",
+            new_library=False, symbol="", footprint=None, model=None, vendor="Custom", package=None, date="2026-12-07",
+            overwrite=False, backup_dir=None, issues=(),
+        ),
+        pending=True,
+    )
+    monkeypatch.setattr(commit_step, "_context", lambda cplan, git: Issue(Severity.ERROR, "git.not_found", gittexts.GIT_NOT_FOUND))
+
+    content = commit_step.pending_diff(plan, "README.md")
+
+    assert content.kind == "error" and content.body.startswith("Could not read the last commit: ")

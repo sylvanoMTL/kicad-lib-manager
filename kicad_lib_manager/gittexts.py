@@ -45,6 +45,12 @@ SWITCH_FAILED = (
     "Commit or undo your changes in Custom with a Git tool outside this app, then try again."
 )
 
+# a Git step that stopped with an error nobody expected (a crash on the worker, never a refusal)
+STEP_CRASHED = (
+    "The Git step stopped unexpectedly: {reason}. "
+    "Open Git > Commit Changes... again to see what is still waiting."
+)  # fill {reason} with str.format
+
 # what pushing means for a commit that was just made
 NOT_PUSHED_NO_REMOTE = "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
 NOT_PUSHED_PARENT = "Not pushed: push the parent repository with a Git tool outside this app."

@@ -483,6 +483,25 @@ def not_checked(changes: PendingChanges, gate: GateResult) -> frozenset[PartKey]
     return frozenset(part.key for part in changes.parts if part.library in libraries)
 
 
+def old_failure_notes(gate: GateResult) -> list[str]:
+    """The muted lines under the tree about parts that fail the rule and are not in this commit; they never stop it.
+
+    One line per library (`Atomic_X also holds 1 part that fails the atomic rule and is not in this commit.`), then
+    the gate's lines about linked parts that could not be checked.
+    """
+    counts: dict[str, set[str]] = {}
+    for failure in gate.old:
+        counts.setdefault(failure.library, set()).add(failure.part)
+    notes = []
+    for library, parts in counts.items():
+        one = len(parts) == 1
+        verb, be = ("fails", "is") if one else ("fail", "are")
+        notes.append(
+            f"{sanitize_line(library)} also holds {plural(len(parts), 'part')} that {verb} the atomic rule and {be} not in this commit."
+        )
+    return [*notes, *gate.unchecked]
+
+
 # -- the commit plan and its message ---------------------------------------------------------------
 
 
