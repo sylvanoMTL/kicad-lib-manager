@@ -574,7 +574,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 
 **Goal:** A wrongly added part can be corrected inside the app, and the `Custom` repository can be handled without a terminal: a Git menu (Commit Changes... for every uncommitted file in `Custom`, also files left from earlier imports; Remote and Push/Pull; History; Git Name and Email), Import Part can replace a part that is already installed, and a part can be deleted from its library (its footprint and 3D model too when no other part uses them). Also the hand-test nits: count wording ("1 footprint library"), the "Custom branch: not available" line on a new collection, and a plain how-to in the "git does not know who you are" message.
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
-**Requirements**: TBD
+**Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
 **Plans:** 0 plans
 

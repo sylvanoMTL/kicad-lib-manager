@@ -78,6 +78,18 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 - [x] **PY-02**: PROJECT.md and CLAUDE.md constraints say 3.14; the 3.10 compatibility check is replaced by an undefined-name check that still catches the G-13-1-a kind of bug
 - [x] **PY-03**: Running on an older Python shows a clear message instead of a traceback
 
+### Git for the own libraries (GIT)
+
+- [ ] **GIT-01**: Commit Changes... lists every uncommitted change of `Custom` by part (also files left from earlier imports), with a tick per part, an editable message built from the parts and the atomic check that blocks a failing part
+- [ ] **GIT-02**: A Commit Changes (n) button in the action bar shows while something in `Custom` is not committed
+- [ ] **GIT-03**: The user can set, change and remove the remote of `Custom` by its https address, check it on request, and Push and Pull with Git's own sign-in; Pull never leaves a conflict in a library file
+- [ ] **GIT-04**: The user can see the history of `Custom` and set the name and email Git signs commits with
+
+### Correcting parts (PART)
+
+- [ ] **PART-01**: Importing a part that is already installed offers to replace it, with the differences shown, a keep-mine choice per field and unused old files removed
+- [ ] **PART-02**: A part of `Custom` can be deleted with a confirmation that names everything that goes; its footprint and 3D model go only when no other part uses them, and an emptied library goes too
+
 ### Build and installer (PKG)
 
 - [x] **PKG-01**: One local command builds the frozen app (Nuitka standalone) and the NSIS installer
@@ -173,12 +185,18 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-05 | Phase 21 | Pending |
 | PKG-06 | Phase 21 | Pending |
 | PKG-07 | Phase 21 | Complete |
+| GIT-01 | Phase 22 | Pending |
+| GIT-02 | Phase 22 | Pending |
+| GIT-03 | Phase 22 | Pending |
+| GIT-04 | Phase 22 | Pending |
+| PART-01 | Phase 22 | Pending |
+| PART-02 | Phase 22 | Pending |
 
 **Coverage:**
-- v3.0 requirements: 56 total (TEST 6, ROOT 12, SPLIT 8, CAT 12, TBL 5, MENU 3, PY 3, PKG 7)
-- Mapped to phases: 56 (Phase 14: 6, Phase 15: 12, Phase 16: 8, Phase 17: 12, Phase 18: 5, Phase 19: 3, Phase 20: 3, Phase 21: 7)
+- v3.0 requirements: 62 total (TEST 6, ROOT 12, SPLIT 8, CAT 12, TBL 5, MENU 3, PY 3, PKG 7, GIT 4, PART 2)
+- Mapped to phases: 62 (Phase 14: 6, Phase 15: 12, Phase 16: 8, Phase 17: 12, Phase 18: 5, Phase 19: 3, Phase 20: 3, Phase 21: 7, Phase 22: 6)
 - Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-22*
-*Last updated: 2026-11-22 after v3.0 roadmap creation (Phases 14-21)*
+*Last updated: 2026-12-07, Phase 22 added (GIT, PART)*
