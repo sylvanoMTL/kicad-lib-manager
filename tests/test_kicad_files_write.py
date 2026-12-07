@@ -353,6 +353,108 @@ def test_property_is_hidden_false_for_hide_no_and_no_effects():
     assert kf.property_is_hidden(_prop(loaded, "S", "C")) is True
 
 
+# -- the hide flag in either place, and the one edit that hides or shows a field (Phase 22, plan 11) ----------------
+
+BARE = '    (property "F" "v" (at 0 0 0) (effects (font (size 1 1)) hide))'
+YES_IN_EFFECTS = '    (property "F" "v" (at 0 0 0) (effects (font (size 1 1)) (hide yes)))'
+NO_IN_EFFECTS = '    (property "F" "v" (at 0 0 0) (effects (font (size 1 1)) (hide no)))'
+DIRECT_YES = '    (property "F" "v" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide yes) (effects (font (size 1 1))))'
+DIRECT_NO = '    (property "F" "v" (at 0 0 0) (show_name no) (do_not_autoplace no) (hide no) (effects (font (size 1 1))))'
+V10_VISIBLE = '    (property "F" "v" (at 0 0 0) (show_name no) (do_not_autoplace no) (effects (font (size 1 1))))'
+VISIBLE = '    (property "F" "v" (at 0 0 0) (effects (font (size 1 1))))'
+NO_EFFECTS = '    (property "F" "v" (at 0 0 0))'
+
+
+def _hide_state(loaded: LoadedFile) -> bool:
+    return kf.field_is_hidden(_prop(loaded, "S", "F"))
+
+
+def _set_hidden(source: str, hidden: bool, version: int | None = V6) -> tuple[str | None, bool]:
+    """The text after the edit (None when there is nothing to change) and whether the edited field reads as hidden."""
+    loaded = _bare_symbol(source)
+    edit = kf.set_hidden_edit(loaded.source.text, _prop(loaded, "S", "F"), hidden, version=version)
+    if edit is None:
+        return None, _hide_state(loaded)
+    out = _apply(loaded, [edit])
+    return out, _hide_state(_reparse(out))
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [(BARE, True), (YES_IN_EFFECTS, True), (NO_IN_EFFECTS, False), (DIRECT_YES, True), (DIRECT_NO, False), (VISIBLE, False), (NO_EFFECTS, False)],
+)
+def test_the_hide_flag_is_read_in_either_place(source, expected):
+    loaded = _bare_symbol(source)
+    prop = _prop(loaded, "S", "F")
+    assert kf.field_is_hidden(prop) is expected
+    assert (kf.hide_node(prop) is not None) is (source not in (VISIBLE, NO_EFFECTS))
+
+
+def test_hide_node_is_the_flag_where_it_is_written():
+    direct = _prop(_bare_symbol(DIRECT_YES), "S", "F")
+    inside = _prop(_bare_symbol(BARE), "S", "F")
+    assert kf.hide_node(direct).head == "hide"
+    assert kf.hide_node(inside).kind == "atom"
+
+
+@pytest.mark.parametrize("source", [BARE, YES_IN_EFFECTS, DIRECT_YES])
+def test_a_hidden_field_is_shown_by_taking_its_flag_away(source):
+    out, hidden = _set_hidden(source, False)
+    assert hidden is False and "hide" not in out
+    assert not re.search(r"[ \t]\n", out)  # the gap before the flag went with it
+
+
+@pytest.mark.parametrize("source", [NO_IN_EFFECTS, DIRECT_NO, VISIBLE, NO_EFFECTS])
+def test_a_visible_field_asked_to_show_needs_no_edit(source):
+    assert _set_hidden(source, False)[0] is None
+
+
+@pytest.mark.parametrize("source", [BARE, YES_IN_EFFECTS, DIRECT_YES])
+def test_a_hidden_field_asked_to_hide_needs_no_edit(source):
+    assert _set_hidden(source, True)[0] is None
+
+
+def test_a_hide_no_is_turned_into_hide_yes_in_place():
+    for source in (NO_IN_EFFECTS, DIRECT_NO):
+        out, hidden = _set_hidden(source, True)
+        assert hidden and out.count("(hide yes)") == 1 and "(hide no)" not in out
+
+
+def test_a_visible_field_is_hidden_in_the_style_of_the_version():
+    out, hidden = _set_hidden(VISIBLE, True, V6)
+    assert hidden and out.count(" hide)") == 1 and "(hide yes)" not in out
+    out, hidden = _set_hidden(VISIBLE, True, V8)
+    assert hidden and "(hide yes)" in out and " hide)" not in out
+    out, hidden = _set_hidden(VISIBLE, True, None)
+    assert hidden and "(hide yes)" in out
+
+
+def test_a_field_in_the_kicad_10_layout_gets_its_flag_directly_in_the_field():
+    out, hidden = _set_hidden(V10_VISIBLE, True, 20251024)
+    assert hidden
+    assert out.count("(hide yes)") == 1
+    assert out.index("(hide yes)") < out.index("(effects")  # beside the effects, not inside them
+
+
+def test_a_field_without_effects_gets_them_with_the_flag():
+    out, hidden = _set_hidden(NO_EFFECTS, True, V6)
+    assert hidden and "(effects (font (size 1.27 1.27)) hide)" in out
+    out, hidden = _set_hidden(NO_EFFECTS, True, V9)
+    assert hidden and "(effects (font (size 1.27 1.27)) (hide yes))" in out
+
+
+def test_showing_a_field_keeps_the_line_endings_of_a_crlf_file():
+    text = (
+        '(kicad_symbol_lib (version 20211014)\r\n  (symbol "S"\r\n    (property "F" "v" (at 0 0 0)\r\n'
+        "      (effects (font (size 1 1))\r\n        hide\r\n      )\r\n    )\r\n  )\r\n)\r\n"
+    )
+    loaded = _load(text.encode())
+    edit = kf.set_hidden_edit(loaded.source.text, _prop(loaded, "S", "F"), False, version=V6)
+    out = _apply(loaded, [edit])
+    assert "\n" not in out.replace("\r\n", "") and "hide" not in out
+    assert not kf.field_is_hidden(_prop(_reparse(out), "S", "F"))
+
+
 def test_hidden_template_prefers_datasheet_then_footprint():
     loaded = _bare_symbol(_visible("Reference"), _hidden("Footprint"), _hidden("Datasheet"), _hidden("zzz"))
     assert kf.hidden_template(_symbol(loaded, "S").node).name == "Datasheet"

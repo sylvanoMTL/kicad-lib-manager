@@ -765,14 +765,20 @@ def build_replace_plan(
         return ReplacePlan(_refused(plan, _refusal("replace.base", text), skip), info)
 
     own: dict[str, str] = {}
-    for _ in range(_ROUNDS):
-        wanted, kinds = _derive(plan, old, library, part, layout, skip)
-        own.update(kinds)
-        changed = {key: res for key, res in wanted.items() if resolutions.get(key) != res}
-        if not changed:
-            break
-        resolutions.update(changed)
-        plan = make(options, resolutions)
+
+    def settle_items(base: InstallOptions, current: InstallPlan) -> InstallPlan:
+        """Plan again until the derived resolutions of this part's own items leave nothing new open."""
+        for _ in range(_ROUNDS):
+            wanted, kinds = _derive(current, old, library, part, layout, skip)
+            own.update(kinds)
+            changed = {key: res for key, res in wanted.items() if resolutions.get(key) != res}
+            if not changed:
+                break
+            resolutions.update(changed)
+            current = make(base, resolutions)
+        return current
+
+    plan = settle_items(options, plan)
 
     # D-12: the field rows come from the plan as the package alone would write it, so they show what the package brings
     rows, mpn_differs = _field_part(old, _planned_view(plan), ticks)
@@ -790,7 +796,9 @@ def build_replace_plan(
     kept_rows = [row for row in rows if row.difference.kept]
     named_keys = {key for key, _, _ in _NAMED}
     if any(row.difference.key in named_keys for row in kept_rows):
-        plan = make(_kept_options(options, kept_rows), resolutions)
+        # A kept manufacturer or datasheet changes the texts generated for the footprint, so its own items are settled again
+        kept_options = _kept_options(options, kept_rows)
+        plan = settle_items(kept_options, make(kept_options, resolutions))
     plan = _finish_symbol(plan, old, kept_rows, part, library)
 
     if plan.blocked:
