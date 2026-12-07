@@ -424,3 +424,69 @@ def test_user_state_guard_quiet_run_passes(tmp_path):
     assert done.returncode == 0, _tail(done)
     assert "changed the real app state" not in done.stdout, _tail(done)
     assert "KiCad's own config changed" not in done.stdout, _tail(done)
+
+
+# ── Run-level guard over the owner's real account-wide Git settings (plan 22-10, T-22-24) ────────────────────────
+
+
+def _fake_git_home(tmp_path, *, existing: bool):
+    """A fake owner home for a child run: the environment Git reads its account settings from, and the file a test may touch."""
+    home = tmp_path / "GitHome"
+    (home / ".config").mkdir(parents=True)
+    target = home / ".gitconfig"
+    if existing:
+        target.write_text("[user]\n\tname = Made Up\n", encoding="utf-8")
+    env = {
+        "HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+        "HOMEDRIVE": "", "HOMEPATH": "", "GUARD_GIT_FILE": str(target),
+    }
+    return env, target
+
+
+_WRITE_GIT = (
+    "import os\nfrom pathlib import Path\n\n\ndef test_writes():\n"
+    f"    Path(os.environ['GUARD_GIT_FILE']).write_text('[user]\\n\\tname = {_SECRET}\\n', encoding='utf-8')\n"
+)
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_git_settings_guard_fails_the_run_for_a_changed_or_a_created_file(tmp_path, existing):
+    """A run whose test writes the real account-wide Git settings fails, naming the file but never its contents."""
+    env, target = _fake_git_home(tmp_path / "profile", existing=existing)
+    run_dir = write_tree(tmp_path / "run", {"test_writes.py": _WRITE_GIT})
+
+    done = run_pytest(run_dir, "-n", "2", basetemp=tmp_path / "bt", env=env)
+
+    assert done.returncode != 0, _tail(done)
+    assert "changed the real Git settings of this account" in done.stdout, _tail(done)
+    assert ".gitconfig" in done.stdout, _tail(done)
+    assert _SECRET not in done.stdout + done.stderr
+
+
+def test_git_settings_guard_quiet_run_passes(tmp_path):
+    env, target = _fake_git_home(tmp_path / "profile", existing=True)
+    before = target.read_bytes()
+    run_dir = write_tree(tmp_path / "run", {"test_quiet.py": _TOUCH_NOTHING})
+
+    done = run_pytest(run_dir, "-n", "0", basetemp=tmp_path / "bt", env=env)
+
+    assert done.returncode == 0, _tail(done)
+    assert "changed the real Git settings" not in done.stdout, _tail(done)
+    assert target.read_bytes() == before
+
+
+_WRITE_OWN_HOME = (
+    "import os\nfrom pathlib import Path\n\n\ndef test_own_home():\n"
+    "    (Path(os.environ['HOME']) / '.gitconfig').write_text('[user]\\n', encoding='utf-8')\n"
+)
+
+
+def test_a_test_that_writes_the_isolated_home_does_not_trip_the_git_guard(tmp_path):
+    """The per-test home is not the owner's: a test that writes its own ~/.gitconfig leaves the guard quiet."""
+    env, target = _fake_git_home(tmp_path / "profile", existing=True)
+    run_dir = write_tree(tmp_path / "run", {"test_own_home.py": _WRITE_OWN_HOME})
+
+    done = run_pytest(run_dir, "-n", "0", basetemp=tmp_path / "bt", env=env)
+
+    assert done.returncode == 0, _tail(done)
+    assert "changed the real Git settings" not in done.stdout, _tail(done)

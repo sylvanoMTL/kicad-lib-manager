@@ -19,7 +19,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # The owner's real user folders, captured at import, before any test redirects them (the run-level guard reads them)
 _REAL = {
     name: os.environ.get(name)
-    for name in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
+    for name in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
 }
 # The real rmtree, taken at import: a test may patch shutil.rmtree (test_prune_failure_warns), and the
 # per-test cleanup below runs while that patch is still active
@@ -260,6 +260,8 @@ def pytest_runtest_setup(item):
 
 
 _USER_STATE = pytest.StashKey[tuple[dict[str, str], dict[str, str], list[Path], Path | None]]()
+# The owner's real account-wide Git settings files and their hashes at the start of the run (plan 22-10, T-22-24)
+_GIT_SETTINGS = pytest.StashKey[tuple[list[Path], dict[str, str]]]()
 
 
 def pytest_sessionstart(session):
@@ -269,10 +271,12 @@ def pytest_sessionstart(session):
     """
     if hasattr(session.config, "workerinput"):
         return
-    from customfixtures import app_state_digest, kicad_config_digest, user_state_roots
+    from customfixtures import app_state_digest, git_settings_digest, git_settings_files, kicad_config_digest, user_state_roots
 
     roots, kicad = user_state_roots(_REAL, sys.platform)
     session.config.stash[_USER_STATE] = (app_state_digest(roots), kicad_config_digest(kicad), roots, kicad)
+    git_files = git_settings_files(_REAL, sys.platform)
+    session.config.stash[_GIT_SETTINGS] = (git_files, git_settings_digest(git_files))
 
 
 def _report(session, line: str) -> None:
@@ -312,6 +316,15 @@ def _check_user_state(session) -> None:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if kicad_changed:
         _report(session, "warning: KiCad's own config changed during the run (was KiCad open?): " + _list_changes(kicad_changed))
+    if _GIT_SETTINGS in session.config.stash:
+        from customfixtures import git_settings_digest
+
+        git_files, git_before = session.config.stash[_GIT_SETTINGS]
+        git_changed = custom_changes(git_before, git_settings_digest(git_files))
+        if git_changed:
+            _report(session, "the test run changed the real Git settings of this account: " + _list_changes(git_changed))
+            if session.exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+                session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_sessionfinish(session, exitstatus):

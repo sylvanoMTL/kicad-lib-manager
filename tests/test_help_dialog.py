@@ -1720,7 +1720,7 @@ PINNED_SECTIONS = [
     ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
     ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
     ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
-    ("git", "the-git-menu"), ("git", "committing-your-changes"),
+    ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "git-name-and-email"),
     ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
     ("migrating", "afterwards"),
     ("restoring", "restore-process"),
@@ -1737,13 +1737,14 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 52 and len(PINNED_KEYS) == 21
+    assert len(PINNED_SECTIONS) == 53 and len(PINNED_KEYS) == 21
 
 
 def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
     page = _page_text("git")
     assert help_dialog.page_sections("git") == [
         ("the-git-menu", "The Git menu"), ("committing-your-changes", "Committing your changes"),
+        ("git-name-and-email", "Git name and email"),
     ]
     for text in ("Git → Commit Changes...", "Ctrl+Shift+C", "Other files", "Nothing to commit", "Commit"):
         assert text in page, text
@@ -1900,3 +1901,19 @@ def _section_text(page_key: str, heading: str) -> str:
     end = html.find("<h3>", start + 1)
     text = html_module.unescape(re.sub(r"<[^>]+>", "", html[start:end if end > 0 else None]))
     return re.sub(r"\s+", " ", text)
+
+
+def test_the_git_page_explains_the_two_scopes_and_the_one_rule_of_the_account_wide_identity():
+    """Plan 22-10: the section says what is written where, and that nothing account-wide is replaced without the tick."""
+    page = _page_text("git")
+    section = page[page.index("Git name and email"):]
+    for text in (
+        "Git → Git Name and Email...", "Save for Custom", "Save for All Repositories", "Replace for All Repositories",
+        "Use these for all my repositories on this Windows account", "Custom only", "all your repositories",
+        "not set", "never replaced without that tick", "users.noreply.github.com", "closing it checks again",
+        "Check again",
+    ):
+        assert text in section, text
+    assert "Nothing is guessed from your Windows account" in section
+    table = page[page.index("The Git menu"):page.index("Committing your changes")]
+    assert "Git Name and Email..." in table and "never waits" in table

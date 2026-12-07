@@ -375,3 +375,42 @@ def test_watching_an_absent_or_empty_custom_is_a_no_op(tmp_path):
         next(gen)
         with pytest.raises(StopIteration):
             next(gen)
+
+
+# -- the run-level guard over the real account-wide Git settings (plan 22-10) ---------------------------------------
+
+
+def test_git_settings_files_name_the_files_git_could_use_for_the_account(tmp_path):
+    from pathlib import Path
+
+    from customfixtures import git_settings_files
+
+    home, config = tmp_path / "home", tmp_path / "xdg"
+    files = git_settings_files({"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(config)}, "win32")
+    assert files == [home / ".gitconfig", home / ".config" / "git" / "config", config / "git" / "config"]  # one home, listed once
+    other = tmp_path / "profile"
+    files = git_settings_files(
+        {"HOME": str(home), "USERPROFILE": str(other), "HOMEDRIVE": "D:", "HOMEPATH": "\\People\\x"}, "win32"
+    )
+    assert files[:2] == [home / ".gitconfig", home / ".config" / "git" / "config"]
+    assert other / ".gitconfig" in files and Path("D:\\People\\x") / ".gitconfig" in files
+    assert git_settings_files({}, "win32") == [] and git_settings_files({"HOME": None, "XDG_CONFIG_HOME": ""}, "linux") == []
+    assert git_settings_files({"HOME": str(home)}, "linux") == [home / ".gitconfig", home / ".config" / "git" / "config"]
+
+
+def test_the_git_settings_digest_finds_a_change_a_new_file_and_a_removed_one(tmp_path):
+    from customfixtures import custom_changes, git_settings_digest
+
+    first, second = tmp_path / ".gitconfig", tmp_path / "config"
+    first.write_text("a", encoding="utf-8")
+    files = [first, second]
+    before = git_settings_digest(files)
+    assert list(before) == [str(first)]  # a file that does not exist is not listed
+    assert custom_changes(before, git_settings_digest(files)) == []
+    first.write_text("b", encoding="utf-8")
+    assert custom_changes(before, git_settings_digest(files)) == [str(first)]
+    first.write_text("a", encoding="utf-8")
+    second.write_text("new", encoding="utf-8")
+    assert custom_changes(before, git_settings_digest(files)) == [str(second)]
+    first.unlink()
+    assert custom_changes(before, git_settings_digest(files)) == sorted([str(first), str(second)])
