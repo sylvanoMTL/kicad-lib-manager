@@ -442,7 +442,7 @@ def test_a_150_character_message_author_and_path_widen_nothing_and_cause_no_hori
     assert dialog._files.topLevelItem(0).toolTip(1) == plain_tip("Custom/" + long_path)
 
 
-def test_a_path_is_fitted_with_the_file_name_kept_and_the_folders_giving_way():
+def test_a_path_is_fitted_with_the_file_name_kept_and_the_folders_giving_way(qapp):
     metrics = QFontMetrics(hd._mono_font())
     path = "Custom/Footprints/Atomic_Footprints.pretty/MCP1703T-1202E_CB.kicad_mod"
     assert elide_path(metrics, path, 2000) == path
@@ -458,7 +458,7 @@ def test_a_path_is_fitted_with_the_file_name_kept_and_the_folders_giving_way():
     assert elide_path(metrics, "plain.txt", 0) == "plain.txt"  # a cell that is not laid out yet shows the whole path
 
 
-def test_the_readable_part_of_a_normal_path_is_the_file_name_the_owner_looks_for():
+def test_the_readable_part_of_a_normal_path_is_the_file_name_the_owner_looks_for(qapp):
     """The Commit Changes window cut a path to `Custom/S...icad_sym`; here the file name stays whole."""
     metrics = QFontMetrics(hd._mono_font())
     path = f"Custom/{AMP}"

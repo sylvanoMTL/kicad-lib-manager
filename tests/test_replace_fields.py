@@ -396,13 +396,13 @@ def test_a_kept_field_of_a_package_with_a_new_model_still_replaces_the_model(sce
 def test_a_kept_description_full_of_special_characters_is_written_exactly(scene, eol):
     scene.install()
     set_eol(scene, eol)
-    scene.set_fields(Description=SPECIAL_VALUE, ki_keywords='say "hi" \ µ Ω')
+    scene.set_fields(Description=SPECIAL_VALUE, ki_keywords='say "hi" \\ µ Ω')
 
     rp = scene.replace(units=2, keep={"description": True, "keywords": True})
 
     assert not rp.plan.blocked, rp.plan.issues
     assert scene.apply(rp).ok
-    assert scene.fields()["Description"] == SPECIAL_VALUE and scene.fields()["ki_keywords"] == 'say "hi" \ µ Ω'
+    assert scene.fields()["Description"] == SPECIAL_VALUE and scene.fields()["ki_keywords"] == 'say "hi" \\ µ Ω'
     assert quote(SPECIAL_VALUE) in scene.library.read_bytes().decode("utf-8")
     assert_one_line_ending(scene, eol)
 
