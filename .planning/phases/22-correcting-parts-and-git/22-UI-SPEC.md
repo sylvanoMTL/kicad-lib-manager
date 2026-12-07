@@ -572,27 +572,30 @@ Title `Git Name and Email - KiCad Library Manager`. Window-modal over the main w
 │ Who signs your commits                                      (Heading)  [Help]│
 │ Git puts a name and an email on every commit. This app writes them only when │
 │ you press Save.                                                    (muted)   │
+│ Git already has your name and email, so you can close this window. Change    │
+│ them only if you want different ones.            (normal colour, only when true) │
 │ Now      Name    Alex Example       Email   alex@example.com                │
 │          Set for: all your repositories                                      │
 │ Name     [ Alex Example                                                   ]  │
 │ Email    [ alex@example.com                                               ]  │
 │ [ ] Use these for all my repositories on this Windows account               │
-│ Leave this unticked to set them for Custom only.                  (muted)    │
+│ Only your Custom library will use them. Your other repositories   (muted)    │
+│ keep theirs.                                                                 │
 │ The email appears in every commit you push to GitHub. ...         (muted)    │
 │                                             [Save for Custom] [Close]        │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. Heading `Who signs your commits`, `Help` at the right (Git page). Muted lead: `Git puts a name and an email on every commit. This app writes them only when you press Save.`
+1. Heading `Who signs your commits`, `Help` at the right (Git page). Muted lead: `Git puts a name and an email on every commit. This app writes them only when you press Save.` **Under it (changed after the owner's look, 2026-12-07):** while Git already has a name and an email and the two fields still equal them, one line in the normal text colour: `Git already has your name and email, so you can close this window. Change them only if you want different ones.` It goes when a field is edited and is not shown when either value is missing.
 2. **Now block** (read-only, from Git's own answer for `Custom`): `Name {value}`, `Email {value}` (`not set` in `MUTED` for a missing one), then one muted line `Set for: {source}` where `{source}` is exactly one of: `Custom only`, `all your repositories`, `Git's own settings outside this app (your Windows account or the computer)`, `not set`. Values are plain text (a name containing `<` or `&` shows as typed).
 3. **Fields:** `Name` and `Email` (`QLineEdit`, min height 28, accessible names `Name` and `Email`), prefilled with the current values. Field messages sit under the field in `ERROR` Body with `✖`, hidden when fine:
    - blank name: `✖ Enter your name.`
    - a name with `<`, `>` or a line break: `✖ The name cannot contain < or > or line breaks. Remove them.`
    - blank email: `✖ Enter your email address.`
    - an email that is not one `@` with text on both sides and no spaces: `✖ Enter an email address such as you@example.com.`
-4. **Tick** `Use these for all my repositories on this Windows account` (never pre-ticked), with the muted line `Leave this unticked to set them for Custom only.`. When it is ticked and Git already holds a **different** account-wide name or email, an amber line appears under it: `⚠ This replaces the name and email Git uses for all your repositories: {old name} <{old email}>.` An existing account-wide identity is **never replaced without this tick**, and saving for Custom only never touches it.
+4. **Tick** `Use these for all my repositories on this Windows account` (never pre-ticked), with a muted line that says what the current choice reaches (changed after the owner's look, 2026-12-07) and changes with the tick: unticked `Only your Custom library will use them. Your other repositories keep theirs.`; ticked `Every Git repository on this Windows account will use them, Custom included, also in other programs. Other repositories with their own name and email keep them.` (true to what Save does: a save for all repositories removes Custom's own differing name and email, so Custom uses the new ones). When it is ticked and Git already holds a **different** account-wide name or email, an amber line appears under it: `⚠ This replaces the name and email Git uses for all your repositories: {old name} <{old email}>.` An existing account-wide identity is **never replaced without this tick**, and saving for Custom only never touches it.
 5. A muted privacy line: `The email appears in every commit you push to GitHub. GitHub offers a private address ending in @users.noreply.github.com if you prefer.`
-6. **Buttons**, right-aligned: the primary reads `Save for Custom` (tick off), `Save for All Repositories` (tick on, no different existing account-wide identity) or `Replace for All Repositories` (tick on and the amber line shows); it is disabled until both fields are valid and something differs from what is set for that scope. `Close` (plain, default, Esc).
+6. **Buttons**, right-aligned: the primary reads `Save for Custom` (tick off), `Save for All Repositories` (tick on, no different existing account-wide identity) or `Replace for All Repositories` (tick on and the amber line shows); it is disabled until both fields are valid and pressing it would change something (changed after the owner's look, 2026-12-07): unticked, the fields must differ from what Git already uses for Custom (from Custom, the account or the computer), else the tooltip reads `Nothing to save: Git already uses this name and email.`; ticked, the account-wide values must differ from the fields or be unset (or Custom must hold its own differing values, which the save removes). A wrong text keeps its own problem tooltip. `Close` (plain, default, Esc).
 7. **Focal point:** the `Name` field (initial focus, the first editable control); the `Now` block above it is plain read-only text and the one accent button is the `Save ...` button at the end of the row.
 8. **Result** (one `✓` / `✖` row above the buttons, the window's one surface: no dialog), and the log line is the same sentence without the glyph (success / error):
    - `✓ Git will sign your next commits as {name} <{email}> (set for Custom only).` or `... (set for all your repositories).`

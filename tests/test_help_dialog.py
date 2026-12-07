@@ -1917,3 +1917,16 @@ def test_the_git_page_explains_the_two_scopes_and_the_one_rule_of_the_account_wi
     assert "Nothing is guessed from your Windows account" in section
     table = page[page.index("The Git menu"):page.index("Committing your changes")]
     assert "Git Name and Email..." in table and "never waits" in table
+
+
+def test_the_git_page_says_when_nothing_needs_saving_and_what_the_box_reaches():
+    """Follow-up of plan 22-10 (the owner's look): the notice, the Save rule and the line under the box."""
+    page = _page_text("git")
+    section = page[page.index("Git name and email"):]
+    for text in (
+        "Git already has your name and email, so you can close this window",
+        "Nothing to save: Git already uses this name and email.",
+        "Custom included and also in other programs",
+        "repositories with their own name and email keep them",
+    ):
+        assert text in section, text

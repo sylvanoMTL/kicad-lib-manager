@@ -570,3 +570,22 @@ def test_an_edit_in_another_program_shows_when_the_app_comes_back(qtbot, real_wi
     assert window._commit_changes_btn.text() == "Commit Changes (1)"
     assert window._act_commit_changes.isEnabled() and window._act_commit_changes.toolTip().startswith("1 part in Custom")
     assert scans == []  # no Rescan was needed
+
+
+def test_stopping_twice_disconnects_once_and_warns_about_nothing(qtbot, make_window):
+    """The close path may run the stop step again: it disconnects only while connected, so PySide has nothing to warn about."""
+    import warnings
+
+    window = make_window(waiting(1))
+    assert window._app_state_connected
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        window._stop_git_state()
+        window._stop_git_state()
+        window.close()
+    assert not window._app_state_connected
+    assert [str(item.message) for item in caught if "disconnect" in str(item.message)] == []
+    reads = len(make_window.guard.calls)
+    leave_and_return()
+    qtbot.wait(200)
+    assert len(make_window.guard.calls) == reads  # a closed window no longer listens

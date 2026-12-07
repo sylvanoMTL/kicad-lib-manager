@@ -42,7 +42,17 @@ EMAIL_LABEL = "Email"
 NOT_SET = "not set"
 SET_FOR = "Set for: {source}"
 TICK_TEXT = "Use these for all my repositories on this Windows account"
-TICK_HINT = "Leave this unticked to set them for Custom only."
+ALREADY_SET = (
+    "Git already has your name and email, so you can close this window. "
+    "Change them only if you want different ones."
+)
+NOTHING_TO_SAVE = "Nothing to save: Git already uses this name and email."
+# what the current choice of the box reaches (UI-SPEC section 6, item 4, changed after the owner looked at the window)
+TICK_HINT_CUSTOM = "Only your Custom library will use them. Your other repositories keep theirs."
+TICK_HINT_ACCOUNT = (
+    "Every Git repository on this Windows account will use them, Custom included, also in other programs. "
+    "Other repositories with their own name and email keep them."
+)
 REHEARSAL_TIP = gitconfig.REHEARSAL_REFUSAL
 REPLACE_WARNING = "This replaces the name and email Git uses for all your repositories: {name} <{email}>."
 PRIVACY_TEXT = (
@@ -170,6 +180,13 @@ class GitIdentityDialog(QDialog):
         head.addWidget(self._help_button, 0, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(head)
         outer.addWidget(_muted(LEAD_TEXT))
+        # in the normal text colour: it tells the user that nothing needs doing; shown only while it is true
+        self._already_set = QLabel(ALREADY_SET)
+        self._already_set.setTextFormat(Qt.TextFormat.PlainText)
+        self._already_set.setWordWrap(True)
+        self._already_set.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._already_set.hide()
+        outer.addWidget(self._already_set)
 
         # the Now block: read-only, from Git's own answer for Custom
         now = QHBoxLayout()
@@ -220,7 +237,8 @@ class GitIdentityDialog(QDialog):
         self._tick.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._tick.toggled.connect(self._refresh)
         outer.addWidget(self._tick)
-        outer.addWidget(_muted(TICK_HINT))
+        self._tick_hint = _muted(TICK_HINT_CUSTOM)  # follows the box: what the current choice reaches
+        outer.addWidget(self._tick_hint)
         self._replace_line = _coloured(theme.AMBER)
         outer.addWidget(self._replace_line)
         outer.addWidget(_muted(PRIVACY_TEXT))
@@ -394,6 +412,10 @@ class GitIdentityDialog(QDialog):
         identity = self._identity
         if identity is None:
             return False
+        if not self._everywhere():
+            # Git already uses these values (from Custom, the account or the computer): saving them for Custom changes nothing
+            if (name, email) == (identity.name, identity.email):
+                return False
         if self._everywhere():
             if (name, email) != (identity.account_name, identity.account_email):
                 return True
@@ -434,7 +456,19 @@ class GitIdentityDialog(QDialog):
         ready = identity is not None and not busy and name_problem is None and email_problem is None
         self._save_button.setEnabled(ready and self._differs(name, email))
         problem = name_problem or email_problem
-        self._save_button.setToolTip("" if self._save_button.isEnabled() or problem is None else GLYPH_ERROR + problem)
+        if self._save_button.isEnabled():
+            tip = ""
+        elif problem is not None:
+            tip = GLYPH_ERROR + problem
+        elif identity is not None and not busy:
+            tip = NOTHING_TO_SAVE
+        else:
+            tip = ""
+        self._save_button.setToolTip(tip)
+        self._tick_hint.setText(TICK_HINT_ACCOUNT if self._everywhere() else TICK_HINT_CUSTOM)
+        # the fields still equal what Git already has: nothing needs doing
+        already = bool(identity is not None and identity.name and identity.email and (name, email) == (identity.name, identity.email))
+        self._already_set.setVisible(already)
         for widget in (self._name, self._email, self._tick):
             widget.setEnabled(not busy and (widget is not self._tick or not self._rehearsal))
         self._fit_height()

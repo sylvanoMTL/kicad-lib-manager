@@ -750,6 +750,7 @@ class MainWindow(QMainWindow):
         self._start_release_check()
         # Back from another program: count again what Custom holds (an edit made there is then seen without a Rescan)
         QGuiApplication.instance().applicationStateChanged.connect(self._on_application_state_changed)
+        self._app_state_connected = True
 
     @contextmanager
     def _busy_cursor(self):
@@ -4324,10 +4325,13 @@ class MainWindow(QMainWindow):
         self._refresh_git_controls()
 
     def _stop_git_state(self):
-        try:
-            QGuiApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
-        except (RuntimeError, TypeError):
-            pass  # already disconnected
+        # Disconnect only while connected: a second close step would make PySide warn about a signal not connected
+        if getattr(self, "_app_state_connected", False):
+            self._app_state_connected = False
+            try:
+                QGuiApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
+            except (RuntimeError, TypeError):
+                pass  # the application is already gone
         self._git_state_seq += 1
         self._git_state_again = False
         if self._git_state_task is not None:

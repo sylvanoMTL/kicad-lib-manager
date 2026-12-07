@@ -103,7 +103,7 @@ def test_the_frame_texts_and_keys(qtbot, make_dialog):
     assert dialog._tick.text() == "Use these for all my repositories on this Windows account"
     assert dialog._tick.isEnabled()
     labels = [label.text() for label in dialog.findChildren(type(dialog._now_source))]
-    assert gid.LEAD_TEXT in labels and gid.TICK_HINT in labels and gid.PRIVACY_TEXT in labels
+    assert gid.LEAD_TEXT in labels and gid.TICK_HINT_CUSTOM in labels and gid.PRIVACY_TEXT in labels
     assert gid.HEADING_TEXT == "Who signs your commits"
 
 
@@ -205,12 +205,6 @@ def test_saving_what_is_already_set_for_that_scope_is_not_offered(qtbot, make_di
     assert not dialog._save_button.isEnabled()
     type_into(dialog._name, "Alex E.")
     assert dialog._save_button.isEnabled()
-
-
-def test_an_account_value_still_has_to_be_saved_for_custom(qtbot, make_dialog):
-    dialog = make_dialog(Script(ACCOUNT))
-    assert dialog._name.text() == "Ann Account"
-    assert dialog._save_button.isEnabled()  # Custom has none of its own, so Save for Custom changes something
 
 
 @pytest.mark.parametrize(
@@ -483,3 +477,107 @@ def test_the_window_never_writes_the_account_wide_settings_by_itself(qtbot, make
     dialog._save_button.click()
     qtbot.waitUntil(lambda: bool(dialog.script.writes), timeout=10000)
     assert [write[3] for write in dialog.script.writes] == [False]
+
+
+# -- after the owner's look: say that nothing needs doing, enable Save only for a real change, say what the box reaches --
+
+ALREADY = "Git already has your name and email, so you can close this window. Change them only if you want different ones."
+NOTHING = "Nothing to save: Git already uses this name and email."
+HINT_CUSTOM = "Only your Custom library will use them. Your other repositories keep theirs."
+HINT_ACCOUNT = (
+    "Every Git repository on this Windows account will use them, Custom included, also in other programs. "
+    "Other repositories with their own name and email keep them."
+)
+
+
+def test_the_window_says_nothing_needs_doing_while_the_fields_equal_what_git_has(qtbot, make_dialog):
+    dialog = make_dialog(Script(ACCOUNT))
+    assert dialog._already_set.isVisibleTo(dialog) and dialog._already_set.text() == ALREADY
+    assert dialog._already_set.styleSheet() == ""  # the normal text colour: not muted, not amber
+    assert dialog._already_set.textFormat() == Qt.TextFormat.PlainText
+    type_into(dialog._name, "Ann Accounts")
+    assert not dialog._already_set.isVisibleTo(dialog)  # gone when a field is edited
+    type_into(dialog._name, "Ann Account")
+    assert dialog._already_set.isVisibleTo(dialog)  # and back when they are equal again
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        NOT_SET,
+        Identity("Ann Account", "", gitconfig.SOURCE_ACCOUNT, account_name="Ann Account"),
+        Identity("", "ann@example.com", gitconfig.SOURCE_ACCOUNT, account_email="ann@example.com"),
+    ],
+)
+def test_the_notice_is_off_when_a_name_or_an_email_is_missing(qtbot, make_dialog, identity):
+    dialog = make_dialog(Script(identity))
+    assert not dialog._already_set.isVisibleTo(dialog)
+
+
+def test_the_notice_also_shows_for_a_custom_only_or_outside_identity(qtbot, make_dialog):
+    own = make_dialog(Script(OWN))
+    outside = make_dialog(Script(Identity("Sam System", "sam@example.com", gitconfig.SOURCE_OUTSIDE)))
+    assert own._already_set.isVisibleTo(own) and outside._already_set.isVisibleTo(outside)
+
+
+def test_save_is_off_with_its_reason_when_the_fields_equal_what_git_uses(qtbot, make_dialog):
+    dialog = make_dialog(Script(ACCOUNT))  # the account's identity and Save for Custom: it would change nothing
+    assert not dialog._save_button.isEnabled() and dialog.save_text() == "Save for Custom"
+    assert dialog._save_button.toolTip() == NOTHING
+    type_into(dialog._email, "ann@example.org")
+    assert dialog._save_button.isEnabled() and dialog._save_button.toolTip() == ""
+
+
+def test_a_wrong_text_keeps_its_own_tooltip_not_the_nothing_to_save_one(qtbot, make_dialog):
+    dialog = make_dialog(Script(ACCOUNT))
+    type_into(dialog._email, "ann")
+    assert dialog._save_button.toolTip() == "✖ Enter an email address such as you@example.com."
+
+
+def test_ticking_the_box_enables_save_only_when_the_account_values_differ_or_are_not_set(qtbot, make_dialog):
+    equal = make_dialog(Script(ACCOUNT))
+    equal._tick.setChecked(True)
+    assert not equal._save_button.isEnabled() and equal._save_button.toolTip() == NOTHING
+    assert equal.save_text() == "Save for All Repositories"
+    # a name that Custom has for itself only, the account has none: the box makes a change
+    own_only = make_dialog(Script(OWN))
+    assert not own_only._save_button.isEnabled()
+    own_only._tick.setChecked(True)
+    assert own_only._save_button.isEnabled() and own_only.save_text() == "Save for All Repositories"
+    # the account holds other values: ticking the box with the fields as they are changes nothing, edited it replaces
+    other = make_dialog(Script(Identity("Ann Account", "ann@example.com", gitconfig.SOURCE_CUSTOM, "Own Olga", "olga@example.com",
+                                        "Ann Account", "ann@example.com")))
+    assert other._name.text() == "Ann Account"
+    other._tick.setChecked(True)
+    assert other._save_button.isEnabled()  # Custom's own differing values would be removed: a change
+
+
+def test_a_save_for_custom_with_the_fields_equal_to_custom_s_own_values_is_off(qtbot, make_dialog):
+    dialog = make_dialog(Script(OWN))
+    assert not dialog._save_button.isEnabled() and dialog._save_button.toolTip() == NOTHING
+
+
+def test_the_line_under_the_box_says_what_the_current_choice_reaches(qtbot, make_dialog):
+    dialog = make_dialog()
+    assert dialog._tick_hint.text() == HINT_CUSTOM
+    dialog._tick.setChecked(True)
+    assert dialog._tick_hint.text() == HINT_ACCOUNT
+    assert "Custom included" in dialog._tick_hint.text()
+    dialog._tick.setChecked(False)
+    assert dialog._tick_hint.text() == HINT_CUSTOM
+    assert theme.MUTED in dialog._tick_hint.styleSheet()
+    assert dialog._tick.text() == "Use these for all my repositories on this Windows account"  # the box keeps its text
+
+
+def test_in_a_rehearsal_the_line_under_the_box_says_custom_only(qtbot, make_dialog, tmp_path, monkeypatch):
+    monkeypatch.setattr(userdirs, "_scratch_root", tmp_path)
+    dialog = make_dialog()
+    assert dialog._tick_hint.text() == HINT_CUSTOM
+
+
+def test_the_amber_line_and_the_three_save_texts_are_as_before(qtbot, make_dialog):
+    dialog = make_dialog(Script(ACCOUNT))
+    type_into(dialog._name, "New Nia")
+    assert dialog.save_text() == "Save for Custom"
+    dialog._tick.setChecked(True)
+    assert dialog.save_text() == "Replace for All Repositories" and dialog._replace_line.isVisibleTo(dialog)
