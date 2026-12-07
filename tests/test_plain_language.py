@@ -28,6 +28,7 @@ SCANNED = (
     "widgets/commit_host.py",
     "widgets/commit_changes_dialog.py",
     "widgets/git_identity_dialog.py",
+    "widgets/history_dialog.py",
     "gitconfig.py",
     "importer/pending.py",
     "importer/usage.py",

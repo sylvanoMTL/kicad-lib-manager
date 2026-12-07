@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QResizeEvent, QTextOption
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QResizeEvent, QTextOption
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStyle,
     QStyledItemDelegate, QStyleOptionViewItem, QTextEdit, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -75,10 +75,12 @@ MINIMUM_SIZE = (720, 440)
 DATE_WIDTH = 140
 COMMIT_WIDTH = 80
 STATUS_WIDTH = 80
+MIN_PANE = 110  # the least height of the list and of the detail
+LIST_MAX = 220  # the most height the list is given when the window opens
 SHORT_ID = 7
 _FILES_QUIET_MS = 50  # a selection that moves on within this time never starts a read of its own
 _REASON_CHARS = 300  # a reason from Git is cut to this many characters in the one row that shows it
-_PATH_PREFIX = "Custom/"  # Git reports paths from inside Custom; the Commit Changes window names them the same way
+_PATH_PREFIX = OWN_DIR + "/"  # Git reports paths from inside Custom; the Commit Changes window names them the same way
 # control characters, and the marks that turn text around (a name that reads backwards is a way to hide what it is)
 _CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 _BODY_CONTROL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")  # a tab and line breaks stay in a message
@@ -207,6 +209,60 @@ class _WrappedText(QTextEdit):
                 self.setFixedHeight(height)
         finally:
             self._fitting = False
+
+
+class _MetaLine(QWidget):
+    """`{date} · {author} · {id}` in muted text on one line: the author is elided in the middle when the line is too long,
+    the id is drawn in Consolas after it, and nothing is read as markup (the line is painted, never a rich-text label)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._date = ""
+        self._author = ""
+        self._sha = ""
+        self._mono = _mono_font()
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+
+    def set_parts(self, date: str, author: str, sha: str):
+        self._date, self._author, self._sha = date, author, sha
+        whole = " · ".join(part for part in (date, author, sha) if part)
+        self.setToolTip(plain_tip(whole))
+        self.update()
+
+    def full_text(self) -> str:
+        return " · ".join(part for part in (self._date, self._author, self._sha) if part)
+
+    def shown_author(self) -> str:
+        """The author as drawn at the current width (elided in the middle), or an empty text when there is no room."""
+        if not self._author:
+            return ""
+        metrics = self.fontMetrics()
+        room = (
+            self.width() - metrics.horizontalAdvance(self._date + " · ") - metrics.horizontalAdvance(" · ")
+            - QFontMetrics(self._mono).horizontalAdvance(self._sha)
+        )
+        if room < metrics.horizontalAdvance("…"):
+            return ""
+        return metrics.elidedText(self._author, Qt.TextElideMode.ElideMiddle, room)
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, max(self.fontMetrics().height(), QFontMetrics(self._mono).height()) + 2)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(QColor(theme.MUTED))
+        metrics = self.fontMetrics()
+        flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+        author = self.shown_author()
+        lead = self._date + (" · " + author if author else "") + (" · " if self._sha and (self._date or author) else "")
+        painter.drawText(self.rect(), flags, lead)
+        painter.setFont(self._mono)
+        painter.drawText(self.rect().adjusted(metrics.horizontalAdvance(lead), 0, 0, 0), flags, self._sha)
+        painter.end()
 
 
 class _PathDelegate(QStyledItemDelegate):
@@ -396,14 +452,14 @@ class HistoryDialog(QDialog):
         self._cap_note = _muted()
         self._cap_note.hide()
         top_layout.addWidget(self._cap_note)
-        top.setMinimumHeight(110)
+        top.setMinimumHeight(MIN_PANE)
         self._splitter.addWidget(top)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setMinimumHeight(110)
+        scroll.setMinimumHeight(MIN_PANE)
         self._detail = QFrame()
         self._detail.setObjectName("historyDetail")
         self._detail.setStyleSheet(
@@ -418,17 +474,8 @@ class HistoryDialog(QDialog):
         heading_font.setPointSize(theme.HEADING_PT)
         self._d_title = _WrappedText(TITLE_LINES, font=heading_font)
         detail.addWidget(self._d_title)
-        meta = QHBoxLayout()
-        meta.setSpacing(0)
-        self._d_date = self._meta_label()
-        self._d_author = ElidedLabel(mode=Qt.TextElideMode.ElideMiddle)
-        self._d_author.setStyleSheet(f"color: {theme.MUTED};")
-        self._d_dot = self._meta_label(" · ")
-        self._d_id = self._meta_label()
-        self._d_id.setFont(_mono_font())
-        for widget, stretch in ((self._d_date, 0), (self._d_author, 1), (self._d_dot, 0), (self._d_id, 0)):
-            meta.addWidget(widget, stretch)
-        detail.addLayout(meta)
+        self._d_meta = _MetaLine()
+        detail.addWidget(self._d_meta)
         self._d_body = _WrappedText(BODY_LINES)
         detail.addWidget(self._d_body)
         self._d_files_heading = QLabel()
@@ -463,13 +510,6 @@ class HistoryDialog(QDialog):
         self._splitter.setSizes([230, 270])
         self._detail_scroll = scroll
         return self._splitter
-
-    @staticmethod
-    def _meta_label(text: str = "") -> QLabel:
-        label = QLabel(text)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setStyleSheet(f"color: {theme.MUTED};")
-        return label
 
     # -- reading the list ------------------------------------------------------------------------------------
 
@@ -514,6 +554,7 @@ class HistoryDialog(QDialog):
             return
         self._fill_list(result)
         self._stack.setCurrentIndex(1)
+        self._fit_splitter(len(result.entries))
         self._tree.setCurrentItem(self._tree.topLevelItem(0))  # the newest commit, so its files are read at once
         self._tree.setFocus()
 
@@ -523,6 +564,17 @@ class HistoryDialog(QDialog):
         self._read_task = None
         if not self._closing:
             self._show_unreadable(text)
+
+    def _fit_splitter(self, count: int):
+        """A short history gets a short list, so the detail below it (the files) gets the room; a long one gets at most
+        LIST_MAX pixels and scrolls. The user can still drag the bar."""
+        row = max(self._tree.sizeHintForRow(0), 20)
+        wanted = self._tree.header().height() + row * count + 2 * self._tree.frameWidth() + 8
+        top = max(MIN_PANE, min(LIST_MAX, wanted))
+        total = self._splitter.height()
+        if total < 2 * MIN_PANE:  # not laid out yet: the contract's window height less the header, the bar and the margins
+            total = WINDOW_SIZE[1] - 130
+        self._splitter.setSizes([top, max(total - top, MIN_PANE)])
 
     def _show_branch(self, read: HistoryRead):
         if read.branch is None:
@@ -578,13 +630,7 @@ class HistoryDialog(QDialog):
         subject = one_line(entry.subject)
         self._d_title.set_text(subject)
         self._d_title.setToolTip(plain_tip(subject))
-        self._d_date.setText(time_text(entry.time) + (" · " if entry.author.strip() else ""))
-        author = one_line(entry.author)
-        self._d_author.set_full_text(author)
-        self._d_author.setToolTip(plain_tip(author) if author else "")
-        self._d_author.setVisible(bool(author))
-        self._d_dot.setVisible(bool(author))
-        self._d_id.setText(short_id(entry.sha))
+        self._d_meta.set_parts(time_text(entry.time), one_line(entry.author), short_id(entry.sha))
         body = _BODY_CONTROL_RE.sub(" ", entry.body).strip("\r\n")
         self._d_body.set_text(body)
         self._d_body.setVisible(bool(body.strip()))

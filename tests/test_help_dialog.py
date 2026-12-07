@@ -1720,7 +1720,7 @@ PINNED_SECTIONS = [
     ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
     ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
     ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
-    ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "git-name-and-email"),
+    ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "history"), ("git", "git-name-and-email"),
     ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
     ("migrating", "afterwards"),
     ("restoring", "restore-process"),
@@ -1737,14 +1737,14 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 53 and len(PINNED_KEYS) == 21
+    assert len(PINNED_SECTIONS) == 54 and len(PINNED_KEYS) == 21
 
 
 def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
     page = _page_text("git")
     assert help_dialog.page_sections("git") == [
         ("the-git-menu", "The Git menu"), ("committing-your-changes", "Committing your changes"),
-        ("git-name-and-email", "Git name and email"),
+        ("history", "History"), ("git-name-and-email", "Git name and email"),
     ]
     for text in ("Git → Commit Changes...", "Ctrl+Shift+C", "Other files", "Nothing to commit", "Commit"):
         assert text in page, text
@@ -1930,3 +1930,21 @@ def test_the_git_page_says_when_nothing_needs_saving_and_what_the_box_reaches():
         "repositories with their own name and email keep them",
     ):
         assert text in section, text
+
+
+def test_the_git_page_has_a_history_section_before_git_name_and_email_that_says_what_it_shows_and_that_it_changes_nothing():
+    """Plan 22-12: the section stands between Committing your changes and Git name and email (plan 22-13 adds Remote before it)."""
+    labels = [label for _anchor, label in help_dialog.page_sections("git")]
+    assert labels.index("Committing your changes") < labels.index("History") < labels.index("Git name and email")
+    section = _section_text("git", "History")
+    for text in (
+        "Git → History...", "Reading the history of Custom...", "newest commits first", "7-character id",
+        "Showing the newest 500 commits.", "Files changed", "which parts a commit held", "more than 200 files",
+        "No commits yet.", "Git → Commit Changes...", "no way to undo, rewrite or check out", "no right-click menu",
+        "exactly as they were written", "Close", "F1",
+    ):
+        assert text in section, text
+    table = _page_text("git")
+    table = table[table.index("The Git menu"):table.index("Committing your changes")]
+    assert "History..." in table and "never waits either" in table
+    assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge") if re.search(rf"\b{word}\b", section)]
