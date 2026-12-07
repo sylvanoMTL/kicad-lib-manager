@@ -408,6 +408,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261201-iqn | Give the app its icon (window and taskbar) | 2026-12-01 | 66b4c22 | [261201-iqn-give-the-app-its-icon-window-and-taskbar](./quick/261201-iqn-give-the-app-its-icon-window-and-taskbar/) |
 | 261206-h3f | Accept MSVC 14.3 or newer in the Nuitka build (GitHub runner has MSVC 14.5) | 2026-12-06 | 1b5a83f | [261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-](./quick/261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-/) |
 | 261206-if5 | Drop the app folder Nuitka puts on PATH in the compiled app; selftest folder check sees 8.3 names | 2026-12-06 | 466cb69 | [261206-if5-drop-the-app-folder-from-path-in-the-com](./quick/261206-if5-drop-the-app-folder-from-path-in-the-com/) |
+| 261207-nyo | The import window offers the newest Downloads zip that really holds a part (symbol and footprint, read from names only) | 2026-12-07 | 6085622, bf75d9a | [261207-nyo-offer-the-newest-part-package-in-downloa](./quick/261207-nyo-offer-the-newest-part-package-in-downloa/) |
 
 ### Roadmap Evolution
 
