@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 14
+current_plan: 15
 status: executing
-stopped_at: Completed 22-13-PLAN.md
-last_updated: "2026-12-07T21:25:34.644Z"
+stopped_at: Completed 22-14-PLAN.md
+last_updated: "2026-12-07T22:00:37.063Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: ac76290ac2e3caac8561428e006d5edc38e9eecd
+state_head: 096f53a5d5cdda5a739ef14112594f422e173051
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 152
+  completed_plans: 153
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 14
+Current Plan: 15
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -196,6 +196,7 @@ Progress: [████████░░] 78%
 | Phase 22 P11 | 30 min | 3 tasks | 7 files |
 | Phase 22 P12 | 85 min | 2 tasks | 14 files |
 | Phase 22 P13 | 27 min | 2 tasks | 20 files |
+| Phase 22 P14 | 62 min | 3 tasks | 22 files |
 
 ## Accumulated Context
 
@@ -380,6 +381,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-11: a package with another MPN is refused (replace.mpn); Keep mine covers every differing field except MPN, Value, Footprint, Reference, ki_ fields and the other spellings of MPN and Manufacturer; a field only the installed part has starts kept
 - [Phase 22]: 22-12: the History files come from log -m --first-parent --name-status, not diff-tree (diff-tree ignores --first-parent and lists every parent); paths are fitted with the file name kept whole; every text from Git is plain text with escaped tooltips
 - [Phase 22]: 22-13: Remote... window answers the owner's 'What does this do?' with a what-to-do line, button tooltips and Save Remote off when it would change nothing — Plan 22-13 chose that gitconfig.read_remote returns Remote, Issue or None, and that a secret is cut out (gitaddress.shown) wherever text becomes visible; 22-14 re-checks a stored address with check_address before any network process
+- [Phase 22]: 22-14: gitsync is a network module with one policy table; a test guard fails any network Git start without the local test permission; the step window's heading becomes the result line
 
 ### Pending Todos
 
@@ -442,8 +444,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T21:25:32.369Z
-Stopped at: Completed 22-13-PLAN.md
+Last session: 2026-12-07T22:00:34.799Z
+Stopped at: Completed 22-14-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
