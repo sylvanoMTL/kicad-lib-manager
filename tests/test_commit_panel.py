@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QTextCursor
 from PySide6.QtWidgets import QLabel, QListWidgetItem, QPushButton
 
+from kicad_lib_manager import gittexts
 from kicad_lib_manager.importer.commit_plan import (
     CommitFile, CommitPlan, default_message, parent_only_preview, parent_preview, subject_of,
 )
@@ -122,6 +123,52 @@ def test_panel_not_main_branch_amber(qtbot, tmp_path):
     assert panel.commit_button.isEnabled()
 
 
+def test_panel_no_identity_strip_branch_and_check_again(qtbot, tmp_path):
+    """A new collection without a Git name and email: the sentence, the branch and a way to check again."""
+    probe = CommitProbe(
+        state="no_identity", reason=gittexts.IDENTITY_UNKNOWN, branch="main", no_commits=True, parent_mode="none",
+    )
+    panel, _ = new_panel(qtbot, tmp_path, probe)
+    again = []
+    panel.check_again_requested.connect(lambda: again.append(True))
+
+    assert panel.state() == "no_identity"
+    assert panel._strip.text() == f"⚠ {gittexts.IDENTITY_UNKNOWN}"  # the glyph, a space and the constant: no prefix
+    assert theme.AMBER_TINT in panel._strip.styleSheet()
+    assert panel._branch_label.text() == "Custom branch: main (no commits yet)"
+    assert not panel.commit_button.isEnabled()
+    assert not panel._message.isReadOnly()  # the message can still be prepared
+    assert not panel._check_again_button.isHidden()
+    assert panel._open_check_button.isHidden() and panel._switch_button.isHidden()
+    panel._check_again_button.click()
+    assert again == [True]  # the window probes again; it never closes
+
+
+def test_panel_branch_line_texts(qtbot, tmp_path):
+    """Nit 2: the four branch-line texts and the unreadable one, decided from the probe's fields."""
+    cases = [
+        (dict(branch="main", head="abc1234def"), "Custom branch: main", False),
+        (dict(branch="main", head="", no_commits=True), "Custom branch: main (no commits yet)", False),
+        (dict(branch="feature", head="abc1234def", not_main=True), "Custom branch: feature (not main)", True),
+        (dict(branch=None, head="3f9a2c1deadbeef", detached=True), "Custom is not on a branch (old commit 3f9a2c1)", False),
+        (dict(branch=None, head="", detached=True), "Custom is not on a branch", False),
+        (dict(branch=None, head=""), "Custom branch: could not be read", False),
+    ]
+    panel, _ = new_panel(qtbot, tmp_path)
+    for fields, text, amber in cases:
+        panel.apply_probe(CommitProbe(state="unavailable", reason="x", **fields))
+        assert panel._branch_label.text() == text
+        assert (theme.AMBER in panel._branch_label.styleSheet()) is amber
+        assert "not available" not in panel._branch_label.text() and "HEAD" not in panel._branch_label.text()
+
+
+def test_panel_branch_line_never_reads_the_reason(qtbot, tmp_path):
+    """A reason that says "detached" decides nothing: only the probe's own fields do."""
+    panel, _ = new_panel(qtbot, tmp_path)
+    panel.apply_probe(CommitProbe(state="refused", reason="detached detached", branch=None, head=""))
+    assert panel._branch_label.text() == "Custom branch: could not be read"
+
+
 def test_panel_unavailable_reason(qtbot, tmp_path):
     probe = CommitProbe(state="unavailable", reason="git was not found on PATH")
     panel, cplan = new_panel(qtbot, tmp_path, probe)
@@ -155,7 +202,7 @@ def test_panel_offer_switch_row(qtbot, tmp_path):
     panel.switch_requested.connect(lambda: requested.append(True))
 
     assert panel.state() == "offer_switch"
-    assert panel._branch_label.text() == "Custom: detached HEAD at abc1234"
+    assert panel._branch_label.text() == "Custom is not on a branch (old commit abc1234)"
     assert panel._strip.text() == f"⚠ {reason} Switch to main before committing."
     assert not panel._switch_button.isHidden()
     assert panel._switch_button.text() == "Switch to main"

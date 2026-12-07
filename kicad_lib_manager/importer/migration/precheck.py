@@ -5,12 +5,13 @@ changed or untracked file (never an ignored one, RESEARCH F-09). When Custom is 
 whether the pre-atomic recovery tag needs to be created, is already in place at HEAD, or sits at
 another commit (CONTEXT discretion "pre-atomic tag"); ensure_tag re-checks and acts on that
 decision right before the first write, because files can change between preview and Run. Qt-free;
-imports only gitops and models.
+imports only gitops, gittexts and models.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
 
+from ... import gittexts
 from ...gitops import (
     GitContext,
     MIN_GIT_VERSION,
@@ -78,11 +79,8 @@ def check_custom(custom_dir: Path, repo_root: Path, *, git: GitContext | None = 
         return _refuse("migration.busy", f"{busy} is in progress in Custom.")
 
     if not identity_known(ctx, custom_dir):
-        return _refuse(
-            "migration.identity",
-            "git does not know who you are: set user.name and user.email, or "
-            "GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL",
-        )
+        # one sentence for the import's Commit step, this refusal and the log: no opening words in front of it
+        return Precheck(False, (Issue(Severity.ERROR, "migration.identity", gittexts.IDENTITY_UNKNOWN),), None, None, "")
 
     head = head_commit(ctx, custom_dir)
     branch = current_branch(ctx, custom_dir)

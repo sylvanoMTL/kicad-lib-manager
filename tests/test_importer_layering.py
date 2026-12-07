@@ -159,6 +159,7 @@ ALLOWED: dict[str, set[str]] = {
         "models",
         "collection",
         "gitops",
+        "gittexts",
         "importer.plan",
         "importer.commit_plan",
         "importer.content",
@@ -189,7 +190,7 @@ ALLOWED: dict[str, set[str]] = {
     "importer.incoming": {"models", "kicad_files", "atomic_check", "collection"},
     # Phase 13 migration package (plan 13-03 registers every module; the plans that create them add nothing here)
     "importer.migration": set(),
-    "importer.migration.precheck": {"models", "gitops"},
+    "importer.migration.precheck": {"models", "gitops", "gittexts"},
     "importer.migration.plan": {
         "models", "importer.plan", "importer.layout", "importer.suggest", "importer.siblings",
     },

@@ -36,7 +36,7 @@ from gitfixtures import (
 from installfixtures import vendor_footprint
 from zipfixtures import STEP_BYTES, footprint_library_for
 
-from kicad_lib_manager import gitops
+from kicad_lib_manager import gitops, gittexts
 from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.importer import commit_gate, commit_plan, commit_step
 from kicad_lib_manager.importer.commit_plan import NEW_PLACEHOLDER, default_message, parent_preview, subject_of
@@ -437,9 +437,9 @@ def test_probe_identity_unknown_unavailable(tmp_path):
     repos = make_superproject(tmp_path / "git")
     probe = commit_step.probe_commit(_plan(repos), git=_answering({"var": (128, b"")}))
 
-    assert probe.state == "unavailable"
+    assert probe.state == "no_identity"
     assert probe.reason == IDENTITY_REASON
-    assert _issue_triples(probe) == _unavailable_issue(probe.reason)
+    assert _issue_triples(probe) == [(Severity.WARNING, "commit.no_identity", IDENTITY_REASON)]
 
 
 @pytest.mark.slow
@@ -451,8 +451,8 @@ def test_probe_identity_known_by_default(tmp_path):
 
 
 IDENTITY_REASON = (
-    "git does not know who you are: set user.name and user.email, or "
-    "GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL"
+    "Git does not know your name and email, so it cannot sign the commit. "
+    "Open Git > Git Name and Email... and set them, then try again."
 )
 _IDENTITY_VARS = (
     "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
@@ -462,12 +462,13 @@ _ENV_AUTHOR = {"GIT_AUTHOR_NAME": "Env Author", "GIT_AUTHOR_EMAIL": "author@exam
 _ENV_COMMITTER = {"GIT_COMMITTER_NAME": "Env Committer", "GIT_COMMITTER_EMAIL": "committer@example.invalid"}
 
 
-def _isolate_identity(monkeypatch, repos, home):
+def _isolate_identity(monkeypatch, repos, home, custom=None):
     """No identity in any config: the repo-local one is removed, HOME is empty and the variables are unset."""
     home.mkdir(parents=True, exist_ok=True)
-    repos.git(repos.custom, "config", "--unset", "user.name")
-    repos.git(repos.custom, "config", "--unset", "user.email")
-    repos.git(repos.custom, "config", "user.useConfigOnly", "true")
+    custom = custom or repos.custom
+    repos.git(custom, "config", "--unset", "user.name")
+    repos.git(custom, "config", "--unset", "user.email")
+    repos.git(custom, "config", "user.useConfigOnly", "true")
     for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
         monkeypatch.setenv(name, str(home))
     monkeypatch.delenv("EMAIL", raising=False)
@@ -478,15 +479,55 @@ def _isolate_identity(monkeypatch, repos, home):
 
 @pytest.mark.slow
 @requires_git
-def test_probe_identity_message_names_variables(tmp_path, monkeypatch):
+def test_probe_identity_message_names_the_menu_item_and_no_variables(tmp_path, monkeypatch):
     repos = make_superproject(tmp_path / "git")
     _isolate_identity(monkeypatch, repos, tmp_path / "home")
 
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
 
-    assert probe.state == "unavailable"
-    assert probe.reason == IDENTITY_REASON
-    assert "GIT_AUTHOR_NAME" in probe.reason and "user.name" in probe.reason
+    assert probe.state == "no_identity"
+    assert probe.reason == IDENTITY_REASON == gittexts.IDENTITY_UNKNOWN
+    assert "Git > Git Name and Email..." in probe.reason
+    assert not any(word in probe.reason for word in ("GIT_AUTHOR_NAME", "user.name", "user.email", "git config"))
+
+
+@pytest.mark.slow
+@requires_git
+def test_probe_without_identity_still_names_the_branch(tmp_path, monkeypatch):
+    """A new collection on an account without a Git name and email: the branch is read before the identity check."""
+    repos = make_superproject(tmp_path / "git")
+    custom = _loose_collection(repos, tmp_path / "coll")
+    _isolate_identity(monkeypatch, repos, tmp_path / "home", custom)
+    plan = _loose_plan(repos, tmp_path / "coll", custom)
+
+    probe = commit_step.probe_commit(plan, git=_ctx())
+
+    assert probe.state == "no_identity"
+    assert probe.branch == "main" and probe.head == "" and probe.no_commits is True and probe.detached is False
+    assert probe.reason == gittexts.IDENTITY_UNKNOWN
+    assert [(i.severity, i.code, i.text) for i in probe.issues] == [
+        (Severity.WARNING, "commit.no_identity", gittexts.IDENTITY_UNKNOWN)
+    ]
+    assert probe.parent_mode == "none" and probe.parent_dir is None
+
+
+@pytest.mark.slow
+@requires_git
+def test_run_commit_without_identity_refuses_with_the_same_sentence(tmp_path, monkeypatch):
+    repos = make_superproject(tmp_path / "git")
+    custom = _loose_collection(repos, tmp_path / "coll")
+    _isolate_identity(monkeypatch, repos, tmp_path / "home", custom)
+    plan = _loose_plan(repos, tmp_path / "coll", custom)
+    index_before = repos.git(custom, "status", "--porcelain")
+
+    outcome = commit_step.run_commit(plan, f"Add FP1 to {LIB}", False, expected_branch="main", git=_ctx())
+
+    assert not outcome.committed and outcome.failed
+    assert [(i.severity, i.code, i.text) for i in outcome.issues] == [
+        (Severity.ERROR, "commit.no_identity", gittexts.IDENTITY_UNKNOWN)
+    ]
+    assert repos.git(custom, "rev-parse", "-q", "--verify", "HEAD", check=False).strip() == ""
+    assert repos.git(custom, "status", "--porcelain") == index_before
 
 
 @pytest.mark.slow
@@ -510,7 +551,7 @@ def test_env_identity_probe_and_commit(tmp_path, monkeypatch):
 
 @pytest.mark.slow
 @requires_git
-def test_probe_with_only_committer_variables_is_unavailable(tmp_path, monkeypatch):
+def test_probe_with_only_committer_variables_has_no_identity(tmp_path, monkeypatch):
     repos = make_superproject(tmp_path / "git")
     _isolate_identity(monkeypatch, repos, tmp_path / "home")
     for name, value in _ENV_COMMITTER.items():
@@ -518,7 +559,7 @@ def test_probe_with_only_committer_variables_is_unavailable(tmp_path, monkeypatc
 
     probe = commit_step.probe_commit(_plan(repos), git=_ctx())
 
-    assert probe.state == "unavailable"
+    assert probe.state == "no_identity"
     assert probe.reason == IDENTITY_REASON  # no more "ready" followed by a failed commit
 
 
@@ -857,7 +898,7 @@ def test_offer_switch_probe_also_reports_preexisting_state(tmp_path):
 @requires_git
 def test_unavailable_probe_leaves_defaults(tmp_path):
     repos = make_superproject(tmp_path / "git")
-    probe = commit_step.probe_commit(_plan(repos), git=_answering({"var": (128, b"")}))
+    probe = commit_step.probe_commit(_plan(repos), git=_answering({"--version": (0, b"git version 2.20.1\n")}))
 
     assert probe.state == "unavailable"
     assert probe.dirty_before == frozenset() and probe.other_changes == 0 and probe.earlier == ()

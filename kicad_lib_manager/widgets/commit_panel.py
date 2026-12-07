@@ -620,20 +620,21 @@ class CommitPanel(QWidget):
         self._output.setVisible(bool(kept))
 
     def _show_custom_line(self, probe: CommitProbe):
+        """The branch line, decided from what the probe read and never from words in its reason (Nit 2)."""
         label = self._branch_label
+        label.setStyleSheet("")
         if probe.branch:
             if probe.not_main:
                 label.setText(f"Custom branch: {probe.branch} (not main)")
                 label.setStyleSheet(f"color: {theme.AMBER};")
+            elif probe.no_commits:
+                label.setText(f"Custom branch: {probe.branch} (no commits yet)")
             else:
                 label.setText(f"Custom branch: {probe.branch}")
-                label.setStyleSheet("")
-        elif probe.head or (probe.state in ("offer_switch", "refused") and "detached" in probe.reason.lower()):
-            label.setText(f"Custom: detached HEAD at {probe.head[:7]}" if probe.head else "Custom: detached HEAD")
-            label.setStyleSheet("")
+        elif probe.detached or probe.head:
+            label.setText(f"Custom is not on a branch (old commit {probe.head[:7]})" if probe.head else "Custom is not on a branch")
         else:
-            label.setText("Custom branch: not available")
-            label.setStyleSheet("")
+            label.setText("Custom branch: could not be read")
 
     def _show_gate(self, probe: CommitProbe):
         """The refusal lines and the two ways forward of a gated probe (D-06, D-07)."""
@@ -644,7 +645,7 @@ class CommitPanel(QWidget):
             lines = [*lines[:_GATE_LINES_SHOWN], f"…and {len(lines) - _GATE_LINES_SHOWN} more"]
         self._gate_lines.setText("\n".join(lines))
         self._gate_lines.setVisible(bool(lines))
-        self._check_again_button.setVisible(gated)
+        self._check_again_button.setVisible(gated or probe.state == "no_identity")  # the way forward after the name is set
         self._open_check_button.setVisible(gated and gate is not None and bool(gate.blocking))
         # older failures are only noted; they never touch Commit (D-02)
         notes = old_notes(gate) if gate is not None and probe.state in ("ready", "gated") else []
@@ -726,6 +727,8 @@ class CommitPanel(QWidget):
             text, alert = "Switching Custom to main...", False
         elif state in _STRIP_PREFIX:
             text, alert = f"⚠ {_STRIP_PREFIX[state]}{reason}", True
+        elif state == "no_identity":
+            text, alert = f"⚠ {reason}", True  # the sentence is the whole message: no prefix in front of it
         elif state == "offer_switch":
             text, alert = f"⚠ {reason} Switch to main before committing.".replace("  ", " "), True
         elif state == "ready" and probe is not None and probe.all_identical:
@@ -744,7 +747,7 @@ class CommitPanel(QWidget):
 
     def _set_state(self, state: str):
         self._state = state
-        editable = state in ("ready", "gated")  # a refused commit still lets the user prepare the message (D-06)
+        editable = state in ("ready", "gated", "no_identity")  # a refused commit still lets the user prepare the message (D-06)
         self._message.setReadOnly(not editable)
         self._parent_check.setEnabled(editable and self._probe is not None and self._probe.parent_ok)
         self._switch_button.setVisible(state in ("offer_switch", "switching"))
@@ -754,8 +757,9 @@ class CommitPanel(QWidget):
             self._old_label.hide()
         if state != "gated":  # _show_gate decides what a gated probe shows
             self._gate_lines.hide()
-            self._check_again_button.hide()
             self._open_check_button.hide()
+            if state != "no_identity":
+                self._check_again_button.hide()
         self.commit_button.setText(
             {"committing": "Committing...", "done": "Committed", "failed": _COMMITTED_CUSTOM_ONLY}.get(state, "Commit")
         )
@@ -827,7 +831,7 @@ class CommitPanel(QWidget):
             self.commit_requested.emit(self._message.toPlainText(), self.bump_parent())
 
     def _on_check_again_clicked(self):
-        if self._state == "gated":
+        if self._state in ("gated", "no_identity"):
             self._drop_pending()
             self.check_again_requested.emit()
 

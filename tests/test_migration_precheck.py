@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from gitfixtures import GIT, commit_file, detach, make_superproject, requires_git, start_merge_conflict
 
+from kicad_lib_manager import gittexts
 from kicad_lib_manager.gitops import GitContext, create_tag, tag_commit
 from kicad_lib_manager.importer.migration.precheck import PRE_ATOMIC_TAG, check_custom, ensure_tag
 from kicad_lib_manager.models import Severity
@@ -186,6 +187,12 @@ def test_unknown_identity_refuses(tmp_path):
     assert result.ok is False
     assert result.tag_action == ""
     assert result.issues[0].code == "migration.identity"
+    # the one sentence of the Commit step and the log, with no opening words in front of it
+    assert result.issues[0].text == gittexts.IDENTITY_UNKNOWN
+    assert result.issues[0].text == (
+        "Git does not know your name and email, so it cannot sign the commit. "
+        "Open Git > Git Name and Email... and set them, then try again."
+    )
     assert calls
 
 

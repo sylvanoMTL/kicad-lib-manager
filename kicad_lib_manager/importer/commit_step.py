@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import gitops
+from .. import gitops, gittexts
 from ..collection import OWN_DIR
 from ..gitops import GitContext, GitRun
 from ..models import Issue, Severity
@@ -39,10 +39,15 @@ DELETED_TEXT = "This file is deleted by this commit."  # pre_import_diff and cha
 
 @dataclass(frozen=True)
 class CommitProbe:
-    """What the probe found. state: "ready" | "gated" | "unavailable" | "refused" | "offer_switch".
+    """What the probe found. state: "ready" | "gated" | "unavailable" | "refused" | "offer_switch" | "no_identity".
 
     "gated" means Custom could be committed to, but a planned file changed after the install (stale names
     them): the panel asks for Check again before anything else.
+
+    "no_identity" means Git does not know the user's name and email, so nothing can be signed yet; the
+    branch and head are still read, so the panel names the branch of a new collection. no_commits is True
+    when the branch exists and holds no commit; detached is True when Custom is on an old commit and not on
+    a branch (head names it). Both are set for every probe that got as far as reading the branch.
 
     parent_mode is "gitlink" when the library folder is a parent repo that records Custom as a submodule,
     "none" for a collection with no parent repo (D4, ROOT-09); then parent_dir, parent_reason and
@@ -53,6 +58,8 @@ class CommitProbe:
     reason: str = ""
     branch: str | None = None
     head: str = ""
+    no_commits: bool = False
+    detached: bool = False
     not_main: bool = False
     main_ref: str | None = None
     main_ahead: int = 0
@@ -116,8 +123,8 @@ def _probe_issue(state: str, reason: str) -> Issue:
     return Issue(Severity.WARNING, "commit.unavailable", f"Commit unavailable: {reason}")
 
 
-def _unavailable(state: str, reason: str) -> CommitProbe:
-    return CommitProbe(state=state, reason=reason, issues=(_probe_issue(state, reason),))
+def _unavailable(state: str, reason: str, **fields) -> CommitProbe:
+    return CommitProbe(state=state, reason=reason, issues=(_probe_issue(state, reason),), **fields)
 
 
 _LOCAL_MAIN = "refs/heads/main"
@@ -158,8 +165,8 @@ def _detached_state(ctx: GitContext, cplan: CommitPlan, short: str) -> tuple[str
     return "refused", reason, ref, 0
 
 
-def _custom_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
-    """Why Custom cannot be committed to at all, or None. The first failing check decides (D-05, D-16)."""
+def _repository_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
+    """Why Custom is not a repository that can be committed to, or None: version, plan errors, top folder (D-05, D-16)."""
     version = gitops.git_version(ctx)
     if version is None:
         return "git did not report its version"
@@ -174,15 +181,13 @@ def _custom_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
     # an uninitialised submodule folder resolves to the parent repo, which must never be committed to (T-06-07)
     if top is None or not _same_dir(top, custom):
         return "Custom is not a git work tree"
-    busy = gitops.busy_operation(ctx, custom)
-    if busy:
-        return f"{busy} is in progress in Custom"
-    if not gitops.identity_known(ctx, custom):
-        return (
-            "git does not know who you are: set user.name and user.email, or "
-            "GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL"
-        )
     return None
+
+
+def _busy_unavailable(ctx: GitContext, cplan: CommitPlan) -> str | None:
+    """The reason when an earlier Git step in Custom was not finished, or None."""
+    busy = gitops.busy_operation(ctx, cplan.custom_dir)
+    return f"{busy} is in progress in Custom" if busy else None
 
 
 def _parent_mode(ctx: GitContext, cplan: CommitPlan) -> str:
@@ -356,36 +361,57 @@ def probe_commit(
         return _unavailable("unavailable", ctx.text)
     if _is_cancelled(cancelled):
         return _unavailable("unavailable", CANCELLED)
-    reason = _custom_unavailable(ctx, cplan)
+    reason = _repository_unavailable(ctx, cplan)
     if reason:
         return _unavailable("unavailable", reason)
     if _is_cancelled(cancelled):
         return _unavailable("unavailable", CANCELLED)
     custom = cplan.custom_dir
+    # the branch is read before the unfinished-step and name-and-email checks, so a new collection that
+    # cannot commit yet still shows its branch (Nit 2)
     branch = gitops.current_branch(ctx, custom)
     head = gitops.head_commit(ctx, custom) or ""
+    seen = dict(
+        branch=branch,
+        head=head,
+        no_commits=branch is not None and not head,
+        detached=branch is None and bool(head),
+    )
     if _is_cancelled(cancelled):
-        return _unavailable("unavailable", CANCELLED)
+        return _unavailable("unavailable", CANCELLED, **seen)
+    busy = _busy_unavailable(ctx, cplan)
+    if busy:
+        return _unavailable("unavailable", busy, **seen)
+    if not gitops.identity_known(ctx, custom):
+        issue = Issue(Severity.WARNING, "commit.no_identity", gittexts.IDENTITY_UNKNOWN)
+        return CommitProbe(
+            state="no_identity",
+            reason=gittexts.IDENTITY_UNKNOWN,
+            not_main=branch is not None and branch != "main",
+            parent_mode=_parent_mode(ctx, cplan),
+            issues=(issue,),
+            **seen,
+        )
     if branch is None:
         short = gitops.short_hash(ctx, custom) or head[:7] or "unknown"
         state, reason, ref, ahead = _detached_state(ctx, cplan, short)
         if state == "refused":
             return CommitProbe(
-                state=state, reason=reason, head=head, main_ref=ref, main_ahead=ahead,
-                issues=(_probe_issue(state, reason),),
+                state=state, reason=reason, main_ref=ref, main_ahead=ahead,
+                issues=(_probe_issue(state, reason),), **seen,
             )
         fields = _preexisting(ctx, cplan, head, cancelled)
         if fields is None:
-            return _unavailable("unavailable", CANCELLED)
-        return CommitProbe(state=state, reason=reason, head=head, main_ref=ref, main_ahead=ahead, **fields)
+            return _unavailable("unavailable", CANCELLED, **seen)
+        return CommitProbe(state=state, reason=reason, main_ref=ref, main_ahead=ahead, **seen, **fields)
 
     fields = _preexisting(ctx, cplan, head, cancelled)
     if fields is None:
-        return _unavailable("unavailable", CANCELLED)
+        return _unavailable("unavailable", CANCELLED, **seen)
     stale = fields["stale"]
     gate = commit_gate.run_gate(ctx, cplan, kicad_fp_dir, cancelled=cancelled)
     if _is_cancelled(cancelled):
-        return _unavailable("unavailable", CANCELLED)
+        return _unavailable("unavailable", CANCELLED, **seen)
     reasons = []
     if gate.refused:
         reasons.append(refusal_summary(gate) + ".")
@@ -395,10 +421,9 @@ def probe_commit(
     return CommitProbe(
         state="gated" if reasons else "ready",  # a stale file or a broken rule is known before any click (D-03, D-08)
         reason=" ".join(reasons),
-        branch=branch,
-        head=head,
         not_main=branch != "main",  # a named branch is committed on as it is (D-14)
         gate=gate,
+        **seen,
         **fields,
     )
 
@@ -538,10 +563,12 @@ def _precheck(
     stale = changed_since_install(cplan)
     if stale:
         return Issue(Severity.ERROR, "commit.stale_file", "Not committed: " + stale_text(stale))
-    reason = _custom_unavailable(ctx, cplan)
+    reason = _repository_unavailable(ctx, cplan) or _busy_unavailable(ctx, cplan)
     if reason:
         return Issue(Severity.ERROR, "commit.refused", f"Not committed: {reason}")
     custom = cplan.custom_dir
+    if not gitops.identity_known(ctx, custom):
+        return Issue(Severity.ERROR, "commit.no_identity", gittexts.IDENTITY_UNKNOWN)
     branch = gitops.current_branch(ctx, custom)
     if branch is None:
         return Issue(Severity.ERROR, "commit.refused", "Not committed: Custom is on a detached HEAD.")
