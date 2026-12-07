@@ -22,7 +22,7 @@ from kicad_lib_manager.models import ScanResult
 SHOW_PLAIN = plain_text(main_window.SHOW_FOLDER_TEXT)
 
 # The UI-SPEC Layout block as menu_layout flattens it: items and separators, not the five menu titles; the Library
-# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (34 entries;
+# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (35 entries;
 # every plan of Phase 22 that adds a Git or Libraries item extends this list and its count)
 LAYOUT = [
     "File > Import Part...",
@@ -38,6 +38,7 @@ LAYOUT = [
     "Libraries > Library Catalog...",
     "Git > Commit Changes...",
     "Git > ---",
+    "Git > Check Remote",
     "Git > Remote...",
     "Git > ---",
     "Git > History...",
@@ -82,7 +83,7 @@ MNEMONICS = {
     "": ["F", "L", "G", "K", "S", "H"],
     "File": ["I", "X"],
     "Libraries": ["R", "S", "D", "A", "M", "C"],
-    "Git": ["C", "R", "H", "N"],
+    "Git": ["C", "K", "R", "H", "N"],
     "KiCad": ["G", "R"],
     "Settings": ["L", "F", "V", "P"],
     "Settings > Library Folder": ["O", "N", "K", "L", "H"],
@@ -97,6 +98,7 @@ SAME_OBJECTS = {
     "Libraries > Migrate to Atomic Libraries...": "_act_migrate",
     "Libraries > Library Catalog...": "_act_catalog",
     "Git > Commit Changes...": "_act_commit_changes",
+    "Git > Check Remote": "_act_check_remote",
     "Git > Remote...": "_act_remote",
     "Git > History...": "_act_history",
     "Git > Git Name and Email...": "_act_git_identity",
@@ -123,7 +125,8 @@ def make_menu_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_r
     """
     from kicad_lib_manager.gitstate import GitState
 
-    _no_git_state_read.answer = GitState(True, (2, 49, 0), True, "main", False, 1, 0)
+    # a remote is set, or rule 9 would disable Check Remote and the busy sets would stop testing the scan rule
+    _no_git_state_read.answer = GitState(True, (2, 49, 0), True, "main", False, 1, 0, "github.com/o/r", "github.com")
     config_base = tmp_path / "kicad_cfg"
     config_base.mkdir()
     fp_dir = tmp_path / "kicad_fp"
@@ -191,7 +194,7 @@ def test_menu_bar_reads_file_libraries_git_kicad_settings_help(make_menu_window)
 
 def test_menu_layout_is_the_ui_spec_layout(make_menu_window):
     window = make_menu_window()
-    assert len(LAYOUT) == 34
+    assert len(LAYOUT) == 35
     assert menu_layout(window) == LAYOUT
     # No separator first or last in a menu, never two in a row
     for menu in (*top_menus(window), window._library_folder_menu):
@@ -274,6 +277,7 @@ DISABLED_DURING_SCAN = {
 HIDDEN_AT_START = {"Help > Download Version..."}
 ENABLED_DURING_SCAN = {
     "File > Exit",
+    "Git > Check Remote",  # asks the remote only after a press, rules 1 to 3 and 9, no busy rule (plan 22-14)
     "Git > Remote...",  # links Custom by its web address, local and instant: rules 1 to 3, no busy rule (plan 22-13)
     "Git > History...",  # reads the commits of Custom and writes nothing: rules 1 to 3, no busy rule (plan 22-12)
     "Git > Git Name and Email...",  # reads and writes settings only: rules 1 to 3, no busy rule (plan 22-10)

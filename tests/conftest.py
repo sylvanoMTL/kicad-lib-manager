@@ -844,6 +844,31 @@ def _no_release_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_network_git(monkeypatch):
+    """No test starts a Git process that could reach another computer (Phase 22-14, D-08, D-06).
+
+    `gitsync._start_process` is the one place the app starts a network Git process (Check Remote, Check Address and the
+    later Push and Pull). It raises in every test, unless the argv carries `protocol.file.allow=always`, the test-only
+    permission that lets Git talk to a local bare repository: that start is recorded in `_no_network_git.started` and
+    runs. A test that checks that start, scan, a menu or a window start nothing reads `started` (it stays empty) and
+    `refused` (an attempt of the app without the permission, which also fails the test where it happened).
+    """
+    from kicad_lib_manager import gitsync
+
+    guard = SimpleNamespace(started=[], refused=[], real=gitsync._start_process)
+
+    def checked(argv, *, env, capture_stdout):
+        if "protocol.file.allow=always" in argv:
+            guard.started.append(list(argv))
+            return guard.real(argv, env=env, capture_stdout=capture_stdout)
+        guard.refused.append(list(argv))
+        raise AssertionError("a network Git process was started in a test: use a local bare repository or a fake starter")
+
+    monkeypatch.setattr(gitsync, "_start_process", checked)
+    return guard
+
+
+@pytest.fixture(autouse=True)
 def _no_installed_git(monkeypatch):
     """No test reads the real registry or finds this machine's Git outside PATH (Phase 21, T-21-13).
 

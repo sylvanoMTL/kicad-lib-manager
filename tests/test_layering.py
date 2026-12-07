@@ -34,6 +34,9 @@ ALLOWED = {
     "gitconfig": {"gitaddress", "gitops", "models", "procs", "userdirs"},
     # the strict https address of Custom's remote and the removal of secrets from any text (Phase 22-13): imports nothing
     "gitaddress": set(),
+    # the only module that lets Git talk to the user's own remote (Phase 22-14): a network module, Qt-free; the commit
+    # path never imports it (tests/test_catalog_layering.py NETWORK_MODULES), and gitstate keeps no import of it
+    "gitsync": {"collection", "counts", "gitaddress", "gitconfig", "gitops", "gittexts", "models", "procs"},
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},
@@ -82,6 +85,7 @@ import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
 import kicad_lib_manager._version, kicad_lib_manager.notices, kicad_lib_manager.running_marker
 import kicad_lib_manager.release_check, kicad_lib_manager.gittexts, kicad_lib_manager.counts
 import kicad_lib_manager.gitstate, kicad_lib_manager.gitconfig, kicad_lib_manager.gitaddress
+import kicad_lib_manager.gitsync
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)

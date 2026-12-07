@@ -434,9 +434,9 @@ def test_the_history_item_has_no_shortcut_and_sits_between_the_second_separator_
     assert window._act_history.shortcut().isEmpty()
     assert window._act_history.text() == "&History..."
     git = [path for path in menu_layout(window) if path.startswith("Git > ")]
-    # plan 22-13 put its own block (Remote...) and a second separator before History...
+    # plan 22-13 put its own block (Remote...) and a second separator before History...; plan 22-14 put Check Remote in it
     assert git == [
-        "Git > Commit Changes...", "Git > ---", "Git > Remote...", "Git > ---", "Git > History...",
+        "Git > Commit Changes...", "Git > ---", "Git > Check Remote", "Git > Remote...", "Git > ---", "Git > History...",
         "Git > Git Name and Email...",
     ]
 
@@ -618,3 +618,265 @@ def test_a_disabled_remote_item_is_ignored_silently(make_window, dialogs):
     window = make_window(GitState(False, None, False, None, False, None, None))
     window._open_remote()
     assert window._remote_dialog is None and dialogs.calls == []
+
+
+# -- Git > Check Remote (plan 22-14): asks the remote only after a press (D-08), rules 1 to 3 and 9, no busy rule ----------
+
+WITH_REMOTE = GitState(True, (2, 49, 0), True, "main", False, 2, 0, "example.com/owner/repository", "example.com")
+CHECK_TIP = "Ask example.com what is waiting. Nothing is sent or changed here."
+
+
+class FakeSteps:
+    """A SyncCore of fakes: the check answers `answer` (or what `answer(stop)` returns) and records every call."""
+
+    def __init__(self, answer=None):
+        from kicad_lib_manager import gitsync
+        from kicad_lib_manager.models import Severity
+
+        self.answer = answer or gitsync.SyncOutcome(
+            gitsync.NEWS, Severity.INFO, "example.com: you have 2 commits to push and 1 commit to pull.", "example.com",
+            "main", 2, 1, "a" * 40,
+        )
+        self.calls = 0
+        self.stops = []
+        self.gate = None
+
+    def check_remote(self, root, *, stop, on_step):
+        self.calls += 1
+        self.stops.append(stop)
+        if self.gate is not None:
+            for _ in range(1000):
+                if self.gate.is_set() or stop():
+                    break
+                threading.Event().wait(0.01)
+        return self.answer(stop) if callable(self.answer) else self.answer
+
+    def core(self):
+        from kicad_lib_manager.widgets.git_step_dialog import SyncCore
+
+        return SyncCore(check_remote=self.check_remote)
+
+
+def recorded_log(window, monkeypatch):
+    lines: list = []
+    monkeypatch.setattr(window._log, "log", lambda message, level="info": lines.append((message, level)))
+    return lines
+
+
+def test_the_check_remote_item_has_no_shortcut_its_text_and_its_tip(make_window):
+    window = make_window(WITH_REMOTE)
+    assert window._act_check_remote.shortcut().isEmpty()
+    assert window._act_check_remote.text() == "Chec&k Remote"
+    assert window._act_check_remote.isEnabled()
+    assert window._act_check_remote.toolTip() == window._act_check_remote.statusTip() == CHECK_TIP
+
+
+def test_rule_9_without_a_remote_disables_check_remote_with_its_sentence(make_window):
+    window = make_window()  # READY holds no remote
+    item = window._act_check_remote
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == "No remote is set. Use Git > Remote... to add one."
+
+
+@pytest.mark.parametrize(
+    ("state", "tip"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP),
+        (GitState(True, (2, 31, 0), True, "main", False, 0, 0, "example.com/o/r", "example.com"),
+         "This needs Git 2.32 or newer; Git 2.31.0 was found. Update Git for Windows."),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP),
+    ],
+)
+def test_check_remote_follows_rules_1_to_3(make_window, state, tip):
+    item = make_window(state)._act_check_remote
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == tip
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "catalog"])
+def test_check_remote_has_no_busy_rule(make_window, monkeypatch, busy):
+    window = make_window(WITH_REMOTE, hold_scan=busy == "scan")
+    try:
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", object())
+        if busy == "catalog":
+            monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+        window._refresh_git_controls()
+        assert window._git_busy_reason() is not None
+        assert window._act_check_remote.isEnabled()
+    finally:
+        if busy == "scan":
+            make_window.release(window)
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", None)
+
+
+def test_the_item_sits_before_remote_in_the_same_block(make_window):
+    window = make_window(WITH_REMOTE)
+    menu = window._act_check_remote.associatedObjects()[0]
+    actions = [a.text() for a in menu.actions()]
+    assert actions.index("Chec&k Remote") + 1 == actions.index("&Remote...")
+    assert [a.isSeparator() for a in menu.actions()][actions.index("Chec&k Remote") - 1]
+
+
+def test_nothing_contacts_the_remote_at_start_on_a_scan_a_menu_a_window_or_a_folder_switch(
+    qtbot, make_window, monkeypatch, tmp_path, _no_network_git
+):
+    steps = FakeSteps()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core())
+    window = make_window(WITH_REMOTE)  # the start and its scan have run
+    window.show()
+    menu = window._act_check_remote.associatedObjects()[0]
+    menu.aboutToShow.emit()  # opening the menu
+    window._start_scan()  # a rescan
+    qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+    window._act_remote.trigger()  # opening the Remote window
+    dialog = window._remote_dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    dialog._close_button.click()
+    window._forget_git_state()  # a folder switch
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert steps.calls == 0  # the fake core was never asked
+    assert _no_network_git.started == [] and _no_network_git.refused == []
+
+
+def test_a_press_asks_the_remote_logs_the_answer_shows_it_for_five_seconds_and_keeps_the_counts(
+    qtbot, make_window, monkeypatch, dialogs
+):
+    steps = FakeSteps()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    logged = recorded_log(window, monkeypatch)
+    window._act_check_remote.trigger()
+    dialog = window._sync_dialog
+    assert dialog is not None and dialog.parent() is window and dialog.windowTitle() == "Check Remote"
+    qtbot.waitUntil(lambda: window._sync_dialog is None, timeout=10000)  # a good answer closes the window by itself
+    sentence = "example.com: you have 2 commits to push and 1 commit to pull."
+    assert steps.calls == 1
+    assert (sentence, "info") in logged
+    assert window.statusBar().currentMessage() == sentence
+    assert window._sync_counts == gitstate.SyncCounts("example.com", "main", "a" * 40, 2, 1)
+    assert dialogs.calls == []  # the step window is the one surface
+
+
+def test_a_second_trigger_while_the_window_is_open_raises_the_same_window(qtbot, make_window, monkeypatch):
+    steps = FakeSteps()
+    steps.gate = threading.Event()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_check_remote.trigger()
+    dialog = window._sync_dialog
+    window._act_check_remote.trigger()
+    assert window._sync_dialog is dialog and steps.calls <= 1
+    steps.gate.set()
+    qtbot.waitUntil(lambda: window._sync_dialog is None, timeout=10000)
+
+
+def test_an_error_stays_in_the_step_window_and_the_log_and_keeps_no_counts(qtbot, make_window, monkeypatch, dialogs):
+    from kicad_lib_manager import gitsync, gittexts
+    from kicad_lib_manager.models import Severity
+
+    sentence = gittexts.network_failure(gittexts.NOT_REACHABLE, "check", "example.com")
+    answer = gitsync.SyncOutcome(gittexts.NOT_REACHABLE, Severity.ERROR, sentence, "example.com")
+    monkeypatch.setattr(main_window, "SYNC_CORE", FakeSteps(answer).core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    logged = recorded_log(window, monkeypatch)
+    window._act_check_remote.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    assert dialog.isVisible() and (sentence, "error") in logged
+    assert window._sync_counts is None and dialogs.calls == []
+    dialog._close_button.click()
+    assert window._sync_dialog is None
+
+
+def test_the_counts_are_dropped_when_the_remote_changes_or_the_folder_does(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "SYNC_CORE", FakeSteps().core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_check_remote.trigger()
+    qtbot.waitUntil(lambda: window._sync_counts is not None, timeout=10000)
+    # the same remote read again keeps them
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert window._sync_counts is not None
+    # another remote drops them
+    make_window.guard.answer = GitState(True, (2, 49, 0), True, "main", False, 2, 0, "example.com/other/place", "example.com")
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._sync_counts is None, timeout=10000)
+    # a folder switch drops them too
+    make_window.guard.answer = WITH_REMOTE
+    window._sync_counts = gitstate.SyncCounts("example.com", "main", "", 1, 0)
+    window._sync_counts_remote = WITH_REMOTE.remote
+    window._forget_git_state()
+    assert window._sync_counts is None
+
+
+def test_a_saved_changed_or_removed_remote_drops_the_counts_at_once(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "REMOTE_CORE", make_remote_core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._sync_counts = gitstate.SyncCounts("example.com", "main", "", 1, 0)
+    window._sync_counts_remote = WITH_REMOTE.remote
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    qtbot.waitUntil(lambda: dialog._read_task is None, timeout=10000)
+    dialog._address.setText("https://example.com/owner/other")
+    dialog._address.textEdited.emit("https://example.com/owner/other")
+    dialog._save_button.click()
+    qtbot.waitUntil(lambda: not dialog._busy(), timeout=10000)
+    assert window._sync_counts is None
+    dialog._close_button.click()
+
+
+def test_the_real_remote_window_gets_the_check_address_function_a_fake_core_keeps_its_own(qtbot, make_window, monkeypatch):
+    from kicad_lib_manager import gitsync
+
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_remote.trigger()
+    dialog = window._remote_dialog
+    assert dialog._core.check_online is gitsync.check_address_online
+    assert dialog._check_button.isVisibleTo(dialog)
+    dialog.reject()
+
+
+def test_closing_the_main_window_while_a_step_runs_cancels_it_and_waits_for_the_process(qtbot, make_window, monkeypatch):
+    from kicad_lib_manager import gitsync
+    from kicad_lib_manager.models import Severity
+
+    seen = {"stopped": False, "returned": False}
+
+    def waits_for_stop(stop):
+        for _ in range(1000):
+            if stop():
+                seen["stopped"] = True
+                break
+            threading.Event().wait(0.01)
+        seen["returned"] = True
+        return gitsync.SyncOutcome(gitsync.CANCELLED, Severity.INFO, "Cancelled. Nothing was changed.", "example.com")
+
+    steps = FakeSteps(waits_for_stop)
+    steps.gate = threading.Event()  # held until the stop flag is set
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_check_remote.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: bool(steps.stops), timeout=10000)
+    window.close()
+    assert seen == {"stopped": True, "returned": True}  # the process was ended and waited for before the window closed
+    assert not dialog.isVisible() and not window.isVisible()
+
+
+def test_a_disabled_check_remote_item_is_ignored_silently(make_window, dialogs, monkeypatch):
+    steps = FakeSteps()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window()  # no remote: rule 9
+    window._open_check_remote()
+    assert window._sync_dialog is None and dialogs.calls == [] and steps.calls == 0

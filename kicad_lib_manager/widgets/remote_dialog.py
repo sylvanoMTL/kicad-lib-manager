@@ -9,9 +9,12 @@ The address is checked as it is typed (gitaddress.check_address): an address wit
 key is refused and never stored, and no label, tooltip or log line shows one (D-06); a stored address that another
 tool wrote with a user part is shown without it. Every Git call runs off the GUI thread on a daemon task; the window
 builds no Git rule of its own (gitconfig reads and writes the settings; this window validates, shows and asks).
-Plan 22-14 gives RemoteCore.check_online its function and the window its Check Address button.
+Check Address (plan 22-14) is the one thing here that reaches the network, and only when pressed (D-08): it asks the
+repository at the typed address whether it exists and whether it is empty, with Git's own sign-in, and saves nothing.
 """
 
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,12 +22,12 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFont, QKeySequence, QResizeEvent
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QStyle, QToolButton,
-    QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QLabel, QLayout, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QStyle,
+    QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from .. import gitaddress, gitconfig, gitops
+from .. import gitaddress, gitconfig, gitops, gittexts
 from ..collection import OWN_DIR
 from ..models import Issue, Severity
 from . import theme
@@ -49,11 +52,13 @@ ADDRESS_LABEL = "Web address"
 ADDRESS_PLACEHOLDER = "https://github.com/owner/repository"
 NEW_REPOSITORY_URL = "https://github.com/new"
 NEW_REPOSITORY_LINK = "Create an empty repository on GitHub"
-CREATE_HINT = "Create it empty: no README, no .gitignore, no licence. Then paste its address here."
-SIGN_IN_NOTE = (
-    "If GitHub asks you to sign in, a browser window opens. Sign in there; Git remembers it. "
-    "This app never asks for, sees or stores your password."
+CREATE_HINT = (
+    "Create it empty: no README, no .gitignore, no licence. "
+    "Choose Private there if only you should see your parts."
 )
+SIGN_IN_NOTE = gittexts.SIGN_IN_NOTE  # one wording, also the step window's
+CHECK_TEXT = "Check Address"
+CANCEL_CHECK_TEXT = "Cancel Check"
 SAVE_TEXT = "Save Remote"
 REMOVE_TEXT = "Remove Remote"
 KEEP_TEXT = "Keep Remote"
@@ -97,6 +102,11 @@ SAVE_TIP = "Link Custom to the address in the box. Nothing is sent to GitHub."
 SAVE_TIP_SAME = "Nothing to save: Custom is already linked to this address."
 SAVE_TIP_BLANK = "Type or paste the web address of the repository first."
 SAVE_TIP_WAIT = "Wait a moment: the window is reading or writing the settings of Custom."
+CHECK_TIP = "Ask the repository at this address whether it exists and is empty. Nothing is saved."
+CHECK_TIP_BLANK = "Type or paste the web address of the repository first."
+CHECK_TIP_WAIT = "Wait a moment: the window is reading, writing or checking."
+CANCEL_CHECK_TIP = "Stop this check. Nothing is changed."
+CHECKING = "Checking {host}..."
 REMOVE_TIP = "Unlink Custom from its remote. Your commits stay, and nothing on GitHub is deleted. You are asked first."
 REMOVE_CONFIRM_TIP = "Unlink Custom from its remote now. Nothing on GitHub is deleted."
 KEEP_TIP = "Keep the link as it is and go back."
@@ -123,6 +133,7 @@ REMOVE_BODY = (
 )
 GLYPH_OK = "✓ "
 GLYPH_ERROR = "✖ "
+GLYPH_WARNING = "⚠ "
 MIN_WIDTH = 560
 OPEN_WIDTH = 640
 _FIELD_MIN_HEIGHT = 28
@@ -144,8 +155,9 @@ def _short(text: str, limit: int = _SHORT) -> str:
 class RemoteCore:
     """The functions the window calls; tests replace single fields with fakes (no git in a window test).
 
-    check_online stays None until plan 22-14 gives it its function; while it is None the window has no Check Address
-    button, so no button is dead.
+    check_online is called as check_online(address, stop=callable, root=collection root) and returns a
+    gitsync.SyncOutcome; while it is None the window has no Check Address button, so no button is dead. The main
+    window gives it gitsync.check_address_online.
     """
 
     read_remote: Callable = gitconfig.read_remote
@@ -202,6 +214,8 @@ class RemoteDialog(QDialog):
         self._loaded = False  # the first read answered
         self._read_task: BackgroundTask | None = None
         self._write_task: BackgroundTask | None = None
+        self._check_task: BackgroundTask | None = None  # Check Address: the one network call of this window, only when pressed
+        self._check_stop = threading.Event()
         self._closing = False
         self._fitting = False
         self._touched = False
@@ -292,6 +306,30 @@ class RemoteDialog(QDialog):
 
         self._check_row = _coloured(theme.SUCCESS)  # the form check of the address: it never reaches the network
         outer.addWidget(self._check_row)
+        # the network check row (Check Address): a busy line with a bar and Cancel Check while it runs, then one row
+        self._net_busy = QWidget()
+        busy_row = QHBoxLayout(self._net_busy)
+        busy_row.setContentsMargins(0, 0, 0, 0)
+        busy_row.setSpacing(theme.SP_SM)
+        self._net_busy_label = _wrapped()
+        busy_row.addWidget(self._net_busy_label, 1)
+        self._net_progress = QProgressBar()
+        self._net_progress.setRange(0, 0)
+        self._net_progress.setTextVisible(False)
+        self._net_progress.setFixedSize(theme.SP_XL * 4, theme.SP_MD)
+        busy_row.addWidget(self._net_progress, 0)
+        self._net_cancel = QPushButton(CANCEL_CHECK_TEXT)
+        self._net_cancel.setAutoDefault(False)
+        self._net_cancel.setToolTip(CANCEL_CHECK_TIP)
+        self._net_cancel.setStatusTip(CANCEL_CHECK_TIP)
+        self._net_cancel.clicked.connect(self._on_cancel_check)
+        busy_row.addWidget(self._net_cancel, 0)
+        self._net_busy.hide()
+        outer.addWidget(self._net_busy)
+        self._net_row = _coloured(theme.SUCCESS)
+        outer.addWidget(self._net_row)
+        self._net_note = _coloured(theme.AMBER)
+        outer.addWidget(self._net_note)
         self._result = _coloured(theme.SUCCESS)  # a save, a removal or a failure: the one surface, no dialog
         outer.addWidget(self._result)
         outer.addWidget(_muted(SIGN_IN_NOTE))
@@ -306,6 +344,12 @@ class RemoteDialog(QDialog):
         self._remove_button.clicked.connect(lambda: self._show_page(_PAGE_REMOVE))
         bar.addWidget(self._remove_button)
         bar.addStretch(1)
+        self._check_button = QPushButton(CHECK_TEXT)  # plain; the one button that reaches the network, only when pressed
+        self._check_button.setAutoDefault(False)
+        self._check_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
+        self._check_button.clicked.connect(self._on_check)
+        self._check_button.setVisible(self._core.check_online is not None)
+        bar.addWidget(self._check_button)
         self._save_button = QPushButton(SAVE_TEXT)
         self._save_button.setAutoDefault(False)
         self._save_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
@@ -324,7 +368,8 @@ class RemoteDialog(QDialog):
         self._address.textEdited.connect(self._edited)
         self._address.installEventFilter(self)  # Enter in the box never closes the window or saves
         QWidget.setTabOrder(self._address, self._remove_button)
-        QWidget.setTabOrder(self._remove_button, self._save_button)
+        QWidget.setTabOrder(self._remove_button, self._check_button)
+        QWidget.setTabOrder(self._check_button, self._save_button)
         QWidget.setTabOrder(self._save_button, self._close_button)
         QWidget.setTabOrder(self._close_button, self._help_button)
         self._form = page
@@ -482,10 +527,11 @@ class RemoteDialog(QDialog):
     def _edited(self, _text: str = ""):
         self._touched = True
         self._result.hide()  # the check rows come back with the next edit
+        self._hide_network_row()  # an answer about the old text says nothing about this one
         self._refresh()
 
     def _busy(self) -> bool:
-        return self._read_task is not None or self._write_task is not None
+        return self._read_task is not None or self._write_task is not None or self._check_task is not None
 
     def _typed(self) -> "gitaddress.Address | str | None":
         """The typed text judged by the form checks: an Address, the first failing sentence, or None for a blank box."""
@@ -563,9 +609,22 @@ class RemoteDialog(QDialog):
             tip = SAVE_TIP_SAME
         self._save_button.setToolTip(tip)
         self._save_button.setStatusTip(tip)
+        can_check = address is not None and not busy
+        self._check_button.setEnabled(can_check)
+        if can_check:
+            check_tip = CHECK_TIP
+        elif busy:
+            check_tip = CHECK_TIP_WAIT
+        elif typed is None:
+            check_tip = CHECK_TIP_BLANK
+        else:
+            check_tip = GLYPH_ERROR + typed if isinstance(typed, str) else ""
+        self._check_button.setToolTip(check_tip)
+        self._check_button.setStatusTip(check_tip)
         self._remove_button.setVisible(self._loaded and remote is not None)
         self._remove_button.setEnabled(ready)
-        self._address.setEnabled(self._write_task is None)  # the box stays usable while the first read runs
+        # the box stays usable while the first read runs; not while a save or a check works on the text in it
+        self._address.setEnabled(self._write_task is None and self._check_task is None)
         self._fit_height()
 
     def _set_current(self, full: str, shown: str):
@@ -600,7 +659,103 @@ class RemoteDialog(QDialog):
         self._result.setToolTip(tooltip or sentence)
         self._result.show()
         self._check_row.hide()
+        self._hide_network_row()
         self._fit_height()
+
+    # -- Check Address (the one network call of this window; only when pressed, D-08) --------------------------------
+
+    def _hide_network_row(self):
+        self._net_row.hide()
+        self._net_note.hide()
+
+    def _on_check(self):
+        typed = self._typed()
+        core = self._core
+        if (
+            core.check_online is None or self._busy() or self._closing or not isinstance(typed, gitaddress.Address)
+            or not self._check_button.isEnabled()
+        ):
+            return
+        url, root = typed.url, self._custom.parent
+        self._result.hide()
+        self._hide_network_row()
+        self._check_stop = stop = threading.Event()
+        self._net_busy_label.setText(CHECKING.format(host=_short(typed.host)))
+        self._net_busy_label.setToolTip(typed.host)
+        self._net_cancel.setEnabled(True)
+        self._net_busy.show()
+
+        def work():
+            return core.check_online(url, stop=stop.is_set, root=root)
+
+        self._check_task = self._spawn(
+            work, self._on_check_done,
+            lambda text: self._on_check_done(None, failure=text), "git-check-address",
+        )
+        self._refresh()
+        self._net_cancel.setFocus()
+
+    def _on_cancel_check(self):
+        """Cancel Check: the process tree this app started ends; the answer is `Cancelled. Nothing was saved.`."""
+        if self._check_task is None:
+            return
+        self._check_stop.set()
+        self._net_cancel.setEnabled(False)
+
+    def _on_check_done(self, outcome, failure: str = ""):
+        if not isValid(self):
+            return
+        self._check_task = None
+        if self._closing:
+            return
+        self._net_busy.hide()
+        if outcome is None:
+            sentence = gittexts.STEP_STOPPED.format(reason=gitaddress.shown(failure)[:200])
+            self._show_network_row(sentence, Severity.ERROR)
+        else:
+            self._show_network_row(outcome.text, outcome.level, outcome.note, ok=outcome.ok)
+            if outcome.output and outcome.level == Severity.ERROR:
+                self._net_row.setToolTip(outcome.text)
+        self._address.setFocus()
+        self._refresh()
+
+    def _show_network_row(self, sentence: str, level: Severity, note: str = "", *, ok: bool = False):
+        """One row for the answer of a check, and one log line of the same sentence without its glyph (the one surface)."""
+        sentence, note = gitaddress.shown(sentence), gitaddress.shown(note)  # nothing that names an address shows a secret
+        if level == Severity.ERROR:
+            glyph, colour, log_level = GLYPH_ERROR, theme.ERROR, Severity.ERROR
+        elif level == Severity.WARNING:
+            glyph, colour, log_level = GLYPH_WARNING, theme.AMBER, Severity.WARNING
+        elif ok:
+            glyph, colour, log_level = GLYPH_OK, theme.SUCCESS, Severity.INFO
+        else:
+            glyph, colour, log_level = "", theme.MUTED, Severity.INFO  # a cancelled check: neither a success nor a failure
+        self._net_row.setStyleSheet(f"color: {colour};")
+        self._net_row.setText(glyph + _short(sentence, 200))
+        self._net_row.setToolTip(sentence)
+        self._net_row.show()
+        issues = [Issue(log_level, "gitsync.check_address", sentence)]
+        if note:
+            self._net_note.setText(GLYPH_WARNING + note)
+            self._net_note.setToolTip(note)
+            self._net_note.show()
+            issues.append(Issue(Severity.WARNING, "gitsync.check_address_note", note))
+        else:
+            self._net_note.hide()
+        self.issues_logged.emit(issues)
+
+    def _stop_check(self, *, wait: bool):
+        """End a running check: the process tree is stopped; the answer is dropped. wait lets the worker return first."""
+        task = self._check_task
+        if task is None:
+            return
+        self._check_stop.set()
+        if wait:
+            deadline = time.monotonic() + 20.0
+            while task.is_running() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        task.cancel()
+        self._check_task = None
 
     # -- saving and removing ------------------------------------------------------------------------------
 
@@ -723,6 +878,7 @@ class RemoteDialog(QDialog):
             return  # a save is a moment long and cannot be stopped halfway
         if self._closing:
             return
+        self._stop_check(wait=True)  # a check still asking the repository ends with the window: no process is left running
         if self._stack.currentIndex() == _PAGE_REMOVE and int(r) == int(QDialog.DialogCode.Rejected):
             self._show_page(_PAGE_FORM)  # Esc and the close box answer Keep Remote
             return

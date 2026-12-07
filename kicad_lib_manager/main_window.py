@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 import PySide6
 import shiboken6
 
-from . import counts, gitstate, kicad_project, release_check, scan_cache
+from . import counts, gitstate, gitsync, kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -32,7 +32,7 @@ from .catalog import status as catalog_status
 from .collection import (
     OWN_DIR, PATH_LENGTH_WARNING, THIRD_PARTY_DIR, Source, absolute_folder, check_folder, same_spelling,
 )
-from .gitstate import GitState, read_git_state
+from .gitstate import GitState, SyncCounts, read_git_state
 from .importer.layout import RepoLayout
 from .importer.migration.inventory import migration_reason
 from .kicad_process import kicad_running
@@ -78,6 +78,7 @@ from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialo
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
 from .widgets.remote_dialog import RemoteCore, RemoteDialog, open_remote_window
+from .widgets.git_step_dialog import GitStepDialog, SyncCore, open_step_window
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
@@ -128,8 +129,11 @@ COMMIT_CHANGES_CORE: CommitChangesCore | None = None
 IDENTITY_CORE: IdentityCore | None = None
 # None means the real History reads (git log and diff-tree of Custom); tests pass fakes
 HISTORY_CORE: HistoryCore | None = None
-# None means the real Remote functions (they read and write Custom's Git settings, never the network); tests pass fakes
+# None means the real Remote functions (they read and write Custom's Git settings; only a press on Check Address
+# reaches the network); tests pass fakes
 REMOTE_CORE: RemoteCore | None = None
+# None means the real network steps (Check Remote contacts the user's own remote, only after a press on it); tests pass fakes
+SYNC_CORE: SyncCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
@@ -618,6 +622,11 @@ class MainWindow(QMainWindow):
         self._git_identity_dialog: GitIdentityDialog | None = None
         self._history_dialog: HistoryDialog | None = None
         self._remote_dialog: RemoteDialog | None = None
+        # The step window of Check Remote (Push and Pull follow in later plans) and what the last check found (D-08: kept
+        # only until the remote or the folder changes, never invented): the counts and the remote text they belong to
+        self._sync_dialog: GitStepDialog | None = None
+        self._sync_counts: SyncCounts | None = None
+        self._sync_counts_remote: str | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -887,8 +896,14 @@ class MainWindow(QMainWindow):
         self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
         git_menu.addAction(self._act_commit_changes)
         git_menu.addSeparator()
-        # Remote... links Custom to a copy on GitHub: local and instant, rules 1 to 3 only, no busy rule, no shortcut.
-        # Check Remote, Push and Pull (plans 22-14 to 22-16) join it in this block
+        # Check Remote asks the user's own remote what is waiting, only after a press on it (D-08): rules 1 to 3 and 9,
+        # no busy rule, no shortcut. Push and Pull (plans 22-15 to 22-17) join it in this block
+        self._act_check_remote = QAction(gitstate.CHECK_REMOTE_ITEM_TEXT, self)
+        self._act_check_remote.setToolTip(gitstate.CHECK_REMOTE_TIP.format(host="the remote"))
+        self._act_check_remote.setStatusTip(gitstate.CHECK_REMOTE_TIP.format(host="the remote"))
+        self._act_check_remote.triggered.connect(lambda: self._open_check_remote())
+        git_menu.addAction(self._act_check_remote)
+        # Remote... links Custom to a copy on GitHub: local and instant, rules 1 to 3 only, no busy rule, no shortcut
         self._act_remote = QAction(gitstate.REMOTE_ITEM_TEXT, self)
         self._act_remote.setToolTip(gitstate.REMOTE_NONE_TIP)
         self._act_remote.setStatusTip(gitstate.REMOTE_NONE_TIP)
@@ -2997,14 +3012,57 @@ class MainWindow(QMainWindow):
             self._remote_dialog.raise_()
             self._remote_dialog.activateWindow()
             return
+        # Check Address is the one network function of this window; it runs only after a press on that button (D-08)
+        core = REMOTE_CORE if REMOTE_CORE is not None else RemoteCore(check_online=gitsync.check_address_online)
         self._remote_dialog = open_remote_window(
-            self._root, self, core=REMOTE_CORE, show_guide=self.show_guide,
+            self._root, self, core=core, show_guide=self.show_guide,
             on_log=self._log_issues, on_closed=self._on_remote_closed,
         )
+        self._remote_dialog.remote_changed.connect(self._drop_sync_counts)
 
     def _on_remote_closed(self):
         self._remote_dialog = None
         self._refresh_git_state()  # the menu tip names the remote: read it again (local settings only, no network)
+
+    def _drop_sync_counts(self):
+        """The remote or the folder changed: what the last Check Remote found says nothing about the new one."""
+        self._sync_counts = None
+        self._sync_counts_remote = None
+
+    def _open_check_remote(self):
+        """Open the Check Remote step window and ask the remote (D-08: only here). A refused trigger is ignored silently."""
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.CHECK_REMOTE]
+        if not item.enabled:
+            return
+        if self._sync_dialog is not None:
+            self._sync_dialog.raise_()
+            self._sync_dialog.activateWindow()
+            return
+        state = self._git_state
+        host = (state.remote_host if state is not None else None) or "the remote"
+        self._sync_dialog = open_step_window(
+            self._root, self, "check", host=host, core=SYNC_CORE,
+            on_outcome=self._on_sync_outcome, on_closed=self._on_sync_closed,
+        )
+
+    def _on_sync_outcome(self, outcome):
+        """One step ended: the sentence goes to the log at its level, a good answer is kept as the counts and shown for 5 s."""
+        if outcome.level == Severity.ERROR:
+            level = "error"
+        elif outcome.level == Severity.WARNING:
+            level = "warning"
+        else:
+            level = "info"
+        self._log.log(outcome.text, level)
+        if outcome.ok and outcome.ahead is not None and outcome.behind is not None:
+            self._sync_counts = SyncCounts(outcome.host, outcome.branch, outcome.tip, outcome.ahead, outcome.behind)
+            state = self._git_state
+            self._sync_counts_remote = state.remote if state is not None else None
+            self._refresh_git_controls()
+            self.statusBar().showMessage(outcome.text, 5000)
+
+    def _on_sync_closed(self):
+        self._sync_dialog = None
 
     def _open_history(self):
         """Open the History window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
@@ -4327,6 +4385,8 @@ class MainWindow(QMainWindow):
             return
         self._git_state_task = None
         self._git_state = state
+        if self._sync_counts is not None and state.remote != self._sync_counts_remote:
+            self._drop_sync_counts()  # the remote changed (or was removed): the last check says nothing about the new one
         self._refresh_git_controls()
         self._read_again_if_asked()
 
@@ -4379,6 +4439,7 @@ class MainWindow(QMainWindow):
             self._git_state_task.cancel()
             self._git_state_task = None
         self._git_state = None
+        self._drop_sync_counts()  # another folder: what the last Check Remote found belongs to the old one
         self._refresh_git_controls()
 
     def _stop_git_state(self):
@@ -4423,6 +4484,11 @@ class MainWindow(QMainWindow):
         self._act_remote.setEnabled(remote.enabled)
         self._act_remote.setToolTip(remote.tip)
         self._act_remote.setStatusTip(remote.tip)
+        check = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.CHECK_REMOTE]
+        self._act_check_remote.setText(check.text)
+        self._act_check_remote.setEnabled(check.enabled)
+        self._act_check_remote.setToolTip(check.tip)
+        self._act_check_remote.setStatusTip(check.tip)
         history = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
         self._act_history.setText(history.text)
         self._act_history.setEnabled(history.enabled)
@@ -4901,6 +4967,14 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             remote.reject()
+        # A network step in flight is cancelled (the Git process tree this app started ends) and waited for: no process is
+        # left running when the window closes
+        sync = self._sync_dialog
+        if sync is not None:
+            if sync.is_running():
+                sync.request_cancel()
+                sync.wait_for_end()
+            sync.close_now()
         # The History window only reads: it closes with the main window and drops its reads
         history = self._history_dialog
         if history is not None:

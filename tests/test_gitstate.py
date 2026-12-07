@@ -124,7 +124,7 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "remote", "history", "git_identity"}
+    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "remote", "history", "git_identity"}
 
 
 # -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
@@ -372,3 +372,74 @@ def test_a_remote_that_is_not_an_https_address_is_still_a_remote(tmp_path):
     ctx, _ = fake_git(root, remote_url="git@example.com:owner/repository.git")
     got = gitstate.read_git_state(root, git=ctx)
     assert got.remote == "git@example.com:owner/repository" and got.remote_host is None
+
+
+# -- Git > Check Remote: rules 1 to 3 with the network Git, then rule 9 (plan 22-14) -------------------------------------
+
+
+def check_item(given, busy=None):
+    return menu_states(given, busy=busy)[gitstate.CHECK_REMOTE]
+
+
+def with_remote(**overrides):
+    return state(1, remote="github.com/owner/repository", remote_host="github.com", **overrides)
+
+
+def test_check_remote_with_a_remote_says_it_asks_the_host_and_changes_nothing():
+    got = check_item(with_remote())
+    assert got == gitstate.ItemState("Chec&k Remote", True, "Ask github.com what is waiting. Nothing is sent or changed here.")
+
+
+def test_check_remote_before_the_first_answer_is_enabled_and_names_no_host():
+    assert check_item(None) == gitstate.ItemState(
+        "Chec&k Remote", True, "Ask the remote what is waiting. Nothing is sent or changed here."
+    )
+
+
+def test_check_remote_rule_9_no_remote():
+    got = check_item(state(1))
+    assert (got.enabled, got.tip) == (False, "No remote is set. Use Git > Remote... to add one.")
+
+
+def test_check_remote_follows_rules_1_to_3_in_order_and_needs_the_newer_git():
+    assert check_item(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    old = check_item(with_remote(version=(2, 31, 1)))
+    assert (old.enabled, old.tip) == (False, "This needs Git 2.32 or newer; Git 2.31.1 was found. Update Git for Windows.")
+    assert check_item(with_remote(version=(2, 32))).enabled  # the minimum itself is enough
+    refused = check_item(GitState(True, CHECKED, False, None, False, 0, 0, "github.com/o/r", "github.com"))
+    assert (refused.enabled, refused.tip) == (False, gitstate.NOT_A_REPOSITORY_TIP)
+    # rules 1 to 3 win over rule 9
+    assert check_item(GitState(False, None, False, None, False, None, None)).tip != gitstate.NO_REMOTE_TIP
+
+
+@pytest.mark.parametrize("busy", [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG])
+def test_check_remote_has_no_busy_rule(busy):
+    assert check_item(with_remote(), busy).enabled
+
+
+def test_a_stored_address_that_is_not_https_keeps_the_item_enabled_and_the_step_says_why():
+    got = check_item(state(1, remote="github.com:owner/repository", remote_host=None))
+    assert got.enabled and got.tip == "Ask the remote what is waiting. Nothing is sent or changed here."
+
+
+def test_the_net_minimum_is_the_one_of_the_catalog():
+    from kicad_lib_manager.catalog import gitnet
+
+    assert gitstate.NET_MIN_GIT == gitnet.MIN_NET_GIT
+
+
+def test_sync_counts_is_a_frozen_value():
+    counts = gitstate.SyncCounts("github.com", "main", "a" * 40, 2, 1)
+    assert (counts.host, counts.branch, counts.ahead, counts.behind) == ("github.com", "main", 2, 1)
+    with pytest.raises(Exception):
+        counts.ahead = 3  # type: ignore[misc]
+
+
+def test_the_state_read_never_reaches_the_remote_and_gitstate_cannot_import_the_network_module():
+    import ast
+
+    tree = ast.parse(Path(gitstate.__file__).read_text(encoding="utf-8"))
+    imported = {
+        alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level for alias in node.names
+    } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level and node.module}
+    assert "gitsync" not in imported

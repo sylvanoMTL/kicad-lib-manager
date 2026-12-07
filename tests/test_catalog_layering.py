@@ -91,7 +91,10 @@ COMMIT_NAMES = frozenset(
     {"commit_paths", "commit_gitlink", "add_intent", "unstage", "create_tag", "init_repository", "run_git"}
 )
 # the modules only the network side may import (release_check is the app's own GitHub release lookup, Phase 21)
-NETWORK_MODULES = ("catalog.gitnet", "catalog.githubapi", "catalog.addons", "catalog.pcm_download", "release_check")
+# (gitsync, Phase 22-14, is the app's own remote: Check Remote, Check Address, later Push and Pull; the commit path never reaches it)
+NETWORK_MODULES = (
+    "catalog.gitnet", "catalog.githubapi", "catalog.addons", "catalog.pcm_download", "release_check", "gitsync",
+)
 # the commit path: these modules, and every importer module
 COMMIT_ROOTS = (
     "gitops",

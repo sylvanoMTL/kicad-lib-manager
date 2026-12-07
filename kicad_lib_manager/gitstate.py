@@ -29,6 +29,7 @@ COMMIT_CHANGES = "commit_changes"
 HISTORY = "history"
 GIT_IDENTITY = "git_identity"
 REMOTE = "remote"
+CHECK_REMOTE = "check_remote"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
@@ -40,6 +41,7 @@ COMMIT_ITEM_TEXT = "&Commit Changes..."
 HISTORY_ITEM_TEXT = "&History..."
 IDENTITY_ITEM_TEXT = "Git &Name and Email..."
 REMOTE_ITEM_TEXT = "&Remote..."
+CHECK_REMOTE_ITEM_TEXT = "Chec&k Remote"
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -66,6 +68,11 @@ HISTORY_TIP = "Look at the commits of Custom. Nothing can be changed there."
 # The tip of an enabled Git Name and Email item
 IDENTITY_TIP = "See and set the name and email Git puts on your commits."
 
+# The tips of the Check Remote item: enabled ({host} is the host of the remote, "the remote" when it is not an https
+# address), and rule 9 (no remote). Asking the remote happens only after a press on the item (D-08)
+CHECK_REMOTE_TIP = "Ask {host} what is waiting. Nothing is sent or changed here."
+NO_REMOTE_TIP = "No remote is set. Use Git > Remote... to add one."
+
 # The tips of an enabled Remote item: without a remote, and with one ({address} is host/owner/repository, never a secret)
 REMOTE_NONE_TIP = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
 REMOTE_SET_TIP = "Custom is linked to {address}. Change or remove the link."
@@ -86,6 +93,21 @@ class GitState:
     # remote or when it could not be read (a later plan's rule 9 reads the first)
     remote: str | None = None
     remote_host: str | None = None
+
+
+@dataclass(frozen=True)
+class SyncCounts:
+    """What the last Check Remote found (kept by the main window, never invented): how many commits wait on each side.
+
+    host and branch name what was asked, tip is the remote's newest commit ("" when it has no such branch). The main
+    window drops it when the remote or the folder changes, so a count is never older than the last check.
+    """
+
+    host: str
+    branch: str
+    tip: str
+    ahead: int
+    behind: int
 
 
 @dataclass(frozen=True)
@@ -206,6 +228,21 @@ def remote_state(state: GitState | None) -> ItemState:
     return ItemState(REMOTE_ITEM_TEXT, True, REMOTE_NONE_TIP)
 
 
+def check_remote_state(state: GitState | None) -> ItemState:
+    """Git > Check Remote: rules 1 to 3 with the network Git, then rule 9 (no remote). No busy rule: it reads and sends nothing.
+
+    Before the first answer it is enabled (the step itself refuses what cannot work, in words); a stored address that is
+    not https keeps it enabled too, and the step says why it cannot use it.
+    """
+    refusal = _first_failing(state, NET_MIN_GIT)
+    if refusal is not None:
+        return ItemState(CHECK_REMOTE_ITEM_TEXT, False, refusal)
+    if state is not None and not state.remote:
+        return ItemState(CHECK_REMOTE_ITEM_TEXT, False, NO_REMOTE_TIP)
+    host = (state.remote_host if state is not None else None) or "the remote"
+    return ItemState(CHECK_REMOTE_ITEM_TEXT, True, CHECK_REMOTE_TIP.format(host=host))
+
+
 def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str, ItemState]:
     """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
 
@@ -214,6 +251,7 @@ def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str,
     """
     return {
         COMMIT_CHANGES: commit_changes_state(state, busy),
+        CHECK_REMOTE: check_remote_state(state),
         REMOTE: remote_state(state),
         HISTORY: history_state(state),
         GIT_IDENTITY: git_identity_state(state),

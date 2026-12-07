@@ -115,3 +115,163 @@ def not_pushed(ahead: int | None, *, remote: bool = False) -> str:
     if ahead == 1:
         return f"Not pushed: {plural(1, 'commit')} waits. Use Git > Push to send it."
     return f"Not pushed: {plural(ahead, 'commit')} wait. Use Git > Push to send them."
+
+
+# -- the network steps: Check Remote, Check Address, Push and Pull (plans 22-14 to 22-17, UI-SPEC sections 4 and 4b) ----
+# One sentence has one source for every step: each failure is a function of the step it happened in and of the host,
+# so Check Remote, Push and Pull never word the same failure twice. A sentence never holds a user name, a password or
+# an address: only the host. Every error says what is wrong and what to do next.
+
+STEP_CHECK = "check"  # Git > Check Remote
+STEP_PUSH = "push"
+STEP_PULL = "pull"
+STEP_ADDRESS = "address"  # Check Address in the Remote window: nothing of Custom is involved
+
+# The keys of a network failure, in the fixed order of research A3 (gitsync.classify returns one of them)
+NOT_REACHABLE = "not_reachable"
+STALLED = "stalled"
+SIGN_IN = "sign_in"
+NOT_FOUND = "not_found"
+REJECTED_NEWS = "rejected_news"
+PRIVATE_EMAIL = "private_email"
+PROTECTED_BRANCH = "protected_branch"
+TOO_LARGE = "too_large"
+REJECTED_OTHER = "rejected_other"
+UNSUPPORTED = "unsupported_address"
+IN_USE = "in_use"
+OTHER_FAILURE = "other"
+TIMED_OUT = "timed_out"
+
+_NOTHING = {  # Check Remote's own sentences say it in their own words ("so nothing was checked") or need nothing
+    STEP_CHECK: "",
+    STEP_PUSH: "Nothing was sent.",
+    STEP_PULL: "Nothing was changed.",
+    STEP_ADDRESS: "",
+}
+
+CHECK_CANCELLED = "Cancelled. Nothing was changed."
+PUSH_CANCELLED = "Cancelled. Nothing was sent."
+
+# What is refused before any network process starts (UI-SPEC section 4b); none of them names an address
+NO_REMOTE = "No remote is set. Use Git > Remote... to add one."
+NO_COMMITS = "Custom has no commits yet. Commit your parts first."
+REMOTE_NOT_HTTPS = (
+    "The remote of Custom is not an https web address, so this app cannot use it. "
+    "Open Git > Remote... and save the https address of the repository."
+)
+REMOTE_HAS_SECRET = (
+    "Remove the user name and password from the address. Git asks you to sign in when you push, "
+    "so paste only the web address of the repository. "
+    "Open Git > Remote... and save the address again, then try again."
+)
+REMOTE_TWO_ADDRESSES = (
+    "Custom sends to a different address than it reads from. Save the address again in Git > Remote..., then try again."
+)
+NOT_ON_A_BRANCH_SYNC = (
+    "Custom is not on a branch, and Git can only push or pull a branch. "
+    "Switch Custom to main (Git > Commit Changes... offers it), then try again."
+)
+REMOTE_UNREADABLE = (
+    "The remote of Custom could not be read: {reason}. Close any program that is using Custom, then try again."
+)  # fill {reason} with str.format; the caller passes a reason that holds no secret
+GIT_NOT_STARTED = "Git could not be started. Restart the app, then try again."
+
+
+def no_sign_in_helper(host: str) -> str:
+    return (
+        f"Git on this computer has no sign-in helper, so it cannot sign in to {host}. "
+        "Reinstall Git for Windows and keep the sign-in helper option ticked, then try again."
+    )
+
+
+def not_made_from_custom(host: str) -> str:
+    return (
+        f"{host} already holds different work: that repository was not made from Custom "
+        "(for example, it was created with a README). Nothing was sent or changed. "
+        "Create a new empty repository (no README, no .gitignore, no licence), then use its address in Git > Remote...."
+    )
+
+
+def network_failure(key: str, step: str, host: str) -> str:
+    """The plain sentence of one failure key in one step (without a glyph); the host is the only name in it."""
+    nothing = _NOTHING[step]
+    spaced = f" {nothing}" if nothing else ""
+    if key == NOT_REACHABLE:
+        where = "Check your internet connection" if step == STEP_ADDRESS else (
+            "Check your internet connection and the address in Git > Remote..."
+        )
+        return f"Could not reach {host}.{spaced} {where}, then try again."
+    if key == SIGN_IN:
+        if step == STEP_ADDRESS:
+            return (
+                f"{host} asked for a sign-in. Git opens your browser to sign in the first time you push or pull; "
+                "this app never sees your password."
+            )
+        if step == STEP_CHECK:
+            return f"{host} did not accept your sign-in, so nothing was checked. Try again and sign in when the browser opens."
+        return f"{host} did not accept your sign-in.{spaced} Try again and sign in when the browser opens."
+    if key == NOT_FOUND:
+        tail = "Check the address." if step == STEP_ADDRESS else "Check the address in Git > Remote...."
+        return f"{host} says this repository does not exist, or you may not use it.{spaced} {tail}"
+    if key in (TIMED_OUT, STALLED):
+        return f"{host} did not answer in time, so the step was stopped.{spaced} Check your internet connection, then try again."
+    if key == IN_USE:
+        return f"Another program is using Custom right now. {nothing or 'Nothing was changed.'} Close it (or wait a moment), then try again."
+    if key == UNSUPPORTED:
+        return REMOTE_NOT_HTTPS
+    if step == STEP_ADDRESS:
+        return f"Git could not check {host}. Check the address, then press Check Address again."
+    closing = nothing or "Nothing was changed."
+    return f"Git could not finish with {host}. {closing} Press Show to see what Git said, then try again."
+
+
+def check_up_to_date(host: str) -> str:
+    return f"{host}: Custom is up to date."
+
+
+def check_news(host: str, ahead: int, behind: int) -> str:
+    """`github.com: you have 2 commits to push and 1 commit to pull.`; a part that is 0 is left out."""
+    if ahead and behind:
+        return f"{host}: you have {plural(ahead, 'commit')} to push and {plural(behind, 'commit')} to pull."
+    if ahead:
+        return f"{host}: you have {plural(ahead, 'commit')} to push."
+    return f"{host} has {plural(behind, 'commit')} to pull."
+
+
+def check_empty(host: str, ahead: int) -> str:
+    return f"{host} is empty: you have {plural(ahead, 'commit')} to push."
+
+
+def check_no_branch(host: str, branch: str, ahead: int) -> str:
+    return f"{host} has no branch {branch} yet: you have {plural(ahead, 'commit')} to push."
+
+
+# The network check row of the Remote window (Check Address)
+ADDRESS_EMPTY = "{host} answered: the repository exists and is empty."
+ADDRESS_NOT_EMPTY = "{host} answered: the repository exists and already holds commits."
+ADDRESS_NOT_EMPTY_NOTE = (
+    "A repository that is not empty works only when it holds nothing but commits from Custom. Push is refused otherwise."
+)
+
+
+# The step window (Check Remote, Push, Pull; UI-SPEC section 4): what it says while it runs
+SIGN_IN_NOTE = (
+    "If GitHub asks you to sign in, a browser window opens. Sign in there; Git remembers it. "
+    "This app never asks for, sees or stores your password."
+)
+STILL_WAITING = "Still waiting for {host}. If a browser window opened, finish signing in there."
+STEP_STOPPED = "The Git step stopped unexpectedly: {reason}. Nothing was changed. Close this window, then try again."
+CANCELLING = "Cancelling..."
+
+
+def contacting(host: str) -> str:
+    return f"Contacting {host}..."
+
+
+def running_heading(step: str, host: str, count: int | None = None) -> str:
+    """The heading while a step runs: `Checking github.com...`, `Pushing 2 commits to github.com...`, `Pulling from github.com...`."""
+    if step == STEP_PUSH:
+        return f"Pushing {plural(count, 'commit')} to {host}..." if count is not None else f"Pushing to {host}..."
+    if step == STEP_PULL:
+        return f"Pulling from {host}..."
+    return f"Checking {host}..."

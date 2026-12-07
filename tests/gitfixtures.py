@@ -527,3 +527,43 @@ def make_worktree(repos: GitRepos, name: str = "wt", branch: str = "feature/x", 
         _local_config(found, repo, autocrlf)
     found.git(found.custom, "switch", "main")
     return found
+
+
+# -- a remote for the network steps (Phase 22-14): a local bare repository that stands in for the user's repository ------
+
+REMOTE_ADDRESS = "https://example.invalid/example-owner/example-parts.git"
+
+
+def make_remote_for(repos: GitRepos, *, shared: bool = False, later: int = 0, branch: str = "main") -> Path:
+    """Link Custom to a new bare repository in the test folder and return it.
+
+    Custom's remote reads `REMOTE_ADDRESS` (an https address the app accepts, so its checks run as in real use) and
+    Git rewrites that address to the bare folder through `url.<folder>.insteadOf`: no process ever leaves the machine.
+    The bare repository starts empty; `shared` pushes Custom's current history into it, and `later` then adds that many
+    commits to it from a throwaway clone, so the remote holds commits Custom does not have. The old local remote of the
+    fixture is replaced and Custom has no other address.
+    """
+    _require_slow()
+    bare = repos.root / "linked_remote.git"
+    repos.git(repos.root, "init", "--bare", "-b", branch, str(bare))
+    if shared:
+        repos.git(repos.custom, "push", str(bare), f"HEAD:refs/heads/{branch}")
+    if later:
+        clone = repos.root / "linked_remote_clone"
+        repos.git(repos.root, "clone", str(bare), str(clone))
+        _local_config(repos, clone, False)
+        for number in range(1, later + 1):
+            commit_file(repos, clone, f"later_{number}.txt", f"{number}\n".encode(), f"Remote commit {number}")
+        repos.git(clone, "push", "origin", f"HEAD:{branch}")
+        remove_tree(clone)
+    repos.git(repos.custom, "config", "remote.origin.url", REMOTE_ADDRESS)
+    repos.git(repos.custom, "config", "--unset-all", "remote.origin.pushurl", check=False)
+    repos.git(repos.custom, "config", f"url.{bare.as_posix()}.insteadOf", REMOTE_ADDRESS)
+    return bare
+
+
+def sync_git():
+    """A SyncGit for the real git of the test machine, with the test-only permission for local addresses."""
+    from kicad_lib_manager.gitsync import SyncGit
+
+    return SyncGit(Path(GIT), allow_file=True)
