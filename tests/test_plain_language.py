@@ -30,8 +30,10 @@ SCANNED = (
     "widgets/git_identity_dialog.py",
     "widgets/history_dialog.py",
     "widgets/remote_dialog.py",
+    "widgets/git_step_dialog.py",
     "gitconfig.py",
     "gitaddress.py",
+    "gitsync.py",
     "importer/pending.py",
     "importer/usage.py",
     "importer/delete_part.py",
@@ -148,6 +150,22 @@ def test_shared_sentences_use_plain_words():
         gittexts.not_pushed(1),
         gittexts.not_pushed(2),
         gittexts.NOTHING_TO_SWITCH.format(branch="feature"),
+    ]
+    # the network sentences of plan 22-14, every failure in every step (the scan of the file finds the constants)
+    for key in (
+        gittexts.NOT_REACHABLE, gittexts.STALLED, gittexts.SIGN_IN, gittexts.NOT_FOUND, gittexts.IN_USE, gittexts.UNSUPPORTED,
+        gittexts.OTHER_FAILURE, gittexts.TIMED_OUT,
+    ):
+        for step in (gittexts.STEP_CHECK, gittexts.STEP_PUSH, gittexts.STEP_PULL, gittexts.STEP_ADDRESS):
+            shown.append(gittexts.network_failure(key, step, "github.com"))
+    shown += [
+        gittexts.no_sign_in_helper("github.com"), gittexts.not_made_from_custom("github.com"),
+        gittexts.check_up_to_date("github.com"), gittexts.check_news("github.com", 2, 1), gittexts.check_news("h", 2, 0),
+        gittexts.check_news("h", 0, 1), gittexts.check_empty("github.com", 2), gittexts.check_no_branch("github.com", "main", 2),
+        gittexts.running_heading("check", "github.com"), gittexts.running_heading("push", "github.com", 2),
+        gittexts.running_heading("pull", "github.com"), gittexts.contacting("github.com"),
+        gittexts.STILL_WAITING.format(host="github.com"), gittexts.STEP_STOPPED.format(reason="x"),
+        gittexts.REMOTE_UNREADABLE.format(reason="x"),
     ]
     assert len(shown) >= 20
     assert [text for text in shown if banned_in(text)] == []

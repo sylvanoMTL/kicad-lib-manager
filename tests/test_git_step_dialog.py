@@ -405,3 +405,15 @@ def test_open_step_window_starts_the_step_over_its_parent_and_reports_the_end(qt
     assert got == [FAILED] and step.calls == [tmp_path]
     dialog._close_button.click()
     qtbot.waitUntil(lambda: bool(closed), timeout=5000)
+
+
+def test_opening_show_makes_the_window_tall_enough_for_the_box_and_closing_it_shrinks_it_again(qtbot, make_step):
+    dialog = make_step(Step(FAILED))
+    ended(qtbot, dialog)
+    closed_height = dialog.height()
+    dialog._show_toggle.click()
+    qtbot.waitUntil(lambda: dialog.height() > closed_height, timeout=5000)
+    assert dialog.height() >= dialog._output.height() + dialog._heading.height()  # nothing is clipped
+    assert dialog.minimumHeight() == dialog.maximumHeight() == dialog.height()
+    dialog._show_toggle.click()
+    qtbot.waitUntil(lambda: dialog.height() == closed_height, timeout=5000)

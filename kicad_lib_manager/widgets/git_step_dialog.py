@@ -177,6 +177,8 @@ class GitStepDialog(QDialog):
         self._output.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._output.hide()
         self._show_toggle = ListToggle(self._output, "Git output")
+        # opening or closing the box changes the height the window needs (after the layout has seen the change)
+        self._show_toggle.toggled.connect(lambda _checked: QTimer.singleShot(0, self._fit_height))
         outer.addWidget(self._show_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         outer.addWidget(self._output)
 

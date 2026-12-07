@@ -1,0 +1,542 @@
+"""The network side of Git for Custom's own remote (Phase 22-14, D-06, D-08): the policy, the refusals and the sentences.
+
+No test here starts a process or reaches a network: the local reads go through a fake runner and the network calls through
+a fake starter, and every refusal proves the starter was never called. The real behaviour of the policy on local bare
+repositories is proven in tests/test_gitsync_git.py (slow).
+"""
+
+from pathlib import Path
+
+import pytest
+from syncfixtures import (
+    OTHER_SHA, SECRET_WORD, SHA, URL, USER_ONLY_URL, USER_PASSWORD_URL, Local, Recorder, heads, out, sync_git,
+)
+
+from kicad_lib_manager import gitsync, gittexts
+from kicad_lib_manager.gitsync import SYNC_SUBCOMMANDS, SyncRun, check_address_online, check_remote, classify, preflight
+from kicad_lib_manager.models import Severity
+
+ROOT = Path("collection-under-test")
+HOST = "github.com"
+
+
+def remote_says(*answers):
+    """A (git, starter, local) triple whose network calls answer in turn; the local reads give a healthy Custom."""
+    starter = Recorder(*answers)
+    local = Local()
+    return sync_git(starter, local), starter, local
+
+
+def check(*answers, stop=None, on_step=None):
+    git, starter, local = remote_says(*answers)
+    return check_remote(ROOT, git=git, stop=stop, on_step=on_step), starter, local
+
+
+# -- the policy: argv and environment ---------------------------------------------------------------------------------
+
+
+def test_the_argv_holds_the_policy_and_nothing_about_a_sign_in_helper():
+    argv = gitsync._argv(sync_git(), "ls-remote", ["--heads", "--", "origin"], ROOT)
+    items = [argv[i + 1] for i, word in enumerate(argv) if word == "-c"]
+    assert items == [
+        "protocol.allow=never", "protocol.https.allow=always", "core.askPass=", "core.fsmonitor=false",
+        "submodule.recurse=false", "http.lowSpeedLimit=1000", "http.lowSpeedTime=120", "core.quotepath=false",
+    ]
+    assert not [item for item in items if item.startswith("credential.")]
+    assert argv[:2] == ["git-under-test", "--literal-pathspecs"]
+    assert argv[argv.index("-C") + 1] == str(ROOT)
+    assert argv[-4:] == ["ls-remote", "--heads", "--", "origin"]
+
+
+def test_only_the_test_permission_lets_the_file_transport_through():
+    plain = gitsync._argv(sync_git(), "fetch", [], ROOT)
+    allowed = gitsync._argv(sync_git(allow_file=True), "fetch", [], ROOT)
+    assert "protocol.file.allow=always" not in plain
+    assert "protocol.file.allow=always" in allowed
+    assert [item for item in allowed if item.startswith("protocol.") and item != "protocol.file.allow=always"] == [
+        "protocol.allow=never", "protocol.https.allow=always",
+    ]
+
+
+def test_the_environment_keeps_the_users_own_settings_and_sets_the_fixed_values():
+    source = {
+        "PATH": "p", "SYSTEMROOT": "s",
+        "GCM_INTERACTIVE": "Never", "GCM_CREDENTIAL_STORE": "wincredman",  # the user's own helper settings stay
+        "GIT_AUTHOR_NAME": "A", "GIT_AUTHOR_EMAIL": "a@example.invalid",  # built below without a literal address
+        "GIT_CONFIG_GLOBAL": "x", "GIT_CONFIG_NOSYSTEM": "1", "GIT_DIR": "d", "GIT_TRACE": "1", "GIT_CURL_VERBOSE": "1",
+        "GCM_TRACE": "1", "GCM_TRACE_SECRETS": "1", "GCM_TRACE_MSAUTH": "1",
+        "GIT_ASKPASS": "ask.exe", "GIT_TERMINAL_PROMPT": "1",
+    }
+    env = gitsync._env(source)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_ASKPASS"] == ""
+    assert env["GIT_OPTIONAL_LOCKS"] == "0"
+    assert env["GIT_LFS_SKIP_SMUDGE"] == "1"
+    assert env["LC_ALL"] == "C"
+    assert env["GCM_INTERACTIVE"] == "Never" and env["GCM_CREDENTIAL_STORE"] == "wincredman"
+    assert env["GIT_AUTHOR_NAME"] == "A"
+    for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_DIR", "GIT_TRACE", "GIT_CURL_VERBOSE", "GCM_TRACE",
+                 "GCM_TRACE_SECRETS", "GCM_TRACE_MSAUTH"):
+        assert name not in env, name
+
+
+def test_what_the_policy_never_sets_is_missing_from_the_argv_and_the_environment():
+    env = gitsync._env({"PATH": "p"})
+    argv = gitsync._argv(sync_git(), "fetch", [], ROOT)
+    absent = [name for kind, name, _value, _why in gitsync.POLICY if kind == "absent"]
+    assert {"credential.helper", "GCM_INTERACTIVE", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"} <= set(absent)
+    for name in absent:
+        assert name not in env
+        assert not [word for word in argv if word.startswith(name)]
+
+
+def test_the_subcommand_list_is_exact_and_anything_else_raises_before_a_start():
+    assert SYNC_SUBCOMMANDS == {"ls-remote", "fetch"}
+    starter = Recorder()
+    for sub in ("push", "pull", "clone", "merge", "status", "config", "remote", "reset", ""):
+        with pytest.raises(ValueError):
+            gitsync._exec(sync_git(starter), sub, [], repo=ROOT, stop=None)
+    assert starter.calls == []
+
+
+def test_the_timeouts_are_the_long_ones_a_sign_in_needs():
+    git, starter, _local = remote_says(out(0, heads()))
+    check_remote(ROOT, git=git)
+    assert {call["timeout"] for call in starter.calls} == {600.0}
+    assert all(call["capture"] for call in starter.calls)
+    assert all(call["env"]["GIT_TERMINAL_PROMPT"] == "0" for call in starter.calls)
+
+
+# -- the failure table (research A3), one canned text per row --------------------------------------------------------
+
+CANNED = [
+    (["fatal: unable to access 'https://no-such-host.invalid/x.git/': Could not resolve host: no-such-host.invalid"],
+     "", gittexts.NOT_REACHABLE),
+    (["fatal: unable to access 'https://127.0.0.1:1/x.git/': Failed to connect to 127.0.0.1:1 after 0 ms: Could not connect to server"],
+     "", gittexts.NOT_REACHABLE),
+    (["fatal: unable to access 'https://h/x.git/': Connection timed out after 5000 milliseconds"], "", gittexts.NOT_REACHABLE),
+    (["fatal: unable to access 'https://h/x.git/': SSL certificate problem: unable to get local issuer certificate"], "",
+     gittexts.NOT_REACHABLE),
+    (["error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 120 seconds"], "",
+     gittexts.STALLED),
+    (["fatal: could not read Username for 'https://github.com': terminal prompts disabled"], "", gittexts.SIGN_IN),
+    (["fatal: Authentication failed for 'https://github.com/o/r.git/'"], "", gittexts.SIGN_IN),
+    (["fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403"], "", gittexts.SIGN_IN),
+    (["fatal: repository 'https://github.com/o/r.git/' not found"], "", gittexts.NOT_FOUND),
+    (["remote: Repository not found.", "fatal: repository 'https://github.com/o/r.git/' not found"], "", gittexts.NOT_FOUND),
+    ([], "!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)\n", gittexts.REJECTED_NEWS),
+    ([], "!\trefs/heads/main:refs/heads/main\t[rejected] (non-fast-forward)\n", gittexts.REJECTED_NEWS),
+    (["remote: error: GH007: Your push would publish a private email address."],
+     "!\trefs/heads/main:refs/heads/main\t[remote rejected] (push declined due to email privacy restrictions)\n",
+     gittexts.PRIVATE_EMAIL),
+    (["remote: error: GH006: Protected branch update failed for refs/heads/main."],
+     "!\trefs/heads/main:refs/heads/main\t[remote rejected] (protected branch hook declined)\n", gittexts.PROTECTED_BRANCH),
+    (["remote: error: File big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB"],
+     "!\trefs/heads/main:refs/heads/main\t[remote rejected] (pre-receive hook declined)\n", gittexts.TOO_LARGE),
+    (["remote: something else"], "!\trefs/heads/main:refs/heads/main\t[remote rejected] (hook declined)\n",
+     gittexts.REJECTED_OTHER),
+    (["fatal: transport 'ssh' not allowed"], "", gittexts.UNSUPPORTED),
+    (["fatal: transport 'file' not allowed"], "", gittexts.UNSUPPORTED),
+    (["fatal: Unable to create '/x/.git/index.lock': File exists."], "", gittexts.IN_USE),
+    (["fatal: something nobody expected"], "", gittexts.OTHER_FAILURE),
+    ([], "", gittexts.OTHER_FAILURE),
+]
+
+
+@pytest.mark.parametrize(("lines", "stdout", "key"), CANNED)
+def test_classify_reads_every_row_of_the_table(lines, stdout, key):
+    assert classify(SyncRun(1, stdout, tuple(lines))) == key
+
+
+def test_the_first_matching_row_wins():
+    run = SyncRun(1, "", ("fatal: Could not resolve host: h", "fatal: Authentication failed for 'https://h/'"))
+    assert classify(run) == gittexts.NOT_REACHABLE
+
+
+@pytest.mark.parametrize("key", [gittexts.NOT_REACHABLE, gittexts.SIGN_IN, gittexts.NOT_FOUND, gittexts.TIMED_OUT,
+                                 gittexts.OTHER_FAILURE])
+def test_every_failure_has_a_sentence_in_every_step_that_names_the_host_and_a_next_step(key):
+    for step in (gittexts.STEP_CHECK, gittexts.STEP_PUSH, gittexts.STEP_PULL, gittexts.STEP_ADDRESS):
+        text = gittexts.network_failure(key, step, HOST)
+        assert HOST in text
+        if not (key == gittexts.SIGN_IN and step == gittexts.STEP_ADDRESS):  # the sign-in row is a warning, not an error
+            assert any(
+                phrase in text for phrase in ("try again", "again", "Check", "Use Git >", "Open Git >", "Close", "Press")
+            ), text
+        if step == gittexts.STEP_PUSH:
+            assert "Nothing was sent." in text or "nothing was sent" in text.lower()
+        if step == gittexts.STEP_PULL:
+            assert "Nothing was changed." in text
+
+
+def test_the_contract_sentences_of_check_remote_word_for_word():
+    assert gittexts.network_failure(gittexts.NOT_REACHABLE, gittexts.STEP_CHECK, HOST) == (
+        f"Could not reach {HOST}. Check your internet connection and the address in Git > Remote..., then try again."
+    )
+    assert gittexts.network_failure(gittexts.SIGN_IN, gittexts.STEP_CHECK, HOST) == (
+        f"{HOST} did not accept your sign-in, so nothing was checked. Try again and sign in when the browser opens."
+    )
+    assert gittexts.network_failure(gittexts.NOT_FOUND, gittexts.STEP_CHECK, HOST) == (
+        f"{HOST} says this repository does not exist, or you may not use it. Check the address in Git > Remote...."
+    )
+    assert gittexts.not_made_from_custom(HOST) == (
+        f"{HOST} already holds different work: that repository was not made from Custom (for example, it was created with "
+        "a README). Nothing was sent or changed. Create a new empty repository (no README, no .gitignore, no licence), then "
+        "use its address in Git > Remote...."
+    )
+
+
+# -- the refusals before any network process (UI-SPEC section 4b) ---------------------------------------------------
+
+
+def refused(mutate, *, git_kwargs=None):
+    """Prepare a healthy Custom, let `mutate(local)` break one thing and return (outcome, starter)."""
+    starter = Recorder(out(0, heads()))
+    local = Local()
+    mutate(local)
+    outcome = check_remote(ROOT, git=sync_git(starter, local, **(git_kwargs or {})))
+    assert starter.calls == [], "a refusal must start no network process"
+    return outcome, starter
+
+
+REMOTE_KEY = "config --local --get-all remote.origin.url"
+PUSH_KEY = "config --local --get-all remote.origin.pushurl"
+
+REFUSALS = [
+    ("not_https_ssh", lambda local: local.set(REMOTE_KEY, 0, "ssh://git" + "@" + "github.com/o/r.git\n"), gitsync.NOT_HTTPS),
+    ("not_https_scp", lambda local: local.set(REMOTE_KEY, 0, "git" + "@" + "github.com:o/r.git\n"), gitsync.NOT_HTTPS),
+    ("not_https_folder", lambda local: local.set(REMOTE_KEY, 0, "C:/some/folder/r.git\n"), gitsync.NOT_HTTPS),
+    ("not_https_ext", lambda local: local.set(REMOTE_KEY, 0, "ext::sh -c touch% /tmp/x\n"), gitsync.NOT_HTTPS),
+    ("password", lambda local: local.set(REMOTE_KEY, 0, USER_PASSWORD_URL + "\n"), gitsync.HAS_SECRET),
+    ("user_only", lambda local: local.set(REMOTE_KEY, 0, USER_ONLY_URL + "\n"), gitsync.HAS_SECRET),
+    ("access_key", lambda local: local.set(REMOTE_KEY, 0, "https://github.com/ghp_" + "a" * 30 + "/r\n"), gitsync.HAS_SECRET),
+    ("second_address", lambda local: local.set(PUSH_KEY, 0, "https://github.com/o/other.git\n"), gitsync.TWO_ADDRESSES),
+    ("two_reading_addresses", lambda local: local.set(REMOTE_KEY, 0, URL + "\nhttps://github.com/o/two.git\n"),
+     gitsync.TWO_ADDRESSES),
+    ("detached", lambda local: local.set("symbolic-ref -q --short HEAD", 1), gitsync.NOT_ON_A_BRANCH),
+    ("unfinished_step", lambda local: local.set("rev-parse --git-path MERGE_HEAD", 0, str(Path(__file__).resolve())), gitsync.UNFINISHED),
+    ("no_sign_in_helper", lambda local: local.set("config --get credential.helper", 1), gitsync.NO_HELPER),
+    ("no_commit_yet", lambda local: local.set("rev-parse -q --verify HEAD", 1), gitsync.NO_COMMITS),
+    ("no_remote", lambda local: local.set(REMOTE_KEY, 1), gitsync.NO_REMOTE),
+    ("unreadable_settings", lambda local: local.set(REMOTE_KEY, 128, ""), gitsync.REMOTE_UNREADABLE),
+]
+
+
+@pytest.mark.parametrize(("name", "mutate", "kind"), REFUSALS, ids=[row[0] for row in REFUSALS])
+def test_a_refusal_starts_no_network_process_and_says_one_plain_sentence(name, mutate, kind):
+    outcome, _starter = refused(mutate)
+    assert outcome.kind == kind
+    assert outcome.level == Severity.ERROR and not outcome.ok
+    assert "Git >" in outcome.text or "try again" in outcome.text or "Commit your parts" in outcome.text
+    assert SECRET_WORD not in repr(outcome)
+
+
+def test_each_refusal_is_the_exact_sentence_of_section_4b():
+    assert gittexts.REMOTE_NOT_HTTPS == (
+        "The remote of Custom is not an https web address, so this app cannot use it. "
+        "Open Git > Remote... and save the https address of the repository."
+    )
+    assert gittexts.REMOTE_HAS_SECRET == (
+        "Remove the user name and password from the address. Git asks you to sign in when you push, so paste only the web "
+        "address of the repository. Open Git > Remote... and save the address again, then try again."
+    )
+    assert gittexts.REMOTE_TWO_ADDRESSES == (
+        "Custom sends to a different address than it reads from. Save the address again in Git > Remote..., then try again."
+    )
+    assert gittexts.NOT_ON_A_BRANCH_SYNC == (
+        "Custom is not on a branch, and Git can only push or pull a branch. "
+        "Switch Custom to main (Git > Commit Changes... offers it), then try again."
+    )
+    assert gittexts.no_sign_in_helper(HOST) == (
+        f"Git on this computer has no sign-in helper, so it cannot sign in to {HOST}. "
+        "Reinstall Git for Windows and keep the sign-in helper option ticked, then try again."
+    )
+    for name, mutate, kind in REFUSALS:
+        if name in ("not_https_ssh", "password", "second_address", "detached", "no_sign_in_helper"):
+            outcome, _ = refused(mutate)
+            expected = {
+                gitsync.NOT_HTTPS: gittexts.REMOTE_NOT_HTTPS,
+                gitsync.HAS_SECRET: gittexts.REMOTE_HAS_SECRET,
+                gitsync.TWO_ADDRESSES: gittexts.REMOTE_TWO_ADDRESSES,
+                gitsync.NOT_ON_A_BRANCH: gittexts.NOT_ON_A_BRANCH_SYNC,
+                gitsync.NO_HELPER: gittexts.no_sign_in_helper(HOST),
+            }[kind]
+            assert outcome.text == expected
+
+
+def test_a_stored_secret_is_in_no_text_step_line_output_log_line_or_argument():
+    for url in (USER_PASSWORD_URL, USER_ONLY_URL):
+        steps: list[str] = []
+        starter = Recorder(out(0, heads()))
+        local = Local()
+        local.set(REMOTE_KEY, 0, url + "\n")
+        outcome = check_remote(ROOT, git=sync_git(starter, local), on_step=steps.append)
+        assert starter.calls == [] and steps == []
+        assert SECRET_WORD not in outcome.text and SECRET_WORD not in repr(outcome)
+        assert not any(SECRET_WORD in call for call in local.calls if "remote.origin.url" not in call)
+
+
+def test_the_test_permission_skips_only_the_https_and_the_sign_in_helper_checks():
+    # a local address and no sign-in helper: allowed only with the test permission
+    def local_address(local):
+        local.set(REMOTE_KEY, 0, "C:/some/folder/r.git\n")
+        local.set("config --get credential.helper", 1)
+
+    starter = Recorder(out(0, ""))
+    local = Local()
+    local_address(local)
+    outcome = check_remote(ROOT, git=sync_git(starter, local, allow_file=True))
+    assert starter.calls and outcome.kind == gitsync.EMPTY
+    # the permission never skips the secret check, the second address or the branch check
+    for mutate, kind in (
+        (lambda local: local.set(REMOTE_KEY, 0, USER_PASSWORD_URL + "\n"), gitsync.HAS_SECRET),
+        (lambda local: local.set(PUSH_KEY, 0, "C:/other.git\n"), gitsync.TWO_ADDRESSES),
+        (lambda local: local.set("symbolic-ref -q --short HEAD", 1), gitsync.NOT_ON_A_BRANCH),
+    ):
+        outcome, _ = refused(mutate, git_kwargs={"allow_file": True})
+        assert outcome.kind == kind
+
+
+def test_no_code_of_the_app_sets_the_test_permission():
+    package = Path(gitsync.__file__).parent
+    for path in package.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "SyncGit(" not in text or path.name == "gitsync.py", path  # nobody else builds one
+        if path.name == "gitsync.py":
+            assert "allow_file=True" not in text and "allow_file = True" not in text
+
+
+# -- Check Remote with a fake remote ---------------------------------------------------------------------------------
+
+
+def test_news_on_both_sides_names_how_many_commits_wait_on_each():
+    outcome, starter, _ = check(out(0, heads()))
+    assert outcome.kind == gitsync.NEWS and outcome.ok and outcome.level == Severity.INFO
+    assert outcome.text == "github.com: you have 2 commits to push and 1 commit to pull."
+    assert (outcome.ahead, outcome.behind, outcome.tip, outcome.branch, outcome.host) == (2, 1, SHA, "main", HOST)
+    assert [call["argv"][call["argv"].index("-C") + 3] for call in starter.calls] == ["--heads"]  # one call: the tip was known
+
+
+def test_a_part_that_is_zero_is_left_out_of_the_news():
+    git, _starter, local = remote_says(out(0, heads()))
+    local.set(f"rev-list --left-right --count HEAD...{SHA} --", 0, "2\t0\n")
+    assert check_remote(ROOT, git=git).text == "github.com: you have 2 commits to push."
+    local.set(f"rev-list --left-right --count HEAD...{SHA} --", 0, "0\t1\n")
+    assert check_remote(ROOT, git=git).text == "github.com has 1 commit to pull."
+
+
+def test_up_to_date_says_so():
+    git, _starter, local = remote_says(out(0, heads()))
+    local.set(f"rev-list --left-right --count HEAD...{SHA} --", 0, "0\t0\n")
+    outcome = check_remote(ROOT, git=git)
+    assert outcome.kind == gitsync.UP_TO_DATE and outcome.text == "github.com: Custom is up to date."
+    assert (outcome.ahead, outcome.behind) == (0, 0)
+
+
+def test_an_empty_remote_and_a_remote_without_this_branch_say_what_is_there():
+    outcome, _, _ = check(out(0, ""))
+    assert outcome.kind == gitsync.EMPTY
+    assert outcome.text == "github.com is empty: you have 3 commits to push."
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (3, 0, "")
+    outcome, _, _ = check(out(0, heads(OTHER_SHA, "other")))
+    assert outcome.kind == gitsync.NO_BRANCH
+    assert outcome.text == "github.com has no branch main yet: you have 3 commits to push."
+
+
+def test_a_remote_newest_commit_not_known_here_is_fetched_into_its_tracking_branch_only():
+    git, starter, local = remote_says(out(0, heads()), out(0, ""))
+    answers = [(1, ""), (0, SHA + "\n")]  # not known before the fetch, known after it
+    key = f"rev-parse -q --verify {SHA}^{{commit}}"
+    original = local.__call__
+
+    def runner(argv, **kwargs):
+        if " ".join(argv[argv.index("-C") + 2:]) == key:
+            local.set(key, *answers.pop(0))
+        return original(argv, **kwargs)
+
+    git = sync_git(starter, runner)
+    outcome = check_remote(ROOT, git=git)
+    assert outcome.kind == gitsync.NEWS
+    fetch = starter.calls[1]["argv"]
+    tail = fetch[fetch.index("fetch"):]
+    assert tail == ["fetch", "--no-tags", "--no-recurse-submodules", "--progress", "--", "origin",
+                    "+refs/heads/main:refs/remotes/origin/main"]
+
+
+def test_a_remote_without_common_history_is_refused_and_nothing_is_joined():
+    git, _starter, local = remote_says(out(0, heads()))
+    local.set(f"merge-base HEAD {SHA}", 1, "")
+    outcome = check_remote(ROOT, git=git)
+    assert outcome.kind == gitsync.UNRELATED and outcome.level == Severity.ERROR
+    assert outcome.text == gittexts.not_made_from_custom(HOST)
+    assert not outcome.ok
+
+
+@pytest.mark.parametrize(
+    ("answer", "key"),
+    [
+        (out(128, "", ["fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com"]),
+         gittexts.NOT_REACHABLE),
+        (out(128, "", ["fatal: could not read Username for 'https://github.com': terminal prompts disabled"]),
+         gittexts.SIGN_IN),
+        (out(128, "", ["remote: Repository not found.", "fatal: repository 'https://github.com/o/r.git/' not found"]),
+         gittexts.NOT_FOUND),
+        (out(128, "", ["fatal: transport 'ssh' not allowed"]), gittexts.UNSUPPORTED),
+        (out(128, "", ["fatal: what is this"]), gittexts.OTHER_FAILURE),
+    ],
+)
+def test_a_failed_listing_says_its_failure_and_keeps_the_git_lines_for_show(answer, key):
+    outcome, _, _ = check(answer)
+    assert outcome.kind == key and outcome.level == Severity.ERROR and not outcome.ok
+    expected = gittexts.REMOTE_NOT_HTTPS if key == gittexts.UNSUPPORTED else gittexts.network_failure(key, "check", HOST)
+    assert outcome.text == expected
+    assert outcome.output == answer.lines[-8:]
+
+
+def test_a_timeout_a_cancel_and_a_start_failure_each_say_one_sentence():
+    outcome, _, _ = check(out(None, "", [], timed_out=True))
+    assert outcome.kind == gittexts.TIMED_OUT and outcome.text == gittexts.network_failure(gittexts.TIMED_OUT, "check", HOST)
+    outcome, _, _ = check(out(None, "", [], cancelled=True))
+    assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was changed."
+    assert outcome.level == Severity.INFO and not outcome.ok
+
+    def not_started(argv, **kwargs):
+        raise OSError("no such file")
+
+    outcome = check_remote(ROOT, git=sync_git(not_started, Local()))
+    assert outcome.kind == gitsync.GIT_NOT_STARTED and outcome.text == gittexts.GIT_NOT_STARTED
+
+
+def test_the_stop_flag_reaches_the_process_and_a_stop_between_two_calls_cancels():
+    stopped = {"on": False}
+    git, starter, _ = remote_says(out(0, heads()))
+    check_remote(ROOT, git=git, stop=lambda: stopped["on"])
+    assert starter.calls[0]["stop"]() is False
+    stopped["on"] = True
+    assert starter.calls[0]["stop"]() is True
+
+
+def test_the_plain_step_lines_follow_git_s_own_progress_and_never_repeat():
+    steps: list[str] = []
+    lines = ["remote: Enumerating objects: 5, done.", "Receiving objects:  50% (1/2)", "Resolving deltas: 100% (1/1)",
+             "From https://github.com/o/r", "irrelevant line"]
+    git, starter, local = remote_says(out(0, heads(), lines))
+    local.set(f"rev-parse -q --verify {SHA}^{{commit}}", 1, "")
+    answers = [(1, ""), (0, SHA + "\n")]
+    original = local.__call__
+
+    def runner(argv, **kwargs):
+        if " ".join(argv[argv.index("-C") + 2:]) == f"rev-parse -q --verify {SHA}^{{commit}}":
+            local.set(f"rev-parse -q --verify {SHA}^{{commit}}", *answers.pop(0))
+        return original(argv, **kwargs)
+
+    starter.answers = [out(0, heads(), lines), out(0, "", lines)]
+    check_remote(ROOT, git=sync_git(starter, runner), on_step=steps.append)
+    assert steps == ["Contacting github.com...", "Receiving changes..."]
+    assert gitsync.plain_step("Writing objects: 100% (3/3)") == "Sending the new commits..."
+    assert gitsync.plain_step("Counting objects: 3, done.") == "Sending the new commits..."
+    assert gitsync.plain_step("something else") is None
+
+
+def test_git_output_passes_the_cleaning_before_it_reaches_a_text_step_line_or_output():
+    lines = [
+        f"fatal: unable to access '{USER_PASSWORD_URL}/': Could not resolve host: github.com",
+        f"remote: see {USER_ONLY_URL}",
+    ]
+    steps: list[str] = []
+    git, starter, _ = remote_says(out(128, "", lines))
+    outcome = check_remote(ROOT, git=git, on_step=steps.append)
+    assert SECRET_WORD not in repr(outcome) and SECRET_WORD not in " ".join(steps)
+    assert outcome.output and all("github.com" in line for line in outcome.output)
+
+
+def test_the_show_box_gets_at_most_eight_lines():
+    lines = [f"line {number}" for number in range(30)]
+    outcome, _, _ = check(out(128, "", lines))
+    assert outcome.output == tuple(f"line {number}" for number in range(22, 30))
+
+
+def test_a_second_check_gives_the_same_answer():
+    git, _starter, _local = remote_says(out(0, heads()))
+    first = check_remote(ROOT, git=git)
+    assert check_remote(ROOT, git=git) == first
+
+
+def test_check_remote_asks_for_no_commit_and_no_branch_change_in_custom():
+    git, starter, local = remote_says(out(0, heads()))
+    check_remote(ROOT, git=git)
+    forbidden = ("commit", "switch", "reset", "add", "tag", "merge ", "checkout", "push", "pull")
+    for call in local.calls:
+        assert not call.startswith(forbidden), call
+    subs = [[w for w in c["argv"] if w in SYNC_SUBCOMMANDS] for c in starter.calls]
+    assert all(subs)
+
+
+# -- Check Address (the Remote window's button) -----------------------------------------------------------------------
+
+
+def address(answer, text=URL, local=None):
+    starter = Recorder(answer)
+    outcome = check_address_online(text, git=sync_git(starter, local or Local()))
+    return outcome, starter
+
+
+def test_an_empty_repository_at_the_address_is_said_to_exist_and_be_empty():
+    outcome, starter = address(out(0, ""))
+    assert outcome.kind == gitsync.ADDRESS_EMPTY and outcome.ok
+    assert outcome.text == "github.com answered: the repository exists and is empty."
+    tail = starter.calls[0]["argv"]
+    assert tail[tail.index("ls-remote"):] == ["ls-remote", "--heads", "--", URL]
+
+
+def test_a_repository_that_holds_commits_adds_the_amber_note():
+    outcome, _ = address(out(0, heads()))
+    assert outcome.kind == gitsync.ADDRESS_NOT_EMPTY and outcome.ok
+    assert outcome.text == "github.com answered: the repository exists and already holds commits."
+    assert outcome.note == (
+        "A repository that is not empty works only when it holds nothing but commits from Custom. Push is refused otherwise."
+    )
+
+
+def test_the_address_failures_are_the_rows_of_the_contract():
+    outcome, _ = address(out(128, "", ["fatal: could not read Username for 'https://github.com': terminal prompts disabled"]))
+    assert outcome.kind == gittexts.SIGN_IN and outcome.level == Severity.WARNING
+    assert outcome.text == (
+        "github.com asked for a sign-in. Git opens your browser to sign in the first time you push or pull; "
+        "this app never sees your password."
+    )
+    outcome, _ = address(out(128, "", ["fatal: repository 'https://github.com/o/r.git/' not found"]))
+    assert outcome.level == Severity.ERROR
+    assert outcome.text == "github.com says this repository does not exist, or you may not use it. Check the address."
+    outcome, _ = address(out(128, "", ["fatal: unable to access 'x': Could not resolve host: github.com"]))
+    assert outcome.text == "Could not reach github.com. Check your internet connection, then try again."
+
+
+def test_an_address_that_fails_the_form_check_starts_nothing_and_never_shows_the_secret():
+    for text in (USER_PASSWORD_URL, USER_ONLY_URL, "git" + "@" + "github.com:o/r.git", "ssh://github.com/o/r", ""):
+        outcome, starter = address(out(0, ""), text)
+        assert starter.calls == []
+        assert outcome.kind == gitsync.BAD_ADDRESS and outcome.level == Severity.ERROR
+        assert SECRET_WORD not in repr(outcome)
+
+
+def test_check_address_needs_the_sign_in_helper_and_saves_nothing():
+    local = Local()
+    local.set("config --get credential.helper", 1)
+    outcome, starter = address(out(0, ""), local=local)
+    assert outcome.kind == gitsync.NO_HELPER and starter.calls == []
+    # nothing was written: only reads reached Git's settings
+    assert all(call.startswith("config --get") or call.startswith("config --local --get") for call in local.calls)
+
+
+def test_check_address_is_cancelled_through_the_stop_flag():
+    starter = Recorder(out(None, "", [], cancelled=True))
+    outcome = check_address_online(URL, git=sync_git(starter, Local()), stop=lambda: True)
+    assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was saved."
+
+
+def test_preflight_is_what_push_and_pull_will_reuse():
+    ready = preflight(ROOT, sync_git(Recorder(), Local()))
+    assert isinstance(ready, gitsync.Prepared)
+    assert (ready.host, ready.branch, ready.url) == (HOST, "main", URL)
+    assert ready.custom == ROOT / "Custom"
