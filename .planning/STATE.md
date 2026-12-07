@@ -7,16 +7,16 @@ current_phase_name: Windows Installer and Release
 current_plan: 15
 status: executing
 stopped_at: Completed 21-14-PLAN.md
-last_updated: "2026-12-07T11:39:59.886Z"
+last_updated: "2026-12-07T11:40:48.430Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 37f9dc23086fd5baa82cd535cfb2dc9bee9d3e2b
+state_head: c03b4c03620d4cc70e2cad86ada792cbc150afc6
 progress:
-  total_phases: 8
+  total_phases: 9
   completed_phases: 7
   total_plans: 140
   completed_plans: 139
-  percent: 88
+  percent: 78
 ---
 
 # Project State
@@ -36,7 +36,7 @@ Total Plans in Phase: 15
 Status: Ready to execute
 Last activity: 2026-12-06 - Completed quick task 261206-if5: Drop the app folder Nuitka puts on PATH in the compiled app
 
-Progress: [█████████░] 88%
+Progress: [████████░░] 78%
 
 ## Performance Metrics
 
@@ -391,6 +391,10 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261201-iqn | Give the app its icon (window and taskbar) | 2026-12-01 | 66b4c22 | [261201-iqn-give-the-app-its-icon-window-and-taskbar](./quick/261201-iqn-give-the-app-its-icon-window-and-taskbar/) |
 | 261206-h3f | Accept MSVC 14.3 or newer in the Nuitka build (GitHub runner has MSVC 14.5) | 2026-12-06 | 1b5a83f | [261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-](./quick/261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-/) |
 | 261206-if5 | Drop the app folder Nuitka puts on PATH in the compiled app; selftest folder check sees 8.3 names | 2026-12-06 | 466cb69 | [261206-if5-drop-the-app-folder-from-path-in-the-com](./quick/261206-if5-drop-the-app-folder-from-path-in-the-com/) |
+
+### Roadmap Evolution
+
+- Phase 22 added: Correcting Parts and Git (Git menu, commit later, replace and delete a part, hand-test nits), found by the 21-14 hand test; built before the v3.0.0 release (plan 21-15 waits)
 
 ## Deferred Items
 

@@ -51,6 +51,7 @@ The phases follow the owner's fixed order, one phase per area. Phase 14 speeds u
 - [x] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged (completed 2026-12-04)
 - [x] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python (completed 2026-12-05)
 - [ ] **Phase 21: Windows Installer and Release** - Per-user NSIS installer with a Git check, built by one local command and on `v*` tags, attached to GitHub releases
+- [ ] **Phase 22: Correcting Parts and Git**
 
 ## Phase Details
 
@@ -568,3 +569,14 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Deferred at:** 2026-11-11 during /gsd-verify-work 12 session completion
 **Follow-ups:**
 - [ ] Test 4: Window stays live during a real kicad-cli rebuild (REV-04): Finishing strip, slow note and Cancel with a real rebuild; too fast to catch by hand, covered by automated tests. (deferred 2026-11-11)
+
+### Phase 22: Correcting Parts and Git
+
+**Goal:** A wrongly added part can be corrected inside the app, and the `Custom` repository can be handled without a terminal: a Git menu (Commit Changes... for every uncommitted file in `Custom`, also files left from earlier imports; Remote and Push/Pull; History; Git Name and Email), Import Part can replace a part that is already installed, and a part can be deleted from its library (its footprint and 3D model too when no other part uses them). Also the hand-test nits: count wording ("1 footprint library"), the "Custom branch: not available" line on a new collection, and a plain how-to in the "git does not know who you are" message.
+**Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
+**Requirements**: TBD
+**Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 22 to break down)
