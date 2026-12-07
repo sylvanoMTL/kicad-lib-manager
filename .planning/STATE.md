@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 9
+current_plan: 10
 status: executing
-stopped_at: Completed 22-08-PLAN.md
-last_updated: "2026-12-07T18:26:52.685Z"
+stopped_at: Completed 22-09-PLAN.md
+last_updated: "2026-12-07T19:01:10.462Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 8ee4058d1f782a08b1f5651288a93d7b4a2f0352
+state_head: f6ee89fb866e9515cbab2a0d4ca64c250e819025
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 147
+  completed_plans: 148
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 9
+Current Plan: 10
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -191,6 +191,7 @@ Progress: [████████░░] 78%
 | Phase 22 P06 | 55 min | 2 tasks | 9 files |
 | Phase 22 P07 | 60 min | 3 tasks | 12 files |
 | Phase 22 P08 | 55 min | 3 tasks | 16 files |
+| Phase 22 P09 | 65 min | 2 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -367,6 +368,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Delete Part (22-07): a library in a subfolder of Custom/Symbols is deleted from by its exact path, one outside Custom/Symbols is refused; a footprint or 3D model that cannot be read in full, or a link or junction on its path, keeps it
 - [Phase 22]: Delete Part (22-07): the users are asked again in applier.run_ops before_first_write, before the backup folder exists; every delete is backed up first and undone from the backup copy on any failure
 - [Phase 22]: Commit Changes (n): one Git state read off the GUI thread (gitstate.read_git_state) feeds the button and, through menu_states, the Git menu item; refreshed at every scan end, after the import, migration and Commit Changes windows close and after a folder switch; never on a timer or when the menu opens — D-03 and the UI-SPEC section 1 enabled rules: one rule list so the item and the button never disagree; a known zero count refuses until the next refresh point (Rescan), as the contract says
+- [Phase 22]: Replace Part: a footprint or 3D model another part uses is never changed; the new file is written beside it under the planner's free name, decided by usage.users_after(...).in_use so unreadable libraries count as users
+- [Phase 22]: InstallPlan.replace_skip=(library, part) marks a plan as a replace and is the skip of the last question; apply_plan asks users_after again over InstallPlan.sole_use before the backup folder is made
 
 ### Pending Todos
 
@@ -429,8 +432,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T18:26:48.957Z
-Stopped at: Completed 22-08-PLAN.md
+Last session: 2026-12-07T19:01:06.611Z
+Stopped at: Completed 22-09-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
