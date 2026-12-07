@@ -1958,7 +1958,7 @@ def test_the_git_page_has_a_remote_section_between_committing_and_history_in_pla
     assert labels.index("Committing your changes") < labels.index("Remote, push and pull") < labels.index("History")
     section = _section_text("git", "Remote, push and pull")
     for text in (
-        "A remote is a copy of Custom kept on GitHub", "Git → Remote...", "Nothing in that window contacts GitHub",
+        "A remote is a copy of Custom kept on GitHub", "Git → Remote...", "nothing in that window contacts GitHub by itself",
         "never creates, renames or deletes anything on GitHub", "an empty repository on GitHub", "no README",
         "https://github.com/owner/repository", "Save Remote", "None set yet", "says by itself whether there is something to do",
         "available only when pressing it would change something", "Remove Remote", "Keep Remote",
@@ -1971,3 +1971,21 @@ def test_the_git_page_has_a_remote_section_between_committing_and_history_in_pla
     assert "Remote..." in table and table.index("Remote...") < table.index("History...")
     assert "Remote... never waits" in table
     assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge", "token") if re.search(rf"\b{word}\b", section)]
+
+
+def test_the_git_page_explains_check_address_and_check_remote_in_plain_words():
+    """Plan 22-14: the Check Remote row, the Check Address and Check Remote paragraphs, the Create-it-empty sentence."""
+    section = _section_text("git", "Remote, push and pull")
+    for text in (
+        "Choose Private there if only you should see your parts", "Check Address", "saves nothing", "Cancel Check",
+        "Git → Check Remote", "you have 2 commits to push and 1 commit to pull", "It changes no file of Custom",
+        "only a press on Check Remote or Check Address does", "a browser window", "never asks for, sees or stores your password",
+        "after 15 seconds without an answer", "Cancel in the small window stops the step and changes nothing",
+        "was not made from Custom", "no sign-in helper",
+    ):
+        assert text in section, text
+    table = _page_text("git")
+    table = table[table.index("The Git menu"):table.index("Committing your changes")]
+    assert "Check Remote" in table and table.index("Check Remote") < table.index("Remote...")
+    assert "Check Remote never waits either" in table
+    assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge", "token", "credential") if re.search(rf"{word}", section)]

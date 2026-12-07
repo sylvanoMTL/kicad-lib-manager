@@ -410,7 +410,8 @@ Title `Remote - KiCad Library Manager`. Window-modal over the main window, minim
 │ Web address      [ https://github.com/owner/repository                    ]  │
 │                  Create an empty repository on GitHub        (link, LINK)    │
 │                  Create it empty: no README, no .gitignore, no licence.      │
-│                  Then paste its address here.                  (muted)       │
+│                  Choose Private there if only you should see your parts.     │
+│                                                                (muted)       │
 │ ✓ This is an https address.                                                  │
 │ ✓ GitHub answered: the repository exists and is empty.        (after a check)│
 │ If GitHub asks you to sign in, a browser window opens... (muted)             │
@@ -423,7 +424,7 @@ Form page, top to bottom, margins 16, spacing 8:
 1. Heading `Remote for Custom`; the `Help` tool button at the right (`F1`, Git page).
 2. Muted lead, wrapped: `A remote is a copy of Custom kept on GitHub, so your parts are saved off this computer. Push sends your commits to it; Pull brings back changes made on another computer.`
 3. `Current remote`: an `ElidedLabel` in Mono (`ElideMiddle`, tooltip the full address), or `None set yet` in `MUTED`. **Credentials are never shown:** a `user:password@` part of a stored address is cut out of the display, the tooltip and every log line (D-06).
-4. `Web address`: a `QLineEdit` (min height 28, accessible name `Web address`, clear button, placeholder `https://github.com/owner/repository`), prefilled with the current remote. Under it, left-aligned, a link `LinkLabel` (`LINK`, opens in the browser) `Create an empty repository on GitHub` to `https://github.com/new`, then one muted wrapped line `Create it empty: no README, no .gitignore, no licence. Then paste its address here.`
+4. `Web address`: a `QLineEdit` (min height 28, accessible name `Web address`, clear button, placeholder `https://github.com/owner/repository`), prefilled with the current remote. Under it, left-aligned, a link `LinkLabel` (`LINK`, opens in the browser) `Create an empty repository on GitHub` to `https://github.com/new`, then one muted wrapped line `Create it empty: no README, no .gitignore, no licence. Choose Private there if only you should see your parts.` (**wording changed after plan 22-13**, by the orchestrator, after looking at the window: the old second sentence `Then paste its address here.` is gone because the line under the box already says what to do next)
 5. **Check rows** (each starts with its glyph; Body; these form checks run as the text changes, never on the network):
    - `✓ This is an https address.` (accepted: `https://` + a host + a path; `.git` at the end is allowed).
    - `✖ Use an https:// address, for example https://github.com/owner/repository. Other kinds of address are not supported.` (anything else, including `git@...`, `ssh://`, a folder path).
