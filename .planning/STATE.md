@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 2
+current_plan: 3
 status: executing
-stopped_at: Completed 22-01-PLAN.md
-last_updated: "2026-12-07T14:41:49.384Z"
+stopped_at: Completed 22-02-PLAN.md
+last_updated: "2026-12-07T15:12:12.884Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 26ffaf1f784ee965c91ac2b3a2b9edf681b296c2
+state_head: bd10dcf3fb61b90dc501079e342090cc7b59d360
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 140
+  completed_plans: 141
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 2
+Current Plan: 3
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -184,6 +184,7 @@ Progress: [████████░░] 78%
 | Phase 21 P13 | 15min | 3 tasks | 9 files |
 | Phase 21 P14 | 3 days elapsed (owner waits) | 3 tasks | 0 files |
 | Phase 22 P01 | 28 min | 3 tasks | 16 files |
+| Phase 22 P02 | 29 min | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -348,6 +349,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 2026-12-07: hand test passed; Phase 22 (Git menu, commit later, replace and delete a part) is built before the v3.0.0 release, which waits in plan 21-15
 - [Phase 22]: 22-01: one sentence per Git text in gittexts.py (identity sentence shared word for word by the Commit step strip, the migration refusal and the log); probe_commit reads the branch before the busy and identity checks; a missing Git name and email is probe state no_identity
 - [Phase 22]: 22-01: counts.py is the one counting helper and tests/test_plain_language.py (BANNED, SCANNED) keeps Git jargon out of every scanned module; later plans extend SCANNED
+- [Phase 22]: Ties by library file only: parts whose changes are in one .kicad_sym are committed together, a footprint or 3D model two parts share ties nothing
+- [Phase 22]: A part owns only files git listed: its library file, the footprint its Footprint field names and that footprint's model; nothing is joined from link text
+- [Phase 22]: pending.py gives the CommitPlan with pending=True so the commit step reads status once; the proposed message is built whole by pending_message
 
 ### Pending Todos
 
@@ -409,8 +413,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T14:41:45.409Z
-Stopped at: Completed 22-01-PLAN.md
+Last session: 2026-12-07T15:12:09.021Z
+Stopped at: Completed 22-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
