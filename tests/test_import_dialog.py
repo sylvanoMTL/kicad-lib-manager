@@ -8,6 +8,7 @@ Everything is written into tmp_path copies; QSettings is redirected like test_ma
 import html
 import threading
 import time
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -460,9 +461,15 @@ def downloads(tmp_path):
     return folder
 
 
-def _zip_at(folder: Path, name: str, age_seconds: float) -> Path:
+_PART_MEMBERS = {"part.kicad_sym": b"(kicad_symbol_lib)", "part.kicad_mod": b"(footprint)"}
+
+
+def _zip_at(folder: Path, name: str, age_seconds: float, members: dict[str, bytes] | None = None) -> Path:
+    """A small real zip with this age; by default it holds a symbol and a footprint, so it is a part."""
     path = folder / name
-    path.write_bytes(b"PK")
+    with zipfile.ZipFile(path, "w") as zf:
+        for member, data in (_PART_MEMBERS if members is None else members).items():
+            zf.writestr(member, data)
     when = time.time() - age_seconds
     os.utime(path, (when, when))
     return path
@@ -491,7 +498,7 @@ def make_start_dialog(qtbot, start_layout, downloads, gates):
 
 
 def wait_offer(qtbot, dialog: ImportDialog) -> None:
-    qtbot.waitUntil(lambda: dialog._offer_label.isVisible(), timeout=30000)
+    qtbot.waitUntil(lambda: dialog._offer_label.isVisible() and not dialog._offer_looking, timeout=30000)
 
 
 def test_start_page_offers_newest_zip(qtbot, make_start_dialog, downloads):
@@ -500,10 +507,24 @@ def test_start_page_offers_newest_zip(qtbot, make_start_dialog, downloads):
     dialog = make_start_dialog()
     wait_offer(qtbot, dialog)
     # full_text: the offscreen test platform has no fonts, so the shown text may be elided
-    assert dialog._offer_label.full_text() == "Newest in Downloads: newer.zip (just now)"
+    assert dialog._offer_label.full_text() == "Newest part in Downloads: newer.zip (just now)"
     assert dialog._offer_label.toolTip() == str(newer)
+    assert dialog._offer_kinds_label.text() == "symbol, footprint"
     assert dialog._offer_open_btn.isVisible()
     assert dialog._offer_open_btn.isEnabled()
+
+
+def test_start_page_passes_over_a_newer_zip_that_is_no_part(qtbot, make_start_dialog, downloads):
+    part = _zip_at(downloads, "part.zip", 7200, {**_PART_MEMBERS, "part.step": b"model"})
+    _zip_at(downloads, "photos.zip", 60, {"holiday.jpg": b"j"})
+    _zip_at(downloads, "board.zip", 30, {**_PART_MEMBERS, "board.kicad_pro": b"{}"})
+    _zip_at(downloads, "model.zip", 10, {"m.step": b"m"})
+    dialog = make_start_dialog()
+    wait_offer(qtbot, dialog)
+    assert dialog._offer_label.full_text() == "Newest part in Downloads: part.zip (2 hours ago)"
+    assert dialog._offer_label.toolTip() == str(part)
+    assert dialog._offer_kinds_label.text() == "symbol, footprint, 3D model"
+    assert dialog._offer_open_btn.isVisible()
 
 
 def test_start_page_no_zip_message(qtbot, make_start_dialog, downloads):
@@ -512,6 +533,133 @@ def test_start_page_no_zip_message(qtbot, make_start_dialog, downloads):
     wait_offer(qtbot, dialog)
     assert dialog._offer_label.text() == "No .zip files found in your Downloads folder."
     assert not dialog._offer_open_btn.isVisible()
+
+
+def test_start_page_no_part_message_when_zips_are_no_part(qtbot, make_start_dialog, downloads):
+    _zip_at(downloads, "photos.zip", 60, {"holiday.jpg": b"j"})
+    _zip_at(downloads, "damaged.zip", 30, {})
+    (downloads / "broken.zip").write_bytes(b"not a zip at all")
+    dialog = make_start_dialog()
+    wait_offer(qtbot, dialog)
+    assert dialog._offer_label.text() == "No part package found in your Downloads folder."
+    assert dialog._offer_kinds_label.text().strip() == ""
+    assert not dialog._offer_open_btn.isVisible()
+    assert dialog._offer_path is None
+
+
+def test_start_page_says_it_is_looking_when_the_search_is_slow(qtbot, make_start_dialog, downloads, gates, monkeypatch):
+    _zip_at(downloads, "part.zip", 30)
+    monkeypatch.setattr(import_dialog_module, "_OFFER_LOOKING_MS", 20)
+
+    def gated_downloads():
+        gate = threading.Event()
+        gates.append(gate)
+        assert gate.wait(30)
+        return downloads
+
+    dialog = make_start_dialog(downloads_dir=gated_downloads)
+    qtbot.waitUntil(lambda: dialog._offer_looking, timeout=30000)
+    assert dialog._offer_row.isVisible()
+    assert dialog._offer_label.text() == "Looking for a part in your Downloads folder..."
+    assert not dialog._offer_open_btn.isVisible()
+    # Browse and a drop stay usable meanwhile
+    assert dialog._browse_btn.isEnabled() and dialog._browse_folder_btn.isEnabled()
+
+    gates[0].set()
+    wait_offer(qtbot, dialog)
+    assert dialog._offer_label.full_text().startswith("Newest part in Downloads: part.zip")
+    assert dialog._offer_open_btn.isVisible()
+
+
+def test_start_page_does_not_say_looking_when_the_search_is_quick(qtbot, make_start_dialog, downloads):
+    _zip_at(downloads, "part.zip", 30)
+    dialog = make_start_dialog()
+    wait_offer(qtbot, dialog)
+    assert not dialog._offer_looking
+    assert not dialog._offer_looking_timer.isActive()
+
+
+def test_a_late_answer_changes_no_opened_package(qtbot, make_start_dialog, downloads, gates):
+    _zip_at(downloads, "part.zip", 30)
+    opens: list[Path] = []
+
+    def recording_open(path, repo_root, progress=None):
+        opens.append(Path(path))
+        return fake_package(path)
+
+    def gated_downloads():
+        gate = threading.Event()
+        gates.append(gate)
+        assert gate.wait(30)
+        return downloads
+
+    dialog = make_start_dialog(
+        downloads_dir=gated_downloads, open_package=recording_open, detect_candidate=lambda package: (None, [])
+    )
+    qtbot.waitUntil(lambda: len(gates) == 1, timeout=30000)
+    picked = downloads.parent / "picked.zip"
+    picked.write_bytes(b"PK")
+    dialog.open_path(picked)
+    qtbot.waitUntil(lambda: opens == [picked] and dialog._open_worker is None, timeout=30000)
+    gates[0].set()
+    qtbot.waitUntil(lambda: dialog._offer_ready, timeout=30000)
+    qtbot.wait(150)
+    # the answer is only the offer: nothing was opened by it and the opened package is the one the user chose
+    assert opens == [picked]
+    assert dialog._offer_path == downloads / "part.zip"
+
+
+def test_closing_during_the_search_ends_it(qtbot, make_start_dialog, downloads, monkeypatch):
+    seen: list[bool] = []
+
+    def endless_search(folder, cancelled=None):
+        deadline = time.monotonic() + 30
+        while not cancelled() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        seen.append(cancelled())
+        return import_dialog_module.DownloadsOffer(None, 0.0, (), True)
+
+    monkeypatch.setattr(import_dialog_module, "newest_part_zip", endless_search)
+    dialog = make_start_dialog()
+    qtbot.waitUntil(lambda: dialog._offer_cancel is not None and any(w.isRunning() for w in dialog._workers), timeout=30000)
+    started = time.monotonic()
+    dialog.close()
+    qtbot.waitUntil(lambda: not dialog.isVisible(), timeout=10000)
+    assert seen == [True]
+    assert time.monotonic() - started < 10
+
+
+def test_cancelling_the_close_runs_the_search_again(qtbot, make_start_dialog, downloads, gates, monkeypatch):
+    part = _zip_at(downloads, "part.zip", 30)
+    calls: list[bool] = []
+    real_search = import_dialog_module.newest_part_zip
+
+    def held_search(folder, cancelled=None):
+        gate = threading.Event()
+        gates.append(gate)
+        assert gate.wait(30)
+        calls.append(cancelled())
+        return real_search(folder)
+
+    monkeypatch.setattr(import_dialog_module, "newest_part_zip", held_search)
+    dialog = make_start_dialog()
+    qtbot.waitUntil(lambda: len(gates) == 1, timeout=30000)
+    dialog.close()
+    assert dialog._finishing  # the close waits for the search, which is told to stop
+    dialog._on_finish_cancel()  # Cancel of that close: the dialog stays and looks again
+    qtbot.waitUntil(lambda: len(gates) == 2, timeout=30000)
+    gates[0].set()
+    gates[1].set()
+    wait_offer(qtbot, dialog)
+    qtbot.waitUntil(lambda: len(calls) == 2, timeout=30000)
+    assert sorted(calls) == [False, True]  # the first search was cancelled and its answer dropped, the second runs on
+    assert dialog._offer_path == part
+    assert dialog.isVisible()
+
+
+def test_default_downloads_folder_is_never_the_real_one(tmp_path):
+    # the suite redirects the Qt standard location, so a dialog built without downloads_dir reads no real folder
+    assert import_dialog_module.default_downloads_dir() is None
 
 
 def test_start_page_no_downloads_folder(qtbot, make_start_dialog):
@@ -558,9 +706,10 @@ def test_start_page_offer_elides_long_name_and_keeps_full_path(qtbot, make_start
     dialog = make_start_dialog()
     wait_offer(qtbot, dialog)
     shown = dialog._offer_label.text()
-    assert dialog._offer_label.full_text() == f"Newest in Downloads: {long_name} (3 days ago)"
+    assert dialog._offer_label.full_text() == f"Newest part in Downloads: {long_name} (3 days ago)"
     assert shown != dialog._offer_label.full_text()
-    assert shown.startswith("Newest in Downloads: ul")
+    # the offscreen platform draws wide glyphs, so only the name is elided: the prefix and the age stay whole
+    assert shown.startswith("Newest part in Downloads: ")
     assert shown.endswith(" (3 days ago)")
     assert "…" in shown
     assert dialog._offer_label.toolTip() == str(path)

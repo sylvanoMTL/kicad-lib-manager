@@ -149,15 +149,6 @@ def _list_zips(folder: Path) -> list[tuple[float, str, Path, bool]] | None:
     return found
 
 
-def newest_zip(folder: Path) -> tuple[Path, float] | None:
-    """The newest .zip directly in folder and its mtime (no part check); goes when the import window uses newest_part_zip."""
-    zips = _list_zips(folder)
-    if not zips:
-        return None
-    mtime, _name, path, _cloud = max(zips, key=lambda item: item[0])
-    return path, mtime
-
-
 def newest_part_zip(folder: Path, cancelled: Callable[[], bool] | None = None) -> DownloadsOffer:
     """The newest .zip directly in folder that holds a part (see holds_part), judged by its names alone.
 

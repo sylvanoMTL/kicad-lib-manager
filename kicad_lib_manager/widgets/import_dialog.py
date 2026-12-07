@@ -44,7 +44,7 @@ from ..importer.commit_step import (
 )
 from ..importer.content import ContentText, op_content, unchanged_content
 from ..importer.detect import detect_candidate
-from ..importer.downloads import age_text, newest_zip
+from ..importer.downloads import DownloadsOffer, age_text, newest_part_zip
 from ..importer.footprint_index import build_index, rank, rank_with_pads
 from ..importer.form import (
     FIELD_LABELS, FIELD_NAMES, TEXT_LABELS, TEXT_NAMES, UPDATING_REASON, FieldDefaults, FormStatus, FormValues,
@@ -123,6 +123,8 @@ _BUSY_DELAY_MS = 150  # the busy strip shows only if a rebuild takes longer than
 FINISHING_TEXT = "Finishing the preview..."  # public: the tests and the help page name the strip with this text
 SLOW_CLI_TEXT = "The KiCad command-line tool is slow to respond (it gives up after 60 s)"  # public, same reason
 _SLOW_NOTE_MS = 10_000  # the Finishing strip adds the slow note after this long (D-07)
+_OFFER_LOOKING_MS = 600  # the Downloads row says it is looking only when the search lasts longer than this
+_KIND_WORDS = {"symbol": "symbol", "footprint": "footprint", "model": "3D model"}  # what the offered zip holds
 _FAILURE_LINES = 6  # reason lines shown in the failure banner before its body scrolls
 _FAILED_RESTORED = "Install failed. Every file was restored."
 _FAILED_NOT_RESTORED = "Install failed and some files could not be restored."
@@ -772,8 +774,22 @@ class ImportDialog(QDialog):
         offer_lay = QHBoxLayout(self._offer_row)
         offer_lay.setContentsMargins(0, 0, 0, 0)
         offer_lay.setSpacing(8)
+        # The offer line and, under it, what the zip holds; the second line keeps its height so the row never changes size
+        self._offer_looking = False  # the lookup runs longer than a moment: the row says so
+        self._offer_cancel = threading.Event()  # set when the window closes: the lookup ends between two zips
+        self._offer_cancelled_by_close = False
+        self._offer_looking_timer = QTimer(self)
+        self._offer_looking_timer.setSingleShot(True)
+        self._offer_looking_timer.timeout.connect(self._show_offer_looking)
+        offer_text = QVBoxLayout()
+        offer_text.setContentsMargins(0, 0, 0, 0)
+        offer_text.setSpacing(2)
         self._offer_label = _OfferLabel()
-        offer_lay.addWidget(self._offer_label, 1)
+        offer_text.addWidget(self._offer_label)
+        self._offer_kinds_label = _OfferLabel()
+        self._offer_kinds_label.set_plain(" ")
+        offer_text.addWidget(self._offer_kinds_label)
+        offer_lay.addLayout(offer_text, 1)
         self._offer_open_btn = QPushButton("Open")
         self._offer_open_btn.clicked.connect(self._on_offer_open)
         offer_lay.addWidget(self._offer_open_btn)
@@ -1451,7 +1467,7 @@ class ImportDialog(QDialog):
 
     def _set_reading(self, reading: bool):
         self._reading_box.setVisible(reading)
-        self._offer_row.setVisible(not reading and self._offer_ready)
+        self._offer_row.setVisible(not reading and (self._offer_ready or self._offer_looking))
         self._browse_btn.setEnabled(not reading)
         self._browse_folder_btn.setEnabled(not reading)
         self._offer_open_btn.setEnabled(not reading)
@@ -1469,40 +1485,80 @@ class ImportDialog(QDialog):
             QTimer.singleShot(0, self._start_offer_lookup)
 
     def _start_offer_lookup(self):
+        """Look for the newest part in Downloads on a worker; the names of the zips are read, nothing is opened."""
         if self._closing:
             return
         core = self._core
+        event = threading.Event()
+        self._offer_cancel = event
+        self._offer_cancelled_by_close = False
 
         def task(progress):
             folder = core.downloads_dir()
-            return folder, (newest_zip(folder) if folder is not None else None)
+            offer = newest_part_zip(folder, cancelled=event.is_set) if folder is not None else None
+            return folder, offer
 
         worker = self._spawn(task)
-        worker.result.connect(lambda value, w=worker: self._on_offer_found(*value))
-        worker.failed.connect(lambda text, w=worker: self._on_offer_found(None, None))
+        worker.result.connect(lambda value, ev=event: self._on_offer_answer(ev, *value))
+        worker.failed.connect(lambda text, ev=event: self._on_offer_answer(ev, None, None))
         worker.start()
+        # a search that lasts longer than a moment says so; a quick one never flashes the line
+        self._offer_looking_timer.start(_OFFER_LOOKING_MS)
 
-    def _on_offer_found(self, folder: Path | None, newest: tuple[Path, float] | None):
+    def _on_offer_answer(self, event: threading.Event, folder: Path | None, offer: DownloadsOffer | None):
+        """The answer of one lookup; one that was cancelled or replaced by a newer lookup changes nothing."""
+        if event is not self._offer_cancel or event.is_set():
+            return
+        self._on_offer_found(folder, offer)
+
+    def _show_offer_looking(self):
+        """The lookup is slow: the row reads that it is looking, until the answer comes (Browse and a drop still work)."""
+        if self._closing or self._offer_ready:
+            return
+        self._offer_looking = True
+        self._offer_path = None
+        self._offer_open_btn.hide()
+        self._offer_label.setToolTip("")
+        self._offer_label.set_plain("Looking for a part in your Downloads folder...")
+        self._offer_label.setStyleSheet(f"color: {MUTED};")
+        self._offer_kinds_label.set_plain(" ")
+        self._offer_row.setVisible(self._open_worker is None)
+
+    def _cancel_offer_for_close(self):
+        """A close ends the search between two zips, so Finishing never waits for a long Downloads folder."""
+        if self._offer_ready:
+            return
+        self._offer_cancel.set()
+        self._offer_cancelled_by_close = True
+
+    def _on_offer_found(self, folder: Path | None, offer: DownloadsOffer | None):
         if self._closing:
             return
+        self._offer_looking_timer.stop()
+        self._offer_looking = False
         self._offer_ready = True
         self._offer_folder = folder
         self._offer_path = None
         self._offer_label.setToolTip("")
         self._offer_label.setStyleSheet("")
+        self._offer_kinds_label.set_plain(" ")
         self._offer_open_btn.hide()
         if folder is None:
             self._offer_label.set_plain("Downloads folder not found.")
-        elif newest is None:
-            self._offer_label.set_plain("No .zip files found in your Downloads folder.")
+        elif offer is None or offer.path is None:
+            if offer is not None and offer.any_zip:
+                self._offer_label.set_plain("No part package found in your Downloads folder.")
+            else:
+                self._offer_label.set_plain("No .zip files found in your Downloads folder.")
             self._offer_label.setStyleSheet(f"color: {MUTED};")
         else:
-            path, mtime = newest
-            self._offer_path = path
+            self._offer_path = offer.path
             self._offer_label.set_parts(
-                "Newest in Downloads: ", path.name, f" ({age_text(time.time() - mtime)})"
+                "Newest part in Downloads: ", offer.path.name, f" ({age_text(time.time() - offer.mtime)})"
             )
-            self._offer_label.setToolTip(str(path))
+            self._offer_label.setToolTip(str(offer.path))
+            self._offer_kinds_label.set_plain(", ".join(_KIND_WORDS[kind] for kind in offer.kinds))
+            self._offer_kinds_label.setStyleSheet(f"color: {MUTED};")
             self._offer_open_btn.show()
         self._offer_row.setVisible(self._open_worker is None)
 
@@ -1871,6 +1927,9 @@ class ImportDialog(QDialog):
             # probe's late result is dropped by the generation check.
             self._probe_cancelled_by_close = False
             self._start_probe(reprobe=True)
+        if kind == "close" and self._offer_cancelled_by_close:
+            # The close stopped the Downloads search: it runs again, the cancelled one's answer is dropped
+            self._start_offer_lookup()
 
     def _reset_edit_state(self):
         self._gen += 1
@@ -3636,6 +3695,8 @@ class ImportDialog(QDialog):
         """
         self._closing = True
         self._end_finishing()  # a pending Change or open is dropped and the wait cursor restored
+        self._offer_cancel.set()
+        self._offer_looking_timer.stop()
         for event in self._probe_cancels:
             event.set()
         atomic, self._atomic_dialog = self._atomic_dialog, None
@@ -3672,6 +3733,7 @@ class ImportDialog(QDialog):
         self._pending_kind = "close"
         self._pending = functools.partial(self._finish_close, r)
         self._cancel_probe_for_close()
+        self._cancel_offer_for_close()
         self._try_finish()
 
     def done(self, r: int):
@@ -3686,6 +3748,7 @@ class ImportDialog(QDialog):
             # Running workers are not joined on the GUI thread: Finishing, then the close by itself (D-06)
             self._enter_finishing("close", functools.partial(self._finish_close, r))
             self._cancel_probe_for_close()
+            self._cancel_offer_for_close()
             return
         self._finish_close(r)
 

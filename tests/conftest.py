@@ -570,6 +570,26 @@ def _isolated_addon_folder(_isolated_user_state, tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_downloads_folder(_isolated_user_state, monkeypatch):
+    """Keep the import window's Downloads offer away from the machine's real Downloads folder.
+
+    The Qt standard location behind default_downloads_dir is the Windows known-folder lookup, which USERPROFILE
+    does not protect, and the offer now reads the names inside the zips there. It answers no folder, so the
+    fallback <per-test home>/Downloads (absent) applies. A test's own downloads_dir or monkeypatch wins.
+    """
+    from PySide6.QtCore import QStandardPaths
+
+    real = QStandardPaths.standardLocations
+
+    def standard_locations(location):
+        if location == QStandardPaths.StandardLocation.DownloadLocation:
+            return []
+        return real(location)
+
+    monkeypatch.setattr(QStandardPaths, "standardLocations", staticmethod(standard_locations))
+
+
+@pytest.fixture(autouse=True)
 def _scratch_switch_reset(_isolated_user_state):
     """Clear the scratch switch (D-35) before and after every test and put back what a start with it changed.
 

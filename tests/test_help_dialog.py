@@ -201,6 +201,15 @@ def _page_text(key: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+def test_help_import_start_says_the_downloads_offer_is_a_part(qtbot):
+    page = _page_text("importing")
+    assert (
+        "The newest zip in your Downloads folder that holds a symbol and a footprint is offered, with what it holds; "
+        "other zips are passed over, and the offered one is never opened by itself. Browse zip... takes any zip."
+    ) in page
+    assert "The newest zip in your Downloads folder is offered" not in page
+
+
 def test_help_import_page_matches_finished_flow(qtbot, tmp_path):
     page = _page_text("importing")
 
