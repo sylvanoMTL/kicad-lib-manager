@@ -231,6 +231,8 @@ _KICAD_PATH_TITLE = "Set KiCad Footprint Path"
 # Git > Commit Changes... (Phase 22, GIT-01): the title of the dialog of a trigger that arrives while the item is disabled
 # (its tips and the busy sentences come from gitstate.menu_states, the one rule list of the item and the button)
 _COMMIT_TITLE = "Commit Changes"
+# Git > Pull (plan 22-16): the title of the dialog of a trigger that arrives while the item is disabled
+_PULL_TITLE = "Pull"
 # The log line of a scan request that arrives while a scan runs
 _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 # The log line of an action that needs a scan result before the first scan ended
@@ -627,6 +629,11 @@ class MainWindow(QMainWindow):
         self._sync_dialog: GitStepDialog | None = None
         self._sync_counts: SyncCounts | None = None
         self._sync_counts_remote: str | None = None
+        # A change of Custom from outside (a Pull) wants Custom read again (_rescan_own): what waits for the running scan,
+        # and what runs when the read ends (the callbacks are called once, in order)
+        self._own_rescan_waiting = False
+        self._own_rescan_started = False
+        self._own_rescan_done: list = []
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -910,6 +917,13 @@ class MainWindow(QMainWindow):
         self._act_push.setStatusTip(gitstate.PUSH_TIP.format(host="the remote"))
         self._act_push.triggered.connect(lambda: self._open_push())
         git_menu.addAction(self._act_push)
+        # Pull brings the remote's commits into Custom when only the remote has news, only after a press on it (D-08); it
+        # writes files of Custom, so it follows the busy rules 4 to 7 as Commit Changes does (plans 22-16 and 22-17)
+        self._act_pull = QAction(gitstate.PULL_ITEM_TEXT, self)
+        self._act_pull.setToolTip(gitstate.PULL_TIP.format(host="the remote"))
+        self._act_pull.setStatusTip(gitstate.PULL_TIP.format(host="the remote"))
+        self._act_pull.triggered.connect(lambda: self._open_pull())
+        git_menu.addAction(self._act_pull)
         # Remote... links Custom to a copy on GitHub: local and instant, rules 1 to 3 only, no busy rule, no shortcut
         self._act_remote = QAction(gitstate.REMOTE_ITEM_TEXT, self)
         self._act_remote.setToolTip(gitstate.REMOTE_NONE_TIP)
@@ -2140,6 +2154,21 @@ class MainWindow(QMainWindow):
         self._worker.error.connect(self._on_scan_error)
         self._worker.start()
 
+    def _rescan_own(self, on_done=None):
+        """Custom changed on disk without the import, migration or catalog steps (a Pull; later a delete): read it again.
+
+        Runs the quiet scan the migration uses (no Loading Libraries window), which keeps the ticks. While a scan is
+        running the read starts when it ends. on_done is called once, after the read ended, whatever its result; every
+        end of this read counts again what Custom holds that is not committed (_finish_scan).
+        """
+        if on_done is not None:
+            self._own_rescan_done.append(on_done)
+        if self._worker is not None:
+            self._own_rescan_waiting = True  # _finish_scan starts it when the running scan ends
+            return
+        self._own_rescan_started = True
+        self._start_scan(show_progress=False)
+
     def _on_scan_progress(self, message: str, percentage: int):
         if self._progress is not None:
             self._progress.set_progress(message, min(percentage, 99))
@@ -2243,6 +2272,11 @@ class MainWindow(QMainWindow):
         if self._pending_migration and not self._migration_scan_started:
             # A migration committed while an unrelated scan ran; scan again now, quietly
             self._start_scan(show_progress=False)
+        if self._own_rescan_waiting and self._worker is None:
+            # A Pull changed Custom while another scan ran; read it again now, quietly
+            self._own_rescan_waiting = False
+            self._own_rescan_started = True
+            self._start_scan(show_progress=False)
         if self._worker is None:
             # Only when nothing above started a fresh scan; otherwise _set_scan_running(True)
             # already disabled the action again and this would wrongly re-enable it
@@ -2260,6 +2294,10 @@ class MainWindow(QMainWindow):
         # at its own end
         if self._worker is None:
             self._refresh_git_state()
+            self._own_rescan_started = False
+            done, self._own_rescan_done = self._own_rescan_done, []
+            for callback in done:
+                callback()
 
     def _offer_path_vars_after_switch(self):
         """Ask the existing path-variable question once the scan of a switch has ended (ROOT-10).
@@ -2948,7 +2986,17 @@ class MainWindow(QMainWindow):
             return gitstate.BUSY_MIGRATION
         if self._catalog_busy():
             return gitstate.BUSY_CATALOG
+        sync = self._sync_dialog
+        if sync is not None and sync.action == gittexts.STEP_PULL and sync.is_running():
+            return gitstate.BUSY_PULL  # the files of Custom are being brought up to date
         return None
+
+    def _pull_busy_reason(self) -> str | None:
+        """Why Pull must wait: the four busy sentences, a running pull, or the Commit Changes window being open."""
+        reason = self._git_busy_reason()
+        if reason is None and self._commit_changes_dialog is not None:
+            return gitstate.BUSY_COMMIT
+        return reason
 
     def _commit_changes_refusal(self) -> str | None:
         """Why Commit Changes cannot open right now: the tip the rule list gives its item when it is disabled, or None."""
@@ -3050,9 +3098,23 @@ class MainWindow(QMainWindow):
         counts = self._sync_counts
         self._open_sync_step(gitstate.PUSH, "push", count=counts.ahead if counts is not None and counts.ahead > 0 else None)
 
+    def _open_pull(self):
+        """Open the Pull step window and bring the remote's commits into Custom (D-08: only here).
+
+        A press while the item is disabled (a test, a stale trigger) is refused with an information dialog titled Pull
+        whose sentence is the item's tip and the log line (UI-SPEC section 1).
+        """
+        self._open_sync_step(gitstate.PULL, "pull", count=None)
+
     def _open_sync_step(self, key: str, action: str, *, count: int | None):
-        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason(), counts=self._sync_counts)[key]
+        item = gitstate.menu_states(self._git_state, busy=self._pull_busy_reason(), counts=self._sync_counts)[key]
         if not item.enabled:
+            if key == gitstate.PULL and self._sync_dialog is not None:
+                self._sync_dialog.raise_()  # a step window is already open (the running pull makes the item wait): show it
+                self._sync_dialog.activateWindow()
+            elif key == gitstate.PULL:
+                self._log.log(item.tip, "info")
+                self._notify(_PULL_TITLE, [item.tip], "info")
             return
         if self._sync_dialog is not None:
             self._sync_dialog.raise_()
@@ -3084,18 +3146,35 @@ class MainWindow(QMainWindow):
         else:
             level = "info"
         self._log.log(outcome.text, level)
+        sync = self._sync_dialog
+        is_pull = outcome.kind in gitsync.PULL_KINDS or (sync is not None and sync.action == gittexts.STEP_PULL)
         if getattr(outcome, "uncertain", False):
             self._drop_sync_counts()
             self._refresh_git_controls()
             return
+        # An answer that learned both counts (a check, a good push or pull, a refusal that asked the remote) keeps them
         has_counts = outcome.ahead is not None and outcome.behind is not None
-        if has_counts and (outcome.ok or outcome.kind == gittexts.REJECTED_NEWS):
+        if has_counts:
             self._sync_counts = SyncCounts(outcome.host, outcome.branch, outcome.tip, outcome.ahead, outcome.behind)
             state = self._git_state
             self._sync_counts_remote = state.remote if state is not None else None
             self._refresh_git_controls()
             if outcome.ok:
                 self.statusBar().showMessage(outcome.text, 5000)
+        if is_pull:
+            self._after_pull(outcome)
+
+    def _after_pull(self, outcome):
+        """A Pull ended, whatever its outcome (UI-SPEC section 2): read again what Custom holds that is not committed.
+
+        When files of Custom changed (a good update, or one that stopped after writing some) Custom is read again quietly
+        first, so the trees show the new parts with the ticks kept; its end counts again. Nothing is read again for a
+        refusal that wrote nothing, and nothing here contacts the remote.
+        """
+        if outcome.kind == gitsync.UPDATE_FAILED or (outcome.kind == gitsync.PULLED and outcome.files):
+            self._rescan_own()  # its end counts again what Custom holds that is not committed
+        else:
+            self._refresh_git_state()
 
     def _on_sync_closed(self):
         self._sync_dialog = None
@@ -4539,6 +4618,11 @@ class MainWindow(QMainWindow):
         self._act_push.setEnabled(push.enabled)
         self._act_push.setToolTip(push.tip)
         self._act_push.setStatusTip(push.tip)
+        pull = gitstate.menu_states(state, busy=self._pull_busy_reason(), counts=self._sync_counts)[gitstate.PULL]
+        self._act_pull.setText(pull.text)
+        self._act_pull.setEnabled(pull.enabled)
+        self._act_pull.setToolTip(pull.tip)
+        self._act_pull.setStatusTip(pull.tip)
         history =gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
         self._act_history.setText(history.text)
         self._act_history.setEnabled(history.enabled)

@@ -124,7 +124,7 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "push", "remote", "history", "git_identity"}
+    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "push", "pull", "remote", "history", "git_identity"}
 
 
 # -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
@@ -521,6 +521,79 @@ def test_the_host_of_a_count_is_used_when_the_state_names_none():
 def test_a_zero_count_never_shows_in_the_text():
     assert gitstate.push_text(0) == "&Push" and gitstate.push_text(None) == "&Push"
     assert gitstate.push_text(3) == "&Push (3 commits)"
+
+
+# -- Git > Pull: rules 1 to 3, the busy rules 4 to 7, 9, 10 and 11 (plan 22-16) ----------------------------------------------
+
+
+def pull_item(given, counts=None, busy=None):
+    return menu_states(given, busy=busy, counts=counts)[gitstate.PULL]
+
+
+def test_pull_before_any_check_is_plain_and_enabled():
+    tip = "Bring changes from github.com into Custom. Only clean updates are applied."
+    assert pull_item(with_remote()) == gitstate.ItemState("Pu&ll", True, tip)
+    assert pull_item(None).tip == tip.replace("github.com", "the remote")
+
+
+@pytest.mark.parametrize(
+    ("behind", "text", "tip"),
+    [
+        (1, "Pu&ll (1 commit)", "Bring 1 new commit from github.com into Custom. Only clean updates are applied."),
+        (3, "Pu&ll (3 commits)", "Bring 3 new commits from github.com into Custom. Only clean updates are applied."),
+    ],
+)
+def test_pull_after_a_check_with_news_names_how_many(behind, text, tip):
+    assert pull_item(with_remote(), counts_of(0, behind)) == gitstate.ItemState(text, True, tip)
+
+
+def test_both_sides_having_news_keeps_pull_enabled_and_push_waits():
+    assert pull_item(with_remote(), counts_of(2, 1)).enabled
+    assert pull_item(with_remote(), counts_of(2, 1)).text == "Pu&ll (1 commit)"
+
+
+@pytest.mark.parametrize("ahead", [0, 2])
+def test_pull_is_plain_and_disabled_when_a_check_found_nothing_to_bring(ahead):
+    got = pull_item(with_remote(), counts_of(ahead, 0))
+    assert got == gitstate.ItemState("Pu&ll", False, "Nothing to pull: Custom already has everything from github.com.")
+
+
+def test_pull_follows_rules_1_to_3_then_the_busy_rules_then_9_and_10_in_order():
+    assert pull_item(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    old = pull_item(with_remote(version=(2, 31, 1)))
+    assert not old.enabled and "Git 2.32 or newer; Git 2.31.1 was found" in old.tip
+    assert pull_item(with_remote(version=(2, 32))).enabled
+    refused = pull_item(GitState(True, CHECKED, False, None, False, 0, 0, "github.com/o/r", "github.com"))
+    assert refused.tip == gitstate.NOT_A_REPOSITORY_TIP  # rule 3 before the busy rules
+    assert pull_item(with_remote(), busy=gitstate.BUSY_SCAN).tip == gitstate.BUSY_SCAN
+    assert pull_item(state(1), busy=gitstate.BUSY_SCAN).tip == gitstate.BUSY_SCAN  # busy before rule 9
+    assert pull_item(state(1)).tip == gitstate.NO_REMOTE_TIP  # rule 9
+    assert pull_item(with_remote(no_commits=True)).tip == gitstate.NO_COMMITS_TIP  # rule 10
+    assert not pull_item(state(1), counts_of(0, 3)).enabled  # rule 9 wins over a kept count
+    assert pull_item(with_remote(no_commits=True), counts_of(0, 3)).tip == gitstate.NO_COMMITS_TIP
+
+
+@pytest.mark.parametrize(
+    "busy",
+    [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG, gitstate.BUSY_PULL,
+     gitstate.BUSY_COMMIT],
+)
+def test_pull_waits_for_every_busy_reason_with_its_sentence(busy):
+    assert pull_item(with_remote(), counts_of(0, 2), busy=busy) == gitstate.ItemState("Pu&ll", False, busy)
+
+
+def test_the_two_busy_sentences_only_pull_knows():
+    assert gitstate.BUSY_PULL == "Wait for the pull to finish."
+    assert gitstate.BUSY_COMMIT == "Close the Commit Changes window first."
+
+
+def test_a_count_of_another_branch_is_never_shown_for_pull_either():
+    assert pull_item(with_remote(), counts_of(0, 5, branch="parts")) == pull_item(with_remote())
+
+
+def test_a_zero_count_never_shows_in_the_pull_text():
+    assert gitstate.pull_text(0) == "Pu&ll" and gitstate.pull_text(None) == "Pu&ll"
+    assert gitstate.pull_text(1) == "Pu&ll (1 commit)"
 
 
 # -- the count after a commit: from the answer last read, with no network call ---------------------------------------------

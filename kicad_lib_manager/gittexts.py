@@ -6,7 +6,7 @@ the migration's refusal line, the Commit Changes window and the log all read the
 sentence has one source. Qt-free and free of Git calls: pure text (it imports only the counting helper).
 """
 
-from .counts import plural
+from .counts import names, plural
 
 IDENTITY_UNKNOWN = (
     "Git does not know your name and email, so it cannot sign the commit. "
@@ -306,6 +306,60 @@ def push_cancelled_unknown(host: str) -> str:
         f"Cancelled while your commits were being sent, so it is not known whether {host} received them. "
         f"Press Git > Check Remote to see what {host} has."
     )
+
+
+# Pull (plan 22-16, UI-SPEC sections 4 and 4b): an update changes files of Custom, so every refusal says what was not
+# changed and what to do next
+PULL_CANCELLED = "Cancelled. Nothing was changed."
+PULL_UPDATING = "Updating the files of Custom..."
+UPDATE_NOT_STOPPABLE = "The update cannot be stopped halfway."  # the tip of the disabled Cancel
+FILES_SHOWN = 5  # a sentence names at most this many files, then `and {k} more`
+
+
+def pulled(host: str, commits: int, files: int) -> str:
+    """`Pulled 1 commit from github.com. 3 files changed in Custom.`"""
+    return f"Pulled {plural(commits, 'commit')} from {host}. {plural(files, 'file')} changed in Custom."
+
+
+def nothing_to_pull(host: str) -> str:
+    return f"Nothing to pull: Custom already has everything from {host}."
+
+
+def pull_both_sides(host: str) -> str:
+    """Both Custom and the remote have news: until the update that brings them together exists, nothing is changed."""
+    return (
+        f"Both Custom and {host} have new commits, and this version of the app cannot bring them together yet. "
+        "Nothing was changed."
+    )
+
+
+def pull_uncommitted(files) -> str:
+    """Files with changes that are not committed lie where the update would write (UI-SPEC section 4)."""
+    return (
+        "Nothing was changed. These files have changes that are not committed, and the update would overwrite them: "
+        f"{names(list(files), FILES_SHOWN)}. Commit them first (Git > Commit Changes...), then pull."
+    )
+
+
+def pull_in_use(files) -> str:
+    """A file the update has to replace is held open by another program (checked before anything is written)."""
+    files = list(files)
+    if len(files) == 1:
+        return (
+            f"Nothing was changed. {files[0]} is in use by another program, so the update cannot replace it. "
+            "Close the program that has it open (KiCad, for example), then pull again."
+        )
+    return (
+        "Nothing was changed. These files are in use by another program, so the update cannot replace them: "
+        f"{names(files, FILES_SHOWN)}. Close the programs that have them open (KiCad, for example), then pull again."
+    )
+
+
+PULL_FAILED_UNCHANGED = "Git could not finish the update. Nothing was changed. Press Show to see what Git said, then try again."
+PULL_FAILED_CHANGED = (
+    "Git could not finish the update, and some files of Custom may have been changed. "
+    "Press Show to see what Git said, and look at Git > Commit Changes... before you go on."
+)
 
 
 # The network check row of the Remote window (Check Address)

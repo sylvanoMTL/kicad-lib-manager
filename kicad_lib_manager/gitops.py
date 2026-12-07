@@ -491,6 +491,71 @@ def log_range(ctx: GitContext, repo: Path, old: str, new: str) -> list[tuple[str
     return pairs
 
 
+def merge_base(ctx: GitContext, repo: Path, a: str, b: str) -> str | None | Issue:
+    """The full id of the newest commit a and b both hold; None when their histories share nothing (Pull's analysis).
+
+    `merge-base` exits 1 with no output for two histories that never met; any other failure is an Issue, so a caller
+    never reads "unreadable" as "unrelated". Read-only.
+    """
+    run = run_git(ctx, repo, "merge-base", a, b)
+    if isinstance(run, Issue):
+        return run
+    found = run.stdout.strip()
+    if run.returncode == 1 and not found:
+        return None
+    if run.returncode != 0 or not _SHA_RE.fullmatch(found):
+        return Issue(Severity.ERROR, "git.failed", f"git merge-base failed (git exit {run.returncode})\n{run.output}")
+    return found
+
+
+def ahead_behind(ctx: GitContext, repo: Path, a: str, b: str) -> tuple[int, int] | None:
+    """(commits only a has, commits only b has) from `rev-list --left-right --count a...b`; None when git cannot count."""
+    run = run_git(ctx, repo, "rev-list", "--left-right", "--count", f"{a}...{b}", "--")
+    if not _ok(run):
+        return None
+    parts = run.stdout.split()
+    try:
+        return int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def changed_between(ctx: GitContext, repo: Path, old: str, new: str) -> list[tuple[str, str]] | Issue:
+    """(status letter, path) of every file that differs between the commits old and new, in git's path order.
+
+    One entry per path with no rename detection (a rename is a deleted and an added path), NUL-separated and unquoted
+    (`diff-tree -r --no-renames --name-status -z`). The letters are A (added), M (changed), D (deleted) and T (type
+    changed). Read-only; Pull's overlap test and its check of the files in the way read this.
+    """
+    run = run_git(ctx, repo, "diff-tree", "-r", "--no-renames", "--name-status", "-z", old, new, "--")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git diff-tree failed (git exit {run.returncode})\n{run.output}")
+    fields = run.raw.decode("utf-8", errors="replace").split("\0")
+    changes = []
+    for index in range(0, len(fields) - 1, 2):  # a status letter, then the path
+        letter, path = fields[index], fields[index + 1]
+        if letter and path:
+            changes.append((letter[0], path))
+    return changes
+
+
+def unmerged_paths(ctx: GitContext, repo: Path) -> list[str] | Issue:
+    """The paths git lists as unmerged (a conflict in the index), each once, sorted; empty when the index is clean."""
+    run = run_git(ctx, repo, "ls-files", "-u", "-z")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git ls-files failed (git exit {run.returncode})\n{run.output}")
+    paths = set()
+    for entry in run.raw.decode("utf-8", errors="replace").split("\0"):
+        _meta, tab, path = entry.partition("\t")  # `<mode> <id> <stage>\t<path>`
+        if tab and path:
+            paths.add(path)
+    return sorted(paths)
+
+
 def upstream_ahead(ctx: GitContext, repo: Path) -> tuple[str, int] | None:
     """(upstream name, commits HEAD is ahead of it according to the local tracking ref); None without an upstream."""
     name = run_git(ctx, repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")

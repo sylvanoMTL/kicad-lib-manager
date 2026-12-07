@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -567,3 +568,91 @@ def sync_git():
     from kicad_lib_manager.gitsync import SyncGit
 
     return SyncGit(Path(GIT), allow_file=True)
+
+
+# -- another computer (Phase 22-16): a second working copy of the linked remote, for the commits a Pull brings --------------
+
+
+class SecondClone:
+    """Another working copy of a bare remote: it adds, changes and deletes files, commits and sends them (slow tests only)."""
+
+    def __init__(self, repos: GitRepos, folder: Path, branch: str):
+        self.repos = repos
+        self.folder = folder
+        self.branch = branch
+
+    def write(self, rel: str, data: bytes | str) -> None:
+        path = self.folder / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+
+    def delete(self, rel: str) -> None:
+        (self.folder / rel).unlink()
+
+    def commit(self, message: str) -> str:
+        """Commit everything that changed (added, changed, deleted) and return the full commit id."""
+        self.repos.git(self.folder, "add", "-A")
+        self.repos.git(self.folder, "commit", "-m", message)
+        return self.tip()
+
+    def push(self) -> None:
+        self.repos.git(self.folder, "push", "origin", f"HEAD:{self.branch}")
+
+    def tip(self) -> str:
+        return self.repos.git(self.folder, "rev-parse", "HEAD").strip()
+
+    def change(self, files: Mapping[str, bytes | str] | None = None, *, delete=(), message: str = "Remote change") -> str:
+        """Write `files`, delete `delete`, commit and send them in one go; returns the new commit id."""
+        for rel, data in (files or {}).items():
+            self.write(rel, data)
+        for rel in delete:
+            self.delete(rel)
+        sha = self.commit(message)
+        self.push()
+        return sha
+
+
+def second_clone(repos: GitRepos, bare: Path, *, name: str = "second_clone", branch: str = "main") -> SecondClone:
+    """Clone the linked remote `bare` (make_remote_for's return value) into the test folder as another computer's copy."""
+    _require_slow()
+    folder = repos.root / name
+    repos.git(repos.root, "clone", str(bare), str(folder))
+    _local_config(repos, folder, False)
+    repos.git(folder, "checkout", "-B", branch, f"origin/{branch}")
+    return SecondClone(repos, folder, branch)
+
+
+@contextmanager
+def locked_file(path: Path):
+    """Hold a file open without sharing, so no other process can write, replace or delete it while the block runs.
+
+    Windows: CreateFileW with a share mode of 0 (the way a program that has the file open exclusively holds it); the
+    open for writing a Pull tries first then fails, and so would Git's own replacing. Elsewhere there is no such lock,
+    so the file's folder is made read-only instead (a write into it, and a delete, fail).
+    """
+    path = Path(path)
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        generic_read_write, open_existing, normal = 0xC0000000, 3, 0x80
+        handle = kernel.CreateFileW(str(path), generic_read_write, 0, None, open_existing, normal, None)
+        if handle in (None, wintypes.HANDLE(-1).value):
+            raise OSError(ctypes.get_last_error(), f"could not lock {path}")
+        try:
+            yield path
+        finally:
+            kernel.CloseHandle(handle)
+    else:
+        folder = path.parent
+        mode = folder.stat().st_mode
+        folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        try:
+            yield path
+        finally:
+            folder.chmod(mode)

@@ -5,7 +5,10 @@ a fake starter, and every refusal proves the starter was never called. The real 
 repositories is proven in tests/test_gitsync_git.py (slow).
 """
 
+import stat
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from syncfixtures import (
@@ -890,3 +893,297 @@ def test_every_push_sentence_names_what_to_do_next_or_what_is_certain():
         text = gittexts.network_failure(key, "push", HOST, "main")
         assert "Nothing was sent." in text and HOST in text or key == gittexts.PRIVATE_EMAIL
         assert any(word in text for word in ("Use Git >", "Open Git >", "Change the protection", "Press Show"))
+
+
+# -- Pull (plan 22-16): the apply list, the decisions before a file is written, the sentences -----------------------------
+
+PULL_HEAD_LINE = f"{OTHER_SHA}\trefs/heads/main\n"
+DIFF_KEY = "diff-tree -r --no-renames --name-status -z HEAD " + OTHER_SHA + " --"
+STATUS_KEY = "status --porcelain=v1 -z --untracked-files=all --no-renames"
+MERGE_KEY = f"merge --ff-only {OTHER_SHA}"
+
+
+class Pulling(Local):
+    """The local reads of a healthy Custom that is behind the remote by `behind` commits; `merge` moves HEAD (or fails).
+
+    The first status answer is `status`; the ones after the merge ran are `status_after` when it is given.
+    """
+
+    def __init__(self, *, ahead=0, behind=2, changes="M\0Symbols/A.kicad_sym\0A\0Symbols/B.kicad_sym\0", status="",
+                 merge=(0, ""), moves=True, status_after=None):
+        super().__init__()
+        self.moves = moves
+        self.merged = False
+        self.status_after = status_after
+        self.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 0, OTHER_SHA + "\n")
+        self.set(f"merge-base HEAD {OTHER_SHA}", 0, SHA + "\n")
+        self.set(f"rev-list --left-right --count HEAD...{OTHER_SHA} --", 0, f"{ahead}\t{behind}\n")
+        self.set(DIFF_KEY, 0, changes)
+        self.set(STATUS_KEY, 0, status)
+        self.set("ls-files -u -z", 0, "")
+        self.set(MERGE_KEY, *merge)
+
+    def __call__(self, argv, **kwargs):
+        key = " ".join(argv[argv.index("-C") + 2:])
+        if key == MERGE_KEY:
+            self.merged = True
+            if self.moves:
+                self.set("rev-parse -q --verify HEAD", 0, OTHER_SHA + "\n")
+        elif key == STATUS_KEY and self.merged and self.status_after is not None:
+            self.set(STATUS_KEY, 0, self.status_after)
+        return super().__call__(argv, **kwargs)
+
+
+def pulling(local=None, *, listing=None, **kwargs):
+    local = local or Pulling(**kwargs)
+    starter = Recorder(listing or out(0, PULL_HEAD_LINE))
+    return sync_git(starter, local), starter, local
+
+
+def run_pull(local=None, **kwargs):
+    stop = kwargs.pop("stop", None)
+    on_apply = kwargs.pop("on_apply", None)
+    on_step = kwargs.pop("on_step", None)
+    git, starter, local = pulling(local, **kwargs)
+    return gitsync.pull(ROOT, git=git, stop=stop, on_apply=on_apply, on_step=on_step), starter, local
+
+
+def test_the_apply_list_is_exactly_merge_and_checkout_and_anything_else_raises_before_a_start():
+    assert gitsync.APPLY_SUBCOMMANDS == {"merge", "checkout"}
+    local = Local()
+    for sub in ("pull", "reset", "update-ref", "clean", "stash", "rebase", "commit", "fetch", "push", "add", ""):
+        with pytest.raises(ValueError):
+            gitsync._apply(sync_git(Recorder(), local), sub, [], repo=ROOT)
+    assert local.calls == []
+
+
+def test_the_move_forward_is_one_merge_of_the_full_id_with_the_apply_policy():
+    argv = gitsync._apply_argv(sync_git(), "merge", ["--ff-only", OTHER_SHA], ROOT)
+    assert argv == [
+        "git-under-test", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
+        "-c", "core.quotepath=false", "-c", "merge.autoStash=false", "-C", str(ROOT), "merge", "--ff-only", OTHER_SHA,
+    ]
+    assert not [word for word in argv if "network" in word or word.startswith(("protocol.", "credential."))]
+
+
+def test_a_pull_moves_forward_with_one_merge_call_and_tells_the_window_right_before_it():
+    told = []
+    local = Pulling()
+    outcome, starter, local = run_pull(local, on_apply=lambda: told.append(list(local.calls)))
+    assert outcome.kind == gitsync.PULLED and outcome.ok and outcome.level == Severity.SUCCESS
+    assert outcome.text == "Pulled 2 commits from github.com. 2 files changed in Custom."
+    assert outcome.files == ("Symbols/A.kicad_sym", "Symbols/B.kicad_sym")
+    assert (outcome.ahead, outcome.behind, outcome.tip, outcome.host, outcome.branch) == (0, 0, OTHER_SHA, HOST, "main")
+    assert local.calls.count(MERGE_KEY) == 1
+    assert len(told) == 1 and MERGE_KEY not in told[0]  # told before the first write
+    subs = [call["argv"][call["argv"].index("-C") + 2] for call in starter.calls]
+    assert subs == ["ls-remote"]  # the remote's newest commit was known: no fetch, and no network call for the update
+
+
+def test_the_remotes_newest_commit_is_fetched_when_it_is_not_known_here():
+    local = Pulling()
+    local.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 1, "")  # not known here, and still not after the fetch
+    git, starter, local = pulling(local)
+    starter.answers = [out(0, PULL_HEAD_LINE), out(0)]
+    outcome = gitsync.pull(ROOT, git=git)
+    subs = [call["argv"][call["argv"].index("-C") + 2] for call in starter.calls]
+    assert subs == ["ls-remote", "fetch"]
+    assert outcome.kind == gittexts.OTHER_FAILURE and not outcome.ok  # the commit never arrived
+    assert local.calls.count(MERGE_KEY) == 0  # a commit that did not arrive is never merged
+
+
+def test_nothing_to_pull_when_the_remote_has_nothing_new_and_no_merge_runs():
+    outcome, _starter, local = run_pull(ahead=2, behind=0)
+    assert outcome.kind == gitsync.NOTHING_TO_PULL and outcome.ok
+    assert outcome.text == "Nothing to pull: Custom already has everything from github.com."
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (2, 0, OTHER_SHA)
+    assert MERGE_KEY not in local.calls
+
+
+def test_a_remote_without_this_branch_or_an_empty_remote_has_nothing_to_pull():
+    outcome, _starter, local = run_pull(listing=out(0, ""))
+    assert outcome.kind == gitsync.NOTHING_TO_PULL and outcome.tip == ""
+    other_branch = f"{OTHER_SHA}\trefs/heads/other\n"
+    outcome, _starter, local = run_pull(listing=out(0, other_branch))
+    assert outcome.kind == gitsync.NOTHING_TO_PULL
+    assert MERGE_KEY not in local.calls
+
+
+def test_both_sides_with_news_write_nothing_and_say_so():
+    outcome, _starter, local = run_pull(ahead=1, behind=2)
+    assert outcome.kind == gitsync.BOTH and not outcome.ok and outcome.level == Severity.ERROR
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (1, 2, OTHER_SHA)
+    assert outcome.text == (
+        f"Both Custom and {HOST} have new commits, and this version of the app cannot bring them together yet. "
+        "Nothing was changed."
+    )
+    assert MERGE_KEY not in local.calls and DIFF_KEY not in local.calls
+
+
+def test_no_common_history_is_refused_and_never_joined():
+    local = Pulling()
+    local.set(f"merge-base HEAD {OTHER_SHA}", 1, "")
+    outcome, _starter, local = run_pull(local)
+    assert outcome.kind == gitsync.UNRELATED and outcome.text == gittexts.not_made_from_custom(HOST)
+    assert MERGE_KEY not in local.calls
+
+
+@pytest.mark.parametrize("status", [" M Symbols/A.kicad_sym\0", "M  Symbols/A.kicad_sym\0", " D Symbols/A.kicad_sym\0",
+                                    "?? Symbols/B.kicad_sym\0", "?? symbols/a.kicad_sym\0"])
+def test_uncommitted_work_in_the_way_refuses_with_the_names_and_starts_no_merge(status):
+    told = []
+    outcome, _starter, local = run_pull(status=status, on_apply=lambda: told.append(1))
+    assert outcome.kind == gitsync.UNCOMMITTED and not outcome.ok and outcome.level == Severity.ERROR
+    assert outcome.text.startswith("Nothing was changed. These files have changes that are not committed")
+    assert outcome.files and outcome.files[0] in outcome.text
+    assert (outcome.ahead, outcome.behind) == (0, 2)
+    assert told == [] and MERGE_KEY not in local.calls
+
+
+def test_other_uncommitted_work_is_no_reason_to_refuse():
+    outcome, _starter, _local = run_pull(status=" M Symbols/Other.kicad_sym\0?? notes.txt\0")
+    assert outcome.kind == gitsync.PULLED
+
+
+def test_at_most_five_files_are_named_in_the_sentence_and_all_are_in_the_outcome():
+    changes = "".join(f"M\0Symbols/L{n}.kicad_sym\0" for n in range(8))
+    status = "".join(f" M Symbols/L{n}.kicad_sym\0" for n in range(8))
+    outcome, _starter, _local = run_pull(changes=changes, status=status)
+    assert len(outcome.files) == 8
+    assert outcome.text.count("Symbols/L") == 5 and "and 3 more" in outcome.text
+
+
+def test_an_unfinished_step_right_before_the_update_refuses_and_writes_nothing(monkeypatch):
+    calls = []
+
+    def busy(ctx, repo):
+        calls.append(1)
+        return "a merge" if len(calls) > 1 else None  # clear at the preflight, set once the network has answered
+
+    monkeypatch.setattr(gitsync.gitops, "busy_operation", busy)
+    outcome, _starter, local = run_pull()
+    assert outcome.kind == gitsync.UNFINISHED and outcome.text == gittexts.UNFINISHED_STEP
+    assert MERGE_KEY not in local.calls
+
+
+def test_a_cancel_before_the_update_changes_nothing_and_never_tells_the_window():
+    told = []
+    outcome, _starter, local = run_pull(stop=lambda: True, on_apply=lambda: told.append(1))
+    assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was changed."
+    assert told == [] and MERGE_KEY not in local.calls
+
+
+def test_a_stop_asked_after_the_listing_cancels_before_the_update():
+    state = {"asked": 0}
+
+    def stop():
+        state["asked"] += 1
+        return state["asked"] >= 2  # not after the listing, yes right before the update
+
+    told = []
+    outcome, _starter, local = run_pull(stop=stop, on_apply=lambda: told.append(1))
+    assert outcome.kind == gitsync.CANCELLED and told == []
+    assert MERGE_KEY not in local.calls
+
+
+def test_a_move_that_ended_at_the_wanted_commit_is_a_success_whatever_the_exit_code_said():
+    outcome, _starter, _local = run_pull(merge=(1, ""))  # a script of the user ended with an error after the files were in
+    assert outcome.kind == gitsync.PULLED and outcome.level == Severity.SUCCESS
+
+
+def test_a_failed_update_that_changed_nothing_says_so_and_shows_what_git_said():
+    local = Pulling(merge=(1, ""), moves=False)
+    outcome, _starter, _local = run_pull(local)
+    assert outcome.kind == gitsync.UPDATE_FAILED and not outcome.ok and outcome.level == Severity.ERROR
+    assert outcome.text == "Git could not finish the update. Nothing was changed. Press Show to see what Git said, then try again."
+
+
+def test_a_failed_update_that_left_files_changed_does_not_claim_nothing_was_changed():
+    # the status after the merge differs from the one before it: a file was written
+    local = Pulling(merge=(1, ""), moves=False, status_after="?? Symbols/B.kicad_sym\0")
+    outcome, _starter, _local = run_pull(local)
+    assert outcome.kind == gitsync.UPDATE_FAILED
+    assert "may have been changed" in outcome.text and "Nothing was changed" not in outcome.text
+
+
+def test_the_pull_sentences_name_the_host_what_changed_and_what_to_do_next():
+    assert gittexts.pulled(HOST, 1, 1) == f"Pulled 1 commit from {HOST}. 1 file changed in Custom."
+    assert gittexts.pulled(HOST, 3, 4) == f"Pulled 3 commits from {HOST}. 4 files changed in Custom."
+    assert gittexts.pull_in_use(["a.kicad_sym", "b.kicad_mod"]).startswith("Nothing was changed. These files are in use")
+    assert "Close the programs" in gittexts.pull_in_use(["a.kicad_sym", "b.kicad_mod"])
+    assert gittexts.PULL_CANCELLED == "Cancelled. Nothing was changed."
+    assert gittexts.UPDATE_NOT_STOPPABLE == "The update cannot be stopped halfway."
+
+
+# -- the pure decisions ---------------------------------------------------------------------------------------------------
+
+
+def entries(*items):
+    from kicad_lib_manager.gitops import StatusEntry
+
+    return [StatusEntry(code, path) for code, path in items]
+
+
+def test_overlap_of_uncommitted_files_and_the_update_is_decided_without_regard_to_case(tmp_path):
+    changes = [("M", "Symbols/Atomic_A.kicad_sym"), ("A", "Footprints/New.pretty/Foo.kicad_mod")]
+    got = gitsync.uncommitted_in_the_way(
+        tmp_path, entries((" M", "symbols/atomic_a.kicad_sym"), ("??", "Footprints/New.pretty/foo.kicad_mod")), changes
+    )
+    assert got == ["Footprints/New.pretty/foo.kicad_mod", "symbols/atomic_a.kicad_sym"]
+
+
+def test_a_file_and_a_folder_of_the_same_name_overlap_in_both_directions(tmp_path):
+    # the update adds a file where the user has a folder with files, and a folder where the user has a file
+    got = gitsync.uncommitted_in_the_way(tmp_path, entries(("??", "3DModels/set/one.step")), [("A", "3DModels/set")])
+    assert got == ["3DModels/set/one.step"]
+    got = gitsync.uncommitted_in_the_way(tmp_path, entries(("??", "3DModels/set")), [("A", "3DModels/set/one.step")])
+    assert got == ["3DModels/set"]
+
+
+def test_disjoint_paths_do_not_overlap_and_the_result_is_sorted(tmp_path):
+    assert gitsync.uncommitted_in_the_way(tmp_path, entries((" M", "a.txt"), ("??", "b/c.txt")), [("M", "d.txt")]) == []
+    got = gitsync.uncommitted_in_the_way(tmp_path, entries((" M", "b.txt"), (" M", "a.txt")), [("M", "a.txt"), ("M", "b.txt")])
+    assert got == ["a.txt", "b.txt"]
+
+
+def test_a_deletion_against_a_change_is_one_path(tmp_path):
+    assert gitsync.uncommitted_in_the_way(tmp_path, entries((" D", "a.txt")), [("M", "a.txt")]) == ["a.txt"]
+    assert gitsync.uncommitted_in_the_way(tmp_path, entries((" M", "a.txt")), [("D", "a.txt")]) == ["a.txt"]
+
+
+def test_a_file_that_exists_on_the_disk_where_the_update_adds_one_counts_although_git_lists_nothing(tmp_path):
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "hidden.bak").write_text("mine\n", encoding="utf-8")
+    assert gitsync.uncommitted_in_the_way(tmp_path, [], [("A", "x/hidden.bak"), ("A", "x/other.txt")]) == ["x/hidden.bak"]
+
+
+def test_locked_files_leaves_out_what_does_not_exist_what_is_added_and_what_can_be_written(tmp_path):
+    (tmp_path / "ok.txt").write_text("1\n", encoding="utf-8")
+    changes = [("M", "ok.txt"), ("D", "gone.txt"), ("A", "new.txt"), ("M", "sub")]
+    (tmp_path / "sub").mkdir()
+    assert gitsync.locked_files(tmp_path, changes) == []
+
+
+def test_the_ancestors_of_a_path():
+    assert gitsync._ancestors("a/b/c.txt") == ["a", "a/b"] and gitsync._ancestors("c.txt") == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file held open without sharing is a Windows lock")
+def test_a_file_another_program_holds_open_is_found_and_a_read_only_file_is_left_to_git(tmp_path):
+    from gitfixtures import locked_file
+
+    held = tmp_path / "held.kicad_sym"
+    held.write_text("a\n", encoding="utf-8")
+    free = tmp_path / "free.kicad_sym"
+    free.write_text("b\n", encoding="utf-8")
+    read_only = tmp_path / "read_only.kicad_sym"
+    read_only.write_text("c\n", encoding="utf-8")
+    read_only.chmod(stat.S_IREAD)
+    changes = [("M", "held.kicad_sym"), ("M", "free.kicad_sym"), ("D", "read_only.kicad_sym")]
+    try:
+        with locked_file(held):
+            assert gitsync.locked_files(tmp_path, changes) == ["held.kicad_sym"]
+        assert gitsync.locked_files(tmp_path, changes) == []  # the lock is gone with the block
+        assert held.read_text(encoding="utf-8") == "a\n"  # looking changed nothing
+    finally:
+        read_only.chmod(stat.S_IWRITE | stat.S_IREAD)

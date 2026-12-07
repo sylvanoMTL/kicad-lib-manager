@@ -1,4 +1,4 @@
-"""The step window of Check Remote and Push (and, later, Pull): the one progress and result surface of a network step (Phase 22-14, 22-15).
+"""The step window of Check Remote, Push and Pull: the one progress and result surface of a network step (Phase 22-14 to 22-16).
 
 A small window-modal window, titled by the action. While the step runs it shows the heading, an indeterminate bar, one
 muted step line, the sign-in note and Cancel; after 15 s without an answer the step line adds that it is still waiting.
@@ -9,7 +9,9 @@ the log. No message box opens: this window is the one surface of these steps, an
 
 Cancel ends the Git process tree this app started (gitsync, procs) and the result is `Cancelled. Nothing was changed.`
 (`Cancelled. Nothing was sent.` for Push; a Push cancelled after its commits began to be sent says it does not know
-whether they arrived and points to Check Remote).
+whether they arrived and points to Check Remote). A Pull is cancellable only until the update of the files begins: from
+then on Cancel is disabled (`The update cannot be stopped halfway.`), Esc and the close box do nothing, and the app's own
+close waits for the short update.
 The close box and Esc act as Cancel while the step runs, so the window can be left only through Cancel. The work runs on
 a daemon task off the GUI thread; the plain step lines cross to the GUI thread through a queued Qt signal. The window
 never reads, shows or keeps a password or an access key: every text it gets passes gitaddress.shown first.
@@ -69,14 +71,14 @@ class SyncCore:
     """The functions the window calls; tests replace single fields with fakes (no Git in a window test).
 
     Each step function is called as fn(root, stop=callable, on_step=callable) and returns a gitsync.SyncOutcome; push is
-    also given on_count=callable (the number of commits about to be sent, for the heading). pull stays None until the
-    plans that build it (22-16, 22-17) give it its function.
+    also given on_count=callable (the number of commits about to be sent, for the heading) and pull on_apply=callable
+    (told right before the first file of Custom is written: Cancel ends there).
     clock is the time source of the still-waiting line (a test gives it a fake).
     """
 
     check_remote: Callable = gitsync.check_remote
     push: Callable | None = gitsync.push
-    pull: Callable | None = None
+    pull: Callable | None = gitsync.pull
     clock: Callable[[], float] = time.monotonic
 
 
@@ -85,6 +87,7 @@ class _StepRelay(QObject):
 
     line = Signal(str)
     count = Signal(int)
+    applying = Signal()
 
 
 def _muted(text: str = "") -> QLabel:
@@ -124,6 +127,9 @@ class GitStepDialog(QDialog):
         self._relay = _StepRelay(self)
         self._relay.line.connect(self._on_step, Qt.ConnectionType.QueuedConnection)
         self._relay.count.connect(self._on_count, Qt.ConnectionType.QueuedConnection)
+        self._relay.applying.connect(self._on_applying, Qt.ConnectionType.QueuedConnection)
+        self._applying = False
+        self._extra_lines: list[QLabel] = []
         self._started_at = 0.0
         self._step_text = gittexts.contacting(self._host)
         self._slow = False
@@ -268,9 +274,17 @@ class GitStepDialog(QDialog):
             except RuntimeError:
                 pass  # the window is gone: nobody reads the number
 
+        def on_apply() -> None:
+            try:
+                relay.applying.emit()
+            except RuntimeError:
+                pass  # the window is gone: nobody reads it
+
         def work():
             if self._action == gittexts.STEP_PUSH:
                 return function(root, stop=stop.is_set, on_step=on_step, on_count=on_count)
+            if self._action == gittexts.STEP_PULL:
+                return function(root, stop=stop.is_set, on_step=on_step, on_apply=on_apply)
             return function(root, stop=stop.is_set, on_step=on_step)
 
         self._started_at = self._core.clock()
@@ -290,6 +304,19 @@ class GitStepDialog(QDialog):
         self._heading.setText(gittexts.running_heading(self._action, squeeze(self._host), number))
         self._fit_height()
 
+    def _on_applying(self):
+        """The files of Custom are being written: Cancel is off from here, and nothing waits for the remote any more."""
+        if self._ended:
+            return
+        self._applying = True
+        self._slow = False
+        self._cancel_button.setEnabled(False)
+        self._cancel_button.setToolTip(gittexts.UPDATE_NOT_STOPPABLE)
+        self._cancel_button.setStatusTip(gittexts.UPDATE_NOT_STOPPABLE)
+        self._note.hide()
+        self._step_text = gittexts.PULL_UPDATING
+        self._show_step()
+
     def _show_step(self):
         text = self._step_text
         if self._slow:
@@ -300,14 +327,14 @@ class GitStepDialog(QDialog):
 
     def _check_slow(self):
         """After 15 s without an answer the step line says the step is still waiting (once)."""
-        if self._ended or self._slow or self._task is None:
+        if self._ended or self._slow or self._applying or self._task is None:
             return
         if self._core.clock() - self._started_at >= STILL_WAITING_SECONDS:
             self._slow = True
             self._show_step()
 
     def _on_cancel(self):
-        if self._ended:
+        if self._ended or self._applying:  # the update of the files cannot be stopped halfway
             return
         self._stop.set()
         self._cancel_button.setEnabled(False)  # one press is enough; the process tree ends within a moment
@@ -353,7 +380,7 @@ class GitStepDialog(QDialog):
             glyph, tint, edge = GLYPH_ERROR, theme.ERROR_TINT, theme.ERROR
         elif outcome.level == Severity.WARNING:
             glyph, tint, edge = GLYPH_WARNING, theme.AMBER_TINT, theme.AMBER
-        elif outcome.kind in (gitsync.CANCELLED, gitsync.NOTHING_TO_PUSH):
+        elif outcome.kind in (gitsync.CANCELLED, gitsync.NOTHING_TO_PUSH, gitsync.NOTHING_TO_PULL):
             glyph, tint, edge = "", theme.SURFACE, theme.BORDER
         else:
             glyph, tint, edge = GLYPH_OK, theme.SUCCESS_TINT, theme.SUCCESS
@@ -372,7 +399,43 @@ class GitStepDialog(QDialog):
             self._output.hide()
         self._fit_height()
 
+    def add_result_line(self, text: str, level: Severity = Severity.WARNING):
+        """Add one more line under the result (a note that follows the outcome), tinted by its level.
+
+        Only after the step has ended; the same sentence is the host's to log. Never shows an address: the text passes
+        gitaddress.shown, and a word longer than the window is cut in the middle (the whole text is the tooltip).
+        """
+        if level == Severity.ERROR:
+            glyph, tint, edge = GLYPH_ERROR, theme.ERROR_TINT, theme.ERROR
+        elif level == Severity.WARNING:
+            glyph, tint, edge = GLYPH_WARNING, theme.AMBER_TINT, theme.AMBER
+        else:
+            glyph, tint, edge = "", theme.SURFACE, theme.BORDER
+        shown = glyph + gitaddress.shown(text)
+        label = QLabel(squeeze(shown))
+        label.setObjectName("stepExtraLine")
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        label.setToolTip(shown)
+        label.setStyleSheet(
+            f"QLabel#stepExtraLine {{ background-color: {tint}; border: 1px solid {edge}; padding: {theme.SP_SM}px; }}"
+        )
+        layout = self.layout()
+        layout.insertWidget(1 + len(self._extra_lines), label)  # right under the result line
+        self._extra_lines.append(label)
+        self._fit_height()
+
+    def extra_lines(self) -> list[str]:
+        """The texts of the lines added under the result, in order (for the host and tests)."""
+        return [label.toolTip() for label in self._extra_lines]
+
     # -- state for the host and tests, closing ---------------------------------------------------------------
+
+    @property
+    def action(self) -> str:
+        """The step this window runs: `check`, `push` or `pull`."""
+        return self._action
 
     def is_running(self) -> bool:
         """True from start() until the step has ended; the window can be left only through Cancel meanwhile."""

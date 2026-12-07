@@ -570,6 +570,69 @@ def test_status_changes_starts_one_process_whatever_the_number_of_files():
     assert len(entries) == 500 and len(calls) == 1
 
 
+# -- Pull's read-only analysis (Phase 22, plan 16): fake runner, no process --------------------------------
+
+TIP = "d4" * 20
+
+
+def test_merge_base_returns_the_full_id_none_for_no_common_history_and_an_issue_for_a_failure():
+    runner, calls = _recorder(stdout=(SHA_A + "\n").encode())
+    assert gitops.merge_base(GitContext(Path("git"), runner), REPO, "HEAD", TIP) == SHA_A
+    ((argv, _),) = calls
+    assert argv[6:] == ["merge-base", "HEAD", TIP]
+    runner, _ = _recorder(returncode=1, stdout=b"")
+    assert gitops.merge_base(GitContext(Path("git"), runner), REPO, "HEAD", TIP) is None  # exit 1 and no output: no history in common
+    runner, _ = _recorder(returncode=128, stderr=b"fatal: Not a valid object name")
+    failed = gitops.merge_base(GitContext(Path("git"), runner), REPO, "HEAD", TIP)
+    assert isinstance(failed, Issue) and failed.code == "git.failed"
+    runner, _ = _recorder(returncode=0, stdout=b"not an id\n")
+    assert isinstance(gitops.merge_base(GitContext(Path("git"), runner), REPO, "HEAD", TIP), Issue)
+
+
+def test_ahead_behind_counts_each_side_and_is_none_when_git_cannot():
+    runner, calls = _recorder(stdout=b"2\t5\n")
+    assert gitops.ahead_behind(GitContext(Path("git"), runner), REPO, "HEAD", TIP) == (2, 5)
+    ((argv, _),) = calls
+    assert argv[6:] == ["rev-list", "--left-right", "--count", f"HEAD...{TIP}", "--"]
+    for bad in (dict(returncode=128), dict(stdout=b""), dict(stdout=b"x y\n")):
+        runner, _ = _recorder(**bad)
+        assert gitops.ahead_behind(GitContext(Path("git"), runner), REPO, "HEAD", TIP) is None
+
+
+def test_changed_between_lists_status_and_path_without_rename_detection_unquoted():
+    out = "M\0Symbols/A.kicad_sym\0A\0dir with space/ü.txt\0D\0Footprints/old.pretty/x.kicad_mod\0T\0link\0".encode()
+    runner, calls = _recorder(stdout=out)
+    got = gitops.changed_between(GitContext(Path("git"), runner), REPO, "HEAD", TIP)
+    ((argv, _),) = calls
+    assert argv[6:] == ["diff-tree", "-r", "--no-renames", "--name-status", "-z", "HEAD", TIP, "--"]
+    assert got == [
+        ("M", "Symbols/A.kicad_sym"), ("A", "dir with space/ü.txt"), ("D", "Footprints/old.pretty/x.kicad_mod"), ("T", "link"),
+    ]
+
+
+def test_changed_between_of_two_equal_commits_is_empty_and_a_failure_is_an_issue():
+    runner, _ = _recorder(stdout=b"")
+    assert gitops.changed_between(GitContext(Path("git"), runner), REPO, "HEAD", "HEAD") == []
+    runner, _ = _recorder(returncode=128, stderr=b"fatal: bad revision")
+    got = gitops.changed_between(GitContext(Path("git"), runner), REPO, "HEAD", TIP)
+    assert isinstance(got, Issue) and got.code == "git.failed"
+
+
+def test_unmerged_paths_lists_each_conflicted_path_once_sorted():
+    out = (
+        "100644 aaaa 1\tSymbols/B.kicad_sym\0" "100644 bbbb 2\tSymbols/B.kicad_sym\0"
+        "100644 cccc 3\tSymbols/B.kicad_sym\0" "100644 dddd 2\tSymbols/A.kicad_sym\0"
+    ).encode()
+    runner, calls = _recorder(stdout=out)
+    assert gitops.unmerged_paths(GitContext(Path("git"), runner), REPO) == ["Symbols/A.kicad_sym", "Symbols/B.kicad_sym"]
+    ((argv, _),) = calls
+    assert argv[6:] == ["ls-files", "-u", "-z"]
+    runner, _ = _recorder(stdout=b"")
+    assert gitops.unmerged_paths(GitContext(Path("git"), runner), REPO) == []
+    runner, _ = _recorder(returncode=128)
+    assert isinstance(gitops.unmerged_paths(GitContext(Path("git"), runner), REPO), Issue)
+
+
 # -- the History reads (Phase 22, plan 12, GIT-04): fake runner, no process ---------------------------------
 
 SHA_A = "a1" * 20

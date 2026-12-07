@@ -435,10 +435,10 @@ def test_the_history_item_has_no_shortcut_and_sits_between_the_second_separator_
     assert window._act_history.text() == "&History..."
     git = [path for path in menu_layout(window) if path.startswith("Git > ")]
     # plan 22-13 put its own block (Remote...) and a second separator before History...; plan 22-14 put Check Remote in it
-    # and plan 22-15 Push after it
+    # and plan 22-15 Push after it, plan 22-16 Pull after Push
     assert git == [
-        "Git > Commit Changes...", "Git > ---", "Git > Check Remote", "Git > Push", "Git > Remote...", "Git > ---",
-        "Git > History...", "Git > Git Name and Email...",
+        "Git > Commit Changes...", "Git > ---", "Git > Check Remote", "Git > Push", "Git > Pull", "Git > Remote...",
+        "Git > ---", "Git > History...", "Git > Git Name and Email...",
     ]
 
 
@@ -731,7 +731,8 @@ def test_the_item_sits_before_push_and_remote_in_the_same_block(make_window):
     window = make_window(WITH_REMOTE)
     menu = window._act_check_remote.associatedObjects()[0]
     actions = [a.text() for a in menu.actions()]
-    assert actions.index("Chec&k Remote") + 1 == actions.index("&Push") == actions.index("&Remote...") - 1
+    assert actions.index("Chec&k Remote") + 1 == actions.index("&Push") == actions.index("Pu&ll") - 1
+    assert actions.index("Pu&ll") == actions.index("&Remote...") - 1  # plan 22-16: Pull sits between Push and Remote...
     assert [a.isSeparator() for a in menu.actions()][actions.index("Chec&k Remote") - 1]
 
 

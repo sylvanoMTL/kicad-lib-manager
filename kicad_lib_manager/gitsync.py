@@ -1,4 +1,4 @@
-"""The only module that lets Git talk to the user's own remote: Check Remote, Check Address and Push now, Pull later (Phase 22-14 and 22-15, GIT-03).
+"""The only module that lets Git talk to the user's own remote: Check Remote, Check Address, Push and Pull (Phase 22-14 to 22-16, GIT-03).
 
 Custom is linked to a repository on GitHub (Git > Remote...). This module asks that repository what is waiting, on
 request only (D-08: nothing here runs at start, on a timer or when a menu opens) and with Git's own sign-in (D-06): the
@@ -11,10 +11,12 @@ no password program of another Git tool is started, a repository setting cannot 
 connection ends and Cancel ends the whole process tree this app started (procs). It is deliberately not the catalog's
 policy (catalog.gitnet clears the sign-in helper); this module imports nothing of the catalog, and tests/
 test_catalog_layering.py keeps the commit path from ever reaching it (NETWORK_MODULES). The local reads (the branch,
-the commit counts, the stored remote) go through gitops and gitconfig; only SYNC_SUBCOMMANDS touch the network.
+the commit counts, the stored remote) go through gitops and gitconfig; only SYNC_SUBCOMMANDS touch the network. A Pull
+also changes files of Custom, and for that alone (never the network) it starts the few APPLY_SUBCOMMANDS itself.
 Qt-free; imports only models, procs, collection, gitops, gitaddress, gitconfig, gittexts.
 """
 
+import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -26,10 +28,13 @@ from .gitops import GitContext
 from .models import Issue, Severity
 
 # The only Git subcommands this module starts with the network policy; anything else raises before a start.
-# Pull adds its own names in plans 22-16 and 22-17.
 SYNC_SUBCOMMANDS = frozenset({"ls-remote", "fetch", "push"})
+# The only subcommands a Pull starts that change files of Custom (never the network): `merge` moves Custom forward to the
+# commit the remote holds, `checkout` puts files back (plan 22-17). Anything else raises before a start.
+APPLY_SUBCOMMANDS = frozenset({"merge", "checkout"})
 
 NET_TIMEOUT = 600.0  # ls-remote and fetch: a sign-in can take long, so no shorter overall limit; the stall guard ends a dead line
+APPLY_TIMEOUT = 300.0  # the update of the files, with the user's own scripts (they run as for a commit)
 PUSH_TIMEOUT = 1800.0  # a first push of a whole collection can be large (research A3); the stall guard ends a dead line
 OUTPUT_LINES = 8  # the Show box of a step window
 _REASON_LIMIT = 200
@@ -65,6 +70,16 @@ PUSH_POLICY = (
 )
 _PUSH_CONFIG = tuple(f"{name}={value}" for name, value, _why in PUSH_POLICY)
 _NET_ENV = {name: value for kind, name, value, _why in POLICY if kind == "env"}
+# What the update of the files is told on top of the user's own settings (T-22-42): no program started by a setting, no
+# other repository, file names as they are, and no setting that sets the user's own changes aside and brings them back.
+APPLY_POLICY = (
+    ("core.fsmonitor", "false", "a repository setting must not start a program"),
+    ("submodule.recurse", "false", "nothing but Custom is updated"),
+    ("core.quotepath", "false", "file names come back as they are"),
+    ("merge.autoStash", "false", "a setting of the user must not set their files aside and bring them back"),
+)
+_APPLY_CONFIG = tuple(f"{name}={value}" for name, value, _why in APPLY_POLICY)
+_APPLY_ENV = {"GIT_LFS_SKIP_SMUDGE": "1"}  # a pulled .gitattributes cannot route files through another program
 # the variables of the helper's own tracing: they can print secrets into the output the step window shows
 _DROPPED_PREFIXES = ("GCM_TRACE",)
 
@@ -79,6 +94,14 @@ _OK_KINDS = frozenset({UP_TO_DATE, NEWS, EMPTY, NO_BRANCH, ADDRESS_EMPTY, ADDRES
 PUSHED = "pushed"
 NOTHING_TO_PUSH = "nothing_to_push"
 _OK_KINDS = _OK_KINDS | {PUSHED, NOTHING_TO_PUSH}
+PULLED = "pulled"
+NOTHING_TO_PULL = "nothing_to_pull"
+_OK_KINDS = _OK_KINDS | {PULLED, NOTHING_TO_PULL}
+BOTH = "both"  # both Custom and the remote have news: this plan writes nothing (plan 22-17 combines or refuses)
+UNCOMMITTED = "uncommitted_files"  # files with changes that are not committed lie where the update would write
+FILES_IN_USE = "files_in_use"  # another program holds a file the update has to replace
+UPDATE_FAILED = "update_failed"  # the update itself did not end well
+PULL_KINDS = frozenset({PULLED, NOTHING_TO_PULL, BOTH, UNCOMMITTED, FILES_IN_USE, UPDATE_FAILED})
 CANCELLED = "cancelled"
 UNRELATED = "unrelated"
 NO_REMOTE = "no_remote"
@@ -444,6 +467,31 @@ def _counts(ctx: GitContext, custom: Path, sha: str) -> tuple[int, int] | None:
         return None
 
 
+def _fetch_tip(
+    git: SyncGit, prepared: Prepared, tip: str, stop, step, step_name: str, cancelled: str, on_line=None
+) -> SyncOutcome | None:
+    """Make sure Custom holds the remote's newest commit `tip` (a fetch of the one branch); None when it does.
+
+    The fetch only adds objects and moves the tracking branch: no file, index or branch of Custom changes. Returns the
+    outcome of a failure, a Cancel or a commit that did not arrive.
+    """
+    host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
+    if gitops.has_ref(ctx, custom, tip):
+        return None
+    step("Receiving changes...")
+    refspec = f"+refs/heads/{branch}:refs/remotes/{_REMOTE}/{branch}"
+    fetched = _exec(
+        git, "fetch", ["--no-tags", "--no-recurse-submodules", "--progress", "--", _REMOTE, refspec],
+        repo=custom, stop=stop, on_line=_progress(step),
+    )
+    failed = _failure(fetched, step_name, host, cancelled_text=cancelled)
+    if failed is not None:
+        return failed
+    if not gitops.has_ref(ctx, custom, tip):
+        return _other(host, step_name, fetched)
+    return None
+
+
 def check_remote(
     root: Path,
     *,
@@ -483,18 +531,9 @@ def check_remote(
         return SyncOutcome(NO_BRANCH, Severity.INFO, gittexts.check_no_branch(host, branch, total), host, branch, total, 0)
     if not _SHA_RE.fullmatch(tip):
         return _other(host, gittexts.STEP_CHECK)
-    if not gitops.has_ref(ctx, custom, tip):
-        step("Receiving changes...")
-        refspec = f"+refs/heads/{branch}:refs/remotes/{_REMOTE}/{branch}"
-        fetched = _exec(
-            git, "fetch", ["--no-tags", "--no-recurse-submodules", "--progress", "--", _REMOTE, refspec],
-            repo=custom, stop=stop, on_line=_progress(step),
-        )
-        failed = _failure(fetched, gittexts.STEP_CHECK, host, cancelled_text=cancelled)
-        if failed is not None:
-            return failed
-        if not gitops.has_ref(ctx, custom, tip):
-            return _other(host, gittexts.STEP_CHECK, fetched)
+    failed = _fetch_tip(git, prepared, tip, stop, step, gittexts.STEP_CHECK, cancelled)
+    if failed is not None:
+        return failed
     if stop is not None and stop():
         return SyncOutcome(CANCELLED, Severity.INFO, cancelled, host)
     base = gitops.run_git(ctx, custom, "merge-base", "HEAD", tip)
@@ -684,6 +723,198 @@ def _push_result(
     if learned.ok and learned.ahead is not None and learned.behind:
         return SyncOutcome(key, Severity.ERROR, text, host, branch, learned.ahead, learned.behind, learned.tip, output=output)
     return SyncOutcome(key, Severity.ERROR, text, host, branch, output=output)
+
+
+# -- Pull (plan 22-16, D-07, GIT-03) -------------------------------------------------------------------------------------
+
+
+def _apply_argv(git: SyncGit, sub: str, args, repo: Path) -> list[str]:
+    """The argv of one local call that changes files; raises ValueError, before anything starts, outside APPLY_SUBCOMMANDS."""
+    if sub not in APPLY_SUBCOMMANDS:
+        raise ValueError(f"git {sub} is not allowed here")
+    argv = [str(git.exe), "--literal-pathspecs"]
+    for item in _APPLY_CONFIG:
+        argv += ["-c", item]
+    return [*argv, "-C", str(repo), sub, *args]
+
+
+def _apply(git: SyncGit, sub: str, args, *, repo: Path, timeout: float = APPLY_TIMEOUT) -> gitops.GitRun | Issue:
+    """Run one APPLY_SUBCOMMANDS call to its end; any exit code comes back as a GitRun, a timeout or OS error as an Issue.
+
+    Local only (no network policy, no sign-in) and never cancellable: the user's own scripts run as for a commit.
+    """
+    argv = _apply_argv(git, sub, args, repo)
+    env = gitops._env()
+    env.update(_APPLY_ENV)
+    try:
+        done = procs.run_process(argv, runner=git.runner, env=env, timeout=timeout)
+    except procs.ProcessError:  # a timeout (subprocess.TimeoutExpired is one)
+        return Issue(Severity.ERROR, "git.timeout", f"git {sub} did not finish within {timeout:g} s")
+    except OSError as e:
+        return Issue(Severity.ERROR, "git.not_run", f"Could not run git: {e.strerror or e}")
+    raw = done.stdout if isinstance(done.stdout, bytes) else gitops._text(done.stdout).encode("utf-8")
+    return gitops.GitRun(done.returncode, gitops._text(done.stdout), gitops._text(done.stderr), raw)
+
+
+def _ancestors(path: str) -> list[str]:
+    """The folders a path lies in, shortest first: `a/b/c.txt` gives `a` and `a/b`."""
+    parts = path.split("/")
+    return ["/".join(parts[:end]) for end in range(1, len(parts))]
+
+
+def uncommitted_in_the_way(custom: Path, status, changes) -> list[str]:
+    """The paths of Custom the update would overwrite or that stand where it writes, with work that is not committed.
+
+    `status` is gitops.status_changes (every changed, staged, deleted or untracked path, whatever its code) and `changes`
+    is gitops.changed_between from Custom's commit to the remote's: the paths the update writes or deletes. A path counts
+    when it is one of them, lies inside a folder the update replaces by a file, or is a file where the update wants a
+    folder, always compared without regard to letter case (two paths that differ only by case are one file on Windows).
+    A path the update adds that exists on the disk although Git does not list it (a file the ignore rules hide) counts
+    too: Git would overwrite it silently. Sorted, each path once.
+    """
+    touched = {path.casefold() for _letter, path in changes}
+    folders = {folder for path in touched for folder in _ancestors(path)}
+    found: dict[str, str] = {}
+    for entry in status:
+        folded = entry.path.casefold()
+        if folded in touched or folded in folders or any(folder in touched for folder in _ancestors(folded)):
+            found.setdefault(folded, entry.path)
+    for letter, path in changes:
+        if letter != "A" or path.casefold() in found or any(folder in found for folder in map(str.casefold, _ancestors(path))):
+            continue  # already named, or named through the file that stands where its folder should be
+        target = custom / path
+        if os.path.lexists(target) or any((custom / folder).is_file() for folder in _ancestors(path)):
+            found.setdefault(path.casefold(), path)
+    return sorted(found.values(), key=str.casefold)
+
+
+def locked_files(custom: Path, changes) -> list[str]:
+    """The files the update replaces or deletes that another program holds open so they cannot be written (checked first).
+
+    Each existing file is opened for writing and closed again, which changes nothing in it. A file with the read-only
+    attribute is left out: Git replaces those itself. Sorted.
+    """
+    locked = []
+    for letter, path in changes:
+        if letter not in ("M", "D", "T"):
+            continue
+        target = custom / path
+        if not target.is_file() or not os.access(target, os.W_OK):
+            continue
+        try:
+            with open(target, "r+b"):
+                pass
+        except OSError:
+            locked.append(path)
+    return sorted(locked, key=str.casefold)
+
+
+def pull(
+    root: Path,
+    *,
+    git: SyncGit | None = None,
+    stop: Callable[[], bool] | None = None,
+    on_step: Callable[[str], None] | None = None,
+    on_apply: Callable[[], None] | None = None,
+) -> SyncOutcome:
+    """Bring the commits of the remote's branch into Custom when only the remote has news (D-07, D-08).
+
+    Only called by a press on Git > Pull. The remote's newest commit is fetched (a Cancel works until here), then
+    everything is decided from local reads before a file is written: Custom and the remote must share history, files with
+    changes that are not committed must not lie where the update writes, no file the update replaces may be held open by
+    another program, and no unfinished Git step may be in Custom. Then Custom moves forward to exactly that commit
+    (`merge --ff-only <full id>`: the files, the index and the branch; nothing is committed and no conflict can arise).
+    on_apply is told right before the first file is written: from there on Cancel is off. When both sides have news this
+    plan writes nothing and answers BOTH; plan 22-17 combines them or refuses. A move that ended with the branch at the
+    wanted commit is a success whatever Git's exit code said afterwards (a script of the user ends after the files are in).
+    """
+    resolved = _resolve_git(root, git)
+    if isinstance(resolved, SyncOutcome):
+        return resolved
+    git = resolved
+    prepared = preflight(root, git, step=gittexts.STEP_PULL)
+    if isinstance(prepared, SyncOutcome):
+        return prepared
+    host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
+    step = _stepper(on_step)
+    step(gittexts.contacting(host))
+    cancelled = gittexts.PULL_CANCELLED
+    listed = _exec(git, "ls-remote", ["--heads", "--", _REMOTE], repo=custom, stop=stop, on_line=_progress(step))
+    failed = _failure(listed, gittexts.STEP_PULL, host, cancelled_text=cancelled)
+    if failed is not None:
+        return failed
+    tip = parse_heads(listed.stdout).get(branch, "")
+    if not tip:  # an empty remote, or one without this branch: there is nothing to bring
+        total = gitops.count_commits(ctx, custom, "HEAD")
+        if total is None:
+            return _other(host, gittexts.STEP_PULL)
+        return SyncOutcome(NOTHING_TO_PULL, Severity.INFO, gittexts.nothing_to_pull(host), host, branch, total, 0)
+    if not _SHA_RE.fullmatch(tip):
+        return _other(host, gittexts.STEP_PULL)
+    failed = _fetch_tip(git, prepared, tip, stop, step, gittexts.STEP_PULL, cancelled)
+    if failed is not None:
+        return failed
+    if stop is not None and stop():
+        return SyncOutcome(CANCELLED, Severity.INFO, cancelled, host, branch)
+    base = gitops.merge_base(ctx, custom, "HEAD", tip)
+    if isinstance(base, Issue):
+        return _other(host, gittexts.STEP_PULL)
+    if base is None:  # no history in common: the repository was not made from Custom; nothing is joined or written
+        return SyncOutcome(UNRELATED, Severity.ERROR, gittexts.not_made_from_custom(host), host, branch)
+    found = gitops.ahead_behind(ctx, custom, "HEAD", tip)
+    if found is None:
+        return _other(host, gittexts.STEP_PULL)
+    ahead, behind = found
+    if not behind:
+        return SyncOutcome(NOTHING_TO_PULL, Severity.INFO, gittexts.nothing_to_pull(host), host, branch, ahead, 0, tip)
+    if ahead:
+        return SyncOutcome(BOTH, Severity.ERROR, gittexts.pull_both_sides(host), host, branch, ahead, behind, tip)
+    return _move_forward(git, prepared, tip, behind, stop, step, on_apply)
+
+
+def _move_forward(
+    git: SyncGit,
+    prepared: Prepared,
+    tip: str,
+    behind: int,
+    stop: Callable[[], bool] | None,
+    step: Callable[[str], None],
+    on_apply: Callable[[], None] | None,
+) -> SyncOutcome:
+    """Only the remote has news: check that every file the update touches is safe, then move Custom forward to `tip`."""
+    host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
+    changes = gitops.changed_between(ctx, custom, "HEAD", tip)
+    status = gitops.status_changes(ctx, custom)
+    before = gitops.head_commit(ctx, custom)
+    if isinstance(changes, Issue) or isinstance(status, Issue) or before is None:
+        return _other(host, gittexts.STEP_PULL)
+    kept = (0, behind, tip)  # the counts every answer from here on carries: Custom has nothing the remote lacks
+    in_the_way = uncommitted_in_the_way(custom, status, changes)
+    if in_the_way:
+        return SyncOutcome(UNCOMMITTED, Severity.ERROR, gittexts.pull_uncommitted(in_the_way), host, branch, *kept,
+                           files=tuple(in_the_way))
+    held = locked_files(custom, changes)
+    if held:
+        return SyncOutcome(FILES_IN_USE, Severity.ERROR, gittexts.pull_in_use(held), host, branch, *kept, files=tuple(held))
+    if gitops.busy_operation(ctx, custom) is not None:
+        return _refuse(UNFINISHED, gittexts.UNFINISHED_STEP, host, branch)
+    if stop is not None and stop():
+        return SyncOutcome(CANCELLED, Severity.INFO, gittexts.PULL_CANCELLED, host, branch)
+    step(gittexts.PULL_UPDATING)
+    if on_apply is not None:
+        on_apply()  # Cancel ends here: the files are written now
+    run = _apply(git, "merge", ["--ff-only", tip], repo=custom)
+    after = gitops.head_commit(ctx, custom)
+    unmerged = gitops.unmerged_paths(ctx, custom)
+    if after == tip and unmerged == []:
+        files = tuple(sorted({path for _letter, path in changes}, key=str.casefold))
+        return SyncOutcome(PULLED, Severity.SUCCESS, gittexts.pulled(host, behind, len(files)), host, branch, 0, 0, tip,
+                           files=files)
+    output = _clean_lines(run.output.splitlines() if isinstance(run, gitops.GitRun) else [run.text], OUTPUT_LINES)
+    now = gitops.status_changes(ctx, custom)
+    unchanged = after == before and not isinstance(now, Issue) and list(now) == list(status)
+    text = gittexts.PULL_FAILED_UNCHANGED if unchanged else gittexts.PULL_FAILED_CHANGED
+    return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, host, branch, *kept, output=output)
 
 
 # -- Check Address (the Remote window) ---------------------------------------------------------------------------------

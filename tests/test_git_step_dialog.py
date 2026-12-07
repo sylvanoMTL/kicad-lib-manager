@@ -380,16 +380,17 @@ def test_a_planted_secret_in_the_host_or_the_step_line_is_cut(qtbot, make_step):
 def test_an_unknown_action_and_an_action_without_a_function_are_refused(qtbot, tmp_path):
     with pytest.raises(ValueError):
         GitStepDialog(tmp_path, "launch")
-    dialog = GitStepDialog(tmp_path, "pull", core=Step().core())
+    core = SyncCore(check_remote=Step().check_remote, pull=None)
+    dialog = GitStepDialog(tmp_path, "pull", core=core)
     qtbot.addWidget(dialog)
     with pytest.raises(ValueError):
-        dialog.start()  # Pull has no function until plan 22-16
+        dialog.start()  # a core without a function for the step is a mistake of the caller, said at once
 
 
-def test_the_default_core_is_the_real_check_and_push_and_has_no_pull_yet():
+def test_the_default_core_is_the_real_check_push_and_pull():
     core = SyncCore()
     assert core.check_remote is gitsync.check_remote
-    assert core.push is gitsync.push and core.pull is None
+    assert core.push is gitsync.push and core.pull is gitsync.pull
 
 
 def test_open_step_window_starts_the_step_over_its_parent_and_reports_the_end(qtbot, tmp_path):
@@ -576,3 +577,138 @@ def test_a_push_that_does_not_know_what_arrived_shows_an_amber_block_that_names_
     assert dialog._heading.text() == "⚠ " + gittexts.push_cancelled_unknown(HOST)
     assert "Git > Check Remote" in dialog._heading.text()
     assert theme.AMBER_TINT in dialog._heading.styleSheet()
+
+
+# -- Pull (plan 22-16): Cancel works until the files are written, then it is off -------------------------------------------
+
+PULLED = gitsync.SyncOutcome(
+    gitsync.PULLED, Severity.SUCCESS, "Pulled 1 commit from example.com. 3 files changed in Custom.", HOST, "main", 0, 0,
+    "b" * 40, files=("a", "b", "c"),
+)
+NOTHING_TO_PULL = gitsync.SyncOutcome(
+    gitsync.NOTHING_TO_PULL, Severity.INFO, "Nothing to pull: Custom already has everything from example.com.", HOST, "main",
+    0, 0, "b" * 40,
+)
+
+
+class PullStep:
+    """A fake pull: it may call on_apply (the files are about to be written), waits on a gate (or the stop flag), answers."""
+
+    def __init__(self, answer=PULLED, *, applies=True, hold=True):
+        self.answer = answer
+        self.applies = applies
+        self.gate = threading.Event()
+        if not hold:
+            self.gate.set()
+        self.stops = []
+        self.keywords: list[set] = []
+
+    def pull(self, root, *, stop, on_step, on_apply):
+        self.keywords.append({"stop", "on_step", "on_apply"})
+        self.stops.append(stop)
+        on_step("Contacting example.com...")
+        if self.applies:
+            on_apply()
+        for _ in range(1000):
+            if self.gate.is_set() or (stop() and not self.applies):
+                break
+            threading.Event().wait(0.01)
+        return self.answer(stop) if callable(self.answer) else self.answer
+
+    def core(self):
+        return SyncCore(pull=self.pull)
+
+
+@pytest.fixture
+def make_pull(qtbot, tmp_path):
+    def make(step=None, *, start=True):
+        step = step or PullStep()
+        dialog = GitStepDialog(tmp_path, "pull", host=HOST, core=step.core())
+        qtbot.addWidget(dialog)
+        dialog.step = step
+        dialog.show()
+        if start:
+            dialog.start()
+        return dialog
+
+    return make
+
+
+def test_the_pull_window_runs_the_pull_with_the_three_keywords_and_says_what_it_does(qtbot, make_pull):
+    step = PullStep(applies=False, hold=False)
+    dialog = make_pull(step)
+    assert dialog.windowTitle() == "Pull" and dialog.action == "pull"
+    ended(qtbot, dialog)
+    assert step.keywords == [{"stop", "on_step", "on_apply"}]
+    assert dialog._heading.text() == "✓ Pulled 1 commit from example.com. 3 files changed in Custom."
+
+
+def test_cancel_works_before_the_update_and_the_result_is_nothing_was_changed(qtbot, make_pull):
+    cancelled = gitsync.SyncOutcome(gitsync.CANCELLED, Severity.INFO, "Cancelled. Nothing was changed.", HOST, "main")
+    step = PullStep(lambda stop: cancelled if stop() else PULLED, applies=False)
+    dialog = make_pull(step)
+    qtbot.waitUntil(lambda: bool(step.stops), timeout=5000)
+    assert dialog._cancel_button.isEnabled()
+    assert dialog._cancel_button.toolTip() == "Stop this step. Nothing is changed."
+    dialog._cancel_button.click()
+    assert step.stops[0]() is True
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "Cancelled. Nothing was changed."
+
+
+def test_from_the_update_on_cancel_is_disabled_with_its_tip_and_escape_and_the_close_box_do_nothing(qtbot, make_pull):
+    step = PullStep()
+    dialog = make_pull(step)
+    qtbot.waitUntil(lambda: not dialog._cancel_button.isEnabled(), timeout=5000)
+    assert dialog._cancel_button.toolTip() == dialog._cancel_button.statusTip() == "The update cannot be stopped halfway."
+    assert dialog._step_label.text() == "Updating the files of Custom..."
+    assert not dialog._note.isVisibleTo(dialog)  # nothing waits for the remote any more
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    dialog.close()
+    dialog._cancel_button.click()
+    qtbot.wait(100)
+    assert dialog.isVisible() and dialog.is_running()
+    assert step.stops[0]() is False  # the stop flag was never set
+    step.gate.set()
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "✓ Pulled 1 commit from example.com. 3 files changed in Custom."
+
+
+def test_the_still_waiting_line_never_appears_during_the_update(qtbot, make_pull):
+    clock = {"now": 0.0}
+    step = PullStep()
+    step_core = SyncCore(pull=step.pull, clock=lambda: clock["now"])
+    dialog = GitStepDialog(Path("."), "pull", host=HOST, core=step_core)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.start()
+    qtbot.waitUntil(lambda: not dialog._cancel_button.isEnabled(), timeout=5000)
+    clock["now"] = 100.0
+    dialog._check_slow()
+    assert "Still waiting" not in dialog._step_label.text()
+    step.gate.set()
+    ended(qtbot, dialog)
+
+
+def test_nothing_to_pull_is_a_neutral_block_without_a_glyph(qtbot, make_pull):
+    dialog = make_pull(PullStep(NOTHING_TO_PULL, applies=False, hold=False))
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "Nothing to pull: Custom already has everything from example.com."
+    assert theme.SURFACE in dialog._heading.styleSheet()
+
+
+def test_a_line_added_under_the_result_is_tinted_by_its_level_and_shows_no_address(qtbot, make_pull):
+    dialog = make_pull(PullStep(applies=False, hold=False))
+    ended(qtbot, dialog)
+    dialog.add_result_line("After this update 1 part no longer passes the atomic rule: LM324N.", Severity.WARNING)
+    dialog.add_result_line("KiCad reads another folder.", Severity.INFO)
+    dialog.add_result_line("Could not read https://name:" + "pw" + "word@example.com/o/r.", Severity.ERROR)
+    lines = dialog.extra_lines()
+    assert lines[0] == "⚠ After this update 1 part no longer passes the atomic rule: LM324N."
+    assert lines[1] == "KiCad reads another folder."
+    assert lines[2].startswith("✖ ") and "pw" + "word" not in lines[2]
+    labels = dialog._extra_lines
+    assert theme.AMBER_TINT in labels[0].styleSheet() and theme.ERROR_TINT in labels[2].styleSheet()
+    layout = dialog.layout()
+    assert layout.indexOf(dialog._heading) == 0 and layout.indexOf(labels[0]) == 1 and layout.indexOf(labels[2]) == 3
+    qtbot.waitUntil(lambda: dialog.height() >= dialog.layout().totalHeightForWidth(dialog.width()), timeout=3000)

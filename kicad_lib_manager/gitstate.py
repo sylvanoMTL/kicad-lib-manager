@@ -31,12 +31,16 @@ GIT_IDENTITY = "git_identity"
 REMOTE = "remote"
 CHECK_REMOTE = "check_remote"
 PUSH = "push"
+PULL = "pull"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
 BUSY_IMPORT = "Close the import window first."
 BUSY_MIGRATION = "Close the migration window first."
 BUSY_CATALOG = "Wait for the library catalog to finish."
+# Two more that only Pull knows (it writes files of Custom): another pull is running, or the Commit Changes window is open
+BUSY_PULL = "Wait for the pull to finish."
+BUSY_COMMIT = "Close the Commit Changes window first."
 
 COMMIT_ITEM_TEXT = "&Commit Changes..."
 HISTORY_ITEM_TEXT = "&History..."
@@ -44,6 +48,7 @@ IDENTITY_ITEM_TEXT = "Git &Name and Email..."
 REMOTE_ITEM_TEXT = "&Remote..."
 CHECK_REMOTE_ITEM_TEXT = "Chec&k Remote"
 PUSH_ITEM_TEXT = "&Push"
+PULL_ITEM_TEXT = "Pu&ll"
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -82,6 +87,11 @@ PUSH_COUNT_TIP = "Send your {count} to {host}."  # {count}: `1 new commit`, `2 n
 PUSH_NOTHING_TIP = "Nothing to push: {host} has all your commits."
 PUSH_PULL_FIRST_TIP = "{host} has commits you do not have yet. Pull first, then push."
 NO_COMMITS_TIP = "Custom has no commits yet. Commit your parts first."
+
+# The tips of the Pull item (UI-SPEC section 1): it follows the same counts as Push, and its busy rules 4 to 7
+PULL_TIP = "Bring changes from {host} into Custom. Only clean updates are applied."
+PULL_COUNT_TIP = "Bring {count} from {host} into Custom. Only clean updates are applied."  # {count}: `1 new commit`
+PULL_NOTHING_TIP = "Nothing to pull: Custom already has everything from {host}."
 
 # The tips of an enabled Remote item: without a remote, and with one ({address} is host/owner/repository, never a secret)
 REMOTE_NONE_TIP = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
@@ -299,6 +309,37 @@ def push_state(state: GitState | None, counts: SyncCounts | None = None) -> Item
     return ItemState(text, True, PUSH_COUNT_TIP.format(count=new, host=host))
 
 
+def pull_text(count: int | None) -> str:
+    """`Pu&ll`, or `Pu&ll (1 commit)` once a check (or a push that learned it) gave a count; 0 never shows."""
+    return f"{PULL_ITEM_TEXT} ({plural(count, 'commit')})" if count else PULL_ITEM_TEXT
+
+
+def pull_state(state: GitState | None, busy: str | None = None, counts: SyncCounts | None = None) -> ItemState:
+    """Git > Pull: rules 1 to 3 with the network Git, the busy rules 4 to 7, rule 9 (no remote), 10 (no commits), 11 (a check).
+
+    It changes files of Custom, so it waits for a scan, the import and migration windows and the catalog like Commit
+    Changes. A count is never invented: it is what the last Check Remote (or Push, Pull) found, for the same branch. Both
+    sides having news keeps Pull enabled (Push is the item that waits). Before any answer the item is enabled and the
+    pull itself refuses what cannot work.
+    """
+    refusal = _first_failing(state, NET_MIN_GIT)
+    if refusal is not None:
+        return ItemState(PULL_ITEM_TEXT, False, refusal)
+    if busy is not None:
+        return ItemState(PULL_ITEM_TEXT, False, busy)
+    if state is not None and not state.remote:
+        return ItemState(PULL_ITEM_TEXT, False, NO_REMOTE_TIP)
+    if state is not None and state.no_commits:
+        return ItemState(PULL_ITEM_TEXT, False, NO_COMMITS_TIP)
+    host = (state.remote_host if state is not None else None) or (counts.host if counts is not None else "") or "the remote"
+    if counts is None or (state is not None and state.branch != counts.branch):
+        return ItemState(PULL_ITEM_TEXT, True, PULL_TIP.format(host=host))
+    if counts.behind <= 0:
+        return ItemState(PULL_ITEM_TEXT, False, PULL_NOTHING_TIP.format(host=host))
+    new = f"{counts.behind} new commit" + ("" if counts.behind == 1 else "s")
+    return ItemState(pull_text(counts.behind), True, PULL_COUNT_TIP.format(count=new, host=host))
+
+
 def menu_states(
     state: GitState | None, *, busy: str | None = None, counts: SyncCounts | None = None
 ) -> dict[str, ItemState]:
@@ -312,6 +353,7 @@ def menu_states(
         COMMIT_CHANGES: commit_changes_state(state, busy),
         CHECK_REMOTE: check_remote_state(state),
         PUSH: push_state(state, counts),
+        PULL: pull_state(state, busy, counts),
         REMOTE: remote_state(state),
         HISTORY: history_state(state),
         GIT_IDENTITY: git_identity_state(state),
