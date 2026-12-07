@@ -35,6 +35,7 @@ class Local:
             "config --get credential.helper": (0, "manager\n"),
             "rev-parse -q --verify HEAD": (0, SHA + "\n"),
             "rev-list --count HEAD": (0, "3\n"),
+            "rev-list --count HEAD --not --remotes=origin": (0, "3\n"),
             f"rev-parse -q --verify {SHA}^{{commit}}": (0, SHA + "\n"),
             f"merge-base HEAD {SHA}": (0, SHA + "\n"),
             f"rev-list --left-right --count HEAD...{SHA} --": (0, "2\t1\n"),

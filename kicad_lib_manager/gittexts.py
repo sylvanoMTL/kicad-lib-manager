@@ -192,10 +192,36 @@ def not_made_from_custom(host: str) -> str:
     )
 
 
-def network_failure(key: str, step: str, host: str) -> str:
-    """The plain sentence of one failure key in one step (without a glyph); the host is the only name in it."""
+def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
+    """The plain sentence of one failure key in one step (without a glyph); the host (and, for a protected branch, the
+    branch) are the only names in it."""
     nothing = _NOTHING[step]
     spaced = f" {nothing}" if nothing else ""
+    if key == REJECTED_NEWS:
+        return (
+            f"{host} did not accept the push because it holds commits you do not have. {nothing or 'Nothing was sent.'} "
+            "Use Git > Pull first, then push again."
+        )
+    if key == REJECTED_OTHER:
+        return f"{host} refused the push. {nothing or 'Nothing was sent.'} Press Show for the reason it gave."
+    if key == PRIVATE_EMAIL:
+        return (
+            "GitHub refused the push because your newest commit carries a private email address. "
+            f"{nothing or 'Nothing was sent.'} "
+            "Open Git > Git Name and Email... and use the private address GitHub shows in Settings > Emails "
+            "(it ends in @users.noreply.github.com), make a new commit, then push again."
+        )
+    if key == PROTECTED_BRANCH:
+        where = branch or "that branch"
+        return (
+            f"{host} does not let you push straight to {where}. {nothing or 'Nothing was sent.'} "
+            f"Change the protection of that branch on {host}, then push again."
+        )
+    if key == TOO_LARGE:
+        return (
+            f"{host} refused the push because a file is larger than it accepts (100 MB on GitHub). "
+            f"{nothing or 'Nothing was sent.'} Press Show to see which file."
+        )
     if key == NOT_REACHABLE:
         where = "Check your internet connection" if step == STEP_ADDRESS else (
             "Check your internet connection and the address in Git > Remote..."
@@ -244,6 +270,42 @@ def check_empty(host: str, ahead: int) -> str:
 
 def check_no_branch(host: str, branch: str, ahead: int) -> str:
     return f"{host} has no branch {branch} yet: you have {plural(ahead, 'commit')} to push."
+
+
+# Push (plan 22-15, UI-SPEC section 4): a result is certain or says what is not known and how to find out (Check Remote)
+def pushed(host: str, branch: str, count: int | None) -> str:
+    """`Pushed 2 commits to github.com (branch main).`; the count is left out when it could not be counted."""
+    if count is None:
+        return f"Pushed to {host} (branch {branch})."
+    return f"Pushed {plural(count, 'commit')} to {host} (branch {branch})."
+
+
+def nothing_to_push(host: str) -> str:
+    return f"Nothing to push: {host} already has all your commits."
+
+
+def push_scope(address: str, branch: str) -> str:
+    """What a Push sends and where, for the step window (the address is `host/owner/repository`, never a secret)."""
+    return (
+        f"This sends the commits of Custom (branch {branch}) to {address}. "
+        "Parts that are not committed yet are not sent."
+    )
+
+
+def push_unknown(host: str) -> str:
+    """The connection ended after the commits began to be sent: whether they arrived is not known."""
+    return (
+        f"The connection to {host} stopped while your commits were being sent, so it is not known whether they arrived. "
+        f"Press Git > Check Remote to see what {host} has, then push again if commits are still waiting."
+    )
+
+
+def push_cancelled_unknown(host: str) -> str:
+    """Cancel pressed after the commits began to be sent: whether they arrived is not known."""
+    return (
+        f"Cancelled while your commits were being sent, so it is not known whether {host} received them. "
+        f"Press Git > Check Remote to see what {host} has."
+    )
 
 
 # The network check row of the Remote window (Check Address)

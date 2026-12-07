@@ -1,4 +1,4 @@
-"""The only module that lets Git talk to the user's own remote: Check Remote and Check Address now, Push and Pull later (Phase 22-14, GIT-03).
+"""The only module that lets Git talk to the user's own remote: Check Remote, Check Address and Push now, Pull later (Phase 22-14 and 22-15, GIT-03).
 
 Custom is linked to a repository on GitHub (Git > Remote...). This module asks that repository what is waiting, on
 request only (D-08: nothing here runs at start, on a timer or when a menu opens) and with Git's own sign-in (D-06): the
@@ -26,10 +26,11 @@ from .gitops import GitContext
 from .models import Issue, Severity
 
 # The only Git subcommands this module starts with the network policy; anything else raises before a start.
-# Push and Pull add their own names in plans 22-15 to 22-17.
-SYNC_SUBCOMMANDS = frozenset({"ls-remote", "fetch"})
+# Pull adds its own names in plans 22-16 and 22-17.
+SYNC_SUBCOMMANDS = frozenset({"ls-remote", "fetch", "push"})
 
 NET_TIMEOUT = 600.0  # ls-remote and fetch: a sign-in can take long, so no shorter overall limit; the stall guard ends a dead line
+PUSH_TIMEOUT = 1800.0  # a first push of a whole collection can be large (research A3); the stall guard ends a dead line
 OUTPUT_LINES = 8  # the Show box of a step window
 _REASON_LIMIT = 200
 
@@ -55,6 +56,14 @@ POLICY = (
     ("absent", "GIT_CONFIG_NOSYSTEM", "", "the computer's settings hold the sign-in helper"),
 )
 _NET_CONFIG = tuple(f"{name}={value}" for kind, name, value, _why in POLICY if kind == "config")
+# What only a push is told on top of the policy: the user's own settings must not widen what one push sends (T-22-35,
+# T-22-36). The command line names the one branch; these three close the settings that could add more or force.
+PUSH_POLICY = (
+    ("push.followTags", "false", "a setting of the user must not send tags along"),
+    ("push.recurseSubmodules", "no", "nothing but Custom is sent"),
+    (f"remote.{gitconfig.REMOTE_NAME}.mirror", "false", "a mirror setting would send every branch and delete the others"),
+)
+_PUSH_CONFIG = tuple(f"{name}={value}" for name, value, _why in PUSH_POLICY)
 _NET_ENV = {name: value for kind, name, value, _why in POLICY if kind == "env"}
 # the variables of the helper's own tracing: they can print secrets into the output the step window shows
 _DROPPED_PREFIXES = ("GCM_TRACE",)
@@ -67,6 +76,9 @@ NO_BRANCH = "no_branch"
 ADDRESS_EMPTY = "address_empty"
 ADDRESS_NOT_EMPTY = "address_not_empty"
 _OK_KINDS = frozenset({UP_TO_DATE, NEWS, EMPTY, NO_BRANCH, ADDRESS_EMPTY, ADDRESS_NOT_EMPTY})
+PUSHED = "pushed"
+NOTHING_TO_PUSH = "nothing_to_push"
+_OK_KINDS = _OK_KINDS | {PUSHED, NOTHING_TO_PUSH}
 CANCELLED = "cancelled"
 UNRELATED = "unrelated"
 NO_REMOTE = "no_remote"
@@ -126,6 +138,8 @@ class SyncOutcome:
     ahead and behind count the commits on each side (None when the step could not count them), tip is the full id of
     the remote's newest commit ("" when the remote has no such branch), files names files of Custom (a Pull), output is
     at most OUTPUT_LINES lines of what Git said for the Show box, note is the second (amber) line of a Check Address row.
+    uncertain is True when a Push ended after its commits began to be sent, so it is not known what the remote holds now:
+    the main window then forgets what it knew and asks the user to press Check Remote.
     """
 
     kind: str
@@ -139,6 +153,7 @@ class SyncOutcome:
     files: tuple[str, ...] = ()
     output: tuple[str, ...] = ()
     note: str = ""
+    uncertain: bool = False
 
     @property
     def ok(self) -> bool:
@@ -167,6 +182,8 @@ def _argv(git: SyncGit, sub: str, args, repo: Path | None = None) -> list[str]:
     items = list(_NET_CONFIG)
     if git.allow_file:
         items.append("protocol.file.allow=always")
+    if sub == "push":
+        items.extend(_PUSH_CONFIG)
     argv = [str(git.exe), "--literal-pathspecs"]
     for item in items:
         argv += ["-c", item]
@@ -492,6 +509,181 @@ def check_remote(
     if not ahead and not behind:
         return SyncOutcome(UP_TO_DATE, Severity.INFO, gittexts.check_up_to_date(host), host, branch, 0, 0, tip)
     return SyncOutcome(NEWS, Severity.INFO, gittexts.check_news(host, ahead, behind), host, branch, ahead, behind, tip)
+
+
+# -- Push (plan 22-15, GIT-03) -------------------------------------------------------------------------------------------
+
+# The lines of Git's own progress that say the commits are being (or were) sent: from here on nothing certain is known
+# about what the remote holds if the connection ends or Cancel is pressed (the pack is built before, nothing is sent)
+_SENDING = ("writing objects", "total ")
+# progress and address lines that carry nothing the user can act on: they stay out of the Show box
+_NOISE = ("enumerating objects", "counting objects", "compressing objects", "writing objects", "delta compression",
+          "total ", "to ", "done")
+# a refusal after which the remote's branch is certainly as it was: the remote answered for this branch
+_ANSWERED = frozenset({gittexts.REJECTED_NEWS, gittexts.REJECTED_OTHER, gittexts.PRIVATE_EMAIL, gittexts.PROTECTED_BRANCH,
+                       gittexts.TOO_LARGE, gittexts.UNSUPPORTED, gittexts.IN_USE})
+_SHORT_SHA_RE = re.compile(r"[0-9a-f]{4,64}")
+
+
+def _commits_to_send(ctx: GitContext, custom: Path) -> int | None:
+    """How many commits of HEAD no remote-tracking branch of the remote holds (from what is known here; no network)."""
+    run = gitops.run_git(ctx, custom, "rev-list", "--count", "HEAD", "--not", f"--remotes={_REMOTE}")
+    if not isinstance(run, gitops.GitRun) or run.returncode != 0:
+        return None
+    try:
+        return int(run.stdout.strip())
+    except ValueError:
+        return None
+
+
+def _branch_linked(ctx: GitContext, custom: Path, branch: str) -> bool:
+    """True when the branch already follows the same branch of the remote (so the push needs no -u)."""
+
+    def read(key: str) -> str:
+        run = gitconfig.run_config(ctx, custom, "config", "--get", key)
+        return run.stdout.strip() if isinstance(run, gitops.GitRun) and run.returncode == 0 else ""
+
+    return read(f"branch.{branch}.remote") == _REMOTE and read(f"branch.{branch}.merge") == f"refs/heads/{branch}"
+
+
+def _ref_status(stdout: str, branch: str) -> tuple[str, str] | None:
+    """(flag, reason) of the one branch's status line of `push --porcelain`, or None when Git printed none (research A3).
+
+    A line is `<flag>\\t<from>:<to>\\t<summary>`: flag " " a fast-forward (summary old..new), "*" a new branch, "=" up to date,
+    "!" refused (summary `[rejected] (fetch first)` ...). The result is read from these lines, never from Git's prose.
+    """
+    ref = f"refs/heads/{branch}:refs/heads/{branch}"
+    for raw in stdout.splitlines():
+        line = raw.rstrip("\r")
+        if len(line) < 2 or line[1] != "\t":
+            continue
+        _flag, _, rest = line.partition("\t")
+        summary, _, reason = rest.partition("\t")
+        if summary == ref:
+            return line[0], reason
+    return None
+
+
+def _show_lines(run: SyncRun) -> tuple[str, ...]:
+    """What Git said that the user can read in the Show box: the refused status lines, then the host's own lines."""
+    lines = []
+    for raw in run.stdout.splitlines():
+        line = raw.rstrip("\r")
+        if len(line) > 1 and line[0] == "!" and line[1] == "\t":
+            lines.append(line[2:].replace("\t", "  "))
+    lines += [line for line in run.lines if not line.lower().startswith(_NOISE)]
+    return _clean_lines(lines, OUTPUT_LINES)
+
+
+def push(
+    root: Path,
+    *,
+    git: SyncGit | None = None,
+    stop: Callable[[], bool] | None = None,
+    on_step: Callable[[str], None] | None = None,
+    on_count: Callable[[int], None] | None = None,
+) -> SyncOutcome:
+    """Send the commits of the current branch of Custom to the branch of the same name on the remote (D-06, D-08).
+
+    Only called by a press on Git > Push. One push of `refs/heads/<branch>:refs/heads/<branch>` with machine-readable
+    output: all the missing commits of that one branch in one step, or nothing. No option that forces, deletes or adds
+    tags exists here (the exact argument list is pinned by a test) and the user's own settings that could widen it are
+    switched off (PUSH_POLICY). A remote that has news is never overwritten: the push is refused and the answer says
+    to pull first. `-u` links the branch on the first push, so later counts are known. on_count gets the number of
+    commits about to be sent (counted here, without the network). After a Cancel or a lost connection the outcome says
+    only what is certain (uncertain=True when the commits had begun to be sent).
+    """
+    resolved = _resolve_git(root, git)
+    if isinstance(resolved, SyncOutcome):
+        return resolved
+    git = resolved
+    prepared = preflight(root, git, step=gittexts.STEP_PUSH)
+    if isinstance(prepared, SyncOutcome):
+        return prepared
+    host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
+    step = _stepper(on_step)
+    expected = _commits_to_send(ctx, custom)
+    if expected is not None and on_count is not None:
+        on_count(expected)
+    if stop is not None and stop():
+        return SyncOutcome(CANCELLED, Severity.INFO, gittexts.PUSH_CANCELLED, host, branch)
+    args = ["--porcelain", "--progress"]
+    if not _branch_linked(ctx, custom, branch):
+        args.append("-u")
+    args += [_REMOTE, f"refs/heads/{branch}:refs/heads/{branch}"]
+    step(gittexts.contacting(host))
+    sending = [False]
+    progress = _progress(step)
+
+    def watch(line: str) -> None:
+        if line.strip().lower().startswith(_SENDING):
+            sending[0] = True
+        progress(line)
+
+    run = _exec(git, "push", args, repo=custom, stop=stop, on_line=watch, timeout=PUSH_TIMEOUT)
+    return _push_result(root, git, prepared, run, expected, sending[0], stop, on_step)
+
+
+def _pushed_count(ctx: GitContext, custom: Path, reason: str, expected: int | None) -> int | None:
+    """The number of commits a fast-forward sent: counted between the two ids Git printed when it knows the old one."""
+    old, _, new = reason.strip().partition("..")
+    new = new.lstrip(".")
+    if _SHORT_SHA_RE.fullmatch(old) and _SHORT_SHA_RE.fullmatch(new) and gitops.has_ref(ctx, custom, old):
+        counted = gitops.count_commits(ctx, custom, f"{old}..{new}")
+        if counted is not None:
+            return counted
+    return expected
+
+
+def _push_result(
+    root: Path,
+    git: SyncGit,
+    prepared: Prepared,
+    run: SyncRun,
+    expected: int | None,
+    sending: bool,
+    stop: Callable[[], bool] | None,
+    on_step: Callable[[str], None] | None,
+) -> SyncOutcome:
+    """The outcome of the finished push call: the status line first (it is the truth), then what failed and what is certain."""
+    host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
+    status = _ref_status(run.stdout, branch)
+    flag = status[0] if status is not None else ""
+    if status is not None and flag in (" ", "*", "="):  # Git said so itself, even when Cancel was pressed a moment later
+        tip = gitops.head_commit(ctx, custom) or ""
+        known = 0 if tip else None  # the remote's branch now is this commit: nothing to send, nothing to pull
+        if flag == "=":
+            return SyncOutcome(NOTHING_TO_PUSH, Severity.INFO, gittexts.nothing_to_push(host), host, branch, known, known, tip)
+        count = expected if flag == "*" else _pushed_count(ctx, custom, status[1], expected)
+        return SyncOutcome(PUSHED, Severity.SUCCESS, gittexts.pushed(host, branch, count), host, branch, known, known, tip)
+    if not run.started:
+        return SyncOutcome(GIT_NOT_STARTED, Severity.ERROR, gittexts.GIT_NOT_STARTED, host, branch)
+    output = _show_lines(run)
+    if run.cancelled:
+        if sending:
+            return SyncOutcome(CANCELLED, Severity.WARNING, gittexts.push_cancelled_unknown(host), host, branch,
+                               output=output, uncertain=True)
+        return SyncOutcome(CANCELLED, Severity.INFO, gittexts.PUSH_CANCELLED, host, branch)
+    if run.timed_out:
+        key = gittexts.TIMED_OUT
+    elif run.returncode == 0:
+        key = gittexts.OTHER_FAILURE  # Git ended fine but printed no status for the branch: nothing can be claimed
+    else:
+        key = classify(run)
+        if key == gittexts.OTHER_FAILURE and flag == "!":
+            key = gittexts.REJECTED_OTHER  # the remote answered for this branch with a refusal of its own
+    if sending and key not in _ANSWERED:
+        return SyncOutcome(key, Severity.ERROR, gittexts.push_unknown(host), host, branch, output=output, uncertain=True)
+    text = gittexts.network_failure(key, gittexts.STEP_PUSH, host, branch)
+    if key != gittexts.REJECTED_NEWS:
+        return SyncOutcome(key, Severity.ERROR, text, host, branch, output=output)
+    # the remote has commits Custom does not: ask what it has (the sign-in is done) so the menu can say Pull first
+    learned = check_remote(root, git=git, stop=stop, on_step=on_step)
+    if learned.kind == UNRELATED:
+        return learned
+    if learned.ok and learned.ahead is not None and learned.behind:
+        return SyncOutcome(key, Severity.ERROR, text, host, branch, learned.ahead, learned.behind, learned.tip, output=output)
+    return SyncOutcome(key, Severity.ERROR, text, host, branch, output=output)
 
 
 # -- Check Address (the Remote window) ---------------------------------------------------------------------------------

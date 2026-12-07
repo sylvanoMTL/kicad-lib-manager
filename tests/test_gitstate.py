@@ -124,7 +124,7 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "remote", "history", "git_identity"}
+    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "push", "remote", "history", "git_identity"}
 
 
 # -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
@@ -443,3 +443,127 @@ def test_the_state_read_never_reaches_the_remote_and_gitstate_cannot_import_the_
         alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level for alias in node.names
     } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level and node.module}
     assert "gitsync" not in imported
+
+
+# -- Git > Push: rules 1 to 3, 9, 10 and 11, and the texts a check gives it (plan 22-15) ---------------------------------
+
+
+def push_item(given, counts=None, busy=None):
+    return menu_states(given, busy=busy, counts=counts)[gitstate.PUSH]
+
+
+def counts_of(ahead, behind, branch="main", host="github.com"):
+    return gitstate.SyncCounts(host, branch, "a" * 40, ahead, behind)
+
+
+def test_push_before_any_check_is_plain_and_enabled_with_the_sign_in_tip():
+    tip = "Send your commits to github.com. If GitHub asks you to sign in, a browser window opens."
+    assert push_item(with_remote()) == gitstate.ItemState("&Push", True, tip)
+    assert push_item(None).tip == tip.replace("github.com", "the remote")  # before the first answer of Git
+    assert push_item(with_remote(), None).text == "&Push"
+
+
+@pytest.mark.parametrize(
+    ("ahead", "text", "tip"),
+    [
+        (2, "&Push (2 commits)", "Send your 2 new commits to github.com."),
+        (1, "&Push (1 commit)", "Send your 1 new commit to github.com."),
+        (1204, "&Push (1204 commits)", "Send your 1204 new commits to github.com."),
+    ],
+)
+def test_push_after_a_check_with_commits_to_send_names_how_many(ahead, text, tip):
+    assert push_item(with_remote(), counts_of(ahead, 0)) == gitstate.ItemState(text, True, tip)
+
+
+def test_push_is_disabled_with_the_pull_first_tip_when_both_sides_have_news():
+    got = push_item(with_remote(), counts_of(2, 1))
+    assert got == gitstate.ItemState(
+        "&Push (2 commits)", False, "github.com has commits you do not have yet. Pull first, then push."
+    )
+
+
+@pytest.mark.parametrize("behind", [0, 1])
+def test_push_is_plain_and_disabled_when_a_check_found_nothing_to_send(behind):
+    got = push_item(with_remote(), counts_of(0, behind))
+    assert got == gitstate.ItemState("&Push", False, "Nothing to push: github.com has all your commits.")
+
+
+def test_push_follows_rules_1_to_3_then_9_then_10_in_order():
+    assert push_item(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    old = push_item(with_remote(version=(2, 31, 1)))
+    assert (old.enabled, old.tip) == (False, "This needs Git 2.32 or newer; Git 2.31.1 was found. Update Git for Windows.")
+    assert push_item(with_remote(version=(2, 32))).enabled
+    refused = push_item(GitState(True, CHECKED, False, None, False, 0, 0, "github.com/o/r", "github.com"))
+    assert refused.tip == gitstate.NOT_A_REPOSITORY_TIP
+    none = push_item(state(1))  # rule 9
+    assert (none.enabled, none.tip) == (False, "No remote is set. Use Git > Remote... to add one.")
+    empty = push_item(with_remote(no_commits=True))  # rule 10
+    assert (empty.enabled, empty.text, empty.tip) == (False, "&Push", "Custom has no commits yet. Commit your parts first.")
+    # an older answer never beats a rule: 9 and 10 win over a kept count
+    assert not push_item(state(1), counts_of(3, 0)).enabled
+    assert push_item(with_remote(no_commits=True), counts_of(3, 0)).tip == gitstate.NO_COMMITS_TIP
+
+
+@pytest.mark.parametrize("busy", [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG])
+def test_push_has_no_busy_rule(busy):
+    assert push_item(with_remote(), busy=busy).enabled
+
+
+def test_a_count_of_another_branch_is_never_shown():
+    assert push_item(with_remote(), counts_of(5, 0, branch="parts")) == push_item(with_remote())
+
+
+def test_the_host_of_a_count_is_used_when_the_state_names_none():
+    got = push_item(state(1, remote="x/y", remote_host=None), counts_of(1, 0, host="example.org"))
+    assert got.tip == "Send your 1 new commit to example.org."
+
+
+def test_a_zero_count_never_shows_in_the_text():
+    assert gitstate.push_text(0) == "&Push" and gitstate.push_text(None) == "&Push"
+    assert gitstate.push_text(3) == "&Push (3 commits)"
+
+
+# -- the count after a commit: from the answer last read, with no network call ---------------------------------------------
+
+
+def with_rev_list(ctx, answers):
+    inner = ctx.runner
+    seen = []
+
+    def runner(argv, **kwargs):
+        if "rev-list" in argv:
+            key = " ".join(argv[argv.index("rev-list"):])
+            seen.append(key)
+            text = answers.get(key)
+            code = 0 if text is not None else 1
+            return subprocess.CompletedProcess(argv, code, stdout=(text or "").encode("utf-8"), stderr=b"")
+        return inner(argv, **kwargs)
+
+    return GitContext(ctx.exe, runner), seen
+
+
+def test_a_read_without_a_tip_counts_nothing_and_starts_no_rev_list(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, seen = with_rev_list(fake_git(root)[0], {})
+    assert gitstate.read_git_state(root, git=ctx).ahead_of_tip is None
+    assert seen == []
+
+
+def test_a_read_with_the_tip_counts_the_commits_the_remote_does_not_hold(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    tip = "a" * 40
+    ctx, seen = with_rev_list(fake_git(root)[0], {f"rev-list --count {tip}..HEAD": "3\n"})
+    assert gitstate.read_git_state(root, git=ctx, tip=tip).ahead_of_tip == 3
+    assert seen == [f"rev-list --count {tip}..HEAD"]
+
+
+def test_a_remote_without_the_branch_counts_every_commit(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, seen = with_rev_list(fake_git(root)[0], {"rev-list --count HEAD": "9\n"})
+    assert gitstate.read_git_state(root, git=ctx, tip="").ahead_of_tip == 9
+
+
+def test_a_custom_without_a_commit_counts_nothing(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, seen = with_rev_list(fake_git(root, head="")[0], {"rev-list --count HEAD": "0\n"})
+    assert gitstate.read_git_state(root, git=ctx, tip="").ahead_of_tip is None and seen == []

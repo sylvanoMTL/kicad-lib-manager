@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from gitfixtures import GIT, commit_file, make_remote_for, make_superproject, requires_git, sync_git
+from gitfixtures import GIT, commit_file, make_remote_for, make_superproject, requires_git, sync_git, write_hook
 
 from kicad_lib_manager import gitsync, gittexts
 from kicad_lib_manager.counts import plural
@@ -141,3 +141,149 @@ def test_the_policy_blocks_every_transport_but_https_even_when_a_remote_names_on
         assert gitsync.classify(gitsync.SyncRun(done.returncode, done.stdout, tuple(done.stderr.splitlines()))) == (
             gittexts.UNSUPPORTED
         )
+
+
+# -- Push (plan 22-15): to a local bare repository standing in for the user's repository ---------------------------------
+
+
+def run_push(repos, **kwargs):
+    return gitsync.push(repos.parent, git=sync_git(), **kwargs)
+
+
+def remote_heads(repos, bare):
+    """Every ref of the bare repository as {ref: sha}: what the remote holds."""
+    found = {}
+    for line in repos.git(bare, "for-each-ref", "--format=%(refname) %(objectname)").splitlines():
+        ref, _, sha = line.partition(" ")
+        found[ref] = sha
+    return found
+
+
+def head_of(repos):
+    return repos.git(repos.custom, "rev-parse", "HEAD").strip()
+
+
+def test_push_creates_the_branch_on_an_empty_remote_and_links_it(repos):
+    bare = make_remote_for(repos)
+    total = int(repos.git(repos.custom, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").strip())
+    before = snapshot(repos)
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gitsync.PUSHED and outcome.ok
+    assert outcome.text == f"Pushed {plural(total, 'commit')} to {HOST} (branch main)."
+    assert remote_heads(repos, bare) == {"refs/heads/main": head_of(repos)}  # the branch exists there with the same newest commit
+    assert repos.git(repos.custom, "config", "--get", "branch.main.remote").strip() == "origin"
+    assert repos.git(repos.custom, "config", "--get", "branch.main.merge").strip() == "refs/heads/main"
+    assert repos.git(repos.custom, "rev-parse", "origin/main").strip() == head_of(repos)  # later counts are known
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (0, 0, head_of(repos))
+    assert snapshot(repos) == before  # the working files, the index and HEAD are as they were
+
+
+def test_push_sends_only_the_new_commits(repos):
+    bare = make_remote_for(repos, shared=True)
+    old_tip = remote_heads(repos, bare)["refs/heads/main"]
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    commit_file(repos, repos.custom, "mine_2.txt", b"2\n", "Mine 2")
+
+    outcome = run_push(repos)
+
+    assert outcome.text == f"Pushed 2 commits to {HOST} (branch main)."
+    assert remote_heads(repos, bare) == {"refs/heads/main": head_of(repos)}
+    assert repos.git(bare, "rev-list", "--count", f"{old_tip}..main").strip() == "2"
+
+
+def test_push_twice_says_nothing_to_push_and_changes_nothing(repos):
+    bare = make_remote_for(repos)
+    first = run_push(repos)
+    assert first.kind == gitsync.PUSHED
+    after_first = remote_heads(repos, bare)
+    before = snapshot(repos)
+
+    second = run_push(repos)
+
+    assert second.kind == gitsync.NOTHING_TO_PUSH and second.ok
+    assert second.text == f"Nothing to push: {HOST} already has all your commits."
+    assert remote_heads(repos, bare) == after_first and snapshot(repos) == before
+
+
+def test_push_sends_the_one_branch_and_no_tag_no_other_branch_even_with_settings_that_would_widen_it(repos):
+    bare = make_remote_for(repos)
+    custom = repos.custom
+    repos.git(custom, "tag", "-a", "-m", "a tag", "v1")
+    repos.git(custom, "branch", "side")
+    repos.git(custom, "config", "push.followTags", "true")  # the user's own settings that would send tags along ...
+    repos.git(custom, "config", "remote.origin.mirror", "true")  # ... or every branch, deleting what the remote has
+    repos.git(custom, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gitsync.PUSHED, outcome.text
+    assert remote_heads(repos, bare) == {"refs/heads/main": head_of(repos)}  # no tag, no side branch
+
+
+def test_a_remote_that_moved_on_refuses_and_its_branch_is_unchanged_and_the_counts_show_both_sides(repos):
+    bare = make_remote_for(repos, shared=True, later=1)
+    theirs = remote_heads(repos, bare)["refs/heads/main"]
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    before = snapshot(repos)
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gittexts.REJECTED_NEWS and not outcome.ok
+    assert outcome.text == (
+        f"{HOST} did not accept the push because it holds commits you do not have. Nothing was sent. "
+        "Use Git > Pull first, then push again."
+    )
+    assert remote_heads(repos, bare) == {"refs/heads/main": theirs}  # nothing of the remote was overwritten
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (1, 1, theirs)  # what the remote has is learned for the menu
+    assert snapshot(repos)[0] == before[0] and snapshot(repos)[2] == before[2]  # HEAD and the working files are untouched
+
+
+def test_a_remote_that_gains_a_commit_between_the_count_and_the_push_is_not_overwritten(repos):
+    bare = make_remote_for(repos, shared=True)
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    counted = run_check(repos)  # the menu now says: you have 1 commit to push
+    assert (counted.ahead, counted.behind) == (1, 0)
+    # another computer pushes in between
+    clone = repos.root / "other_computer"
+    repos.git(repos.root, "clone", str(bare), str(clone))
+    theirs = commit_file(repos, clone, "theirs.txt", b"t\n", "Theirs")
+    repos.git(clone, "push", "origin", "HEAD:main")
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gittexts.REJECTED_NEWS
+    assert remote_heads(repos, bare) == {"refs/heads/main": theirs}
+    assert (outcome.ahead, outcome.behind) == (1, 1)
+
+
+def test_a_repository_that_was_not_made_from_custom_gets_the_other_sentence_and_receives_nothing(repos):
+    bare = make_remote_for(repos, later=1)  # not shared: its history has nothing in common with Custom
+    theirs = remote_heads(repos, bare)
+    before = snapshot(repos)
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gitsync.UNRELATED and not outcome.ok
+    assert outcome.text == gittexts.not_made_from_custom(HOST)
+    assert remote_heads(repos, bare) == theirs and snapshot(repos) == before
+
+
+def test_a_hook_of_the_remote_that_refuses_gives_the_other_sentence_with_the_hosts_lines(repos):
+    bare = make_remote_for(repos)
+    write_hook(repos, bare, "pre-receive", "#!/bin/sh\necho 'this repository is read only today' >&2\nexit 1\n")
+
+    outcome = run_push(repos)
+
+    assert outcome.kind == gittexts.REJECTED_OTHER and not outcome.ok and not outcome.uncertain
+    assert outcome.text == f"{HOST} refused the push. Nothing was sent. Press Show for the reason it gave."
+    assert any("this repository is read only today" in line for line in outcome.output)
+    assert remote_heads(repos, bare) == {}  # the remote's branch was not created
+
+
+def test_a_stop_before_the_push_sends_nothing(repos):
+    bare = make_remote_for(repos)
+    outcome = run_push(repos, stop=lambda: True)
+    assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was sent."
+    assert remote_heads(repos, bare) == {}

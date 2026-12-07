@@ -435,9 +435,10 @@ def test_the_history_item_has_no_shortcut_and_sits_between_the_second_separator_
     assert window._act_history.text() == "&History..."
     git = [path for path in menu_layout(window) if path.startswith("Git > ")]
     # plan 22-13 put its own block (Remote...) and a second separator before History...; plan 22-14 put Check Remote in it
+    # and plan 22-15 Push after it
     assert git == [
-        "Git > Commit Changes...", "Git > ---", "Git > Check Remote", "Git > Remote...", "Git > ---", "Git > History...",
-        "Git > Git Name and Email...",
+        "Git > Commit Changes...", "Git > ---", "Git > Check Remote", "Git > Push", "Git > Remote...", "Git > ---",
+        "Git > History...", "Git > Git Name and Email...",
     ]
 
 
@@ -640,6 +641,21 @@ class FakeSteps:
         self.calls = 0
         self.stops = []
         self.gate = None
+        self.push_answer = None
+        self.push_calls = 0
+        self.push_counts = []
+
+    def push(self, root, *, stop, on_step, on_count):
+        self.push_calls += 1
+        self.stops.append(stop)
+        on_count(2)
+        if self.gate is not None:
+            for _ in range(1000):
+                if self.gate.is_set() or stop():
+                    break
+                threading.Event().wait(0.01)
+        answer = self.push_answer
+        return answer(stop) if callable(answer) else answer
 
     def check_remote(self, root, *, stop, on_step):
         self.calls += 1
@@ -654,7 +670,7 @@ class FakeSteps:
     def core(self):
         from kicad_lib_manager.widgets.git_step_dialog import SyncCore
 
-        return SyncCore(check_remote=self.check_remote)
+        return SyncCore(check_remote=self.check_remote, push=self.push)
 
 
 def recorded_log(window, monkeypatch):
@@ -711,11 +727,11 @@ def test_check_remote_has_no_busy_rule(make_window, monkeypatch, busy):
             monkeypatch.setattr(window, "_import_dialog", None)
 
 
-def test_the_item_sits_before_remote_in_the_same_block(make_window):
+def test_the_item_sits_before_push_and_remote_in_the_same_block(make_window):
     window = make_window(WITH_REMOTE)
     menu = window._act_check_remote.associatedObjects()[0]
     actions = [a.text() for a in menu.actions()]
-    assert actions.index("Chec&k Remote") + 1 == actions.index("&Remote...")
+    assert actions.index("Chec&k Remote") + 1 == actions.index("&Push") == actions.index("&Remote...") - 1
     assert [a.isSeparator() for a in menu.actions()][actions.index("Chec&k Remote") - 1]
 
 
@@ -880,3 +896,300 @@ def test_a_disabled_check_remote_item_is_ignored_silently(make_window, dialogs, 
     window = make_window()  # no remote: rule 9
     window._open_check_remote()
     assert window._sync_dialog is None and dialogs.calls == [] and steps.calls == 0
+
+
+# -- Git > Push (plan 22-15) -------------------------------------------------------------------------------------------
+
+PUSH_TIP = "Send your commits to example.com. If GitHub asks you to sign in, a browser window opens."
+
+
+def kept(window, ahead, behind, *, tip="a" * 40, branch="main"):
+    """Pretend the last Check Remote answered `ahead` and `behind` (the window keeps it as its counts)."""
+    window._sync_counts = gitstate.SyncCounts("example.com", branch, tip, ahead, behind)
+    window._sync_counts_remote = WITH_REMOTE.remote
+    window._refresh_git_controls()
+
+
+def good_push(count=2):
+    from kicad_lib_manager import gitsync
+    from kicad_lib_manager.models import Severity
+
+    return gitsync.SyncOutcome(
+        gitsync.PUSHED, Severity.SUCCESS, f"Pushed {count} commits to example.com (branch main).", "example.com", "main", 0, 0,
+        "b" * 40,
+    )
+
+
+def refused_news():
+    from kicad_lib_manager import gitsync, gittexts
+    from kicad_lib_manager.models import Severity
+
+    text = gittexts.network_failure(gittexts.REJECTED_NEWS, "push", "example.com", "main")
+    return gitsync.SyncOutcome(gittexts.REJECTED_NEWS, Severity.ERROR, text, "example.com", "main", 2, 1, "c" * 40)
+
+
+def test_the_push_item_has_no_shortcut_its_text_and_its_tip(make_window):
+    window = make_window(WITH_REMOTE)
+    assert window._act_push.shortcut().isEmpty()
+    assert window._act_push.text() == "&Push"
+    assert window._act_push.isEnabled()
+    assert window._act_push.toolTip() == window._act_push.statusTip() == PUSH_TIP
+
+
+def test_rules_9_and_10_disable_push_with_their_sentences(make_window):
+    item = make_window()._act_push  # READY holds no remote
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == "No remote is set. Use Git > Remote... to add one."
+    empty = GitState(True, (2, 49, 0), True, "main", True, 0, 0, "example.com/owner/repository", "example.com")
+    item = make_window(empty)._act_push
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == "Custom has no commits yet. Commit your parts first."
+
+
+@pytest.mark.parametrize(
+    ("state", "tip"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP),
+        (GitState(True, (2, 31, 0), True, "main", False, 0, 0, "example.com/o/r", "example.com"),
+         "This needs Git 2.32 or newer; Git 2.31.0 was found. Update Git for Windows."),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP),
+    ],
+)
+def test_push_follows_rules_1_to_3(make_window, state, tip):
+    item = make_window(state)._act_push
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == tip
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "catalog"])
+def test_push_has_no_busy_rule(make_window, monkeypatch, busy):
+    window = make_window(WITH_REMOTE, hold_scan=busy == "scan")
+    try:
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", object())
+        if busy == "catalog":
+            monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+        window._refresh_git_controls()
+        assert window._git_busy_reason() is not None
+        assert window._act_push.isEnabled()
+    finally:
+        if busy == "scan":
+            make_window.release(window)
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", None)
+
+
+def test_a_press_pushes_logs_the_sentence_and_resets_the_texts(qtbot, make_window, monkeypatch, dialogs):
+    steps = FakeSteps()
+    steps.push_answer = good_push()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    assert window._act_push.text() == "&Push (2 commits)"
+    assert window._act_push.toolTip() == "Send your 2 new commits to example.com."
+    logged = recorded_log(window, monkeypatch)
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    assert dialog is not None and dialog.windowTitle() == "Push" and dialog.parent() is window
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    assert steps.push_calls == 1 and steps.calls == 0  # the push alone: no Check Remote
+    assert ("Pushed 2 commits to example.com (branch main).", "success") in logged
+    assert window.statusBar().currentMessage() == "Pushed 2 commits to example.com (branch main)."
+    # the window stays open to show the result; the menu reads what a good push left
+    assert dialog.isVisible() and dialog._heading.text() == "✓ Pushed 2 commits to example.com (branch main)."
+    assert window._sync_counts == gitstate.SyncCounts("example.com", "main", "b" * 40, 0, 0)
+    assert window._act_push.text() == "&Push" and not window._act_push.isEnabled()
+    assert window._act_push.toolTip() == "Nothing to push: example.com has all your commits."
+    assert dialogs.calls == []  # the step window is the one surface
+    dialog._close_button.click()
+    assert window._sync_dialog is None
+
+
+def test_the_push_window_says_what_is_sent_and_where_before_the_first_push(qtbot, make_window, monkeypatch):
+    steps = FakeSteps()
+    steps.gate = threading.Event()
+    steps.push_answer = good_push()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    assert dialog._scope.text() == (
+        "This sends the commits of Custom (branch main) to example.com/owner/repository. "
+        "Parts that are not committed yet are not sent."
+    )
+    qtbot.waitUntil(lambda: dialog._heading.text() == "Pushing 2 commits to example.com...", timeout=5000)
+    steps.gate.set()
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    dialog._close_button.click()
+
+
+def test_a_commit_recounts_push_from_the_answer_last_read_without_the_network(
+    qtbot, make_window, monkeypatch, _no_network_git
+):
+    asked = []
+
+    def read(repo_root, **kwargs):
+        asked.append(kwargs)
+        return GitState(True, (2, 49, 0), True, "main", False, 1, 0, WITH_REMOTE.remote, WITH_REMOTE.remote_host, 3)
+
+    window = make_window(WITH_REMOTE)
+    kept(window, 2, 0)
+    monkeypatch.setattr(main_window, "read_git_state", read)
+    window._refresh_git_state()  # what every commit of the app ends with
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert asked == [{"tip": "a" * 40}]
+    assert window._sync_counts == gitstate.SyncCounts("example.com", "main", "a" * 40, 3, 0)
+    assert window._act_push.text() == "&Push (3 commits)"
+    assert window._act_push.toolTip() == "Send your 3 new commits to example.com."
+    assert _no_network_git.started == []
+
+
+def test_without_a_kept_answer_the_read_asks_for_no_count_and_invents_none(qtbot, make_window, monkeypatch):
+    asked = []
+
+    def read(repo_root, **kwargs):
+        asked.append(kwargs)
+        return WITH_REMOTE
+
+    window = make_window(WITH_REMOTE)
+    monkeypatch.setattr(main_window, "read_git_state", read)
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert asked == [{}] and window._sync_counts is None and window._act_push.text() == "&Push"
+
+
+def test_a_late_read_for_an_older_answer_never_changes_the_count_of_a_newer_one(qtbot, make_window, monkeypatch):
+    gate = threading.Event()
+
+    def read(repo_root, **kwargs):
+        gate.wait(10)
+        return GitState(True, (2, 49, 0), True, "main", False, 1, 0, WITH_REMOTE.remote, WITH_REMOTE.remote_host, 9)
+
+    window = make_window(WITH_REMOTE)
+    kept(window, 2, 0, tip="a" * 40)
+    monkeypatch.setattr(main_window, "read_git_state", read)
+    window._refresh_git_state()
+    kept(window, 1, 0, tip="d" * 40)  # a newer Check Remote answered while the read ran
+    gate.set()
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
+    assert window._sync_counts.tip == "d" * 40 and window._sync_counts.ahead == 1
+
+
+def test_a_refusal_because_the_remote_has_news_is_kept_and_push_waits_for_a_pull(qtbot, make_window, monkeypatch):
+    steps = FakeSteps()
+    steps.push_answer = refused_news()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    logged = recorded_log(window, monkeypatch)
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    sentence = refused_news().text
+    assert (sentence, "error") in logged and dialog._heading.text() == "✖ " + sentence
+    assert window._sync_counts == gitstate.SyncCounts("example.com", "main", "c" * 40, 2, 1)
+    assert not window._act_push.isEnabled() and window._act_push.text() == "&Push (2 commits)"
+    assert window._act_push.toolTip() == "example.com has commits you do not have yet. Pull first, then push."
+    dialog._close_button.click()
+
+
+def test_a_push_that_does_not_know_what_arrived_forgets_the_kept_counts(qtbot, make_window, monkeypatch):
+    from kicad_lib_manager import gitsync, gittexts
+    from kicad_lib_manager.models import Severity
+
+    unknown = gitsync.SyncOutcome(
+        gitsync.CANCELLED, Severity.WARNING, gittexts.push_cancelled_unknown("example.com"), "example.com", "main",
+        uncertain=True,
+    )
+    steps = FakeSteps()
+    steps.push_answer = unknown
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    logged = recorded_log(window, monkeypatch)
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    assert (gittexts.push_cancelled_unknown("example.com"), "warning") in logged
+    assert window._sync_counts is None  # nothing is claimed: the menu is plain again until the next Check Remote
+    assert window._act_push.text() == "&Push" and window._act_push.isEnabled()
+    dialog._close_button.click()
+
+
+def test_a_refused_push_that_knows_nothing_new_keeps_what_was_kept(qtbot, make_window, monkeypatch):
+    from kicad_lib_manager import gitsync, gittexts
+    from kicad_lib_manager.models import Severity
+
+    text = gittexts.network_failure(gittexts.NOT_REACHABLE, "push", "example.com")
+    steps = FakeSteps()
+    steps.push_answer = gitsync.SyncOutcome(gittexts.NOT_REACHABLE, Severity.ERROR, text, "example.com", "main")
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    kept(window, 2, 0)
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    assert window._sync_counts == gitstate.SyncCounts("example.com", "main", "a" * 40, 2, 0)  # certain: nothing was sent
+    dialog._close_button.click()
+
+
+def test_a_second_trigger_while_the_push_window_is_open_raises_the_same_window(qtbot, make_window, monkeypatch):
+    steps = FakeSteps()
+    steps.gate = threading.Event()
+    steps.push_answer = good_push()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    window._act_push.trigger()
+    window._act_check_remote.trigger()  # one step window at a time, whichever item asks
+    assert window._sync_dialog is dialog and steps.push_calls <= 1 and steps.calls == 0
+    steps.gate.set()
+    qtbot.waitUntil(lambda: dialog.outcome() is not None, timeout=10000)
+    dialog._close_button.click()
+
+
+def test_a_disabled_push_item_is_ignored_silently(make_window, dialogs, monkeypatch):
+    steps = FakeSteps()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window()  # no remote: rule 9
+    window._open_push()
+    assert window._sync_dialog is None and dialogs.calls == [] and steps.push_calls == 0
+    window = make_window(WITH_REMOTE)
+    kept(window, 0, 0)  # nothing to send: rule 11
+    window._open_push()
+    assert window._sync_dialog is None and dialogs.calls == [] and steps.push_calls == 0
+
+
+def test_closing_the_main_window_while_a_push_runs_cancels_it_and_waits_for_the_process(qtbot, make_window, monkeypatch):
+    from kicad_lib_manager import gitsync
+    from kicad_lib_manager.models import Severity
+
+    seen = {"stopped": False, "returned": False}
+
+    def waits_for_stop(stop):
+        for _ in range(1000):
+            if stop():
+                seen["stopped"] = True
+                break
+            threading.Event().wait(0.01)
+        seen["returned"] = True
+        return gitsync.SyncOutcome(gitsync.CANCELLED, Severity.INFO, "Cancelled. Nothing was sent.", "example.com")
+
+    steps = FakeSteps()
+    steps.push_answer = waits_for_stop
+    steps.gate = threading.Event()
+    monkeypatch.setattr(main_window, "SYNC_CORE", steps.core())
+    window = make_window(WITH_REMOTE)
+    window.show()
+    window._act_push.trigger()
+    dialog = window._sync_dialog
+    qtbot.waitUntil(lambda: bool(steps.stops), timeout=10000)
+    window.close()
+    assert seen == {"stopped": True, "returned": True}
+    assert not dialog.isVisible() and not window.isVisible()

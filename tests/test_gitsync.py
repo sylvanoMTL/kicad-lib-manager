@@ -14,7 +14,9 @@ from syncfixtures import (
 
 from kicad_lib_manager import gitsync, gittexts
 from kicad_lib_manager.collection import OWN_DIR
-from kicad_lib_manager.gitsync import SYNC_SUBCOMMANDS, SyncRun, check_address_online, check_remote, classify, preflight
+from kicad_lib_manager.gitsync import (
+    SYNC_SUBCOMMANDS, SyncRun, check_address_online, check_remote, classify, preflight, push,
+)
 from kicad_lib_manager.models import Severity
 
 ROOT = Path("collection-under-test")
@@ -92,9 +94,9 @@ def test_what_the_policy_never_sets_is_missing_from_the_argv_and_the_environment
 
 
 def test_the_subcommand_list_is_exact_and_anything_else_raises_before_a_start():
-    assert SYNC_SUBCOMMANDS == {"ls-remote", "fetch"}
+    assert SYNC_SUBCOMMANDS == {"ls-remote", "fetch", "push"}  # Push joined in plan 22-15; Pull comes with 22-16
     starter = Recorder()
-    for sub in ("push", "pull", "clone", "merge", "status", "config", "remote", "reset", ""):
+    for sub in ("pull", "clone", "merge", "status", "config", "remote", "reset", "send-pack", ""):
         with pytest.raises(ValueError):
             gitsync._exec(sync_git(starter), sub, [], repo=ROOT, stop=None)
     assert starter.calls == []
@@ -541,3 +543,134 @@ def test_preflight_is_what_push_and_pull_will_reuse():
     assert isinstance(ready, gitsync.Prepared)
     assert (ready.host, ready.branch, ready.url) == (HOST, "main", URL)
     assert ready.custom == ROOT / OWN_DIR
+
+
+# -- Push (plan 22-15): the argument list, the result lines, what is certain ----------------------------------------------
+
+NEW_BRANCH = "To https://github.com/example-owner/example-parts.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nDone\n"
+FAST_FORWARD = " \trefs/heads/main:refs/heads/main\t1111111..2222222\nDone\n"
+UP_TO_DATE_LINE = "=\trefs/heads/main:refs/heads/main\t[up to date]\nDone\n"
+SENDING_LINES = ["Enumerating objects: 9, done.", "Counting objects: 100% (9/9), done.", "Writing objects:  40% (2/5)"]
+
+
+def pushing(*answers, branch="main", linked=False):
+    """A (git, starter, local) triple for Push: the network calls answer in turn, Custom is on `branch`."""
+    starter = Recorder(*answers)
+    local = Local()
+    local.set("symbolic-ref -q --short HEAD", 0, branch + "\n")
+    if linked:
+        local.set(f"config --get branch.{branch}.remote", 0, "origin\n")
+        local.set(f"config --get branch.{branch}.merge", 0, f"refs/heads/{branch}\n")
+    return sync_git(starter, local), starter, local
+
+
+def run_push(*answers, branch="main", linked=False, **kwargs):
+    git, starter, local = pushing(*answers, branch=branch, linked=linked)
+    return push(ROOT, git=git, **kwargs), starter, local
+
+
+@pytest.mark.parametrize("branch", ["main", "parts"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_push_argv_is_exact(branch, linked):
+    """The whole argument list is the policy, then the one push of the current branch to the branch of the same name."""
+    _outcome, starter, _local = run_push(out(0, NEW_BRANCH.replace("main", branch)), branch=branch, linked=linked)
+    (call,) = starter.calls
+    policy = [word for item in gitsync._NET_CONFIG for word in ("-c", item)]
+    push_only = [word for item in gitsync._PUSH_CONFIG for word in ("-c", item)]
+    ref = f"refs/heads/{branch}:refs/heads/{branch}"
+    expected = [
+        "git-under-test", "--literal-pathspecs", *policy, *push_only, "-C", str(ROOT / OWN_DIR),
+        "push", "--porcelain", "--progress", *([] if linked else ["-u"]), "origin", ref,
+    ]
+    assert call["argv"] == expected
+    assert not [word for word in call["argv"] if word in ("--force", "-f", "--force-with-lease", "--delete", "-d", "--tags",
+                                                          "--mirror", "--all", "--prune", "--follow-tags", "--no-verify")]
+    assert not [word for word in call["argv"] if word.startswith("+") or word.endswith(":")]  # no forcing refspec, no delete
+    assert call["timeout"] == 1800.0 and call["capture"]
+
+
+def test_what_a_push_adds_to_the_policy_switches_off_the_settings_that_could_widen_it():
+    assert dict(item.split("=", 1) for item in gitsync._PUSH_CONFIG) == {
+        "push.followTags": "false", "push.recurseSubmodules": "no", "remote.origin.mirror": "false",
+    }
+    plain = gitsync._argv(sync_git(), "fetch", [], ROOT)
+    assert not [word for word in plain if word.startswith(("push.", "remote.origin.mirror"))]  # only a push is told these
+
+
+def test_a_new_branch_is_pushed_and_says_how_many_commits_were_sent():
+    outcome, _starter, _local = run_push(out(0, NEW_BRANCH))
+    assert outcome.kind == gitsync.PUSHED and outcome.ok and outcome.level == Severity.SUCCESS
+    assert outcome.text == f"Pushed 3 commits to {HOST} (branch main)."
+    assert (outcome.ahead, outcome.behind, outcome.host, outcome.branch, outcome.tip) == (0, 0, HOST, "main", SHA)
+    assert not outcome.uncertain and outcome.output == ()
+
+
+def test_a_fast_forward_counts_the_commits_between_the_two_ids_git_printed():
+    git, _starter, local = pushing(out(0, FAST_FORWARD), linked=True)
+    local.set("rev-parse -q --verify 1111111^{commit}", 0, SHA + "\n")
+    local.set("rev-list --count 1111111..2222222", 0, "2\n")
+    outcome = push(ROOT, git=git)
+    assert outcome.text == f"Pushed 2 commits to {HOST} (branch main)."
+    local.set("rev-list --count 1111111..2222222", 0, "1\n")
+    assert push(ROOT, git=git).text == f"Pushed 1 commit to {HOST} (branch main)."
+
+
+def test_a_fast_forward_whose_old_id_is_not_known_here_uses_the_count_made_before():
+    outcome, _starter, _local = run_push(out(0, FAST_FORWARD), linked=True)  # the fake knows no 1111111
+    assert outcome.text == f"Pushed 3 commits to {HOST} (branch main)."
+
+
+def test_nothing_new_says_so_and_changes_nothing():
+    outcome, _starter, _local = run_push(out(0, UP_TO_DATE_LINE), linked=True)
+    assert outcome.kind == gitsync.NOTHING_TO_PUSH and outcome.ok and outcome.level == Severity.INFO
+    assert outcome.text == f"Nothing to push: {HOST} already has all your commits."
+    assert (outcome.ahead, outcome.behind) == (0, 0)
+
+
+def test_the_result_is_read_from_the_status_line_and_not_from_the_prose():
+    prose = ["Everything up-to-date", "To https://github.com/o/r.git", "   1111111..2222222  main -> main"]
+    outcome, _starter, _local = run_push(out(0, UP_TO_DATE_LINE, prose), linked=True)
+    assert outcome.kind == gitsync.NOTHING_TO_PUSH
+    # Git exits 0 but prints no status for the branch: nothing can be claimed
+    outcome, _starter, _local = run_push(out(0, "Done\n", ["Pushed to somewhere"]), linked=True)
+    assert outcome.kind == gittexts.OTHER_FAILURE and not outcome.ok
+
+
+def test_a_push_that_finished_right_before_cancel_was_noticed_is_reported_as_sent():
+    outcome, _starter, _local = run_push(out(0, NEW_BRANCH, SENDING_LINES, cancelled=True))
+    assert outcome.kind == gitsync.PUSHED and not outcome.uncertain
+
+
+def test_push_counts_before_it_starts_and_tells_the_window_without_the_network():
+    counted, steps = [], []
+    git, starter, local = pushing(out(0, NEW_BRANCH))
+    push(ROOT, git=git, on_count=counted.append, on_step=steps.append)
+    assert counted == [3]
+    assert "rev-list --count HEAD --not --remotes=origin" in local.calls
+    assert steps[0] == f"Contacting {HOST}..."
+
+
+def test_a_stop_before_the_push_starts_sends_nothing_and_starts_no_process():
+    git, starter, _local = pushing(out(0, NEW_BRANCH))
+    outcome = push(ROOT, git=git, stop=lambda: True)
+    assert outcome.kind == gitsync.CANCELLED and outcome.text == "Cancelled. Nothing was sent." and not outcome.uncertain
+    assert starter.calls == []
+
+
+def test_push_is_refused_by_the_shared_preflight_without_starting_a_process():
+    git, starter, local = pushing(out(0, NEW_BRANCH))
+    local.set("config --local --get-all remote.origin.url", 1, "")
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gitsync.NO_REMOTE and outcome.text == gittexts.NO_REMOTE and starter.calls == []
+    git, starter, local = pushing(out(0, NEW_BRANCH))
+    local.set("rev-parse -q --verify HEAD", 1, "")
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gitsync.NO_COMMITS and outcome.text == gittexts.NO_COMMITS and starter.calls == []
+
+
+def test_the_texts_of_a_good_push_word_for_word():
+    assert gittexts.pushed(HOST, "main", 2) == "Pushed 2 commits to github.com (branch main)."
+    assert gittexts.pushed(HOST, "main", 1) == "Pushed 1 commit to github.com (branch main)."
+    assert gittexts.pushed(HOST, "main", None) == "Pushed to github.com (branch main)."
+    assert gittexts.nothing_to_push(HOST) == "Nothing to push: github.com already has all your commits."
+    assert gittexts.PUSH_CANCELLED == "Cancelled. Nothing was sent."

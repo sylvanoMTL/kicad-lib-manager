@@ -380,16 +380,16 @@ def test_a_planted_secret_in_the_host_or_the_step_line_is_cut(qtbot, make_step):
 def test_an_unknown_action_and_an_action_without_a_function_are_refused(qtbot, tmp_path):
     with pytest.raises(ValueError):
         GitStepDialog(tmp_path, "launch")
-    dialog = GitStepDialog(tmp_path, "push", core=Step().core())
+    dialog = GitStepDialog(tmp_path, "pull", core=Step().core())
     qtbot.addWidget(dialog)
     with pytest.raises(ValueError):
-        dialog.start()  # Push has no function in this plan
+        dialog.start()  # Pull has no function until plan 22-16
 
 
-def test_the_default_core_is_the_real_check_and_has_no_push_or_pull_yet():
+def test_the_default_core_is_the_real_check_and_push_and_has_no_pull_yet():
     core = SyncCore()
     assert core.check_remote is gitsync.check_remote
-    assert core.push is None and core.pull is None
+    assert core.push is gitsync.push and core.pull is None
 
 
 def test_open_step_window_starts_the_step_over_its_parent_and_reports_the_end(qtbot, tmp_path):
@@ -417,3 +417,162 @@ def test_opening_show_makes_the_window_tall_enough_for_the_box_and_closing_it_sh
     assert dialog.minimumHeight() == dialog.maximumHeight() == dialog.height()
     dialog._show_toggle.click()
     qtbot.waitUntil(lambda: dialog.height() == closed_height, timeout=5000)
+
+
+# -- the Push step (plan 22-15) --------------------------------------------------------------------------------------
+
+PUSHED = gitsync.SyncOutcome(
+    gitsync.PUSHED, Severity.SUCCESS, "Pushed 2 commits to example.com (branch main).", HOST, "main", 0, 0, "a" * 40
+)
+NOTHING = gitsync.SyncOutcome(
+    gitsync.NOTHING_TO_PUSH, Severity.INFO, "Nothing to push: example.com already has all your commits.", HOST, "main", 0, 0
+)
+
+
+class PushStep:
+    """The fake push function: counts the commits to the window, answers, and can be held until the test lets it go."""
+
+    def __init__(self, answer=PUSHED, count=2):
+        self.answer = answer
+        self.count = count
+        self.calls = []
+        self.stops = []
+        self.gate = None
+
+    def push(self, root, *, stop, on_step, on_count):
+        self.calls.append(root)
+        self.stops.append(stop)
+        if self.count is not None:
+            on_count(self.count)
+        on_step("Sending the new commits...")
+        if self.gate is not None:
+            for _ in range(1000):
+                if self.gate.is_set() or stop():
+                    break
+                threading.Event().wait(0.01)
+        return self.answer(stop) if callable(self.answer) else self.answer
+
+    def core(self):
+        return SyncCore(push=self.push, check_remote=Step().check_remote)
+
+
+@pytest.fixture
+def make_push(qtbot, tmp_path):
+    def make(step=None, *, start=True, **kwargs) -> GitStepDialog:
+        step = step or PushStep()
+        dialog = GitStepDialog(tmp_path, "push", host=HOST, core=step.core(), **kwargs)
+        qtbot.addWidget(dialog)
+        dialog.step = step
+        dialog.outcomes = []
+        dialog.outcome_ready.connect(dialog.outcomes.append)
+        dialog.show()
+        if start:
+            dialog.start()
+        return dialog
+
+    return make
+
+
+def test_the_push_window_is_titled_push_and_its_heading_says_how_many_commits_once_they_are_counted(qtbot, make_push):
+    step = PushStep()
+    step.gate = threading.Event()
+    dialog = make_push(step)
+    assert dialog.windowTitle() == "Push"
+    qtbot.waitUntil(lambda: dialog._heading.text() == "Pushing 2 commits to example.com...", timeout=5000)
+    assert dialog.is_running()
+    step.gate.set()
+    ended(qtbot, dialog)
+
+
+def test_a_push_without_a_count_says_pushing_to_the_host_and_one_commit_is_the_number_s_form(qtbot, make_push):
+    step = PushStep(count=None)
+    step.gate = threading.Event()
+    dialog = make_push(step)
+    assert dialog._heading.text() == "Pushing to example.com..."
+    step.gate.set()
+    ended(qtbot, dialog)
+    held = PushStep(count=1)
+    held.gate = threading.Event()
+    one = make_push(held)
+    qtbot.waitUntil(lambda: one._heading.text() == "Pushing 1 commit to example.com...", timeout=5000)
+    held.gate.set()
+    ended(qtbot, one)
+
+
+def test_the_push_window_says_what_is_sent_and_to_which_repository_while_it_runs_and_not_after(qtbot, make_push):
+    step = PushStep()
+    step.gate = threading.Event()
+    scope = gittexts.push_scope("example.com/owner/repository", "main")
+    dialog = make_push(step, scope=scope)
+    assert dialog._scope.isVisibleTo(dialog)
+    assert dialog._scope.text() == (
+        "This sends the commits of Custom (branch main) to example.com/owner/repository. "
+        "Parts that are not committed yet are not sent."
+    )
+    step.gate.set()
+    ended(qtbot, dialog)
+    assert not dialog._scope.isVisibleTo(dialog)
+
+
+def test_a_window_without_a_scope_shows_no_scope_line(qtbot, make_step):
+    dialog = make_step()
+    assert not dialog._scope.isVisibleTo(dialog)
+    ended(qtbot, dialog)
+
+
+def test_a_good_push_stays_open_with_a_success_block_and_a_close_button(qtbot, make_push):
+    dialog = make_push()
+    ended(qtbot, dialog)
+    assert dialog.outcomes == [PUSHED]
+    assert dialog._heading.text() == "✓ Pushed 2 commits to example.com (branch main)."
+    assert dialog.isVisible() and dialog._close_button.isVisibleTo(dialog) and dialog._close_button.isDefault()
+
+
+def test_nothing_to_push_is_a_neutral_block_without_a_glyph_and_the_window_stays(qtbot, make_push):
+    dialog = make_push(PushStep(NOTHING))
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "Nothing to push: example.com already has all your commits."
+    assert dialog.isVisible()
+
+
+def test_the_push_cancel_button_says_what_cancel_means_for_a_push(qtbot, make_push):
+    step = PushStep()
+    step.gate = threading.Event()
+    dialog = make_push(step)
+    assert "Check Remote" in dialog._cancel_button.toolTip() and "Nothing is changed" not in dialog._cancel_button.toolTip()
+    step.gate.set()
+    ended(qtbot, dialog)
+
+
+def test_cancel_while_the_sign_in_runs_sets_the_stop_flag_once_and_the_result_waits_for_the_process_to_end(qtbot, make_push):
+    cancelled = gitsync.SyncOutcome(gitsync.CANCELLED, Severity.INFO, "Cancelled. Nothing was sent.", HOST, "main")
+    released = threading.Event()
+
+    def answer(stop):
+        released.wait(10)  # the process tree is still being ended
+        return cancelled if stop() else PUSHED
+
+    step = PushStep(answer)
+    step.gate = threading.Event()
+    dialog = make_push(step)
+    qtbot.waitUntil(lambda: bool(step.stops), timeout=5000)
+    dialog._cancel_button.click()
+    dialog._cancel_button.click()  # a second press does nothing: the button is already off
+    assert step.stops[0]() is True and not dialog._cancel_button.isEnabled()
+    assert dialog._step_label.text() == "Cancelling..."
+    qtbot.wait(300)
+    assert dialog.outcome() is None and dialog.is_running()  # no result until the process has ended
+    released.set()
+    ended(qtbot, dialog)
+    assert dialog.outcomes == [cancelled] and dialog._heading.text() == "Cancelled. Nothing was sent."
+
+
+def test_a_push_that_does_not_know_what_arrived_shows_an_amber_block_that_names_check_remote(qtbot, make_push):
+    unknown = gitsync.SyncOutcome(
+        gitsync.CANCELLED, Severity.WARNING, gittexts.push_cancelled_unknown(HOST), HOST, "main", uncertain=True
+    )
+    dialog = make_push(PushStep(unknown))
+    ended(qtbot, dialog)
+    assert dialog._heading.text() == "⚠ " + gittexts.push_cancelled_unknown(HOST)
+    assert "Git > Check Remote" in dialog._heading.text()
+    assert theme.AMBER_TINT in dialog._heading.styleSheet()

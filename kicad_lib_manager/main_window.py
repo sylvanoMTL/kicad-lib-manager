@@ -3,7 +3,7 @@ import sys
 import threading
 from collections.abc import Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 import PySide6
 import shiboken6
 
-from . import counts, gitstate, gitsync, kicad_project, release_check, scan_cache
+from . import counts, gitstate, gitsync, gittexts, kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -903,6 +903,13 @@ class MainWindow(QMainWindow):
         self._act_check_remote.setStatusTip(gitstate.CHECK_REMOTE_TIP.format(host="the remote"))
         self._act_check_remote.triggered.connect(lambda: self._open_check_remote())
         git_menu.addAction(self._act_check_remote)
+        # Push sends the commits of Custom's current branch to the remote, only after a press on it (D-08): rules 1 to 3, 9
+        # to 11, no busy rule, no shortcut; its text and tip follow the last Check Remote (_refresh_git_controls)
+        self._act_push = QAction(gitstate.PUSH_ITEM_TEXT, self)
+        self._act_push.setToolTip(gitstate.PUSH_TIP.format(host="the remote"))
+        self._act_push.setStatusTip(gitstate.PUSH_TIP.format(host="the remote"))
+        self._act_push.triggered.connect(lambda: self._open_push())
+        git_menu.addAction(self._act_push)
         # Remote... links Custom to a copy on GitHub: local and instant, rules 1 to 3 only, no busy rule, no shortcut
         self._act_remote = QAction(gitstate.REMOTE_ITEM_TEXT, self)
         self._act_remote.setToolTip(gitstate.REMOTE_NONE_TIP)
@@ -3028,10 +3035,23 @@ class MainWindow(QMainWindow):
         """The remote or the folder changed: what the last Check Remote found says nothing about the new one."""
         self._sync_counts = None
         self._sync_counts_remote = None
+        self._refresh_git_controls()  # Push goes back to its plain text
 
     def _open_check_remote(self):
         """Open the Check Remote step window and ask the remote (D-08: only here). A refused trigger is ignored silently."""
-        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.CHECK_REMOTE]
+        self._open_sync_step(gitstate.CHECK_REMOTE, "check", count=None)
+
+    def _open_push(self):
+        """Open the Push step window and send the commits (D-08: only here). A refused trigger is ignored silently.
+
+        The window's heading names the number of commits when the last Check Remote (and the commits since) gave one; the
+        push counts them again itself and tells the window, so a count is never guessed here.
+        """
+        counts = self._sync_counts
+        self._open_sync_step(gitstate.PUSH, "push", count=counts.ahead if counts is not None and counts.ahead > 0 else None)
+
+    def _open_sync_step(self, key: str, action: str, *, count: int | None):
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason(), counts=self._sync_counts)[key]
         if not item.enabled:
             return
         if self._sync_dialog is not None:
@@ -3040,26 +3060,42 @@ class MainWindow(QMainWindow):
             return
         state = self._git_state
         host = (state.remote_host if state is not None else None) or "the remote"
+        scope = ""
+        if action == "push" and state is not None and state.remote and state.branch:
+            scope = gittexts.push_scope(state.remote, state.branch)  # what is sent and where, for a user new to Git
         self._sync_dialog = open_step_window(
-            self._root, self, "check", host=host, core=SYNC_CORE,
+            self._root, self, action, host=host, count=count, scope=scope, core=SYNC_CORE,
             on_outcome=self._on_sync_outcome, on_closed=self._on_sync_closed,
         )
 
     def _on_sync_outcome(self, outcome):
-        """One step ended: the sentence goes to the log at its level, a good answer is kept as the counts and shown for 5 s."""
+        """One step ended: the sentence goes to the log at its level; what the step learned about the two sides is kept.
+
+        A good answer (and a push the remote refused because it has news) is kept as the counts. A push that ended after
+        its commits began to be sent says it does not know what the remote holds, so what was kept is forgotten: Push
+        goes back to its plain text until the next Check Remote.
+        """
         if outcome.level == Severity.ERROR:
             level = "error"
         elif outcome.level == Severity.WARNING:
             level = "warning"
+        elif outcome.level == Severity.SUCCESS:
+            level = "success"
         else:
             level = "info"
         self._log.log(outcome.text, level)
-        if outcome.ok and outcome.ahead is not None and outcome.behind is not None:
+        if getattr(outcome, "uncertain", False):
+            self._drop_sync_counts()
+            self._refresh_git_controls()
+            return
+        has_counts = outcome.ahead is not None and outcome.behind is not None
+        if has_counts and (outcome.ok or outcome.kind == gittexts.REJECTED_NEWS):
             self._sync_counts = SyncCounts(outcome.host, outcome.branch, outcome.tip, outcome.ahead, outcome.behind)
             state = self._git_state
             self._sync_counts_remote = state.remote if state is not None else None
             self._refresh_git_controls()
-            self.statusBar().showMessage(outcome.text, 5000)
+            if outcome.ok:
+                self.statusBar().showMessage(outcome.text, 5000)
 
     def _on_sync_closed(self):
         self._sync_dialog = None
@@ -4368,25 +4404,34 @@ class MainWindow(QMainWindow):
         root = self._root
         if self._git_state_task is not None:
             self._git_state_task.cancel()
+        # With a Check Remote answer kept, the read also counts the commits Custom has that the remote's newest commit does
+        # not (from Custom's own history, no network), so Push's count follows a commit made since (D-08)
+        counts = self._sync_counts
+        tip = counts.tip if counts is not None else None
 
         def work():
             # Looked up at call time so tests can replace it
-            return read_git_state(root)
+            return read_git_state(root) if tip is None else read_git_state(root, tip=tip)
 
         self._git_state_task = run_in_background(
             work,
-            lambda state: self._on_git_state(seq, state),
+            lambda state: self._on_git_state(seq, state, tip),
             lambda text: self._on_git_state_failed(seq),
             name="git-state",
         )
 
-    def _on_git_state(self, seq: int, state):
+    def _on_git_state(self, seq: int, state, tip: str | None = None):
         if seq != self._git_state_seq or self._closing:
             return
         self._git_state_task = None
         self._git_state = state
         if self._sync_counts is not None and state.remote != self._sync_counts_remote:
             self._drop_sync_counts()  # the remote changed (or was removed): the last check says nothing about the new one
+        counts = self._sync_counts
+        ahead = getattr(state, "ahead_of_tip", None)
+        if counts is not None and tip is not None and counts.tip == tip and ahead is not None and ahead != counts.ahead:
+            # a commit was made since the last answer: the same remote answer, the new count of what Custom has more
+            self._sync_counts = replace(counts, ahead=ahead)
         self._refresh_git_controls()
         self._read_again_if_asked()
 
@@ -4489,7 +4534,12 @@ class MainWindow(QMainWindow):
         self._act_check_remote.setEnabled(check.enabled)
         self._act_check_remote.setToolTip(check.tip)
         self._act_check_remote.setStatusTip(check.tip)
-        history = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
+        push = gitstate.menu_states(state, busy=self._git_busy_reason(), counts=self._sync_counts)[gitstate.PUSH]
+        self._act_push.setText(push.text)
+        self._act_push.setEnabled(push.enabled)
+        self._act_push.setToolTip(push.tip)
+        self._act_push.setStatusTip(push.tip)
+        history =gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
         self._act_history.setText(history.text)
         self._act_history.setEnabled(history.enabled)
         self._act_history.setToolTip(history.tip)

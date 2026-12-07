@@ -1,4 +1,4 @@
-"""The step window of Check Remote (and, later, Push and Pull): the one progress and result surface of a network step (Phase 22-14).
+"""The step window of Check Remote and Push (and, later, Pull): the one progress and result surface of a network step (Phase 22-14, 22-15).
 
 A small window-modal window, titled by the action. While the step runs it shows the heading, an indeterminate bar, one
 muted step line, the sign-in note and Cancel; after 15 s without an answer the step line adds that it is still waiting.
@@ -7,7 +7,9 @@ optional Show box holds what Git said (at most 8 lines, already without any secr
 Remote that found its answer closes the window by itself after the main window has updated the menu, the status bar and
 the log. No message box opens: this window is the one surface of these steps, and the log keeps the same sentence.
 
-Cancel ends the Git process tree this app started (gitsync, procs) and the result is `Cancelled. Nothing was changed.`.
+Cancel ends the Git process tree this app started (gitsync, procs) and the result is `Cancelled. Nothing was changed.`
+(`Cancelled. Nothing was sent.` for Push; a Push cancelled after its commits began to be sent says it does not know
+whether they arrived and points to Check Remote).
 The close box and Esc act as Cancel while the step runs, so the window can be left only through Cancel. The work runs on
 a daemon task off the GUI thread; the plain step lines cross to the GUI thread through a queued Qt signal. The window
 never reads, shows or keeps a password or an access key: every text it gets passes gitaddress.shown first.
@@ -37,6 +39,7 @@ ACTIONS = {gittexts.STEP_CHECK: "Check Remote", gittexts.STEP_PUSH: "Push", gitt
 CANCEL_TEXT = "Cancel"
 CLOSE_TEXT = "Close"
 CANCEL_TIP = "Stop this step. Nothing is changed."
+PUSH_CANCEL_TIP = "Stop the push. If your commits had begun to be sent, Git > Check Remote shows whether they arrived."
 CLOSE_TIP = "Close this window."
 STILL_WAITING_SECONDS = 15.0
 MIN_WIDTH = 440
@@ -65,13 +68,14 @@ def squeeze(text: str, limit: int = _WORD_LIMIT) -> str:
 class SyncCore:
     """The functions the window calls; tests replace single fields with fakes (no Git in a window test).
 
-    Each step function is called as fn(root, stop=callable, on_step=callable) and returns a gitsync.SyncOutcome.
-    push and pull stay None until the plans that build them (22-15 to 22-17) give them their functions.
+    Each step function is called as fn(root, stop=callable, on_step=callable) and returns a gitsync.SyncOutcome; push is
+    also given on_count=callable (the number of commits about to be sent, for the heading). pull stays None until the
+    plans that build it (22-16, 22-17) give it its function.
     clock is the time source of the still-waiting line (a test gives it a fake).
     """
 
     check_remote: Callable = gitsync.check_remote
-    push: Callable | None = None
+    push: Callable | None = gitsync.push
     pull: Callable | None = None
     clock: Callable[[], float] = time.monotonic
 
@@ -80,6 +84,7 @@ class _StepRelay(QObject):
     """Carries a step line from the worker thread to the GUI thread: the signal is connected as a queued connection."""
 
     line = Signal(str)
+    count = Signal(int)
 
 
 def _muted(text: str = "") -> QLabel:
@@ -103,6 +108,7 @@ class GitStepDialog(QDialog):
         *,
         host: str = "the remote",
         count: int | None = None,
+        scope: str = "",
         core: SyncCore | None = None,
         parent=None,
     ):
@@ -117,6 +123,7 @@ class GitStepDialog(QDialog):
         self._task: BackgroundTask | None = None
         self._relay = _StepRelay(self)
         self._relay.line.connect(self._on_step, Qt.ConnectionType.QueuedConnection)
+        self._relay.count.connect(self._on_count, Qt.ConnectionType.QueuedConnection)
         self._started_at = 0.0
         self._step_text = gittexts.contacting(self._host)
         self._slow = False
@@ -126,7 +133,7 @@ class GitStepDialog(QDialog):
         self.setWindowTitle(ACTIONS[action])
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(MIN_WIDTH)
-        self._build_ui(count)
+        self._build_ui(count, scope)
         self.resize(OPEN_WIDTH, self.sizeHint().height())
         self._fit_height()
         self._slow_timer = QTimer(self)
@@ -135,7 +142,7 @@ class GitStepDialog(QDialog):
 
     # -- layout ----------------------------------------------------------------------------------------
 
-    def _build_ui(self, count: int | None):
+    def _build_ui(self, count: int | None, scope: str):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(theme.SP_MD, theme.SP_MD, theme.SP_MD, theme.SP_MD)
         outer.setSpacing(theme.SP_SM)
@@ -159,6 +166,12 @@ class GitStepDialog(QDialog):
         self._step_label = _muted()
         self._step_label.setObjectName("stepLine")
         outer.addWidget(self._step_label)
+        # what a Push sends and to which repository (the user may never have used Git); gone when the step ends
+        self._scope = _muted(gitaddress.shown(scope))
+        self._scope.setObjectName("stepScope")
+        self._scope.setToolTip(gitaddress.shown(scope))
+        self._scope.setVisible(bool(scope))
+        outer.addWidget(self._scope)
         self._note = _muted(gittexts.SIGN_IN_NOTE)
         self._note.setObjectName("signInNote")
         outer.addWidget(self._note)
@@ -187,8 +200,9 @@ class GitStepDialog(QDialog):
         bar.addStretch(1)
         self._cancel_button = QPushButton(CANCEL_TEXT)
         self._cancel_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
-        self._cancel_button.setToolTip(CANCEL_TIP)
-        self._cancel_button.setStatusTip(CANCEL_TIP)
+        cancel_tip = PUSH_CANCEL_TIP if self._action == gittexts.STEP_PUSH else CANCEL_TIP
+        self._cancel_button.setToolTip(cancel_tip)
+        self._cancel_button.setStatusTip(cancel_tip)
         self._cancel_button.setAutoDefault(True)
         self._cancel_button.setDefault(True)
         self._cancel_button.clicked.connect(self._on_cancel)
@@ -248,7 +262,15 @@ class GitStepDialog(QDialog):
             except RuntimeError:
                 pass  # the window is gone: nobody reads the line
 
+        def on_count(number: int) -> None:
+            try:
+                relay.count.emit(int(number))
+            except RuntimeError:
+                pass  # the window is gone: nobody reads the number
+
         def work():
+            if self._action == gittexts.STEP_PUSH:
+                return function(root, stop=stop.is_set, on_step=on_step, on_count=on_count)
             return function(root, stop=stop.is_set, on_step=on_step)
 
         self._started_at = self._core.clock()
@@ -260,6 +282,13 @@ class GitStepDialog(QDialog):
             return
         self._step_text = gitaddress.shown(text)
         self._show_step()
+
+    def _on_count(self, number: int):
+        """The push counted the commits it is about to send: the heading says how many (a count is never guessed)."""
+        if self._ended:
+            return
+        self._heading.setText(gittexts.running_heading(self._action, squeeze(self._host), number))
+        self._fit_height()
 
     def _show_step(self):
         text = self._step_text
@@ -306,6 +335,7 @@ class GitStepDialog(QDialog):
         self._outcome = outcome
         self._progress.hide()
         self._step_label.hide()
+        self._scope.hide()
         self._note.hide()
         self._cancel_button.hide()
         self._close_button.show()
@@ -323,7 +353,7 @@ class GitStepDialog(QDialog):
             glyph, tint, edge = GLYPH_ERROR, theme.ERROR_TINT, theme.ERROR
         elif outcome.level == Severity.WARNING:
             glyph, tint, edge = GLYPH_WARNING, theme.AMBER_TINT, theme.AMBER
-        elif outcome.kind == gitsync.CANCELLED:
+        elif outcome.kind in (gitsync.CANCELLED, gitsync.NOTHING_TO_PUSH):
             glyph, tint, edge = "", theme.SURFACE, theme.BORDER
         else:
             glyph, tint, edge = GLYPH_OK, theme.SUCCESS_TINT, theme.SUCCESS
@@ -396,6 +426,7 @@ def open_step_window(
     *,
     host: str = "the remote",
     count: int | None = None,
+    scope: str = "",
     core: SyncCore | None = None,
     on_outcome: Callable | None = None,
     on_closed: Callable[[], None] | None = None,
@@ -403,7 +434,7 @@ def open_step_window(
     """Open the step window over `parent` (window-modal), centred on it, and start the step."""
     from .import_dialog import centre_window  # the import window imports the panel; keep this module a leaf of the widgets
 
-    dialog = GitStepDialog(root, action, host=host, count=count, core=core, parent=parent)
+    dialog = GitStepDialog(root, action, host=host, count=count, scope=scope, core=core, parent=parent)
     if on_outcome is not None:
         dialog.outcome_ready.connect(on_outcome)
     if on_closed is not None:

@@ -30,6 +30,7 @@ HISTORY = "history"
 GIT_IDENTITY = "git_identity"
 REMOTE = "remote"
 CHECK_REMOTE = "check_remote"
+PUSH = "push"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
@@ -42,6 +43,7 @@ HISTORY_ITEM_TEXT = "&History..."
 IDENTITY_ITEM_TEXT = "Git &Name and Email..."
 REMOTE_ITEM_TEXT = "&Remote..."
 CHECK_REMOTE_ITEM_TEXT = "Chec&k Remote"
+PUSH_ITEM_TEXT = "&Push"
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -73,6 +75,14 @@ IDENTITY_TIP = "See and set the name and email Git puts on your commits."
 CHECK_REMOTE_TIP = "Ask {host} what is waiting. Nothing is sent or changed here."
 NO_REMOTE_TIP = "No remote is set. Use Git > Remote... to add one."
 
+# The tips of the Push item (UI-SPEC section 1: the tips table and rules 9 to 11). {host} is the host of the remote. A count
+# is never invented: it comes only from the last Check Remote (SyncCounts), kept up to date for the commits made since
+PUSH_TIP = "Send your commits to {host}. If GitHub asks you to sign in, a browser window opens."
+PUSH_COUNT_TIP = "Send your {count} to {host}."  # {count}: `1 new commit`, `2 new commits`
+PUSH_NOTHING_TIP = "Nothing to push: {host} has all your commits."
+PUSH_PULL_FIRST_TIP = "{host} has commits you do not have yet. Pull first, then push."
+NO_COMMITS_TIP = "Custom has no commits yet. Commit your parts first."
+
 # The tips of an enabled Remote item: without a remote, and with one ({address} is host/owner/repository, never a secret)
 REMOTE_NONE_TIP = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
 REMOTE_SET_TIP = "Custom is linked to {address}. Change or remove the link."
@@ -93,6 +103,9 @@ class GitState:
     # remote or when it could not be read (a later plan's rule 9 reads the first)
     remote: str | None = None
     remote_host: str | None = None
+    # how many commits of Custom the remote's newest commit (the `tip` a read was asked with) does not hold, counted
+    # from Custom's own history without the network; None when no tip was asked for or Git could not count
+    ahead_of_tip: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,10 +144,21 @@ def _read_remote_text(ctx: GitContext, custom_dir: Path) -> tuple[str | None, st
     return gitaddress.display(found.url), gitaddress.host_of(found.url) or None
 
 
-def read_git_state(repo_root: Path, *, git: GitContext | None = None) -> GitState:
+def _ahead_of(ctx: GitContext, custom_dir: Path, tip: str) -> int | None:
+    """Commits of HEAD that `tip` does not hold; "" means the remote has no such branch, so every commit counts."""
+    if not tip:
+        return gitops.count_commits(ctx, custom_dir, "HEAD")
+    if not gitops.has_ref(ctx, custom_dir, tip):
+        return None
+    return gitops.count_commits(ctx, custom_dir, f"{tip}..HEAD")
+
+
+def read_git_state(repo_root: Path, *, git: GitContext | None = None, tip: str | None = None) -> GitState:
     """Read what the Git menu needs from Custom of repo_root. Never raises; a call that fails reads as not known.
 
-    About ten Git processes (0.4 s on the reference machine): never call it on the GUI thread.
+    About ten Git processes (0.4 s on the reference machine): never call it on the GUI thread. `tip`, when given, is
+    the remote's newest commit from the last Check Remote ("" for a remote without the branch): the answer then also
+    holds `ahead_of_tip`, so Push's count follows a commit without asking the network (D-08).
     """
     repo_root = Path(repo_root)
     try:
@@ -154,10 +178,11 @@ def read_git_state(repo_root: Path, *, git: GitContext | None = None) -> GitStat
         no_commits = gitops.head_commit(ctx, custom_dir) is None
         remote, remote_host = _read_remote_text(ctx, custom_dir)
         changes = pending.read_pending(repo_root, git=ctx)
+        ahead = _ahead_of(ctx, custom_dir, tip) if tip is not None and not no_commits else None
         if isinstance(changes, Issue):
-            return GitState(True, version, True, branch, no_commits, None, None, remote, remote_host)
+            return GitState(True, version, True, branch, no_commits, None, None, remote, remote_host, ahead)
         return GitState(
-            True, version, True, branch, no_commits, changes.count, len(changes.other_files), remote, remote_host
+            True, version, True, branch, no_commits, changes.count, len(changes.other_files), remote, remote_host, ahead
         )
     except Exception:  # a read for a button must never take the window down; the answer is "not known"
         return GitState(True, None, True, None, False, None, None)
@@ -243,15 +268,50 @@ def check_remote_state(state: GitState | None) -> ItemState:
     return ItemState(CHECK_REMOTE_ITEM_TEXT, True, CHECK_REMOTE_TIP.format(host=host))
 
 
-def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str, ItemState]:
+def push_text(count: int | None) -> str:
+    """`&Push`, or `&Push (2 commits)` once a check (and the commits since) gave a count; 0 never shows."""
+    return f"{PUSH_ITEM_TEXT} ({plural(count, 'commit')})" if count else PUSH_ITEM_TEXT
+
+
+def push_state(state: GitState | None, counts: SyncCounts | None = None) -> ItemState:
+    """Git > Push: rules 1 to 3 with the network Git, rule 9 (no remote), rule 10 (no commits yet), rule 11 (a check).
+
+    No busy rule: it sends commits and writes no file of Custom. counts is what the last Check Remote found, kept up to
+    date for the commits made since (never older than that check, never invented): it is ignored for another branch than
+    the one it was asked about. Before any answer the item is enabled and the push itself refuses what cannot work.
+    """
+    refusal = _first_failing(state, NET_MIN_GIT)
+    if refusal is not None:
+        return ItemState(PUSH_ITEM_TEXT, False, refusal)
+    if state is not None and not state.remote:
+        return ItemState(PUSH_ITEM_TEXT, False, NO_REMOTE_TIP)
+    if state is not None and state.no_commits:
+        return ItemState(PUSH_ITEM_TEXT, False, NO_COMMITS_TIP)
+    host = (state.remote_host if state is not None else None) or (counts.host if counts is not None else "") or "the remote"
+    if counts is None or (state is not None and state.branch != counts.branch):
+        return ItemState(PUSH_ITEM_TEXT, True, PUSH_TIP.format(host=host))
+    if counts.ahead <= 0:
+        return ItemState(PUSH_ITEM_TEXT, False, PUSH_NOTHING_TIP.format(host=host))
+    text = push_text(counts.ahead)
+    if counts.behind > 0:
+        return ItemState(text, False, PUSH_PULL_FIRST_TIP.format(host=host))
+    new = f"{counts.ahead} new commit" + ("" if counts.ahead == 1 else "s")
+    return ItemState(text, True, PUSH_COUNT_TIP.format(count=new, host=host))
+
+
+def menu_states(
+    state: GitState | None, *, busy: str | None = None, counts: SyncCounts | None = None
+) -> dict[str, ItemState]:
     """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
 
     busy is one of the four sentences BUSY_SCAN, BUSY_IMPORT, BUSY_MIGRATION or BUSY_CATALOG (rules 4 to 7), the first
-    that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table.
+    that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table. counts is the last
+    Check Remote's answer the main window keeps (Push's count and rule 11).
     """
     return {
         COMMIT_CHANGES: commit_changes_state(state, busy),
         CHECK_REMOTE: check_remote_state(state),
+        PUSH: push_state(state, counts),
         REMOTE: remote_state(state),
         HISTORY: history_state(state),
         GIT_IDENTITY: git_identity_state(state),
