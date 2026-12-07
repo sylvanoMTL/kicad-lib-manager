@@ -44,7 +44,7 @@ from .library_scanner import (
     AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_config_dir, find_kicad_footprint_dir,
     get_kicad_default_fp_nicknames,
     kicad_global_folders, path_var_rows, remove_source,
-    rescan_library, scan_addons, scan_all, scan_source, summarize_addon_lines,
+    rescan_library, scan_addons, scan_all, scan_own, scan_source, summarize_addon_lines,
     summarize_catalog_lines, sync_kicad_path_vars, would_change_path_vars,
 )
 from .table_generator import (
@@ -518,7 +518,7 @@ class LibraryRescanWorker(QThread):
 
 
 class CatalogRescanWorker(QThread):
-    """Read one catalog source again (or drop it) off the GUI thread and rewrite the saved scan (D-18, D-20, D-21).
+    """Read one catalog source again (or drop it, or read Custom again: kind "own") off the GUI thread and rewrite the saved scan.
 
     result carries (merged ScanResult, Issue about the saved scan or None), or an Issue when only a full scan is right.
     """
@@ -553,6 +553,13 @@ class CatalogRescanWorker(QThread):
                 fingerprint = None
             if self._kind == "remove" and self._previous is not None:
                 merged = remove_source(self._previous, self._folder, self._kicad_fp_dir)
+            elif self._kind == "own":
+                # Custom only (a Pull, later a delete); an Issue means only a full scan is right
+                merged = scan_own(
+                    self._repo_root, self._previous, self._kicad_fp_dir,
+                    model_vars=catalog_model_vars(self._repo_root), progress=self._report,
+                    prefixes=catalog_prefixes(self._repo_root),
+                )
             else:
                 merged = scan_source(
                     self._repo_root, self._previous, self._folder, self._kicad_fp_dir,
@@ -634,6 +641,7 @@ class MainWindow(QMainWindow):
         self._own_rescan_waiting = False
         self._own_rescan_started = False
         self._own_rescan_done: list = []
+        self._own_worker: CatalogRescanWorker | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -2119,7 +2127,7 @@ class MainWindow(QMainWindow):
         the worker reference, not on the thread's running state: the custom
         finished signal fires while run() has not returned yet.
         """
-        if self._worker is not None:
+        if self._worker is not None or self._own_worker is not None:
             self._log.log(_SCAN_RUNNING_TEXT, "info")
             return
 
@@ -2157,17 +2165,78 @@ class MainWindow(QMainWindow):
     def _rescan_own(self, on_done=None):
         """Custom changed on disk without the import, migration or catalog steps (a Pull; later a delete): read it again.
 
-        Runs the quiet scan the migration uses (no Loading Libraries window), which keeps the ticks. While a scan is
-        running the read starts when it ends. on_done is called once, after the read ended, whatever its result; every
-        end of this read counts again what Custom holds that is not committed (_finish_scan).
+        Reads Custom only, on the worker of the catalog's one-source rescan (kind "own"): the libraries of other sources
+        and their lines are kept, the saved scan is rewritten, the ticks are kept and no Loading Libraries window opens.
+        The window is held like a running scan meanwhile. When only a full scan is right (no earlier scan, a name
+        shared with another source) or the worker fails, the quiet full scan the migration uses runs instead. While a
+        scan is running the read starts when it ends. on_done is called once, after the read ended, whatever its
+        result; every end of this read counts again what Custom holds that is not committed (_finish_scan).
         """
         if on_done is not None:
             self._own_rescan_done.append(on_done)
-        if self._worker is not None:
+        if self._worker is not None or self._own_worker is not None:
             self._own_rescan_waiting = True  # _finish_scan starts it when the running scan ends
             return
         self._own_rescan_started = True
+        self._start_own_rescan()
+
+    def _start_own_rescan(self):
+        self._set_scan_running(True)
+        worker = CatalogRescanWorker(
+            self._root, self._kicad_fp_dir, self._scan_result, "own", OWN_DIR, cache_file=scan_cache_file(self._root),
+        )
+        worker.setParent(self)
+        # Finished threads are never deleteLater'd, same rule as the catalog's rescan workers
+        self._catalog_workers.append(worker)
+        self._own_worker = worker
+        worker.result.connect(self._on_own_rescanned)
+        worker.failed.connect(self._on_own_rescan_failed)
+        worker.finished.connect(self._on_catalog_worker_finished)
+        worker.start()
+
+    def _on_own_rescanned(self, value):
+        self._own_worker = None
+        if isinstance(value, Issue):
+            self._log.log_issue(value)  # "... running a full rescan instead."
+            self._own_full_scan()
+            return
+        try:
+            merged, failure = value
+            if failure is not None:
+                self._log.log_issue(failure)
+            previous = self._scan_result
+            self._copy_selection(previous, merged)  # the user's ticks stay; a library that is new starts unticked
+            self._log_issues(self._trim_collided_selection(merged))
+            self._scan_result = merged
+            self._share_scan_with_catalog()
+            self._populate_tree(merged)
+            self._show_list_page(merged)
+            self._log_own_rescanned(merged, previous)
+        except Exception as e:  # a GUI step that raises is logged and the window is still given back
+            self._log.log(STEP_FAILED.format(text=f"{type(e).__name__}: {e}"), "error")
+        finally:
+            self._finish_scan()
+
+    def _on_own_rescan_failed(self, text: str):
+        self._own_worker = None
+        self._log.log(STEP_FAILED.format(text=text), "error")
+        self._own_full_scan()
+
+    def _own_full_scan(self):
+        """The read of Custom alone cannot do it: the quiet full scan runs, and its end gives the window back."""
+        self._set_scan_running(False)
         self._start_scan(show_progress=False)
+
+    def _log_own_rescanned(self, merged: ScanResult, previous: ScanResult | None):
+        """One line about Custom read again: the lines it brought, then the warning count."""
+        old = set(previous.issues) if previous is not None else set()
+        new = [issue for issue in merged.issues if issue not in old]
+        self._log_scan_issues(new, merged)
+        warnings = sum(1 for issue in new if issue.severity in (Severity.WARNING, Severity.ERROR))
+        if warnings == 0:
+            self._log.log(f"Rescanned {OWN_DIR}: no warnings", "success")
+        else:
+            self._log.log(f"Rescanned {OWN_DIR}: {warnings} warning{'' if warnings == 1 else 's'}", "warning")
 
     def _on_scan_progress(self, message: str, percentage: int):
         if self._progress is not None:
@@ -2272,12 +2341,12 @@ class MainWindow(QMainWindow):
         if self._pending_migration and not self._migration_scan_started:
             # A migration committed while an unrelated scan ran; scan again now, quietly
             self._start_scan(show_progress=False)
-        if self._own_rescan_waiting and self._worker is None:
+        if self._own_rescan_waiting and self._worker is None and self._own_worker is None:
             # A Pull changed Custom while another scan ran; read it again now, quietly
             self._own_rescan_waiting = False
             self._own_rescan_started = True
-            self._start_scan(show_progress=False)
-        if self._worker is None:
+            self._start_own_rescan()
+        if self._worker is None and self._own_worker is None:
             # Only when nothing above started a fresh scan; otherwise _set_scan_running(True)
             # already disabled the action again and this would wrongly re-enable it
             self._refresh_migrate_action()
@@ -2292,7 +2361,7 @@ class MainWindow(QMainWindow):
         # Every scan end counts again what Custom holds that is not committed (a library rescan, a scan that failed
         # and the scan after a folder switch, an import or a migration included); a scan that started above counts
         # at its own end
-        if self._worker is None:
+        if self._worker is None and self._own_worker is None:
             self._refresh_git_state()
             self._own_rescan_started = False
             done, self._own_rescan_done = self._own_rescan_done, []

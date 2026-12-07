@@ -1567,6 +1567,124 @@ def remove_source(previous: ScanResult, source_dir: str, kicad_fp_dir: Path | No
     return merged
 
 
+def scan_own(
+    repo_root: Path,
+    previous: ScanResult | None,
+    kicad_fp_dir: Path | None = None,
+    *,
+    model_vars: Mapping[str, Mapping[str, str]] | None = None,
+    prefixes: Mapping[str, str] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> ScanResult | Issue:
+    """Read Custom again and merge it into a copy of the last scan (Phase 22: after a Pull, later after a delete).
+
+    The result has the libraries and lines a full scan_all of the same tree would give (line order aside), without
+    reading another source: Custom's libraries, its 3D model lines, the atomic check of its libraries, the change marks
+    and every line that spans sources (name clashes, footprint links, the atomic summary) are fresh, everything else is
+    kept as it was. The atomic check reads, besides Custom, only the footprint folders its parts link to. previous is
+    never mutated; the selected flags of the result are a snapshot the GUI re-applies. progress(done, total) counts the
+    files read and ends with (total, total).
+
+    Returns a rescan.full_needed Issue instead when only a full scan is right: there is no earlier scan, Custom is not
+    on disk, an Atomic_ library of Custom shares its name with a library of another source (their lines cannot be told
+    apart), or an Atomic_ library of another source links to a footprint library of Custom (its verdict reads Custom).
+    """
+    if previous is None:
+        return _full_needed("There is no earlier scan to update; running a full rescan instead.")
+    repo_root = Path(repo_root)
+    folder = repo_root / OWN_DIR
+    if not folder.is_dir():
+        return _full_needed(f"{OWN_DIR} is not on disk; running a full rescan instead.")
+    if kicad_fp_dir is None:
+        kicad_fp_dir = find_kicad_footprint_dir()
+
+    prefix = f"{OWN_DIR}/"
+    merged = copy.deepcopy(previous)
+    old_own = [lib for lib in merged.symbol_libs if lib.rel_path.startswith(prefix)]
+    old_own_fp = [lib for lib in merged.footprint_libs if lib.rel_path.startswith(prefix)]
+    others = [lib for lib in merged.symbol_libs if not lib.rel_path.startswith(prefix)]
+
+    sym_files = _walk_matches(folder, "*.kicad_sym", skip_top=False)
+    pretty_dirs = _walk_matches(folder, "*.pretty", dirs=True, skip_top=False)
+    mod_files = _walk_matches(folder, "*.kicad_mod", skip_top=False)
+    total = len(sym_files) + len(mod_files)
+    sym_progress = mod_progress = None
+    if progress is not None:
+        def sym_progress(_text, done, _count):
+            progress(done, total)
+
+        def mod_progress(_text, done, _count):
+            progress(len(sym_files) + done, total)
+    # The symbols first, then the footprints, so the count only goes up
+    fresh_sym = _symbol_libs_from(repo_root, sym_files, sym_progress, None, prefixes)
+    fresh_fp = _footprint_libs_from(repo_root, pretty_dirs, None, prefixes)
+
+    # Lines of an Atomic_ library are matched by its name: another source's library of that name makes them ambiguous
+    other_names = {lib.nickname for lib in others}
+    if any(lib.nickname in other_names for lib in (*old_own, *fresh_sym) if is_atomic(lib.nickname)):
+        return _full_needed(
+            "An Atomic_ library of Custom shares its name with a library of another source; running a full rescan instead."
+        )
+    own_footprint_names = {lib.nickname for lib in (*old_own_fp, *fresh_fp)}
+    if any(
+        lib.atomic and any(ref.library_name in own_footprint_names for ref in lib.footprint_refs) for lib in others
+    ):
+        return _full_needed(
+            "An Atomic_ library of another source links to a footprint library of Custom; running a full rescan instead."
+        )
+
+    model_lines = _check_model_files(repo_root, mod_files, _custom_model_names(repo_root), mod_progress, model_vars=model_vars)
+    if progress is not None and total:
+        progress(total, total)
+    merged.symbol_libs = sorted(others + fresh_sym, key=_path_order)
+    merged.footprint_libs = sorted(
+        [lib for lib in merged.footprint_libs if not lib.rel_path.startswith(prefix)] + fresh_fp, key=_path_order
+    )
+    lines = list(model_lines)
+    lines.extend(
+        issue for issue in check_libraries(repo_root, fresh_sym, merged.footprint_libs, kicad_fp_dir)
+        if issue.code != "atomic.summary"
+    )
+    lines.extend(mark_changes(repo_root, fresh_sym, fresh_fp))
+
+    owned = [lib for lib in old_own if is_atomic(lib.nickname)]
+    skip_line: Issue | None = None
+    kept: list[Issue] = []
+    for issue in merged.issues:
+        if issue.code == _SKIP_CODE:
+            skip_line = issue
+            continue
+        if issue.code in _GLOBAL_CODES or issue.code in _CHANGE_CODES:
+            continue  # recomputed over every library, or about Custom only
+        if issue.code in _MODEL_CODES and issue.text.startswith(f"[{prefix}"):
+            continue
+        if any(_owns_symbol_issue(lib, issue) for lib in owned):
+            continue
+        kept.append(issue)
+    kept.extend(lines)
+
+    # Custom is read again with its 3D paths checked, so it no longer counts as skipped
+    if OWN_DIR in merged.skipped_sources:
+        merged.models_unchecked = [path for path in merged.models_unchecked if not path.startswith(prefix)]
+        if not any(_determine_source(path) == OWN_DIR for path in merged.models_unchecked):
+            merged.skipped_sources.remove(OWN_DIR)
+        skip_line = (
+            models_skipped_issue(merged.skipped_sources, models_rechecked(merged))
+            if merged.skipped_sources else None
+        )
+    if skip_line is not None:
+        kept.append(skip_line)
+
+    collisions = find_nickname_collisions(merged.symbol_libs, merged.footprint_libs)
+    cross = cross_reference(merged.symbol_libs, merged.footprint_libs, kicad_fp_dir)
+    summary = summary_line(merged.symbol_libs)
+    if summary is not None:
+        kept.append(summary)
+    kept.sort(key=_rank)
+    merged.issues = collisions + cross + kept
+    return merged
+
+
 # ── KiCad's add-on folder (D-41) ─────────────────────────────────────
 
 _ADDON_SYMBOLS = "symbols"

@@ -424,7 +424,11 @@ class GitStepDialog(QDialog):
         layout = self.layout()
         layout.insertWidget(1 + len(self._extra_lines), label)  # right under the result line
         self._extra_lines.append(label)
+        label.show()
+        layout.invalidate()
+        layout.activate()
         self._fit_height()
+        QTimer.singleShot(0, self._fit_height)  # again once the layout has seen the new line (as the Show box does)
 
     def extra_lines(self) -> list[str]:
         """The texts of the lines added under the result, in order (for the host and tests)."""

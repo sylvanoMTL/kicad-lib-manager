@@ -712,3 +712,6 @@ def test_a_line_added_under_the_result_is_tinted_by_its_level_and_shows_no_addre
     layout = dialog.layout()
     assert layout.indexOf(dialog._heading) == 0 and layout.indexOf(labels[0]) == 1 and layout.indexOf(labels[2]) == 3
     qtbot.waitUntil(lambda: dialog.height() >= dialog.layout().totalHeightForWidth(dialog.width()), timeout=3000)
+    # the lines are readable, not collapsed to an empty box (the picture of the first version showed that)
+    qtbot.waitUntil(lambda: all(label.height() >= label.fontMetrics().height() for label in labels), timeout=3000)
+    assert labels[0].height() >= 2 * labels[0].fontMetrics().height()  # the long sentence wraps onto a second line

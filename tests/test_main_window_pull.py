@@ -14,7 +14,8 @@ from collectionfixtures import make_collection
 from kicad_lib_manager import gitstate, gittexts, gitsync, main_window
 from kicad_lib_manager.collection import Source
 from kicad_lib_manager.gitstate import GitState
-from kicad_lib_manager.models import ScanResult, Severity, SymbolLibrary
+from kicad_lib_manager.models import Issue, ScanResult, Severity, SymbolLibrary
+from kicad_lib_manager.settings import scan_cache_file
 from kicad_lib_manager.widgets.git_step_dialog import SyncCore
 
 READY = GitState(True, (2, 49, 0), True, "main", False, 2, 0, "example.com/owner/repository", "example.com")
@@ -72,18 +73,36 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read):
     config_base.mkdir()
     fp_dir = tmp_path / "kicad_fp"
     fp_dir.mkdir()
-    world = SimpleNamespace(libraries=["Atomic_A"], scans=0, progress_windows=0)
+    world = SimpleNamespace(
+        libraries=["Atomic_A"], scans=0, own_scans=0, progress_windows=0, hold_scan=None, hold_own=None, own_answer=None,
+        own_args=[],
+    )
 
-    def fake_scan(root, progress=None, kicad_fp_dir=None, **kwargs):
-        world.scans += 1
+    def libraries():
         return ScanResult(symbol_libs=[
             SymbolLibrary(nickname=name, rel_path=f"Custom/Symbols/{name}.kicad_sym", source="Custom")
             for name in world.libraries
         ])
 
+    def fake_scan(root, progress=None, kicad_fp_dir=None, **kwargs):
+        world.scans += 1
+        if world.hold_scan is not None:
+            world.hold_scan.wait(10)
+        return libraries()
+
+    def fake_scan_own(root, previous, kicad_fp_dir=None, **kwargs):
+        world.own_scans += 1
+        world.own_args.append((root, previous, kwargs))
+        if world.hold_own is not None:
+            world.hold_own.wait(10)
+        if callable(world.own_answer):
+            return world.own_answer(previous)
+        return world.own_answer if world.own_answer is not None else libraries()
+
     monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
     monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: fp_dir)
     monkeypatch.setattr(main_window, "scan_all", fake_scan)
+    monkeypatch.setattr(main_window, "scan_own", fake_scan_own)
     monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda repo_root, **kwargs: [])
     monkeypatch.setattr(main_window, "kicad_running", lambda: [])
 
@@ -104,7 +123,7 @@ def make_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read):
             return real(*args, **kwargs)
 
         monkeypatch.setattr(main_window, "ScanProgressDialog", counting)  # the Loading Libraries window of any later scan
-        world.scans = 0
+        world.scans = world.own_scans = 0
         return window
 
     make.world = world
@@ -225,7 +244,8 @@ def test_after_a_pull_with_changed_files_custom_is_read_again_quietly_the_ticks_
     reads = len(_no_git_state_read.calls)
     dialog = pressed(qtbot, window, FakePull(PULLED, applies=True), monkeypatch)
     settled(qtbot, window)
-    assert make_window.world.scans == 1 and make_window.world.progress_windows == 0  # no Loading Libraries window
+    world = make_window.world
+    assert (world.own_scans, world.scans, world.progress_windows) == (1, 0, 0)  # Custom only, no Loading Libraries window
     assert {lib.nickname for lib in window._scan_result.symbol_libs} == {"Atomic_A", "Atomic_B"}
     assert ticked(window, "Atomic_A") is True and ticked(window, "Atomic_B") is False  # the ticks stay, the new one is not ticked
     assert len(_no_git_state_read.calls) == reads + 1  # the count of what is not committed was read once more
@@ -252,7 +272,7 @@ def test_a_failed_update_reads_custom_again_because_files_may_have_changed(qtbot
     window = make_window()
     pressed(qtbot, window, FakePull(FAILED, applies=True), monkeypatch)
     settled(qtbot, window)
-    assert make_window.world.scans == 1 and make_window.world.progress_windows == 0
+    assert (make_window.world.own_scans, make_window.world.scans, make_window.world.progress_windows) == (1, 0, 0)
     assert gittexts.PULL_FAILED_CHANGED in log_lines(window)
 
 
@@ -264,7 +284,7 @@ def test_nothing_is_scanned_when_nothing_changed_but_the_count_is_read_again(
     reads = len(_no_git_state_read.calls)
     pressed(qtbot, window, FakePull(answer), monkeypatch)
     qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
-    assert make_window.world.scans == 0 and window._worker is None
+    assert make_window.world.scans == make_window.world.own_scans == 0 and window._worker is None
     assert len(_no_git_state_read.calls) == reads + 1  # `_refresh_git_state()` runs whatever the outcome
     assert answer.text in log_lines(window)
 
@@ -320,3 +340,188 @@ def test_closing_the_main_window_during_the_update_waits_for_it_to_end(qtbot, ma
     threading.Timer(0.4, steps.gate.set).start()
     window.close()  # Cancel is off, so the close waits for the short update instead of leaving it half done
     assert steps.returned and not dialog.isVisible() and not window.isVisible()
+
+
+# -- _rescan_own: only Custom is read again (Phase 22-16, task 2) -----------------------------------------------------------
+
+
+def own_rescan(qtbot, window, *callbacks):
+    window._rescan_own(*callbacks) if callbacks else window._rescan_own()
+    settled(qtbot, window)
+
+
+def test_rescan_own_reads_custom_only_through_scan_own_with_the_last_scan_and_the_catalog_rules(qtbot, make_window):
+    window = make_window()
+    previous = window._scan_result
+    own_rescan(qtbot, window)
+    world = make_window.world
+    assert (world.own_scans, world.scans, world.progress_windows) == (1, 0, 0)
+    root, given, kwargs = world.own_args[0]
+    assert root == window._root and given is previous
+    assert set(kwargs) == {"model_vars", "progress", "prefixes"}  # the same catalog rules a one-source rescan gets
+
+
+def test_rescan_own_locks_the_window_like_a_running_scan_and_gives_it_back(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+    world.hold_own = threading.Event()
+    window._rescan_own()
+    qtbot.waitUntil(lambda: world.own_scans == 1, timeout=10000)
+    assert window._scan_running and window._git_busy_reason() == gitstate.BUSY_SCAN
+    assert not window._act_rescan.isEnabled() and not window._import_part_action.isEnabled()
+    assert not window._act_pull.isEnabled() and window._act_pull.toolTip() == gitstate.BUSY_SCAN
+    world.hold_own.set()
+    settled(qtbot, window)
+    assert not window._scan_running and window._act_rescan.isEnabled()
+
+
+def test_rescan_own_saves_the_scan_keeps_the_ticks_and_lists_a_new_library_unticked(qtbot, make_window):
+    window = make_window()
+    window._scan_result.symbol_libs[0].selected = True
+    cache = scan_cache_file(window._root)
+    before = cache.read_bytes() if cache.exists() else b""
+    make_window.world.libraries = ["Atomic_A", "Atomic_B"]
+    own_rescan(qtbot, window)
+    assert cache.exists() and cache.read_bytes() != before  # the saved scan was rewritten
+    assert b"Atomic_B" in cache.read_bytes()
+    assert ticked(window, "Atomic_A") is True and ticked(window, "Atomic_B") is False
+    rows = []
+    stack = [window._tree._sym_tree.topLevelItem(i) for i in range(window._tree._sym_tree.topLevelItemCount())]
+    while stack:  # the trees show the new library as a row, whichever group it sits in
+        item = stack.pop()
+        rows.append(item.text(0))
+        stack.extend(item.child(i) for i in range(item.childCount()))
+    assert "Atomic_B" in rows and "Atomic_A" in rows
+    assert "Rescanned Custom: no warnings" in log_lines(window)
+
+
+def test_rescan_own_trims_libraries_that_share_a_name_as_a_scan_does(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+
+    def clash(previous):
+        a = SymbolLibrary(nickname="Same", rel_path="Custom/Symbols/Same.kicad_sym", source="Custom",
+                          collision_peers=["ThirdParty/L/Same.kicad_sym"])
+        b = SymbolLibrary(nickname="Same", rel_path="ThirdParty/L/Same.kicad_sym", source="L",
+                          collision_peers=["Custom/Symbols/Same.kicad_sym"])
+        return ScanResult(symbol_libs=[a, b])
+
+    window._scan_result = clash(None)
+    for lib in window._scan_result.symbol_libs:
+        lib.selected = True
+    world.own_answer = clash
+    own_rescan(qtbot, window)
+    assert [lib.selected for lib in window._scan_result.symbol_libs] == [True, False]  # one library per name stays ticked
+
+
+def test_rescan_own_hands_the_new_scan_to_the_catalog_window(qtbot, make_window, monkeypatch):
+    window = make_window()
+    shared = []
+    monkeypatch.setattr(window, "_share_scan_with_catalog", lambda: shared.append(window._scan_result))
+    own_rescan(qtbot, window)
+    assert shared and shared[-1] is window._scan_result
+
+
+def test_rescan_own_calls_every_callback_once_after_the_read_and_the_count_is_read_once_more(
+    qtbot, make_window, _no_git_state_read
+):
+    window = make_window()
+    order = []
+    reads = len(_no_git_state_read.calls)
+    window._rescan_own(lambda: order.append(("first", make_window.world.own_scans)))
+    window._rescan_own(lambda: order.append(("second", make_window.world.own_scans)))  # a second ask while the first runs
+    settled(qtbot, window)
+    assert order == [("first", make_window.world.own_scans), ("second", make_window.world.own_scans)]
+    assert make_window.world.own_scans >= 1 and len(order) == 2
+    assert len(_no_git_state_read.calls) >= reads + 1
+
+
+def test_rescan_own_waits_for_a_running_scan_and_runs_when_it_ends(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+    world.hold_scan = threading.Event()
+    window._start_scan(show_progress=False)
+    qtbot.waitUntil(lambda: world.scans == 1, timeout=10000)
+    done = []
+    window._rescan_own(lambda: done.append(1))
+    assert world.own_scans == 0 and done == []  # not started, not lost
+    world.hold_scan.set()
+    settled(qtbot, window)
+    assert world.own_scans == 1 and done == [1] and world.scans == 1
+
+
+def test_rescan_own_falls_back_to_the_quiet_full_scan_when_only_a_full_scan_is_right(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+    world.own_answer = Issue(Severity.INFO, "rescan.full_needed", "There is no earlier scan to update; running a full rescan instead.")
+    done = []
+    window._rescan_own(lambda: done.append(1))
+    settled(qtbot, window)
+    assert (world.own_scans, world.scans, world.progress_windows) == (1, 1, 0)  # the full scan is quiet as well
+    assert done == [1] and not window._scan_running
+    assert "There is no earlier scan to update; running a full rescan instead." in log_lines(window)
+
+
+def test_rescan_own_falls_back_to_the_quiet_full_scan_when_the_worker_fails(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+
+    def boom(previous):
+        raise RuntimeError("disk gone")
+
+    world.own_answer = boom
+    window._rescan_own()
+    settled(qtbot, window)
+    assert (world.own_scans, world.scans, world.progress_windows) == (1, 1, 0)
+    assert any("disk gone" in line for line in log_lines(window))
+    assert not window._scan_running
+
+
+def test_a_full_scan_requested_while_custom_is_read_again_is_refused_like_any_running_scan(qtbot, make_window):
+    window = make_window()
+    world = make_window.world
+    world.hold_own = threading.Event()
+    window._rescan_own()
+    qtbot.waitUntil(lambda: world.own_scans == 1, timeout=10000)
+    window._start_scan()
+    assert world.scans == 0 and window._worker is None  # no second reader, no Loading Libraries window
+    assert "A scan is already running; request ignored." in log_lines(window)
+    world.hold_own.set()
+    settled(qtbot, window)
+
+
+def test_rescan_own_with_the_real_scan_keeps_a_catalog_librarys_libraries_and_ticks(
+    qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read
+):
+    """No stand-in for the scan: a library added to Custom shows up, the catalog library beside it is untouched."""
+    from catalogfixtures import make_third_party
+    from customfixtures import atomic_lib, atomic_part, write_fake_kicad
+
+    config_base = tmp_path / "kicad_cfg"
+    config_base.mkdir()
+    footprints, _models = write_fake_kicad(tmp_path)
+    root = make_collection(tmp_path / "lib")
+    make_third_party(root, "Lib", {"symbols/Alpha.kicad_sym": '(kicad_symbol_lib (symbol "S" (property "Footprint" "Nowhere:Y")))\n'})
+    make_project(tmp_path / "project")
+    monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
+    monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: footprints)
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda repo_root, **kwargs: [])
+    monkeypatch.setattr(main_window, "kicad_running", lambda: [])
+    _no_git_state_read.answer = READY
+    window = main_window.MainWindow(root, Source.CHOSEN)
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window._worker is None and window._git_state_task is None, timeout=60000)
+    alpha = next(lib for lib in window._scan_result.symbol_libs if lib.nickname == "Alpha")
+    alpha.selected = True
+    before = [issue for issue in window._scan_result.issues if "Alpha" in issue.text]
+    assert before  # the catalog library has a line of its own
+    (root / "Custom" / "Symbols" / "Atomic_Pulled.kicad_sym").write_bytes(atomic_lib((atomic_part("PULLED-1"),)))
+
+    window._rescan_own()
+    settled(qtbot, window)
+
+    names = {lib.nickname for lib in window._scan_result.symbol_libs}
+    assert {"Alpha", "Atomic_Pulled"} <= names
+    assert ticked(window, "Alpha") is True and ticked(window, "Atomic_Pulled") is False
+    assert [issue for issue in window._scan_result.issues if "Alpha" in issue.text] == before
+    assert "Rescanned Custom: no warnings" in log_lines(window) or any(line.startswith("Rescanned Custom:") for line in log_lines(window))
