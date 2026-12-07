@@ -3698,7 +3698,10 @@ from PySide6.QtWidgets import QMessageBox, QScrollArea  # noqa: E402
 from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe, SwitchOutcome  # noqa: E402
 from kicad_lib_manager.importer.content import ContentText  # noqa: E402
 
-D02_TEXT = "Not committed — commit manually: the imported files stay as uncommitted changes in Custom."
+D02_TEXT = (
+    "Not committed yet: the imported files stay as uncommitted changes in Custom. "
+    "Use Git > Commit Changes... to commit them."
+)
 
 
 def fake_ready_probe(branch: str = "main", **fields):

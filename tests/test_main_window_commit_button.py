@@ -153,7 +153,7 @@ def test_the_buttons_to_its_left_never_move_and_its_height_is_the_green_buttons(
     assert commit_shown.height() == window._import_bar_button.height() == window._rescan_btn.height()
     assert commit_shown.left() > rescan_shown.right()
     # the same gap as between the two buttons before it, and it ends before the stretch's end of the bar
-    assert commit_shown.left() - rescan_shown.right() == rescan_shown.left() - import_shown.right()
+    assert commit_shown.left() - rescan_shown.right() - 1 == rescan_shown.left() - import_shown.right() - 1 == 8
     assert commit_shown.right() < bar.width()
     # a longer text does not move the two buttons either
     make_window.guard.answer = waiting(1234)

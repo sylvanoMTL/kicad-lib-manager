@@ -3601,7 +3601,10 @@ class ImportDialog(QDialog):
         if self._commit_probe is not None and self._commit_probe.all_identical:
             return
         self._not_committed_logged = True
-        text = "Not committed — commit manually: the imported files stay as uncommitted changes in Custom."
+        text = (
+            "Not committed yet: the imported files stay as uncommitted changes in Custom. "
+            "Use Git > Commit Changes... to commit them."
+        )
         self.issues_logged.emit([Issue(Severity.WARNING, "commit.not_committed", text)])
 
     def set_post_install_status(self, row: str, text: str, severity: Severity):

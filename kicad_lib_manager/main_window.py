@@ -1253,6 +1253,7 @@ class MainWindow(QMainWindow):
         self._action_bar = QWidget()
         action_bar_layout = QHBoxLayout(self._action_bar)
         action_bar_layout.setContentsMargins(0, 0, 0, 0)
+        action_bar_layout.setSpacing(SP_SM)  # 8 px between the buttons (UI-SPEC section 2), not the style's 6
         action_bar_layout.addWidget(self._import_bar_button)
         action_bar_layout.addWidget(self._rescan_btn)
         action_bar_layout.addWidget(self._commit_changes_btn)

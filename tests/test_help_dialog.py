@@ -1754,6 +1754,19 @@ def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
     assert how_to_use[how_to_use.index(("catalog", "Library Catalog")) + 1] == ("git", "Git")  # right after the catalog
 
 
+def test_the_commit_button_and_the_menu_item_are_named_where_a_part_is_left_uncommitted():
+    """Plan 22-08: the action-bar paragraph, the Commit section of an import and the migration page say how to come back."""
+    selecting = _page_text("selecting")
+    assert "Commit Changes (n)" in selecting and "Git → Commit Changes..." in selecting
+    assert "right after Rescan" in selecting and "nothing pops up" in selecting
+    importing = _page_text("importing")
+    assert "Commit Changes (n)" in importing and "Git → Commit Changes... commits it later" in importing
+    migrating = _page_text("migrating")
+    assert "committed later with Git → Commit Changes..." in migrating
+    # the old advice to commit by hand is gone from every page
+    assert not any("commit manually" in _page_text(key) for key in HELP_PAGES)
+
+
 # -- Phase 21 (plan 21-13): installing and updating ---------------------------------------------------------
 
 def test_installing_page_covers_install_update_and_git():

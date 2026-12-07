@@ -1301,11 +1301,13 @@ def test_rescan_follows_the_import_button(qtbot, make_window, monkeypatch):
     qtbot.waitExposed(w)
     bar = w._action_bar
     layout = bar.layout()
-    # the layout order is the green button, Rescan and the stretch
-    assert layout.count() == 3
+    # the layout order is the green button, Rescan, the Commit Changes (n) button (hidden here: nothing waits) and the
+    # stretch (plan 22-08)
+    assert layout.count() == 4
     assert layout.itemAt(0).widget() is w._import_bar_button
     assert layout.itemAt(1).widget() is w._rescan_btn
-    assert isinstance(layout.itemAt(2), QSpacerItem)
+    assert layout.itemAt(2).widget() is w._commit_changes_btn and w._commit_changes_btn.isHidden()
+    assert isinstance(layout.itemAt(3), QSpacerItem)
     assert [c for c in bar.findChildren(QWidget) if c.isVisibleTo(bar)] == [w._import_bar_button, w._rescan_btn]
     green, rescan = w._import_bar_button, w._rescan_btn
     pos = lambda widget: widget.mapTo(bar, QPoint(0, 0))  # noqa: E731
