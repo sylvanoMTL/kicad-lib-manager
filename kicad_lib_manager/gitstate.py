@@ -2,7 +2,11 @@
 
 `read_git_state` reads, in one go and off the GUI thread, whether Git is found and how new it is, whether Custom is
 a Git repository of its own, its branch, whether it has commits and how many parts (and other files) are not
-committed. Qt-free; it starts only local Git calls (never a network one: D-08).
+committed. `menu_states` is pure: from that answer and the reason the window is busy it gives the text, the enabled
+flag and the tip of every Git item, by the enabled rules of the contract's section 1 in their order, so the menu item
+and the action bar button can never disagree. Qt-free; it starts only local Git calls (never a network one: D-08).
+
+A later plan adds its item by adding a key to the dict `menu_states` returns and its rules to the same function.
 """
 
 import os
@@ -11,6 +15,7 @@ from pathlib import Path
 
 from . import gitops
 from .collection import OWN_DIR
+from .counts import plural
 from .gitops import GitContext
 from .importer import pending
 from .models import Issue
@@ -20,7 +25,34 @@ from .models import Issue
 LOCAL_MIN_GIT = gitops.MIN_GIT_VERSION
 NET_MIN_GIT = (2, 32)
 
+COMMIT_CHANGES = "commit_changes"
+
+# The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
+BUSY_SCAN = "Wait for the scan to finish."
+BUSY_IMPORT = "Close the import window first."
+BUSY_MIGRATION = "Close the migration window first."
+BUSY_CATALOG = "Wait for the library catalog to finish."
+
+COMMIT_ITEM_TEXT = "&Commit Changes..."
 BUTTON_TEXT = "Commit Changes"
+
+# Rules 1 to 3 (the same sentence for every Git item) and rule 8
+GIT_MISSING_TIP = (
+    "Git was not found, so this needs Git for Windows. "
+    "Install it from https://git-scm.com/download/win, then restart the app."
+)
+TOO_OLD_TIP = "This needs Git {needed} or newer; Git {found} was found. Update Git for Windows."
+NOT_A_REPOSITORY_TIP = (
+    "Custom is not a Git repository, so there is nothing to handle here. "
+    "Create a new collection (Settings > Library Folder > New Library Collection...) "
+    "or open one whose Custom is set up for Git."
+)
+NOTHING_TO_COMMIT_TIP = "Nothing to commit: every file in Custom is already committed."
+
+# The tips of an enabled Commit Changes item
+PARTS_TIP = "{count} in Custom {verb} not committed. Review them and commit the ones you want (Ctrl+Shift+C)."
+OTHER_FILES_TIP = "Files in Custom are not committed. Review them and commit them (Ctrl+Shift+C)."
+NOT_KNOWN_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
 
 
 @dataclass(frozen=True)
@@ -34,6 +66,15 @@ class GitState:
     no_commits: bool
     parts: int | None
     other_files: int | None
+
+
+@dataclass(frozen=True)
+class ItemState:
+    """What one Git item (or the button that mirrors it) shows: its text, whether it is enabled and its tip."""
+
+    text: str
+    enabled: bool
+    tip: str
 
 
 def _same_dir(a: Path, b: Path) -> bool:
@@ -71,6 +112,50 @@ def read_git_state(repo_root: Path, *, git: GitContext | None = None) -> GitStat
 
 def version_text(version: tuple[int, ...]) -> str:
     return ".".join(str(part) for part in version)
+
+
+def _first_failing(state: GitState | None, needed: tuple[int, ...]) -> str | None:
+    """The tip of the first of rules 1 to 3 that applies to an item needing Git `needed`, or None."""
+    if state is None:
+        return None
+    if not state.git_found:
+        return GIT_MISSING_TIP
+    if state.version is not None and tuple(state.version) < needed:
+        return TOO_OLD_TIP.format(needed=version_text(needed), found=version_text(state.version))
+    if not state.is_repository:
+        return NOT_A_REPOSITORY_TIP
+    return None
+
+
+def _commit_tip(state: GitState | None) -> str:
+    """The tip of an enabled Commit Changes item, by what is known."""
+    if state is None or state.parts is None:
+        return NOT_KNOWN_TIP
+    if state.parts:
+        one = state.parts == 1
+        return PARTS_TIP.format(count=plural(state.parts, "part"), verb="is" if one else "are")
+    return OTHER_FILES_TIP
+
+
+def commit_changes_state(state: GitState | None, busy: str | None = None) -> ItemState:
+    """Git > Commit Changes...: rules 1 to 3, then the busy rules 4 to 7, then rule 8 (nothing to commit, known)."""
+    refusal = _first_failing(state, LOCAL_MIN_GIT)
+    if refusal is not None:
+        return ItemState(COMMIT_ITEM_TEXT, False, refusal)
+    if busy is not None:
+        return ItemState(COMMIT_ITEM_TEXT, False, busy)
+    if state is not None and state.parts == 0 and state.other_files == 0:
+        return ItemState(COMMIT_ITEM_TEXT, False, NOTHING_TO_COMMIT_TIP)
+    return ItemState(COMMIT_ITEM_TEXT, True, _commit_tip(state))
+
+
+def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str, ItemState]:
+    """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
+
+    busy is one of the four sentences BUSY_SCAN, BUSY_IMPORT, BUSY_MIGRATION or BUSY_CATALOG (rules 4 to 7), the first
+    that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table.
+    """
+    return {COMMIT_CHANGES: commit_changes_state(state, busy)}
 
 
 def commit_button_shown(state: GitState | None) -> bool:

@@ -1,0 +1,278 @@
+"""The Git menu item and the Commit Changes (n) button follow one rule list (Phase 22, plan 08, UI-SPEC section 1).
+
+Offscreen MainWindow tests with a fixed GitState (the autouse guard `_no_git_state_read.answer`): no Git starts. The
+item and the button are checked together in every state, so they cannot disagree.
+"""
+
+import threading
+
+import pytest
+from collectionfixtures import make_collection
+
+from kicad_lib_manager import gitops, gitstate, main_window, procs
+from kicad_lib_manager.collection import Source
+from kicad_lib_manager.gitstate import GitState
+from kicad_lib_manager.models import ScanResult
+
+READY = GitState(True, (2, 49, 0), True, "main", False, 2, 0)
+COUNT_TIP = "2 parts in Custom are not committed. Review them and commit the ones you want (Ctrl+Shift+C)."
+
+
+@pytest.fixture
+def make_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read):
+    """make(state=READY, hold_scan=False): a MainWindow whose Git read answers state; release(window) ends a held scan."""
+    config_base = tmp_path / "kicad_cfg"
+    config_base.mkdir()
+    fp_dir = tmp_path / "kicad_fp"
+    fp_dir.mkdir()
+    gate = threading.Event()
+    held = {"on": False}
+
+    def fake_scan(root, progress=None, kicad_fp_dir=None, **kwargs):
+        if held["on"]:
+            gate.wait(10)
+        return ScanResult()
+
+    monkeypatch.setattr(main_window, "CHECKOUT_CONFIG_BASE", config_base)
+    monkeypatch.setattr(main_window, "load_kicad_fp_dir", lambda: fp_dir)
+    monkeypatch.setattr(main_window, "scan_all", fake_scan)
+    monkeypatch.setattr(main_window, "sync_kicad_path_vars", lambda repo_root, **kwargs: [])
+    monkeypatch.setattr(main_window, "kicad_running", lambda: [])
+
+    def make(state: GitState = READY, *, hold_scan: bool = False):
+        _no_git_state_read.answer = state
+        held["on"] = hold_scan
+        root = make_collection(tmp_path / "lib")
+        make_project(tmp_path / "project")
+        window = main_window.MainWindow(root, Source.CHOSEN)
+        qtbot.addWidget(window)
+        if not hold_scan:
+            qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+            qtbot.waitUntil(lambda: window._git_state_task is None, timeout=30000)
+        return window
+
+    def release(window):
+        held["on"] = False
+        gate.set()
+        qtbot.waitUntil(lambda: window._worker is None, timeout=30000)
+        qtbot.waitUntil(lambda: window._git_state_task is None, timeout=30000)
+
+    make.release = release
+    make.guard = _no_git_state_read
+    yield make
+    held["on"] = False
+    gate.set()
+
+
+def assert_agree(window, *, enabled: bool, tip: str):
+    """The menu item and the button decide the same: enabled flag, tool tip and status tip."""
+    action, button = window._act_commit_changes, window._commit_changes_btn
+    assert action.isEnabled() is enabled
+    assert action.toolTip() == action.statusTip() == tip
+    if not button.isHidden():
+        assert button.isEnabled() is enabled
+        assert button.toolTip() == button.statusTip() == tip
+
+
+def log_lines(window) -> list[str]:
+    return [line.split("] ", 1)[-1] for line in window._log._text.toPlainText().splitlines()]
+
+
+# -- the busy states: the same tip on the item and the button, their own tips back afterwards ---------------------------
+
+
+def test_a_scan_disables_the_item_and_the_button_with_the_scan_tip(make_window):
+    window = make_window(hold_scan=True)
+    try:
+        assert window._worker is not None
+        assert_agree(window, enabled=False, tip="Wait for the scan to finish.")
+    finally:
+        make_window.release(window)
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+    assert not window._commit_changes_btn.isHidden()
+
+
+def test_the_import_window_disables_both_and_gives_its_tips_back(make_window):
+    window = make_window()
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+    window._import_dialog = object()
+    try:
+        window._refresh_library_actions()
+        assert_agree(window, enabled=False, tip="Close the import window first.")
+        assert not window._commit_changes_btn.isHidden()  # shown but disabled by the busy rules
+    finally:
+        window._import_dialog = None
+    window._refresh_library_actions()
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+
+
+def test_the_migration_window_disables_both_and_gives_its_tips_back(make_window):
+    window = make_window()
+    window._migration_dialog = object()
+    try:
+        window._refresh_library_actions()
+        assert_agree(window, enabled=False, tip="Close the migration window first.")
+    finally:
+        window._migration_dialog = None
+    window._refresh_library_actions()
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+
+
+def test_catalog_work_disables_both_and_gives_its_tips_back(make_window, monkeypatch):
+    window = make_window()
+    monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+    window._refresh_busy_controls()
+    assert_agree(window, enabled=False, tip="Wait for the library catalog to finish.")
+    monkeypatch.setattr(window, "_catalog_busy", lambda: False)
+    window._refresh_busy_controls()
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+
+
+def test_a_pending_install_or_migration_counts_as_the_import_and_migration_windows(make_window):
+    window = make_window()
+    window._pending_post_install = object()
+    try:
+        window._refresh_git_controls()
+        assert_agree(window, enabled=False, tip="Close the import window first.")
+    finally:
+        window._pending_post_install = None
+    window._pending_migration = True
+    try:
+        window._refresh_git_controls()
+        assert_agree(window, enabled=False, tip="Close the migration window first.")
+    finally:
+        window._pending_migration = False
+    window._refresh_git_controls()
+    assert_agree(window, enabled=True, tip=COUNT_TIP)
+
+
+def test_the_first_busy_rule_wins(make_window, monkeypatch):
+    window = make_window()
+    window._import_dialog = object()
+    window._migration_dialog = object()
+    monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+    try:
+        assert window._git_busy_reason() == "Close the import window first."
+        window._import_dialog = None
+        assert window._git_busy_reason() == "Close the migration window first."
+        window._migration_dialog = None
+        assert window._git_busy_reason() == "Wait for the library catalog to finish."
+    finally:
+        window._import_dialog = window._migration_dialog = None
+
+
+# -- the other rules, from the answer of the read ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "tip", "button_shown"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP, False),
+        (GitState(True, (2, 20, 1), True, "main", False, 2, 0),
+         "This needs Git 2.25 or newer; Git 2.20.1 was found. Update Git for Windows.", True),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP, False),
+        (GitState(True, (2, 49, 0), True, "main", False, 0, 0),
+         "Nothing to commit: every file in Custom is already committed.", False),
+        (GitState(True, (2, 49, 0), True, "main", False, 1, 0),
+         "1 part in Custom is not committed. Review them and commit the ones you want (Ctrl+Shift+C).", True),
+        (GitState(True, (2, 49, 0), True, "main", False, 0, 3),
+         "Files in Custom are not committed. Review them and commit them (Ctrl+Shift+C).", True),
+    ],
+    ids=["no-git", "old-git", "not-a-repository", "nothing", "one-part", "other-files"],
+)
+def test_the_item_and_the_button_follow_the_answer(make_window, state, tip, button_shown):
+    window = make_window(state)
+    enabled = tip.endswith("(Ctrl+Shift+C).")
+    assert_agree(window, enabled=enabled, tip=tip)
+    assert window._commit_changes_btn.isHidden() is not button_shown
+
+
+def test_before_the_first_answer_the_item_is_enabled_with_the_not_known_tip(make_window):
+    window = make_window(hold_scan=False)
+    window._forget_git_state()
+    assert window._git_state is None
+    assert_agree(window, enabled=True, tip="Review what is not committed in Custom and commit it (Ctrl+Shift+C).")
+    assert window._commit_changes_btn.isHidden()
+
+
+# -- the menu -------------------------------------------------------------------------------------------------------
+
+
+def test_the_git_menu_itself_is_never_disabled(make_window, monkeypatch):
+    for state in (READY, GitState(False, None, False, None, False, None, None)):
+        window = make_window(state)
+        assert window._git_menu.menuAction().isEnabled()
+        window._import_dialog = object()
+        try:
+            window._refresh_library_actions()
+            assert window._git_menu.menuAction().isEnabled()
+        finally:
+            window._import_dialog = None
+    held = make_window(hold_scan=True)
+    try:
+        assert held._git_menu.menuAction().isEnabled()
+    finally:
+        make_window.release(held)
+
+
+def test_opening_the_menu_refreshes_from_the_kept_state_and_starts_no_process(make_window, monkeypatch):
+    window = make_window()
+    started = []
+    monkeypatch.setattr(procs, "run_process", lambda *a, **k: started.append(a) or (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(gitops, "run_git", lambda *a, **k: started.append(a) or (_ for _ in ()).throw(AssertionError))
+    reads = len(make_window.guard.calls)
+    # the kept state changes (a later answer); opening the menu shows it, nothing else happens
+    window._git_state = GitState(True, (2, 49, 0), True, "main", False, 0, 0)
+    window._act_commit_changes.setEnabled(True)
+    window._act_commit_changes.setToolTip("stale")
+    window._git_menu.aboutToShow.emit()
+    assert_agree(window, enabled=False, tip="Nothing to commit: every file in Custom is already committed.")
+    assert started == [] and len(make_window.guard.calls) == reads and window._git_state_task is None
+
+
+# -- a trigger that arrives while the item is disabled -----------------------------------------------------------------
+
+
+def test_a_trigger_while_busy_gives_one_information_dialog_and_one_log_line(make_window, dialogs):
+    window = make_window(hold_scan=True)
+    try:
+        before = log_lines(window)
+        window._open_commit_changes()
+        assert [(c.title, c.lines, c.level) for c in dialogs.calls] == [
+            ("Commit Changes", ("Wait for the scan to finish.",), "info")
+        ]
+        assert log_lines(window)[len(before):] == ["Wait for the scan to finish."]
+        assert window._commit_changes_dialog is None
+    finally:
+        make_window.release(window)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        GitState(False, None, False, None, False, None, None),
+        GitState(True, (2, 20, 1), True, "main", False, 2, 0),
+        GitState(True, (2, 49, 0), False, None, False, None, None),
+        GitState(True, (2, 49, 0), True, "main", False, 0, 0),
+    ],
+    ids=["no-git", "old-git", "not-a-repository", "nothing"],
+)
+def test_a_stale_shortcut_is_refused_with_the_tip_of_the_rule(make_window, dialogs, state):
+    window = make_window(state)
+    tip = window._act_commit_changes.toolTip()
+    assert not window._act_commit_changes.isEnabled()
+    before = log_lines(window)
+    window._open_commit_changes()
+    assert [(c.title, c.lines, c.level) for c in dialogs.calls] == [("Commit Changes", (tip,), "info")]
+    assert log_lines(window)[len(before):] == [tip]
+    assert window._commit_changes_dialog is None
+
+
+def test_the_button_click_while_disabled_is_refused_the_same_way(make_window, dialogs):
+    window = make_window(hold_scan=True)
+    try:
+        window._commit_changes_btn.setEnabled(True)  # a click that still arrives (a test, a stale press)
+        window._commit_changes_btn.click()
+        assert [c.title for c in dialogs.calls] == ["Commit Changes"]
+    finally:
+        make_window.release(window)

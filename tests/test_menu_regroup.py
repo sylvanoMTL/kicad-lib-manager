@@ -107,8 +107,15 @@ SAME_OBJECTS = {
 
 
 @pytest.fixture
-def make_menu_window(qtbot, monkeypatch, tmp_path, make_project):
-    """A MainWindow on a scratch collection with a scratch KiCad project; hold_scan=True keeps its first scan running."""
+def make_menu_window(qtbot, monkeypatch, tmp_path, make_project, _no_git_state_read):
+    """A MainWindow on a scratch collection with a scratch KiCad project; hold_scan=True keeps its first scan running.
+
+    The window's Git read answers a ready state (Git found, Custom a repository with commits, one part waiting), so its
+    busy sets keep testing the scan rule and not the missing-Git rule of the guard `_no_git_state_read` (plan 22-08).
+    """
+    from kicad_lib_manager.gitstate import GitState
+
+    _no_git_state_read.answer = GitState(True, (2, 49, 0), True, "main", False, 1, 0)
     config_base = tmp_path / "kicad_cfg"
     config_base.mkdir()
     fp_dir = tmp_path / "kicad_fp"
@@ -339,7 +346,7 @@ def test_select_actions_are_disabled_while_a_scan_runs(make_menu_window):
     assert_select_state(window, enabled=True, tip="")
 
 
-def test_scan_running_disables_exactly_the_ui_spec_set(make_menu_window):
+def test_scan_running_disables_exactly_the_ui_spec_set(qtbot, make_menu_window):
     window = make_menu_window(hold_scan=True)
     try:
         assert window._worker is not None
@@ -353,8 +360,9 @@ def test_scan_running_disables_exactly_the_ui_spec_set(make_menu_window):
     finally:
         make_menu_window.release(window)
     # Idle again: everything but the rows that need more than an idle window is enabled
+    qtbot.waitUntil(lambda: window._git_state_task is None, timeout=10000)
     actions = menu_actions(window)
-    for path in ("File > Import Part...", "Libraries > Rescan Libraries", "KiCad > Generate Tables",
+    for path in ("File > Import Part...", "Libraries > Rescan Libraries", "KiCad > Generate Tables", "Git > Commit Changes...",
                  "Settings > Set KiCad Footprint Path...", "Settings > KiCad Path Variables...",
                  "Settings > Pin Atomic Libraries in KiCad...", "Libraries > Check Atomic Parts..."):
         assert actions[path].isEnabled(), path

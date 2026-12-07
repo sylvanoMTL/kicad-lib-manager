@@ -213,12 +213,9 @@ _RESCAN_TITLE = "Rescan"
 _ATOMIC_TITLE = "Check Atomic Parts"
 _MIGRATE_TITLE = "Migrate to Atomic Libraries"
 _KICAD_PATH_TITLE = "Set KiCad Footprint Path"
-# Git > Commit Changes... (Phase 22, GIT-01): its title, its tips and the refusals of a trigger that arrives while busy
+# Git > Commit Changes... (Phase 22, GIT-01): the title of the dialog of a trigger that arrives while the item is disabled
+# (its tips and the busy sentences come from gitstate.menu_states, the one rule list of the item and the button)
 _COMMIT_TITLE = "Commit Changes"
-_COMMIT_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
-_COMMIT_WAIT_SCAN = "Wait for the scan to finish."
-_COMMIT_WAIT_IMPORT = "Close the import window first."
-_COMMIT_WAIT_MIGRATION = "Close the migration window first."
 # The log line of a scan request that arrives while a scan runs
 _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 # The log line of an action that needs a scan result before the first scan ended
@@ -862,10 +859,13 @@ class MainWindow(QMainWindow):
         # Git (Phase 22): Commit Changes... is its first item; the other Git items are added by the plans that build them
         self._act_commit_changes = QAction("&Commit Changes...", self)
         self._act_commit_changes.setShortcut(QKeySequence("Ctrl+Shift+C"))
-        self._act_commit_changes.setToolTip(_COMMIT_TIP)
-        self._act_commit_changes.setStatusTip(_COMMIT_TIP)
+        # the tip before the first answer; _refresh_git_controls is the one place that sets the text, state and tips
+        self._act_commit_changes.setToolTip(gitstate.NOT_KNOWN_TIP)
+        self._act_commit_changes.setStatusTip(gitstate.NOT_KNOWN_TIP)
         self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
         git_menu.addAction(self._act_commit_changes)
+        # Opening the menu refreshes the items from the answer already kept: no Git process, no network call
+        git_menu.aboutToShow.connect(self._refresh_git_controls)
 
         # KiCad (D-04): Generate Tables, Restore Backup...
         self._act_generate = QAction("&Generate Tables", self)
@@ -1083,6 +1083,8 @@ class MainWindow(QMainWindow):
         open_tip = f"Open {self._root} in {where}"
         self._act_open_folder.setToolTip(open_tip)
         self._act_open_folder.setStatusTip(open_tip)
+        # The import, migration and Commit Changes windows open and close through here: the Git item follows them
+        self._refresh_git_controls()
 
     def _on_use_kicad_folder(self):
         """Settings > Library Folder > Use KiCad's Folder: switch to the folder KICAD_LIB_GITHUB names (no path-variable offer)."""
@@ -1896,13 +1898,12 @@ class MainWindow(QMainWindow):
         catalog = self._catalog_busy()
         catalog_gated = (
             self._rescan_btn, self._act_rescan, self._act_generate, self._generate_btn,
-            self._act_import, self._import_part_action, self._act_commit_changes,
+            self._act_import, self._import_part_action,
         )
         for control in (
             self._rescan_btn, self._act_rescan, self._act_set_kicad_path,
             self._act_generate, self._generate_btn, self._act_import,
             self._import_part_action, self._act_check_atomic, self._act_setup_chooser,
-            self._act_commit_changes,
         ):
             waiting = catalog and any(control is gated for gated in catalog_gated)
             control.setEnabled(not scan and not waiting)
@@ -1919,7 +1920,7 @@ class MainWindow(QMainWindow):
                 if saved is not None:
                     control.setToolTip(saved[0])
                     control.setStatusTip(saved[1])
-        # The Commit Changes (n) button follows its menu item, which was set just above
+        # The Git item and the Commit Changes (n) button are decided by one rule list (a scan and the catalog included)
         self._refresh_git_controls()
         # Last, so the project term applies to every busy refresh
         self._refresh_generate_controls()
@@ -2869,17 +2870,23 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
         self._refresh_library_actions()
 
-    def _commit_changes_refusal(self) -> str | None:
-        """Why Commit Changes cannot open right now (UI-SPEC section 1, rules 4 to 7), or None."""
-        if self._worker is not None:
-            return _COMMIT_WAIT_SCAN
+    def _git_busy_reason(self) -> str | None:
+        """The first of the four busy sentences that applies (UI-SPEC section 1, rules 4 to 7): scan, import window,
+        migration window, catalog work; None when the window is idle."""
+        if self._scan_running or self._worker is not None:
+            return gitstate.BUSY_SCAN
         if self._import_dialog is not None or self._pending_post_install is not None:
-            return _COMMIT_WAIT_IMPORT
+            return gitstate.BUSY_IMPORT
         if self._migration_dialog is not None or self._pending_migration:
-            return _COMMIT_WAIT_MIGRATION
+            return gitstate.BUSY_MIGRATION
         if self._catalog_busy():
-            return _WAIT_FOR_CATALOG
+            return gitstate.BUSY_CATALOG
         return None
+
+    def _commit_changes_refusal(self) -> str | None:
+        """Why Commit Changes cannot open right now: the tip the rule list gives its item when it is disabled, or None."""
+        state = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.COMMIT_CHANGES]
+        return None if state.enabled else state.tip
 
     def _open_commit_changes(self):
         """Open the Commit Changes window, refusing like Import Part while busy; one window at a time."""
@@ -4245,11 +4252,18 @@ class MainWindow(QMainWindow):
         if button is None:
             return
         state = self._git_state
+        item = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.COMMIT_CHANGES]
+        action = self._act_commit_changes
+        action.setText(item.text)
+        action.setEnabled(item.enabled)
+        action.setToolTip(item.tip)
+        action.setStatusTip(item.tip)
+        # The button is hidden by rules 1 and 3 (and by nothing waiting), shown but disabled by rules 4 to 7
         button.setText(gitstate.commit_button_text(state))
         button.setVisible(gitstate.commit_button_shown(state))
-        button.setEnabled(self._act_commit_changes.isEnabled())
-        button.setToolTip(self._act_commit_changes.toolTip())
-        button.setStatusTip(self._act_commit_changes.statusTip())
+        button.setEnabled(item.enabled)
+        button.setToolTip(item.tip)
+        button.setStatusTip(item.tip)
 
     def _start_release_check(self):
         """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""

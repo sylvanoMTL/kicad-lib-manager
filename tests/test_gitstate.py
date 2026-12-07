@@ -1,0 +1,236 @@
+"""The Git state read and the one rule list of the Git menu and the Commit Changes (n) button (Phase 22, plan 08).
+
+menu_states is pure: every row of the enabled rules of UI-SPEC section 1 is a call with a fixed GitState and a busy
+sentence, and the exact tip is compared word for word. read_git_state is tested with a fake runner, so no Git starts.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from collectionfixtures import make_collection
+
+from kicad_lib_manager import gitops, gitstate
+from kicad_lib_manager.catalog import gitnet
+from kicad_lib_manager.gitops import GitContext
+from kicad_lib_manager.gitstate import GitState, menu_states
+
+CHECKED = (2, 49, 0)
+
+
+def state(parts=1, other_files=0, **overrides) -> GitState:
+    base = dict(git_found=True, version=CHECKED, is_repository=True, branch="main", no_commits=False)
+    return GitState(**{**base, **overrides}, parts=parts, other_files=other_files)
+
+
+def item(git_state, busy=None):
+    return menu_states(git_state, busy=busy)[gitstate.COMMIT_CHANGES]
+
+
+# -- the contract's table ------------------------------------------------------------------------------------------
+
+CTRL = "(Ctrl+Shift+C)"
+
+
+def test_an_enabled_item_says_how_many_parts_wait():
+    assert item(state(2)).tip == f"2 parts in Custom are not committed. Review them and commit the ones you want {CTRL}."
+    assert item(state(1)).tip == f"1 part in Custom is not committed. Review them and commit the ones you want {CTRL}."
+    assert item(state(7, 3)).enabled
+    assert item(state(2)).text == "&Commit Changes..."
+
+
+def test_other_files_alone_have_their_own_tip():
+    result = item(state(0, 4))
+    assert result.enabled
+    assert result.tip == f"Files in Custom are not committed. Review them and commit them {CTRL}."
+
+
+def test_before_the_first_answer_and_after_an_unreadable_one_the_item_is_enabled_and_says_so():
+    expected = f"Review what is not committed in Custom and commit it {CTRL}."
+    assert item(None) == gitstate.ItemState("&Commit Changes...", True, expected)
+    assert item(state(None, None)) == gitstate.ItemState("&Commit Changes...", True, expected)
+
+
+def test_rule_1_git_missing():
+    tip = (
+        "Git was not found, so this needs Git for Windows. "
+        "Install it from https://git-scm.com/download/win, then restart the app."
+    )
+    missing = GitState(False, None, False, None, False, None, None)
+    assert item(missing) == gitstate.ItemState("&Commit Changes...", False, tip)
+    assert item(missing, gitstate.BUSY_SCAN).tip == tip  # rule 1 wins over a busy rule
+
+
+def test_rule_2_git_too_old():
+    old = state(2, version=(2, 20, 1))
+    assert item(old) == gitstate.ItemState(
+        "&Commit Changes...", False, "This needs Git 2.25 or newer; Git 2.20.1 was found. Update Git for Windows."
+    )
+    assert item(state(2, version=(2, 25))).enabled  # the minimum itself is enough
+    assert item(state(2, version=None)).enabled  # a version nobody could read is not a reason by itself
+
+
+def test_rule_3_custom_is_not_a_repository():
+    tip = (
+        "Custom is not a Git repository, so there is nothing to handle here. "
+        "Create a new collection (Settings > Library Folder > New Library Collection...) "
+        "or open one whose Custom is set up for Git."
+    )
+    plain = GitState(True, CHECKED, False, None, False, None, None)
+    assert item(plain) == gitstate.ItemState("&Commit Changes...", False, tip)
+    assert item(plain, gitstate.BUSY_IMPORT).tip == tip  # rule 3 wins over a busy rule
+
+
+@pytest.mark.parametrize(
+    "busy",
+    [
+        "Wait for the scan to finish.",
+        "Close the import window first.",
+        "Close the migration window first.",
+        "Wait for the library catalog to finish.",
+    ],
+    ids=["scan", "import", "migration", "catalog"],
+)
+def test_rules_4_to_7_busy(busy):
+    assert item(state(2), busy) == gitstate.ItemState("&Commit Changes...", False, busy)
+    assert item(None, busy).tip == busy and not item(None, busy).enabled
+    # a busy window wins over "nothing to commit": the item says why it waits, not that it is empty
+    assert item(state(0, 0), busy).tip == busy
+
+
+def test_the_busy_constants_are_the_contract_sentences():
+    assert gitstate.BUSY_SCAN == "Wait for the scan to finish."
+    assert gitstate.BUSY_IMPORT == "Close the import window first."
+    assert gitstate.BUSY_MIGRATION == "Close the migration window first."
+    assert gitstate.BUSY_CATALOG == "Wait for the library catalog to finish."
+
+
+def test_rule_8_nothing_to_commit_is_known():
+    assert item(state(0, 0)) == gitstate.ItemState(
+        "&Commit Changes...", False, "Nothing to commit: every file in Custom is already committed."
+    )
+
+
+def test_the_first_failing_rule_wins_in_order():
+    everything = GitState(False, (2, 1), False, None, False, 0, 0)
+    assert item(everything, gitstate.BUSY_SCAN).tip == gitstate.GIT_MISSING_TIP
+    old_and_plain = GitState(True, (2, 1), False, None, False, 0, 0)
+    assert item(old_and_plain, gitstate.BUSY_SCAN).tip.startswith("This needs Git 2.25")
+    plain_and_empty = GitState(True, CHECKED, False, None, False, 0, 0)
+    assert item(plain_and_empty, gitstate.BUSY_SCAN).tip == gitstate.NOT_A_REPOSITORY_TIP
+    assert item(state(0, 0), gitstate.BUSY_SCAN).tip == gitstate.BUSY_SCAN
+    assert item(state(0, 0)).tip == gitstate.NOTHING_TO_COMMIT_TIP
+
+
+def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
+    assert set(menu_states(state(1))) == {"commit_changes"}
+
+
+# -- the button's text and when it shows -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "shown", "text"),
+    [
+        (None, False, "Commit Changes"),
+        (state(3), True, "Commit Changes (3)"),
+        (state(1), True, "Commit Changes (1)"),
+        (state(0, 2), True, "Commit Changes"),
+        (state(0, 0), False, "Commit Changes"),
+        (state(None, None), False, "Commit Changes"),
+        (GitState(False, None, False, None, False, None, None), False, "Commit Changes"),
+        (GitState(True, CHECKED, False, None, False, None, None), False, "Commit Changes"),
+    ],
+)
+def test_button_text_and_visibility(given, shown, text):
+    assert gitstate.commit_button_shown(given) is shown
+    assert gitstate.commit_button_text(given) == text
+
+
+# -- the minimums ---------------------------------------------------------------------------------------------------
+
+
+def test_the_network_minimum_equals_the_catalogs_and_the_local_one_the_commit_paths():
+    assert gitstate.NET_MIN_GIT == gitnet.MIN_NET_GIT
+    assert gitstate.LOCAL_MIN_GIT == gitops.MIN_GIT_VERSION == (2, 25)
+
+
+# -- read_git_state with a fake runner -------------------------------------------------------------------------------
+
+
+def fake_git(root: Path, *, version="git version 2.49.0.windows.1", toplevel=None, head="abc1234", status="", crash=False):
+    """A GitContext whose runner answers like git does for the calls read_git_state makes; returns it with its calls."""
+    calls: list[list[str]] = []
+    custom = root / "Custom"
+
+    def runner(argv, **kwargs):
+        calls.append(list(argv))
+        if crash:
+            raise RuntimeError("the runner broke")
+        sub = argv[6] if len(argv) > 6 else ""
+        out, code = "", 0
+        if sub == "--version":
+            out = version
+        elif sub == "rev-parse" and "--show-toplevel" in argv:
+            out = str(custom if toplevel is None else toplevel)
+        elif sub == "rev-parse" and "--git-path" in argv:
+            out = str(root / "nowhere" / "marker")
+        elif sub == "rev-parse" and "--verify" in argv:
+            out, code = (head, 0) if head else ("", 1)
+        elif sub == "symbolic-ref":
+            out = "main"
+        elif sub == "status":
+            out = status
+        return subprocess.CompletedProcess(argv, code, stdout=out.encode("utf-8"), stderr=b"")
+
+    return GitContext(Path("git"), runner), calls
+
+
+def test_read_a_clean_custom(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, calls = fake_git(root)
+    assert gitstate.read_git_state(root, git=ctx) == GitState(True, (2, 49, 0), True, "main", False, 0, 0)
+    assert {argv[6] for argv in calls} <= {"--version", "rev-parse", "symbolic-ref", "status", "cat-file"}
+
+
+def test_read_a_custom_with_a_file_waiting(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, status="?? Notes.txt\0")
+    got = gitstate.read_git_state(root, git=ctx)
+    assert (got.parts, got.other_files) == (0, 1)
+
+
+def test_read_a_new_repository_without_commits(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, head="")
+    got = gitstate.read_git_state(root, git=ctx)
+    assert got.no_commits and got.is_repository and got.branch == "main"
+
+
+def test_read_custom_inside_a_parent_repository_is_not_its_own(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, calls = fake_git(root, toplevel=root)
+    got = gitstate.read_git_state(root, git=ctx)
+    assert got == GitState(True, (2, 49, 0), False, None, False, None, None)
+    assert not any(argv[6] == "status" for argv in calls)  # nothing is counted in a repository that is not Custom's
+
+
+def test_read_without_git(tmp_path, monkeypatch):
+    root = make_collection(tmp_path / "lib")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert gitstate.read_git_state(root) == GitState(False, None, False, None, False, None, None)
+
+
+def test_read_an_unfinished_step_is_found_but_not_counted(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, status="UU Symbols/Atomic_X.kicad_sym\0")
+    got = gitstate.read_git_state(root, git=ctx)
+    assert got.is_repository and (got.parts, got.other_files) == (None, None)
+
+
+def test_read_never_raises(tmp_path):
+    root = make_collection(tmp_path / "lib")
+    ctx, _ = fake_git(root, crash=True)
+    got = gitstate.read_git_state(root, git=ctx)
+    assert isinstance(got, GitState) and (got.parts, got.other_files) == (None, None)

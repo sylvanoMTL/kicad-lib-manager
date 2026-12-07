@@ -21,6 +21,7 @@ PACKAGE_DIR = Path(__file__).resolve().parents[1] / "kicad_lib_manager"
 # The modules whose texts a user reads and that Phase 22 owns; each later plan adds its window here.
 SCANNED = (
     "gittexts.py",
+    "gitstate.py",
     "importer/commit_step.py",
     "importer/migration/precheck.py",
     "widgets/commit_panel.py",
