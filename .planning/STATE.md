@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 10
+current_plan: 11
 status: executing
-stopped_at: Completed 22-09-PLAN.md
-last_updated: "2026-12-07T19:01:10.462Z"
+stopped_at: Completed 22-10-PLAN.md
+last_updated: "2026-12-07T19:40:37.398Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: f6ee89fb866e9515cbab2a0d4ca64c250e819025
+state_head: f331f6482715c6dcc1381d7722578454e81e12f6
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 148
+  completed_plans: 149
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 10
+Current Plan: 11
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -192,6 +192,7 @@ Progress: [████████░░] 78%
 | Phase 22 P07 | 60 min | 3 tasks | 12 files |
 | Phase 22 P08 | 55 min | 3 tasks | 16 files |
 | Phase 22 P09 | 65 min | 2 tasks | 12 files |
+| Phase 22 P10 | 50 min | 2 tasks | 28 files |
 
 ## Accumulated Context
 
@@ -370,6 +371,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Commit Changes (n): one Git state read off the GUI thread (gitstate.read_git_state) feeds the button and, through menu_states, the Git menu item; refreshed at every scan end, after the import, migration and Commit Changes windows close and after a folder switch; never on a timer or when the menu opens — D-03 and the UI-SPEC section 1 enabled rules: one rule list so the item and the button never disagree; a known zero count refuses until the next refresh point (Rescan), as the contract says
 - [Phase 22]: Replace Part: a footprint or 3D model another part uses is never changed; the new file is written beside it under the planner's free name, decided by usage.users_after(...).in_use so unreadable libraries count as users
 - [Phase 22]: InstallPlan.replace_skip=(library, part) marks a plan as a replace and is the skip of the last question; apply_plan asks users_after again over InstallPlan.sole_use before the backup folder is made
+- [Phase 22]: 22-10: the Git Name and Email button is offered in every Commit step (import, migration, Commit Changes), beside Check again; closing the window emits Check again so the commit goes on
+- [Phase 22]: 22-10: a save for all repositories also removes Custom's differing own name and email; a Custom-only save never touches the account settings file; the run-level guard hashes the real account-wide Git files
+- [Phase 22]: 22-10: the identity item follows rules 1 to 3 only and is not in _git_busy_reason (it writes Git settings, never files of Custom); a later window that writes files in Custom is added to it
 
 ### Pending Todos
 
@@ -432,8 +436,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T19:01:06.611Z
-Stopped at: Completed 22-09-PLAN.md
+Last session: 2026-12-07T19:40:33.643Z
+Stopped at: Completed 22-10-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
