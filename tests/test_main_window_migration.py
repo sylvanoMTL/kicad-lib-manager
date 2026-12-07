@@ -62,11 +62,13 @@ class FakeMigrationDialog(QDialog):
 
     instances: list["FakeMigrationDialog"] = []
 
-    def __init__(self, repo_root, kicad_fp_dir, *, core=None, parent=None):
+    def __init__(self, repo_root, kicad_fp_dir, *, core=None, identity_core=None, show_guide=None, parent=None):
         super().__init__(parent)
         self.repo_root = repo_root
         self.kicad_fp_dir = kicad_fp_dir
         self.core = core
+        self.identity_core = identity_core  # what the Commit step's Git Name and Email... window opens with (plan 22-10)
+        self.show_guide = show_guide
         self._running = False
         self._committing = False
         self.opened = False

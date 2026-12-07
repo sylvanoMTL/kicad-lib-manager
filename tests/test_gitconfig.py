@@ -25,7 +25,6 @@ from kicad_lib_manager.gitconfig import (
 from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.models import Issue
 
-slow = pytest.mark.slow
 IDENTITY_VARS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
 
 
@@ -210,7 +209,7 @@ def scratch(tmp_path):
     return Scratch(tmp_path)
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_an_identity_that_nothing_sets_reads_blank_and_not_set(scratch):
     found = read_identity(scratch.ctx, scratch.repo)
@@ -219,7 +218,7 @@ def test_an_identity_that_nothing_sets_reads_blank_and_not_set(scratch):
     assert not gitops.identity_known(scratch.ctx, scratch.repo)
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_save_for_custom_writes_the_repositorys_own_settings_only(scratch):
     before = scratch.account.read_bytes()
@@ -234,7 +233,7 @@ def test_a_save_for_custom_writes_the_repositorys_own_settings_only(scratch):
     assert (found.account_name, found.account_email) == ("", "")
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_save_for_custom_creates_no_account_settings_file(scratch, tmp_path):
     absent = tmp_path / "never-created.cfg"
@@ -242,7 +241,7 @@ def test_a_save_for_custom_creates_no_account_settings_file(scratch, tmp_path):
     assert not absent.exists()
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_awkward_text_is_kept_as_typed(scratch):
     name = "Zoë Müller & \"Co\" -x"
@@ -252,7 +251,7 @@ def test_awkward_text_is_kept_as_typed(scratch):
     assert found.email == "-z@example.com"
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_save_of_equal_values_changes_nothing(scratch):
     assert write_identity(scratch.ctx, scratch.repo, "Alex", "alex@example.com") is None
@@ -262,7 +261,7 @@ def test_a_save_of_equal_values_changes_nothing(scratch):
     assert config_file.read_bytes() == before
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_the_four_sources(scratch, monkeypatch):
     assert read_identity(scratch.ctx, scratch.repo).source == SOURCE_NOT_SET
@@ -284,7 +283,7 @@ def test_the_four_sources(scratch, monkeypatch):
     assert (found.source, found.name) == (SOURCE_OUTSIDE, "Variable Vic")
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_different_account_identity_is_untouched_by_a_save_for_custom(scratch):
     scratch.account.write_text("[user]\n\tname = Account Ann\n\temail = ann@example.com\n", encoding="utf-8")
@@ -295,7 +294,7 @@ def test_a_different_account_identity_is_untouched_by_a_save_for_custom(scratch)
     assert (found.name, found.account_name) == ("Own Olga", "Account Ann")
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_everywhere_writes_the_account_file_and_replaces_a_different_account_identity(scratch):
     scratch.account.write_text(
@@ -313,7 +312,7 @@ def test_everywhere_writes_the_account_file_and_replaces_a_different_account_ide
     assert found.own_name == ""
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_everywhere_keeps_a_custom_value_that_is_already_the_same(scratch):
     scratch.git("config", "--local", "user.name", "Same Sue")
@@ -321,7 +320,7 @@ def test_everywhere_keeps_a_custom_value_that_is_already_the_same(scratch):
     assert scratch.git("config", "--local", "user.name") == "Same Sue"
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_the_default_account_file_lies_in_the_tests_own_home(scratch, tmp_path_factory):
     # the same function the run-level guard uses: every file Git could pick for the account settings is in this test's home
@@ -341,7 +340,7 @@ def test_the_default_account_file_lies_in_the_tests_own_home(scratch, tmp_path_f
     assert "Home Hal" in written[0].read_text(encoding="utf-8")
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_settings_file_that_cannot_be_written_gives_a_reason_and_changes_nothing(scratch):
     config_file = scratch.repo / ".git" / "config"
@@ -357,7 +356,7 @@ def test_a_settings_file_that_cannot_be_written_gives_a_reason_and_changes_nothi
     assert config_file.read_bytes() == before
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_failure_of_the_second_setting_puts_the_first_back(scratch):
     scratch.git("config", "--local", "user.name", "Old Owen")
@@ -375,7 +374,7 @@ def test_a_failure_of_the_second_setting_puts_the_first_back(scratch):
     assert scratch.git("config", "--local", "user.email", check=False) == ""
 
 
-@slow
+@pytest.mark.slow
 @requires_git
 def test_a_signed_commit_follows_the_save(scratch):
     (scratch.repo / "a.txt").write_text("a", encoding="utf-8")
