@@ -239,7 +239,7 @@ def test_clash_line_is_logged_once(harness):
     acme(root, symbols=("Clash",))
     h.first_scan = lambda: ScanResult(symbol_libs=[old_sym("Clash", "Custom/Symbols/Clash.kicad_sym")])
     window = harness(root)
-    line = "1 libraries of Acme have the same name as libraries you already have and start unticked: Clash."
+    line = "1 library of Acme has the same name as a library you already have and starts unticked: Clash."
 
     window._catalog.log_line.emit(line, "warning")  # what the catalog window forwards from ops
     harness.run(window, outcome("add"))
@@ -501,7 +501,7 @@ def test_update_clashes_start_unticked_and_say_so(harness):
     harness.run(window, outcome("update"))
 
     assert ticked(window)[f"{FOLDER}/symbols/Clash.kicad_sym"] is False
-    assert "1 libraries of Acme have the same name as libraries you already have and start unticked: Clash." in log_lines(window)
+    assert "1 library of Acme has the same name as a library you already have and starts unticked: Clash." in log_lines(window)
 
 
 # -- the catalog window's buttons ------------------------------------------------------------------

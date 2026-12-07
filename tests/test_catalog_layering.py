@@ -49,6 +49,7 @@ ALLOWED: dict[str, set[str]] = {
         "models",
         "fsutil",
         "collection",
+        "counts",  # the number's form of every count of libraries
         "gitops",
         "kicad_process",
         "library_scanner",

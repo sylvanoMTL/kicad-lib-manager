@@ -340,9 +340,6 @@ _CLASH_NAMES_SHOWN = 5  # names in a log line about clashes or dropped selection
 _MOVED_LINE = (
     "Moved {n} selected {noun} from {old} to {new}. Generate Tables rewrites their entries."
 )
-_CLASH_LINE = (
-    "{n} libraries of {name} have the same name as libraries you already have and start unticked: {names}."
-)
 
 
 @dataclass
@@ -4372,9 +4369,9 @@ class MainWindow(QMainWindow):
             if followup.kind == "update" and change.unticked:
                 # An Add reports its clashes through the catalog window (ops writes the line once)
                 self._log.log(
-                    _CLASH_LINE.format(
-                        n=len(change.unticked), name=followup.name,
-                        names=capped_names(list(change.unticked), _CLASH_NAMES_SHOWN),
+                    catalog_ops.clash_sentence(
+                        len(change.unticked), followup.name,
+                        capped_names(list(change.unticked), _CLASH_NAMES_SHOWN),
                     ),
                     "warning",
                 )

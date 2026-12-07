@@ -33,7 +33,7 @@ ALLOWED = {
     "fsutil": {"models", "userdirs"},
     "kicad_files": {"sexpr", "fsutil", "models"},
     # collection: library_description keys a catalog library by its id (Phase 17)
-    "table_generator": {"collection", "fsutil", "kicad_files", "models", "sexpr"},
+    "table_generator": {"collection", "counts", "fsutil", "kicad_files", "models", "sexpr"},
     # kicad_files is used from plan 02-05 on
     "library_scanner": {
         "atomic_check", "changes", "collection", "fsutil", "kicad_files", "kicad_process", "models", "userdirs",

@@ -237,9 +237,9 @@ def test_apply_update_resets_to_the_planned_sha(tmp_path):
     assert reset[-1] == NEW and NEWER not in reset and "FETCH_HEAD" not in reset
     assert [i.code for i in issues][:2] == ["catalog.updated", "catalog.update_removed"]
     assert issues[0].severity is Severity.SUCCESS
-    assert issues[0].text == f"Updated {NAME} to {NEW[:7]}: 1 libraries added, 1 removed."
+    assert issues[0].text == f"Updated {NAME} to {NEW[:7]}: 1 library added, 1 removed."
     assert issues[1].severity is Severity.WARNING
-    assert issues[1].text == f"Update of {NAME} removed 1 libraries: B. Projects that use them lose those parts."
+    assert issues[1].text == f"Update of {NAME} removed 1 library: B. Projects that use them lose those parts."
 
 
 def test_apply_update_writes_the_new_commit_and_baseline(tmp_path):

@@ -113,7 +113,7 @@ def test_the_added_line_names_the_library_owner_slash_repo(tmp_path):
     assert isinstance(staged, ops.Staged), staged
     issues = ops.register_add(root, staged, acknowledged=True, today="2026-11-27")
     success = [i.text for i in issues if i.code == "catalog.added"]
-    assert success == [f"Added {FOURMS_NAME} to the catalog: 1 symbol libraries, 1 footprint libraries."]
+    assert success == [f"Added {FOURMS_NAME} to the catalog: 1 symbol library, 1 footprint library."]
 
 
 def test_the_plans_of_a_listed_address_library_carry_the_name(tmp_path):
@@ -241,7 +241,7 @@ def test_update_names_added_and_removed_libraries_with_the_prefix(tmp_path):
     net, _calls = fake_net(sha=OLD, fetch_sha=NEW, tree={"HEAD": BEFORE, NEW: AFTER}, diff_tree=DIFF)
     issues = ops.apply_update(root, plan, net)
     removed = [i.text for i in issues if i.code == "catalog.update_removed"]
-    assert removed == [f"Update of {RECORDED} removed 1 libraries: PCM_B. Projects that use them lose those parts."]
+    assert removed == [f"Update of {RECORDED} removed 1 library: PCM_B. Projects that use them lose those parts."]
 
 
 def test_remove_from_the_files_on_disk_names_prefixed_libraries(tmp_path):

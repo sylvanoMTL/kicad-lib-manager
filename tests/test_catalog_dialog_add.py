@@ -18,6 +18,7 @@ from collectionfixtures import make_collection
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QScrollArea
 
+from kicad_lib_manager import counts
 from kicad_lib_manager.catalog import addons, curated, manifest, ops, validate
 from kicad_lib_manager.catalog.githubapi import RepoInfo
 from kicad_lib_manager.catalog.manifest import CatalogEntry, Manifest
@@ -155,10 +156,10 @@ class Fakes:
             acknowledged_on=today or "", added_on=today or "",
         )
         assert manifest.save(root, current.with_entry(entry)) is None
-        counts = f"{len(staged.report.symbol_libs)} symbol libraries, {len(staged.report.footprint_libs)} footprint libraries"
+        listed = counts.library_list(len(staged.report.symbol_libs), len(staged.report.footprint_libs))
         verb = "Reinstalled" if plan.reinstall else "Added"
         tail = "" if plan.reinstall else " to the catalog"
-        return [Issue(Severity.SUCCESS, "catalog.added", f"{verb} {plan.name}{tail}: {counts}.")]
+        return [Issue(Severity.SUCCESS, "catalog.added", f"{verb} {plan.name}{tail}: {listed}.")]
 
     def stock(self, fp_dir=None):
         self.stock_dirs.append(fp_dir)
@@ -289,7 +290,7 @@ def test_curated_add_three_presses(qtbot, tmp_path, fakes):
     assert dialog.holds_download() and idle(dialog) and dialog._job_strip.isHidden()
     preview = dialog._preview_page
     assert preview.heading_text() == "Add SparkFun" and preview.primary_button().text() == "Add Library"
-    assert "✓ Downloaded and checked: 2 symbol libraries and 1 footprint libraries." in texts(preview)
+    assert "✓ Downloaded and checked: 2 symbol libraries and 1 footprint library." in texts(preview)
     assert not (Path(dialog._root) / "ThirdParty" / "SparkFun").exists()  # nothing yet: the preview is the last stop
     assert fakes.register_calls == []
 
@@ -304,9 +305,9 @@ def test_curated_add_three_presses(qtbot, tmp_path, fakes):
     assert dialog._pages.currentWidget() is dialog._details_page
     assert by_name(dialog)["SparkFun"].text(1) == "✓ Installed"
     result = dialog.message_area().lines()
-    assert result == ["✓ Added SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan."]
+    assert result == ["✓ Added SparkFun: 2 symbol libraries and 1 footprint library are in your scan."]
     assert not dialog._result_generate_btn.isHidden()
-    assert logs == [("success", "Added SparkFun to the catalog: 2 symbol libraries, 1 footprint libraries.")]
+    assert logs == [("success", "Added SparkFun to the catalog: 2 symbol libraries, 1 footprint library.")]
     assert len(outcomes) == 1
     outcome = outcomes[0]
     assert isinstance(outcome, cd.CatalogOutcome) and outcome.ok
@@ -396,7 +397,7 @@ def test_clashes_are_reported_in_the_result_and_the_log(qtbot, tmp_path, fakes):
     qtbot.waitUntil(lambda: bool(dialog._page_kind is None and idle(dialog) and outcomes), timeout=10000)
     result = dialog.message_area().lines()
     assert result == [
-        "✓ Added SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan.",
+        "✓ Added SparkFun: 2 symbol libraries and 1 footprint library are in your scan.",
         "⚠ 2 of them share a name with a library you already have and are unticked.",
     ]
     assert outcomes[0].collisions == fakes.collisions
@@ -771,9 +772,9 @@ def test_reinstall_flow(qtbot, tmp_path, fakes):
     assert [path for path, _ in preview.what_rows()] == [(Path(dialog._root) / "ThirdParty" / "SparkFun").as_posix() + "/"]
     preview.primary_button().click()
     qtbot.waitUntil(lambda: bool(outcomes and idle(dialog)), timeout=10000)
-    assert ("success", "Reinstalled SparkFun: 2 symbol libraries, 1 footprint libraries.") in logs
+    assert ("success", "Reinstalled SparkFun: 2 symbol libraries, 1 footprint library.") in logs
     result = dialog.message_area().lines()
-    assert result == ["✓ Reinstalled SparkFun: 2 symbol libraries and 1 footprint libraries are in your scan."]
+    assert result == ["✓ Reinstalled SparkFun: 2 symbol libraries and 1 footprint library are in your scan."]
     assert outcomes[0].kind == "reinstall" and outcomes[0].ok
 
 
@@ -1352,3 +1353,11 @@ def test_successful_discard_and_a_closing_window_show_no_dialog(qtbot, tmp_path,
     dialog.close()
     assert ("error", "Could not delete the downloaded copy of SparkFun: The file is in use.") in logs
     assert dialogs.calls == []
+
+
+def test_in_your_scan_follows_the_number():
+    assert cd.in_your_scan(1, 0) == "1 symbol library is"
+    assert cd.in_your_scan(0, 1) == "1 footprint library is"
+    assert cd.in_your_scan(1, 1) == "1 symbol library and 1 footprint library are"
+    assert cd.in_your_scan(2, 1) == "2 symbol libraries and 1 footprint library are"
+    assert cd.in_your_scan(0, 0) == "0 symbol libraries and 0 footprint libraries are"

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import fsutil, kicad_files
+from . import counts, fsutil, kicad_files
 from .collection import source_of
 from .kicad_files import LoadedFile
 from .models import FootprintLibrary, Issue, Severity, SymbolLibrary
@@ -43,14 +43,7 @@ def library_counts(symbols: int, footprints: int) -> str:
     One kind only reads '14 symbol libraries' or '1 footprint library'; both zero reads '0 symbol and 0 footprint
     libraries'.
     """
-    def noun(count: int) -> str:
-        return "library" if count == 1 else "libraries"
-
-    if symbols and not footprints:
-        return f"{symbols} symbol {noun(symbols)}"
-    if footprints and not symbols:
-        return f"{footprints} footprint {noun(footprints)}"
-    return f"{symbols} symbol and {footprints} footprint {noun(footprints)}"
+    return counts.library_counts(symbols, footprints)
 
 
 def _entry_text(name: str, uri: str, descr: str = "", *, options: str = "",
@@ -391,7 +384,7 @@ class WriteResult:
 
 def _kind_count(count: int, kind: str) -> str:
     """'1 symbol library', '2 footprint libraries'."""
-    return f"{count} {kind} {'library' if count == 1 else 'libraries'}"
+    return counts.library_count(count, kind)
 
 
 def _removed_issues(name: str, outcome: WriteResult) -> list[Issue]:

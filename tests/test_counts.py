@@ -3,7 +3,8 @@
 import pytest
 
 from kicad_lib_manager import counts
-from kicad_lib_manager.table_generator import capped_names, library_counts as old_library_counts
+from kicad_lib_manager.table_generator import capped_names, library_counts as table_library_counts
+from kicad_lib_manager.widgets import catalog_pages
 
 
 def test_plural_follows_the_number():
@@ -46,11 +47,30 @@ def test_library_counts_gives_the_combined_form():
     assert counts.library_counts(0, 0) == "0 symbol and 0 footprint libraries"
 
 
-@pytest.mark.parametrize("symbols", [0, 1, 2, 14])
-@pytest.mark.parametrize("footprints", [0, 1, 2, 3])
-def test_library_counts_equals_the_table_generator_form(symbols, footprints):
-    """The three existing helpers delegate to this one in plan 22-03; until then the two must agree."""
-    assert counts.library_counts(symbols, footprints) == old_library_counts(symbols, footprints)
+@pytest.mark.parametrize(
+    ("symbols", "footprints", "text"),
+    [
+        (14, 3, "14 symbol and 3 footprint libraries"),
+        (1, 1, "1 symbol and 1 footprint library"),
+        (1, 3, "1 symbol and 3 footprint libraries"),
+        (14, 1, "14 symbol and 1 footprint library"),
+        (14, 0, "14 symbol libraries"),
+        (0, 1, "1 footprint library"),
+        (1, 0, "1 symbol library"),
+        (0, 0, "0 symbol and 0 footprint libraries"),
+    ],
+)
+def test_the_older_helpers_keep_their_forms(symbols, footprints, text):
+    """table_generator.library_counts and catalog_pages.leave_counts delegate to counts.library_counts (plan 22-03)."""
+    assert counts.library_counts(symbols, footprints) == text
+    assert table_library_counts(symbols, footprints) == text
+    assert catalog_pages.leave_counts(symbols, footprints) == text
+
+
+@pytest.mark.parametrize("number", [0, 1, 2, 25])
+@pytest.mark.parametrize("kind", ["symbol", "footprint"])
+def test_the_kind_helpers_follow_library_count(number, kind):
+    assert catalog_pages.kind_count(number, kind) == counts.library_count(number, kind)
 
 
 def test_names_gives_the_first_names_then_the_rest_as_a_count():

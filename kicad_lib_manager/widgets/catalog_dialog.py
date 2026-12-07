@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import kicad_process, library_scanner, settings
+from .. import counts, kicad_process, library_scanner, settings
 from ..collection import OWN_DIR, THIRD_PARTY_DIR
 from ..catalog import curated as curated_list
 from ..catalog import addons, githubapi, kicad_pcm, manifest, ops, pcm_download, pcm_ops, status
@@ -253,8 +253,8 @@ STOP_CLOSE_TEXT = "Stop and Close"
 KEEP_WORKING_TEXT = "Keep Working"
 CONSEQUENCE_ADD = "Nothing is added to your collection."
 CONSEQUENCE_CHECK = "Nothing is changed."
-RESULT_ADDED = "Added {name}: {s} symbol libraries and {f} footprint libraries are in your scan."
-RESULT_REINSTALLED = "Reinstalled {name}: {s} symbol libraries and {f} footprint libraries are in your scan."
+RESULT_ADDED = "Added {name}: {libraries} in your scan."  # libraries is filled by in_your_scan
+RESULT_REINSTALLED = "Reinstalled {name}: {libraries} in your scan."
 RESULT_CLASHES = "{n} of them share a name with a library you already have and are unticked."
 LOG_STOPPED_ADDING = "Stopped adding {name}. Nothing was added."
 LOG_STOPPED_REINSTALLING = "Stopped reinstalling {name}. Nothing was added."
@@ -277,7 +277,7 @@ REMOVE_CLOSE_TEXT = "Removing cannot be stopped halfway. Close this window after
 UPDATE_CANCEL_TIP = "Updating cannot be stopped halfway. It ends in a moment."
 UPDATE_CLOSE_TEXT = "Updating cannot be stopped halfway. Close this window after it ends."
 CONSEQUENCE_UPDATE = "{name} stays on the version it has now."
-RESULT_UPDATED = "Updated {name} to {commit}: {a} libraries added, {r} removed."
+RESULT_UPDATED = "Updated {name} to {commit}: {a} added, {r} removed."  # a is counted with counts.plural
 RESULT_REMOVED = "Removed {name}. Press Generate Tables to drop its libraries from your KiCad library tables."
 LOG_STOPPED_UPDATING = "Stopped updating {name}. It stays on its current version."
 UPDATE_CRASHED_TEXT = "The update failed because something unexpected went wrong. See the log for details."
@@ -295,6 +295,13 @@ RETRY_CODES = frozenset({
     # a download of KiCad's list that could not reach the server, was too slow or got an HTTP error (D-38)
     "catalog.download_offline", "catalog.download_slow", "catalog.download_http",
 })
+
+
+def in_your_scan(symbols: int, footprints: int) -> str:
+    """'1 symbol library is', '2 symbol libraries and 1 footprint library are': the libraries a job put in the scan, with their verb."""
+    if symbols + footprints == 1:
+        return f"{counts.library_counts(symbols, footprints)} is"
+    return f"{counts.library_sentence(symbols, footprints)} are"
 
 
 def job_label(flow: str, name: str) -> str:
@@ -1579,12 +1586,12 @@ class CatalogDialog(QDialog):
 
     def _libraries_text(self, row: status.Row, on_disk: bool) -> str:
         if self._is_kicad_row(row):  # counted in KiCad's add-on folder when KiCad's record holds it (D-40)
-            counts = (getattr(self._kicad_view, "libraries", None) or {}).get(row.id) if row.kicad is not None else None
-            if counts is None:
+            kept = (getattr(self._kicad_view, "libraries", None) or {}).get(row.id) if row.kicad is not None else None
+            if kept is None:
                 return LIBRARIES_UNKNOWN_TEXT
             return KICAD_LIBRARIES_TEXT.format(
-                symbols=catalog_pages.kind_count(counts[0], "symbol"),
-                footprints=catalog_pages.kind_count(counts[1], "footprint"),
+                symbols=catalog_pages.kind_count(kept[0], "symbol"),
+                footprints=catalog_pages.kind_count(kept[1], "footprint"),
             )
         if on_disk and self._scan is not None:
             prefix = f"ThirdParty/{row.folder.name}/".casefold()
@@ -1592,10 +1599,10 @@ class CatalogDialog(QDialog):
             def count(libraries) -> int:
                 return sum(1 for lib in libraries if lib.rel_path.replace("\\", "/").casefold().startswith(prefix))
 
-            return f"{count(self._scan.symbol_libs)} symbol libraries, {count(self._scan.footprint_libs)} footprint libraries"
+            return counts.library_list(count(self._scan.symbol_libs), count(self._scan.footprint_libs))
         known = row.curated
         if known is not None and (known.symbol_libs or known.footprint_libs):
-            return f"{known.symbol_libs} symbol libraries, {known.footprint_libs} footprint libraries"
+            return counts.library_list(known.symbol_libs, known.footprint_libs)
         return LIBRARIES_UNKNOWN_TEXT
 
     def _fill_vars(self, row: status.Row) -> None:
@@ -2756,7 +2763,7 @@ class CatalogDialog(QDialog):
         self.refresh()
         self._select_row(flow.id)
         template = RESULT_REINSTALLED if outcome.kind == "reinstall" else RESULT_ADDED
-        lines = [(template.format(name=flow.name, s=symbols, f=footprints), "success")]
+        lines = [(template.format(name=flow.name, libraries=in_your_scan(symbols, footprints)), "success")]
         if collisions:
             lines.append((RESULT_CLASHES.format(n=len(collisions)), "warning"))
         self.show_result(lines, generate=True, manifest_note=True, expect=State.INSTALLED)
@@ -3082,7 +3089,10 @@ class CatalogDialog(QDialog):
         for issue in issues:
             self.log_line.emit(issue.text, issue.severity.value)
         self._updates[flow.id] = status.UpdateState(flow.id, Check.CURRENT, plan.new, self._clock())
-        text = RESULT_UPDATED.format(name=flow.name, commit=plan.new[:7], a=len(plan.added), r=len(plan.removed))
+        text = RESULT_UPDATED.format(
+            name=flow.name, commit=plan.new[:7], a=counts.plural(len(plan.added), "library", "libraries"),
+            r=len(plan.removed),
+        )
         outcome = CatalogOutcome("update", flow.id, flow.name, True, root_is_repo=(self._root / ".git").exists())
         self._finish_change(flow, [(text, "success")], manifest_note=True, outcome=outcome, expect=State.INSTALLED)
         self.update_states_changed.emit(self._updates)

@@ -114,7 +114,7 @@ def test_add_update_remove_cycle(work):
     issues = ops.apply_update(root, plan, _net())
 
     assert not _errors(issues), issues
-    assert issues[0].code == "catalog.updated" and issues[0].text.startswith(f"Updated Demo to {second[:7]}: 1 libraries added")
+    assert issues[0].code == "catalog.updated" and issues[0].text.startswith(f"Updated Demo to {second[:7]}: 1 library added")
     assert _head(clone) == second and _entry(root).commit == second
     assert (clone / "symbols" / "Extra.kicad_sym").is_file() and not (clone / "footprints").exists()
     assert _plan(root, _entry(root)).current is True

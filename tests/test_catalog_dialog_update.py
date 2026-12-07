@@ -11,6 +11,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPushButton
 
+from kicad_lib_manager import counts
 from kicad_lib_manager.catalog import ops
 from kicad_lib_manager.catalog.manifest import CatalogEntry
 from kicad_lib_manager.models import Issue, Severity
@@ -378,12 +379,12 @@ class Fakes:
             return [Issue(Severity.INFO, "git.cancelled", "Stopped.")]
         if self.apply_issues is not None:
             return list(self.apply_issues)
-        text = f"Updated {plan.name} to {plan.new[:7]}: {len(plan.added)} libraries added, {len(plan.removed)} removed."
+        text = f"Updated {plan.name} to {plan.new[:7]}: {counts.plural(len(plan.added), 'library', 'libraries')} added, {len(plan.removed)} removed."
         issues = [Issue(Severity.SUCCESS, "catalog.updated", text)]
         if plan.removed:
             issues.append(Issue(
                 Severity.WARNING, "catalog.update_removed",
-                f"Update of {plan.name} removed {len(plan.removed)} libraries: {', '.join(plan.removed)}. "
+                f"Update of {plan.name} removed {counts.plural(len(plan.removed), 'library', 'libraries')}: {', '.join(plan.removed)}. "
                 "Projects that use them lose those parts.",
             ))
         return issues
@@ -617,7 +618,7 @@ def test_update_flow(qtbot, tmp_path, fakes):
     assert result == ["✓ Updated SparkFun to 7654321: 2 libraries added, 1 removed."]
     assert not dialog._result_generate_btn.isHidden()
     assert ("success", "Updated SparkFun to 7654321: 2 libraries added, 1 removed.") in logs
-    assert any(level == "warning" and text.startswith("Update of SparkFun removed 1 libraries") for level, text in logs)
+    assert any(level == "warning" and text.startswith("Update of SparkFun removed 1 library") for level, text in logs)
     assert len(outcomes) == 1 and outcomes[0].ok
     assert (outcomes[0].kind, outcomes[0].id, outcomes[0].name) == ("update", "SparkFun", "SparkFun")
 

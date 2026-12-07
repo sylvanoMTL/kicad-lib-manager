@@ -605,7 +605,7 @@ def test_details_for_an_installed_library(qtbot, tmp_path):
             "Custom/Symbols/mine.kicad_sym",
         )
     )
-    assert value(dialog, "libraries") == "2 symbol libraries, 1 footprint libraries"
+    assert value(dialog, "libraries") == "2 symbol libraries, 1 footprint library"
     qtbot.waitUntil(lambda: value(dialog, "size") == "69 MB on disk", timeout=5000)
     assert value(dialog, "version") == "aaaaaaa (added 2026-11-20)"
     assert value(dialog, "updates") == "Not checked yet"

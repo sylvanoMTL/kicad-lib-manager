@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .. import counts
 from ..catalog import kicad_pcm, licences, manifest, pcm_ops, status
 from ..catalog.licences import LicenceClass
 from ..models import Issue
@@ -89,9 +90,8 @@ OTHER_NOTE = (
 UNREADABLE_NOTE = "Could not read the licence and size from GitHub right now. They are shown after the download."
 KICAD_OPEN_TEXT = "KiCad is open ({names}). Restart it after the library is added to see the changes."
 
-DOWNLOADED_TEXT = "Downloaded and checked: {s} symbol libraries and {f} footprint libraries."
+DOWNLOADED_TEXT = "Downloaded and checked: {libraries}."  # filled with counts.library_sentence
 WHAT_HEADING = "What will be added"
-FOLDER_ROW_TEXT = "{s} symbol libraries, {f} footprint libraries"
 RECORD_ROW_TEXT = "records this library"
 GITIGNORE_APPEND_TEXT = (
     "gets the line /ThirdParty/ so git does not treat the downloaded libraries as part of your collection"
@@ -162,15 +162,7 @@ KIND_FOOTPRINT_TEXT = "Footprint"
 
 def leave_counts(symbols: int, footprints: int) -> str:
     """'25 symbol and 29 footprint libraries', '1 symbol and 1 footprint library', '3 footprint libraries', '1 symbol library'."""
-
-    def noun(n: int) -> str:
-        return "library" if n == 1 else "libraries"
-
-    if symbols and footprints:
-        return f"{symbols} symbol and {footprints} footprint {noun(footprints)}"
-    if symbols:
-        return f"{symbols} symbol {noun(symbols)}"
-    return f"{footprints} footprint {noun(footprints)}"
+    return counts.library_counts(symbols, footprints)
 VARS_USED_HEADING = "Path variables it used"
 VARS_STAY_NOTE = "They stay set in KiCad. Projects that still use this library's 3D models lose them."
 # Remove of a library installed the KiCad way (plan 17-36; D-39, D-43, D-46)
@@ -219,7 +211,7 @@ KICAD_CLASH_NOTE = (
 
 def kind_count(n: int, kind: str) -> str:
     """'1 symbol library', '3 footprint libraries': a count of one kind of library in the number's form (UI-SPEC)."""
-    return f"{n} {kind} library" if n == 1 else f"{n} {kind} libraries"
+    return counts.library_count(n, kind)
 
 
 def version_text(version: str, status_name: str) -> str:
@@ -1180,14 +1172,14 @@ class AddPreviewPage(ReviewPage):
         report = staged.report
         symbols = len(report.symbol_libs) if report is not None else 0
         footprints = len(report.footprint_libs) if report is not None else 0
-        messages = [(DOWNLOADED_TEXT.format(s=symbols, f=footprints), "success")]
+        messages = [(DOWNLOADED_TEXT.format(libraries=counts.library_sentence(symbols, footprints)), "success")]
         if plan.kicad_open:
             messages.append(_kicad_open(KICAD_OPEN_TEXT, plan.kicad_open))
         self.show_message(messages)
 
         # What will be added
         collection = plan.folder.parent.parent.as_posix()
-        rows = [(plan.folder.as_posix() + "/", FOLDER_ROW_TEXT.format(s=symbols, f=footprints))]
+        rows = [(plan.folder.as_posix() + "/", counts.library_list(symbols, footprints))]
         if not reinstall:
             rows.append((f"{collection}/catalog.json", RECORD_ROW_TEXT))
             if root_is_repo and plan.gitignore in ("append", "create"):

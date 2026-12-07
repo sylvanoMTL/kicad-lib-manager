@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
-from .. import fsutil, gitops, kicad_process
+from .. import counts, fsutil, gitops, kicad_process
 from ..collection import STAGING_DIR, THIRD_PARTY_DIR
 from ..models import Issue, Severity
 from . import curated, githubapi, gitnet, licences, manifest, urls, validate
@@ -719,6 +719,13 @@ def _move(source: Path, target: Path) -> Issue | None:
     return Issue(Severity.ERROR, "catalog.move_failed", f"Could not move the download into place: {error.strerror or error}")
 
 
+def clash_sentence(count: int, name: str, shown: str) -> str:
+    """'1 library of X has the same name as a library you already have and starts unticked: A.' (the number's form)."""
+    if count == 1:
+        return f"1 library of {name} has the same name as a library you already have and starts unticked: {shown}."
+    return f"{count} libraries of {name} have the same name as libraries you already have and start unticked: {shown}."
+
+
 def _clash_warning(name: str, report: validate.StagingReport) -> Issue:
     names = sorted({c.nickname for c in report.collisions}, key=str.casefold)
     shown = ", ".join(names[:_MAX_CLASH_NAMES])
@@ -727,7 +734,7 @@ def _clash_warning(name: str, report: validate.StagingReport) -> Issue:
     return Issue(
         Severity.WARNING,
         "catalog.name_clashes",
-        f"{len(report.collisions)} libraries of {name} have the same name as libraries you already have and start unticked: {shown}.",
+        clash_sentence(len(report.collisions), name, shown),
     )
 
 
@@ -803,12 +810,12 @@ def register_add(
         return [saved]
 
     report = staged.report
-    counts = f"{len(report.symbol_libs)} symbol libraries, {len(report.footprint_libs)} footprint libraries" if report else ""
+    listed = counts.library_list(len(report.symbol_libs), len(report.footprint_libs)) if report else ""
     if previous is not None:
-        text = f"Reinstalled {name}: {counts}." if counts else f"Reinstalled {name}."
+        text = f"Reinstalled {name}: {listed}." if listed else f"Reinstalled {name}."
         issues = [Issue(Severity.SUCCESS, "catalog.reinstalled", text)]
     else:
-        text = f"Added {name} to the catalog: {counts}." if counts else f"Added {name} to the catalog."
+        text = f"Added {name} to the catalog: {listed}." if listed else f"Added {name} to the catalog."
         issues = [Issue(Severity.SUCCESS, "catalog.added", text)]
     if report is not None:
         issues.extend(report.warnings)
@@ -1060,7 +1067,8 @@ def apply_update(root: Path, plan: UpdatePlan, net: NetGit, *, cancel=None) -> l
         Issue(
             Severity.SUCCESS,
             "catalog.updated",
-            f"Updated {name} to {plan.new[:7]}: {len(plan.added)} libraries added, {len(plan.removed)} removed.",
+            f"Updated {name} to {plan.new[:7]}: {counts.plural(len(plan.added), 'library', 'libraries')} added, "
+            f"{len(plan.removed)} removed.",
         )
     ]
     if plan.removed:
@@ -1068,7 +1076,7 @@ def apply_update(root: Path, plan: UpdatePlan, net: NetGit, *, cancel=None) -> l
             Issue(
                 Severity.WARNING,
                 "catalog.update_removed",
-                f"Update of {name} removed {len(plan.removed)} libraries: {_name_list(plan.removed)}. "
+                f"Update of {name} removed {counts.plural(len(plan.removed), 'library', 'libraries')}: {_name_list(plan.removed)}. "
                 "Projects that use them lose those parts.",
             )
         )

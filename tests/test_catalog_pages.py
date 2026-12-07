@@ -439,10 +439,10 @@ def test_add_preview_sections(qtbot):
     assert page.primary_button().text() == "Add Library"
     assert page.back_button().text() == "Discard Download"
     assert page.back_button().toolTip() == "Delete the downloaded copy. Nothing is added."
-    assert "✓ Downloaded and checked: 2 symbol libraries and 1 footprint libraries." in texts(page)
+    assert "✓ Downloaded and checked: 2 symbol libraries and 1 footprint library." in texts(page)
     rows = page.what_rows()
     assert [path for path, _ in rows] == ["/collection/ThirdParty/Acme/", "/collection/catalog.json", "/collection/.gitignore"]
-    assert rows[0][1] == "2 symbol libraries, 1 footprint libraries" and rows[1][1] == "records this library"
+    assert rows[0][1] == "2 symbol libraries, 1 footprint library" and rows[1][1] == "records this library"
     assert rows[2][1].startswith("gets the line /ThirdParty/ so git")
     sentence = ("This library needs the KiCad path variable ACME_3D to point to /collection/ThirdParty/Acme/models. "
                 "After you press Add Library, the app asks before it changes KiCad's settings.")
@@ -773,7 +773,7 @@ def test_add_preview_messages_sit_in_the_message_area(qtbot):
     page = build(qtbot, cp.AddPreviewPage())
     plan = plan_of(kicad_open=("kicad.exe",))
     page.show_staged(staged_of(plan), plan, root_is_repo=False)
-    in_area_only(page, ["✓ Downloaded and checked: 2 symbol libraries and 1 footprint libraries.", KICAD_OPEN_ADDED])
+    in_area_only(page, ["✓ Downloaded and checked: 2 symbol libraries and 1 footprint library.", KICAD_OPEN_ADDED])
     page.show_notice("Could not add Acme: the record could not be written.")
     in_area_only(page, ["✖ Could not add Acme: the record could not be written."])
     issue = Issue(Severity.ERROR, "git.clone_failed", "The download failed: offline")

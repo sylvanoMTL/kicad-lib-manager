@@ -96,7 +96,7 @@ def test_curated_add_happy_path(tmp_path):
     issues = ops.register_add(root, staged, acknowledged=False, today="2026-11-27")
     assert _errors(issues) == []
     success = [i for i in issues if i.code == "catalog.added"]
-    assert [i.text for i in success] == ["Added SparkFun to the catalog: 1 symbol libraries, 1 footprint libraries."]
+    assert [i.text for i in success] == ["Added SparkFun to the catalog: 1 symbol library, 1 footprint library."]
     assert success[0].severity is Severity.SUCCESS
     assert (root / "ThirdParty" / "SparkFun" / ".git").is_dir() and _staging_is_empty(root)
 
@@ -538,7 +538,7 @@ def test_reinstall_keeps_the_acknowledgement(tmp_path):
     issues = ops.register_add(root, staged, acknowledged=False, today="2026-11-27")
     assert _errors(issues) == []
     done = [i for i in issues if i.code == "catalog.reinstalled"]
-    assert [i.text for i in done] == ["Reinstalled Würth Elektronik: 1 symbol libraries, 1 footprint libraries."]
+    assert [i.text for i in done] == ["Reinstalled Würth Elektronik: 1 symbol library, 1 footprint library."]
     updated = manifest.load(root).find("WurthElektronik")
     assert updated.commit == "d" * 40
     assert (updated.acknowledged, updated.acknowledged_on, updated.added_on) == (True, "2026-01-02", "2026-01-01")
@@ -889,3 +889,12 @@ def test_a_git_without_a_version_counts_as_missing(tmp_path, _no_start_git_check
     exe = _git_at(tmp_path / "tools")
     text = _no_start_git_check.real(root, which=lambda name: exe, version=lambda found: None)
     assert text == ops.GIT_MISSING_AT_START
+
+
+def test_clash_sentence_follows_the_number():
+    assert ops.clash_sentence(1, "Acme", "Clash") == (
+        "1 library of Acme has the same name as a library you already have and starts unticked: Clash."
+    )
+    assert ops.clash_sentence(2, "Acme", "A, B") == (
+        "2 libraries of Acme have the same name as libraries you already have and start unticked: A, B."
+    )
