@@ -27,8 +27,8 @@ from kicad_lib_manager.importer.pending import (
 )
 from kicad_lib_manager.importer.plan import MODEL_DIR_VAR
 
-REPO = Path("repo")
-CUSTOM = REPO / "Custom"
+REPO = Path("scratch/lib")
+CUSTOM = Path("scratch/lib/Custom")
 AMP = "Atomic_Amplifier_Operational"
 REG = "Atomic_Regulator_Linear"
 AMP_SYM = f"Symbols/{AMP}.kicad_sym"
