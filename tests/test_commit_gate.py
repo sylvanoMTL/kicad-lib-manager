@@ -5,6 +5,7 @@ gate is run with no KiCad folder, so the result never depends on the workstation
 """
 
 import dataclasses
+import hashlib
 import inspect
 from pathlib import Path
 
@@ -19,8 +20,9 @@ from kicad_lib_manager import changes
 from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.importer import commit_gate
 from kicad_lib_manager.importer.commit_gate import CANCELLED, AtomicFailure, GateResult, run_gate
+from kicad_lib_manager.importer.commit_plan import CommitFile
 from kicad_lib_manager.importer.plan import MODEL_DIR_VAR
-from kicad_lib_manager.models import STATUS_CHANGED, STATUS_NEW, Severity, SymbolEntry
+from kicad_lib_manager.models import STATUS_CHANGED, STATUS_NEW, Issue, Severity, SymbolEntry
 
 pytestmark = requires_git
 
@@ -599,3 +601,171 @@ def test_linked_custom_files_committed_footprint_and_cancel(tmp_path):
         ("3DModels/NEWFP.step", "model"),
     )
     assert commit_gate.linked_custom_files(_ctx(), with_symbol, None, cancelled=lambda: True) == ()
+
+
+# -- a ticked deletion of a footprint or 3D model a part still uses (Phase 22, D-02, Open Question 6) --------------
+
+
+def _deletion_plan(repos: GitRepos, *rels: str):
+    """A plan whose files are these tracked files deleted from the folder, as the Commit Changes window builds it."""
+    files = []
+    for rel in rels:
+        path = repos.custom / rel
+        data = path.read_bytes()
+        path.unlink()
+        kind = "footprint" if rel.endswith(".kicad_mod") else "model"
+        files.append(CommitFile(rel, f"Custom/{rel}", path, kind, "", hashlib.sha256(data).hexdigest(), deleted=True))
+    return dataclasses.replace(import_files(repos, {}, library=SHARED), files=tuple(files))
+
+
+@pytest.mark.slow
+def test_a_deleted_footprint_a_part_still_uses_is_refused_and_names_the_part(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"))
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    text = "GENERIC-2PIN.kicad_mod was deleted, but LM358N still uses it."
+    assert gate.broken == (commit_gate.BrokenLink(_fp_rel("GENERIC-2PIN"), f"Custom/{_fp_rel('GENERIC-2PIN')}", ("LM358N",), text),)
+    assert gate.refused is True
+    assert gate.blocking == ()
+    assert commit_gate.failure_lines(gate) == [text]
+    assert commit_gate.refusal_summary(gate) == "1 deleted file is still used"
+    assert [(i.severity, i.code, i.text) for i in commit_gate.gate_issues(gate)] == [(Severity.ERROR, "commit.still_used", text)]
+
+
+@pytest.mark.slow
+def test_two_users_of_a_deleted_footprint_are_named(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"), _linked_part("LM324N"))
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == ["GENERIC-2PIN.kicad_mod was deleted, but LM358N and LM324N still use it."]
+
+
+@pytest.mark.slow
+def test_a_deleted_footprint_no_part_uses_passes(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"))
+    cplan = _deletion_plan(repos, _fp_rel("NO-MODEL"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert gate.broken == ()
+    assert gate.refused is False
+    assert commit_gate.refusal_summary(gate) == ""
+
+
+@pytest.mark.slow
+def test_a_deletion_is_judged_by_the_last_commit_of_a_changed_library_that_is_not_in_the_plan(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"))
+    # an uncommitted edit that moves LM358N to another footprint; the library is not in the plan
+    (repos.custom / LINKED_REL).write_bytes(atomic_lib((_linked_part("LM358N", "NO-MODEL"),)))
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.users for b in gate.broken] == [("LM358N",)]
+
+
+@pytest.mark.slow
+def test_a_deletion_of_a_file_only_a_library_outside_the_commit_that_is_not_committed_yet_uses_passes(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    (repos.custom / LINKED_REL).write_bytes(atomic_lib((_linked_part("LM358N"),)))  # new, untracked, not in the plan
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert gate.broken == ()
+
+
+@pytest.mark.slow
+def test_deleting_the_footprint_and_its_only_library_together_is_fine(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"))
+    cplan = _deletion_plan(repos, _fp_rel("GENERIC-2PIN"), LINKED_REL)
+    cplan = dataclasses.replace(
+        cplan, files=tuple(dataclasses.replace(f, kind="symbol_lib") if f.rel == LINKED_REL else f for f in cplan.files)
+    )
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert gate.broken == ()
+    assert gate.refused is False
+
+
+@pytest.mark.slow
+def test_a_deleted_model_a_footprint_of_a_part_links_is_refused_the_same_way(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    _commit_linked(repos, _linked_part("LM358N"))
+    cplan = _deletion_plan(repos, "3DModels/GENERIC-2PIN.step")
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == ["GENERIC-2PIN.step was deleted, but LM358N still uses it."]
+
+
+@pytest.mark.slow
+def test_a_deleted_model_only_a_footprint_without_parts_links_names_the_footprint(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    cplan = _deletion_plan(repos, "3DModels/GENERIC-2PIN.step")
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == ["GENERIC-2PIN.step was deleted, but the footprint GENERIC-2PIN still uses it."]
+
+
+@pytest.mark.slow
+def test_a_deletion_with_no_known_user_and_a_library_that_cannot_be_read_is_refused(tmp_path):
+    repos = _footprint_repos(tmp_path)
+    commit_file(repos, repos.custom, "Symbols/Atomic_Regulator_Linear.kicad_sym", b"(kicad_symbol_lib (version", "Add a damaged library")
+    cplan = _deletion_plan(repos, _fp_rel("NO-MODEL"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert [b.text for b in gate.broken] == [
+        "NO-MODEL.kicad_mod was deleted, but Atomic_Regulator_Linear could not be read, so a part in it may still use it. "
+        "Repair Atomic_Regulator_Linear or untick this row."
+    ]
+    assert gate.broken[0].users == ()
+    assert gate.refused is True
+
+
+@pytest.mark.slow
+def test_a_deletion_check_that_cannot_list_the_changes_refuses(tmp_path, monkeypatch):
+    repos = _footprint_repos(tmp_path)
+    cplan = _deletion_plan(repos, _fp_rel("NO-MODEL"))
+    monkeypatch.setattr(commit_gate.gitops, "status_changes", lambda ctx, repo: Issue(Severity.ERROR, "git.failed", "boom"))
+
+    gate = run_gate(_ctx(), cplan, None)
+
+    assert gate.refused is True
+    assert gate.broken == ()
+    assert len(gate.problems) == 1
+    assert "could not be checked against the parts that use them" in gate.problems[0]
+    assert commit_gate.refusal_summary(gate) == "the deleted files could not be checked"
+
+
+@pytest.mark.slow
+def test_a_plan_without_deleted_footprints_or_models_never_asks_git_for_the_changes(tmp_path, monkeypatch):
+    repos = _repos(tmp_path)
+    cplan = import_files(repos, {REL: atomic_lib((atomic_part("PASSING-1"),))}, library=LIBRARY)
+
+    def refuse(ctx, repo):
+        raise AssertionError("status was asked")
+
+    monkeypatch.setattr(commit_gate.gitops, "status_changes", refuse)
+
+    assert run_gate(_ctx(), cplan, None).refused is False
+
+
+def test_a_linked_failure_remembers_the_committed_file_that_brought_it_in():
+    first = AtomicFailure("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "P", "model_3d", "text", "Footprints/X.pretty/Y.kicad_mod")
+    same = AtomicFailure("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "P", "model_3d", "text")
+
+    assert first == same  # via is no part of the identity
+    assert first.via.endswith("Y.kicad_mod")

@@ -27,35 +27,57 @@ footprint or a 3D model, refuses the commit like an unreadable committed library
 committed files and cannot be judged. This fails closed on purpose; refusing a library that does not use
 those files is accepted (WR-03, the owner's decision). With no footprint and no model in the commit the
 linked check does not run and no outside library is read.
+
+A ticked deletion of a footprint or 3D model that a part still uses once the commit is made is refused too
+(Phase 22, D-02): usage.users_after answers for the state the commit leaves (the last commit's copy of every
+library and footprint outside the plan), and what cannot be read counts as a user. The refusal is a BrokenLink.
 """
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .. import changes, gitops, kicad_files
 from ..atomic_check import CUSTOM_MODEL_PREFIX, AtomicContext, FootprintTarget, check_symbol, is_atomic
-from ..collection import OWN_DIR
+from ..collection import FOOTPRINTS_DIR, MODELS_DIR, OWN_DIR, SYMBOLS_DIR
 from ..gitops import GitContext
 from ..models import Issue, ScanResult, Severity, SymbolEntry, SymbolLibrary, Violation
-from .commit_plan import CommitPlan
+from . import usage
+from .commit_plan import CommitPlan, kind_of
 from .incoming import incoming_context
+from .layout import RepoLayout
 from .package import MAX_KICAD_TEXT_BYTES, MAX_KICAD_TEXT_NODES
 
 CANCELLED = "The check was cancelled"
 _UNLISTED = "the symbol libraries could not be listed"
+_UNCHECKED_DELETIONS = "the deleted files could not be checked"
 _MIB = 1024 * 1024
 
 
 @dataclass(frozen=True)
 class AtomicFailure:
-    """One broken atomic rule of one part, in the words the panel shows."""
+    """One broken atomic rule of one part, in the words the panel shows.
+
+    via is the committed footprint or 3D model (path relative to Custom) that brought a part of a library outside the
+    commit into the check; "" for a part of a committed library. It is no part of the failure's identity.
+    """
 
     library: str
     rel_path: str  # repo-relative posix path of the .kicad_sym
     part: str
     rule: str
+    text: str
+    via: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True)
+class BrokenLink:
+    """A ticked deletion of a footprint or 3D model that a part still uses, or that a library might still use (D-02)."""
+
+    rel: str  # posix path of the deleted file relative to Custom
+    display: str  # the same path relative to the repository, as the panel shows it
+    users: tuple[str, ...]  # the parts (or footprints) that still use it; empty when only an unreadable library might
     text: str
 
 
@@ -64,6 +86,7 @@ class GateResult:
     """What the gate found: blocking failures, older failures, lines that stop the commit, and the entries behind them.
 
     problems is the one channel for "some parts could not be checked": every line in it refuses the commit.
+    broken lists the ticked deletions of files that are still used; they refuse the commit like a blocking failure.
     unchecked holds the linked parts that could not be checked against a committed footprint; they never refuse.
     """
 
@@ -72,11 +95,12 @@ class GateResult:
     problems: tuple[str, ...] = ()
     entries: tuple[tuple[str, str, SymbolEntry], ...] = ()  # (library, rel_path, entry)
     unchecked: tuple[str, ...] = ()  # shown in the panel through old_notes, never a refusal
+    broken: tuple[BrokenLink, ...] = ()
 
     @property
     def refused(self) -> bool:
-        """True when the commit must not go ahead: a blocking failure, or a library that could not be checked."""
-        return bool(self.blocking or self.problems)
+        """True when the commit must not go ahead: a blocking failure, a deleted file in use, or a library that could not be checked."""
+        return bool(self.blocking or self.problems or self.broken)
 
     @property
     def first_failure(self) -> AtomicFailure | None:
@@ -121,22 +145,6 @@ def _with_changed_parents(root: kicad_files.Node, changed: dict[str, str]) -> se
             found = index.get(parent)
             parent = kicad_files.extends_name(found.node) if found is not None else None
     return judged
-
-
-def _footprint_text(ref: kicad_files.SymbolRef, index: dict[str, kicad_files.SymbolRef]) -> str:
-    """The Footprint value a symbol uses: its own, else the nearest extends ancestor that declares one."""
-    seen = {ref.name}
-    current: kicad_files.SymbolRef | None = ref
-    while current is not None:
-        prop = kicad_files.find_property(current.node, "Footprint")
-        if prop is not None:
-            return prop.value
-        parent = kicad_files.extends_name(current.node)
-        if parent is None or parent in seen:
-            return ""
-        seen.add(parent)
-        current = index.get(parent)
-    return ""
 
 
 def _footprint_models(path: Path, cache: dict[Path, tuple[str, ...]]) -> tuple[str, ...]:
@@ -310,7 +318,7 @@ def _check_linked_symbols(
         for name, ref in index.items():
             if name in judged:
                 continue
-            text = _footprint_text(ref, index)
+            text = usage.footprint_of(ref, index)
             target = work.resolve_footprint(text)
             if target.problem is not None:
                 if text in footprints:  # a link to a committed footprint that cannot be followed is shown, not skipped
@@ -319,9 +327,15 @@ def _check_linked_symbols(
                     )
                 continue
             linked = target.rel_path in linked_rels
+            via = target.rel_path[len(cplan.custom_rel) + 1:] if linked and target.rel_path is not None else ""
             if not linked and models and target.rel_path is not None and target.path is not None:
                 names = _footprint_models(target.path, model_cache)
-                linked = any(p.startswith(CUSTOM_MODEL_PREFIX) and p[len(CUSTOM_MODEL_PREFIX):] in models for p in names)
+                model = next(
+                    (p[len(CUSTOM_MODEL_PREFIX):] for p in names if p.startswith(CUSTOM_MODEL_PREFIX) and p[len(CUSTOM_MODEL_PREFIX):] in models),
+                    None,
+                )
+                linked = model is not None
+                via = f"3DModels/{model}" if model is not None else ""
             if not linked:
                 continue
             entry = check_symbol(root, name, rel_path=rel_path, fixable=True, ctx=work)
@@ -334,8 +348,8 @@ def _check_linked_symbols(
             if (rel_path, name) in listed_old and not introduced:
                 continue  # an unchanged symbol of a committed library, already listed as old
             moved.add((rel_path, name))
-            blocking.extend(AtomicFailure(library, rel_path, name, v.rule, v.text) for v in introduced)
-            old.extend(AtomicFailure(library, rel_path, name, v.rule, v.text) for v in older)
+            blocking.extend(AtomicFailure(library, rel_path, name, v.rule, v.text, via) for v in introduced)
+            old.extend(AtomicFailure(library, rel_path, name, v.rule, v.text, via) for v in older)
             entries.append((library, rel_path, entry))
     return _LinkedFindings(
         tuple(blocking), tuple(old), tuple(entries), tuple(problems), frozenset(moved), tuple(unchecked)
@@ -408,13 +422,61 @@ def run_gate(
         entries.extend(linked.entries)
         problems.extend(linked.problems)
         unchecked = linked.unchecked
+    broken, unchecked_deletions = _deleted_in_use(ctx, cplan, cancelled)
+    if broken is None:
+        return GateResult(problems=(CANCELLED,))
+    problems.extend(unchecked_deletions)
     return GateResult(
         blocking=tuple(blocking),
         old=tuple(old),
         problems=tuple(problems),
         entries=tuple(entries),
         unchecked=unchecked,
+        broken=broken,
     )
+
+
+def _deleted_in_use(
+    ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bool] | None
+) -> tuple[tuple[BrokenLink, ...] | None, tuple[str, ...]]:
+    """The ticked deletions of a footprint or 3D model that a part still uses once the commit is made (D-02, Open Question 6).
+
+    The state after the commit is the last commit's copy of every library and footprint that is not in the plan,
+    and the folder's copy of the ones that are. A library, footprint file or folder that cannot be read counts as a
+    user (usage.users_after), so nothing is deleted on a guess. (None, ()) means the check was cancelled.
+    """
+    wanted = [c for c in cplan.files if c.deleted and c.kind in ("footprint", "model")]
+    if not wanted:
+        return (), ()
+    if cancelled is not None and cancelled():
+        return None, ()
+    custom = cplan.custom_dir
+    entries = gitops.status_changes(ctx, custom)
+    if isinstance(entries, Issue):
+        line = (
+            f"{cplan.custom_rel}: {_UNCHECKED_DELETIONS} against the parts that use them, because Git could not list the changes. "
+            "Click Check again to try once more."
+        )
+        return (), (line,)
+    in_plan = {c.rel.casefold() for c in cplan.files}
+    overrides: dict[Path, bytes | None] = {custom / c.rel: None for c in cplan.files if c.deleted}
+    for entry in entries:
+        rel = entry.path
+        if rel.endswith("/") or rel.casefold() in in_plan or kind_of(rel) not in ("symbol_lib", "footprint"):
+            continue
+        overrides[custom / rel] = gitops.head_blob(ctx, custom, rel)
+    layout = RepoLayout(
+        cplan.repo_root, custom, custom / SYMBOLS_DIR, custom / FOOTPRINTS_DIR, custom / MODELS_DIR
+    )
+    users = usage.users_after(layout, [custom / c.rel for c in wanted], overrides)
+    found: list[BrokenLink] = []
+    for cfile in wanted:
+        if cancelled is not None and cancelled():
+            return None, ()
+        who = users[custom / cfile.rel]
+        if who.in_use:
+            found.append(BrokenLink(cfile.rel, cfile.display, who.parts, usage.still_used_text(PurePosixPath(cfile.rel).name, who)))
+    return tuple(found), ()
 
 
 def _custom_model_names(custom_dir: Path) -> frozenset[str]:
@@ -458,7 +520,7 @@ def linked_custom_files(
             ref = index.get(name)
             if ref is None:
                 continue
-            target = context.resolve_footprint(_footprint_text(ref, index))
+            target = context.resolve_footprint(usage.footprint_of(ref, index))
             if target.problem is None and target.rel_path is not None and target.rel_path.startswith(prefix):
                 rel = target.rel_path[len(prefix):]
                 footprints.setdefault(rel.casefold(), rel)
@@ -491,11 +553,17 @@ def refusal_summary(gate: GateResult) -> str:
     if broken:
         parts.append(f"{broken} part breaks the atomic rule" if broken == 1 else f"{broken} parts break the atomic rule")
     unlisted = sum(1 for problem in gate.problems if _UNLISTED in problem)
-    libraries = len(gate.problems) - unlisted
+    deletions = sum(1 for problem in gate.problems if _UNCHECKED_DELETIONS in problem)
+    libraries = len(gate.problems) - unlisted - deletions
     if libraries:
         parts.append(f"{_plural(libraries, 'library', 'libraries')} could not be checked")
     if unlisted:
         parts.append(_UNLISTED)
+    if deletions:
+        parts.append(_UNCHECKED_DELETIONS)
+    if gate.broken:
+        count = len(gate.broken)
+        parts.append(f"{_plural(count, 'deleted file', 'deleted files')} {'is' if count == 1 else 'are'} still used")
     return "; ".join(parts)
 
 
@@ -505,7 +573,7 @@ def _line(failure: AtomicFailure) -> str:
 
 def failure_lines(gate: GateResult) -> list[str]:
     """One "Library / Part: reason" line per broken rule, then the libraries that could not be checked (D-06)."""
-    return [*(_line(f) for f in gate.blocking), *gate.problems]
+    return [*(_line(f) for f in gate.blocking), *gate.problems, *(b.text for b in gate.broken)]
 
 
 def old_notes(gate: GateResult) -> list[str]:
@@ -530,6 +598,7 @@ def gate_issues(gate: GateResult) -> list[Issue]:
     issues.extend(Issue(Severity.WARNING, f"commit.atomic_old.{f.rule}", _line(f)) for f in gate.old)
     issues.extend(Issue(Severity.WARNING, "commit.atomic_unchecked", line) for line in gate.unchecked)
     issues.extend(Issue(Severity.ERROR, "commit.atomic_unreadable", problem) for problem in gate.problems)
+    issues.extend(Issue(Severity.ERROR, "commit.still_used", broken.text) for broken in gate.broken)
     return issues
 
 

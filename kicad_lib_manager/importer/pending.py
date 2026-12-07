@@ -25,9 +25,10 @@ from ..counts import names as _names
 from ..counts import plural
 from ..gitops import GitContext, StatusEntry
 from ..models import Issue, Severity
-from .commit_gate import CANCELLED, _footprint_text
+from .commit_gate import CANCELLED
 from .commit_plan import CommitFile, CommitPlan, file_sha256, kind_of, sanitize_line
 from .package import MAX_KICAD_TEXT_BYTES, MAX_KICAD_TEXT_NODES
+from .usage import footprint_of
 
 ADDED = "added"
 CHANGED = "changed"
@@ -309,10 +310,10 @@ class _Classifier:
         for part_name, part_state in found:
             owned = [rel]
             if part_state in (ADDED, CHANGED):
-                link = _footprint_text(after[part_name], after)
+                link = footprint_of(after[part_name], after)
                 owned.extend(self.owned(link, self.work, (ADDED, CHANGED)))
             if part_state in (CHANGED, REMOVED) and before is not None:
-                link = _footprint_text(before[part_name], before)
+                link = footprint_of(before[part_name], before)
                 owned.extend(self.owned(link, self.head, (REMOVED,)))
             unique: list[str] = []
             for path in owned:

@@ -122,6 +122,7 @@ ALLOWED: dict[str, set[str]] = {
         "importer.footprint_text",
         "importer.footprint_index",
         "importer.incoming",
+        "importer.usage",
     },
     "importer.applier": {
         "models",
@@ -177,6 +178,18 @@ ALLOWED: dict[str, set[str]] = {
         "importer.commit_plan",
         "importer.incoming",
         "importer.package",
+        "importer.layout",
+        "importer.usage",
+    },
+    # Phase 22 who uses a footprint or a 3D model, read from disk; importer.commit_plan gives it the one text cleaner
+    "importer.usage": {
+        "models",
+        "kicad_files",
+        "sexpr",
+        "atomic_check",
+        "importer.commit_plan",
+        "importer.layout",
+        "importer.package",
     },
     # Phase 22 pending changes by part: reads git status through gitops and decides with the gate's footprint reader
     "importer.pending": {
@@ -192,6 +205,7 @@ ALLOWED: dict[str, set[str]] = {
         "importer.commit_gate",
         "importer.layout",
         "importer.package",
+        "importer.usage",
     },
     # Phase 10 forward registrations (plan 10-01 owns this file; the plans that create these modules
     # add nothing here). importer.stems is created by plan 10-01 and is the one name rule of the Atomic_
