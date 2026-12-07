@@ -191,6 +191,22 @@ ALLOWED: dict[str, set[str]] = {
         "importer.layout",
         "importer.package",
     },
+    # Phase 22 Delete Part: decides what goes and what stays, then runs the importer's own transaction (applier.run_ops)
+    "importer.delete_part": {
+        "models",
+        "fsutil",
+        "gitops",
+        "changes",
+        "counts",
+        "kicad_files",
+        "sexpr",
+        "importer.plan",
+        "importer.layout",
+        "importer.package",
+        "importer.applier",
+        "importer.usage",
+        "importer.commit_plan",
+    },
     # Phase 22 pending changes by part: reads git status through gitops and decides with the gate's footprint reader
     "importer.pending": {
         "models",

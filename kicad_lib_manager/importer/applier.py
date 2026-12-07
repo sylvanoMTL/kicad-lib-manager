@@ -1,4 +1,7 @@
-"""Carry out an InstallPlan as one transaction: back up, write in order, verify, undo on any failure (D-18, D-19).
+"""Carry out a list of file operations as one transaction: back up, write in order, delete, verify, undo on any failure (D-18, D-19).
+
+An install hands its InstallPlan to apply_plan; Delete Part (Phase 22) hands its own operations to run_ops. Both
+go through the same code, so a delete is backed up, undone and refused through links exactly as a write is.
 
 fsutil and verify are called through their module attributes so tests can inject a failure
 at any write (the same seam table_generator.write_project_tables uses).
@@ -9,14 +12,15 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from .. import fsutil
 from ..models import Issue, Severity
 from . import kicad_cli, verify
+from .layout import RepoLayout
 from .plan import FileOp, InstallPlan, InstallResult
 
 
@@ -24,7 +28,7 @@ def _err(code: str, text: str) -> Issue:
     return Issue(Severity.ERROR, code, text)
 
 
-def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None) -> InstallResult:
+def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None, removed=()) -> InstallResult:
     return InstallResult(
         ok=ok,
         library=plan.library,
@@ -34,11 +38,40 @@ def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None) ->
         backup_dir=backup_dir,
         vendor=plan.vendor,
         source=plan.source,
+        removed=tuple(removed),
     )
 
 
 INSTALL_BACKUPS_KEPT = 10
 _BACKUP_FOLDER_RE = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?_.+")
+# How long a file another program holds is retried before a delete gives up: the sum is about one second (D-05)
+DELETE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.35)
+
+
+class _HasLayout(Protocol):
+    layout: RepoLayout
+
+
+class _Scope(NamedTuple):
+    """The only thing the write helpers need from a plan: where Custom is."""
+
+    layout: RepoLayout
+
+
+@dataclass(frozen=True)
+class OpsResult:
+    """What run_ops did. On a failure `issues` holds every line to show; on success the other lines are kept apart
+    so the caller can put them where its own result wants them."""
+
+    ok: bool
+    issues: tuple[Issue, ...] = ()
+    touched: tuple[Path, ...] = ()
+    removed: tuple[Path, ...] = ()
+    backup_dir: Path | None = None
+    gate: tuple[Issue, ...] = ()
+    housekeeping: tuple[Issue, ...] = ()
+    notes: tuple[Issue, ...] = ()
+    warnings: tuple[Issue, ...] = ()
 
 
 class _Undo(NamedTuple):
@@ -60,6 +93,7 @@ class _Transaction:
 
     undo: list[_Undo] = field(default_factory=list)
     touched: list[Path] = field(default_factory=list)
+    removed: list[Path] = field(default_factory=list)
     backup_dir: Path | None = None
     rolled_back: bool = False
     leftovers: list[Issue] = field(default_factory=list)
@@ -257,23 +291,63 @@ def run_load_gate(plan: InstallPlan) -> list[Issue]:
     return _gate(plan, original)
 
 
-def _preflight(plan: InstallPlan) -> tuple[list[Issue], dict[int, bytes], dict[int, bytes | None]]:
+def link_on_path(path: Path, custom_dir: Path) -> bool:
+    """True when any folder from custom_dir down to path's own parent is a symlink or junction."""
+    is_junction = getattr(os.path, "isjunction", lambda p: False)
+    try:
+        rel_parts = path.parent.relative_to(custom_dir).parts
+    except ValueError:
+        return False  # the containment check reports it
+    current = custom_dir
+    for part in rel_parts:
+        current = current / part
+        if current.is_symlink() or is_junction(current):
+            return True
+    return False
+
+
+def _delete_refusals(custom_dir: Path, op: FileOp) -> list[Issue]:
+    """Why a delete operation may not run: a `..` in its path, a link or junction on the way to it, or the file itself a link.
+
+    A delete follows no link: the file that goes is the one the plan names, inside Custom and nowhere else.
+    """
+    is_junction = getattr(os.path, "isjunction", lambda p: False)
+    for path in {op.path, op.listed_path or op.path}:
+        try:
+            inside = ".." not in path.parts and path.relative_to(custom_dir) is not None
+        except ValueError:
+            inside = False
+        if not inside:
+            return [_err("install.path_outside_custom", f"{path} is outside {custom_dir}")]
+        if link_on_path(path, custom_dir) or path.is_symlink() or is_junction(path):
+            return [_err("install.link_refused", f"{path.name} is reached through a link, so it is not deleted. Nothing was changed")]
+    return []
+
+
+def _preflight(
+    layout: RepoLayout, ops: tuple[FileOp, ...]
+) -> tuple[list[Issue], dict[int, bytes], dict[int, bytes | None]]:
     """Check containment, freshness and the staged sources; return the issues, source bytes and pre-images.
 
     Each pass reports every problem it finds, and a failing pass stops the next one, so the
     caller sees the cheapest explanation first and nothing has been written.
     """
-    custom = plan.layout.custom_dir.resolve()
+    custom = layout.custom_dir.resolve()
     issues: list[Issue] = []
-    for op in plan.ops:
+    for op in ops:
         for path in {op.path, op.listed_path or op.path}:
             if not path.resolve().is_relative_to(custom):
                 issues.append(_err("install.path_outside_custom", f"{path} is outside {custom}"))
     if issues:
         return issues, {}, {}
+    for op in ops:
+        if op.kind == "delete":
+            issues.extend(_delete_refusals(layout.custom_dir, op))
+    if issues:
+        return issues, {}, {}
 
     pre_images: dict[int, bytes | None] = {}
-    for index, op in enumerate(plan.ops):
+    for index, op in enumerate(ops):
         if op.base_sha256 is None:
             if _name_taken(op.path):
                 issues.append(_err("install.stale_plan", f"{op.path.name} appeared after the preview was built; rebuild the plan"))
@@ -290,7 +364,7 @@ def _preflight(plan: InstallPlan) -> tuple[list[Issue], dict[int, bytes], dict[i
         return issues, {}, {}
 
     sources: dict[int, bytes] = {}
-    for index, op in enumerate(plan.ops):
+    for index, op in enumerate(ops):
         if op.source is None:
             continue
         try:
@@ -326,109 +400,182 @@ def apply_plan(
     if plan.is_noop:
         return _result(plan, True, [*plan.issues, Issue(Severity.INFO, "install.nothing_to_do", "Everything is already installed")])
 
-    txn = _Transaction()
+    return _transaction(plan, backup_root, progress)
+
+
+def _transaction(plan: InstallPlan, backup_root: Path | None, progress: Callable | None) -> InstallResult:
+    """Run the plan's operations through run_ops with the KiCad load check before and the install's own verify after."""
+    symbol_index = next((i for i, op in enumerate(plan.ops) if op.kind == "symbol_lib"), None)
+
+    def load_check(pre_images: dict[int, bytes | None]) -> list[Issue]:
+        # D-03: KiCad must be able to load the result before the first backup or write
+        original = pre_images.get(symbol_index) if symbol_index is not None else None
+        return _gate(plan, original)
+
+    done = run_ops(
+        plan.layout,
+        plan.ops,
+        library=plan.library,
+        backup_root=backup_root,
+        progress=progress,
+        load_check=load_check,
+        check=lambda: verify.verify_install(plan),
+        unexpected_text="The install stopped unexpectedly",
+        failed_text="The install failed",
+    )
+    if not done.ok:
+        return _result(plan, False, done.issues, backup_dir=done.backup_dir)
+    issues = [*plan.issues]
+    known = {i.code for i in issues}
+    issues.extend(i for i in done.gate if i.code not in known)
+    issues.extend(done.housekeeping)
+    issues.extend(done.notes)
+    issues.extend(done.warnings)
+    issues.append(Issue(Severity.SUCCESS, "install.done", f"Installed {plan.symbol_name} into {plan.library}"))
+    return _result(plan, True, issues, touched=done.touched, backup_dir=done.backup_dir, removed=done.removed)
+
+
+def run_ops(
+    layout: RepoLayout,
+    ops: Iterable[FileOp],
+    *,
+    library: str,
+    backup_root: Path | None = None,
+    progress: Callable | None = None,
+    before_first_write: Callable[[], Issue | None] | None = None,
+    load_check: Callable[[dict[int, bytes | None]], list[Issue]] | None = None,
+    check: Callable[[], list[Issue]] | None = None,
+    txn: _Transaction | None = None,
+    unexpected_text: str = "The change stopped unexpectedly",
+    failed_text: str = "The change failed",
+) -> OpsResult:
+    """Carry out file operations as one transaction; any failure puts every file back.
+
+    In this order: preflight (containment, links for a delete, freshness, staged sources), the optional
+    `load_check(pre_images)` (every ERROR it returns refuses), `before_first_write()` (an Issue it returns
+    refuses; it runs before the backup folder is made, so a refusal leaves no backup folder and no changed
+    file), the backups of every existing file the operations change or delete, the writes in plan order, the
+    deletes after every write, `check()` plus the proof that every deleted file is gone, and the undo.
+
+    An Exception anywhere is undone and reported as install.unexpected. An interrupt (KeyboardInterrupt,
+    SystemExit) is undone and then propagates unchanged. The caller may pass its own txn to look at what was done.
+    """
+    txn = txn if txn is not None else _Transaction()
     try:
-        return _transaction(plan, txn, backup_root, progress)
+        return _run_ops(layout, tuple(ops), library, backup_root, progress, before_first_write, load_check, check, txn, failed_text)
     except BaseException as error:
         leftovers = _rollback_once(txn)
         if not isinstance(error, Exception):
             raise
-        cause = _err("install.unexpected", f"The install stopped unexpectedly ({type(error).__name__}: {error})")
+        cause = _err("install.unexpected", f"{unexpected_text} ({type(error).__name__}: {error})")
         issues = [cause]
         if txn.undo:
             summary = "some files could not be restored" if leftovers else "every change was undone"
-            issues.append(_err("install.rolled_back", f"The install failed ({cause.text}); {summary}"))
+            issues.append(_err("install.rolled_back", f"{failed_text} ({cause.text}); {summary}"))
         issues.extend(leftovers)
         issues.extend(txn.notes)
-        return _result(plan, False, issues, backup_dir=txn.backup_dir)
+        return OpsResult(False, tuple(issues), backup_dir=txn.backup_dir)
 
 
-def _transaction(
-    plan: InstallPlan,
-    txn: _Transaction,
+def _run_ops(
+    layout: RepoLayout,
+    ops: tuple[FileOp, ...],
+    library: str,
     backup_root: Path | None,
     progress: Callable | None,
-) -> InstallResult:
-    """Preflight, gate, back up, write, verify; record into txn so the caller can undo on any exit."""
+    before_first_write: Callable[[], Issue | None] | None,
+    load_check: Callable[[dict[int, bytes | None]], list[Issue]] | None,
+    check: Callable[[], list[Issue]] | None,
+    txn: _Transaction,
+    failed_text: str,
+) -> OpsResult:
     txn.progress = progress
     # Cheap preconditions first; nothing is written until every one of them holds
-    problems, sources, pre_images = _preflight(plan)
+    problems, sources, pre_images = _preflight(layout, ops)
     if problems:
-        return _result(plan, False, problems)
+        return OpsResult(False, tuple(problems))
 
-    # D-03: KiCad must be able to load the result before the first backup or write
-    symbol_index = next((i for i, op in enumerate(plan.ops) if op.kind == "symbol_lib"), None)
-    original = pre_images.get(symbol_index) if symbol_index is not None else None
-    gate = _gate(plan, original)
-    rejected = [i for i in gate if i.severity is Severity.ERROR]
-    if rejected:
-        return _result(plan, False, rejected)
+    gate: list[Issue] = []
+    if load_check is not None:
+        gate = list(load_check(pre_images))
+        rejected = [i for i in gate if i.severity is Severity.ERROR]
+        if rejected:
+            return OpsResult(False, tuple(rejected))
 
-    # The gate can take minutes; a path that appeared meanwhile is refused before any backup or write
-    for op in plan.ops:
+    # The check can take minutes; a path that appeared meanwhile is refused before any backup or write
+    for op in ops:
         if op.base_sha256 is None and _name_taken(op.path):
-            return _result(plan, False, [_err("install.stale_plan", f"{op.path.name} appeared on disk while the install was being checked; rebuild the plan")])
+            return OpsResult(False, (_err("install.stale_plan", f"{op.path.name} appeared on disk while the install was being checked; rebuild the plan"),))
 
-    # D-19: every existing file the install changes is backed up before the first write
+    # The caller asks its own last question here, before the backup folder exists
+    if before_first_write is not None:
+        refusal = before_first_write()
+        if refusal is not None:
+            return OpsResult(False, (refusal,))
+
+    # D-19: every existing file the operations change or delete is backed up before the first write
     housekeeping: list[Issue] = []
-    if any(op.base_sha256 is not None for op in plan.ops):
+    if any(op.base_sha256 is not None for op in ops):
         root = backup_root if backup_root is not None else fsutil.default_backup_dir()
-        backup_dir = _backup_folder(root, plan.library)
+        backup_dir = _backup_folder(root, library)
         txn.backup_dir = backup_dir
-        for index, op in enumerate(plan.ops):
+        for index, op in enumerate(ops):
             if op.base_sha256 is None:
                 continue
             saved = fsutil.backup_file(op.listed_path or op.path, backup_dir)
             if isinstance(saved, Issue):
-                return _result(plan, False, [saved])
+                return OpsResult(False, (saved,))
             # The backup copy is the authority: it must still be the file the plan was built from
             try:
                 copy = saved.read_bytes()
             except OSError as e:
-                return _result(plan, False, [_err("fs.backup_failed", f"Could not read back the backup of {op.path.name}: {e.strerror or e}")], backup_dir=backup_dir)
+                return OpsResult(False, (_err("fs.backup_failed", f"Could not read back the backup of {op.path.name}: {e.strerror or e}"),), backup_dir=backup_dir)
             if hashlib.sha256(copy).hexdigest() != op.base_sha256:
-                return _result(
-                    plan,
+                return OpsResult(
                     False,
-                    [_err("install.stale_plan", f"{op.path.name} changed on disk while the install was being checked; rebuild the plan")],
+                    (_err("install.stale_plan", f"{op.path.name} changed on disk while the install was being checked; rebuild the plan"),),
                     backup_dir=backup_dir,
                 )
             pre_images[index] = copy
         housekeeping = prune_install_backups(backup_dir.parent, exclude=backup_dir)
 
-    # Writes in plan order; an entry reaches the undo list only after its write succeeded
+    # Writes in plan order, then the deletes in plan order; an entry reaches the undo list only after its step succeeded
     failures: list[Issue] = []
-    total = len(plan.ops)
-    for index, op in enumerate(plan.ops):
-        _notify(txn, f"Writing {op.path.name}", index, total)
-        problem = _write(plan, op, sources.get(index), txn.undo, txn.touched, pre_images.get(index), txn.expected)
+    scope = _Scope(layout)
+    order = [i for i, op in enumerate(ops) if op.kind != "delete"] + [i for i, op in enumerate(ops) if op.kind == "delete"]
+    for position, index in enumerate(order):
+        op = ops[index]
+        _notify(txn, f"{'Deleting' if op.kind == 'delete' else 'Writing'} {op.path.name}", position, len(order))
+        problem = _write(scope, op, sources.get(index), txn.undo, txn.touched, pre_images.get(index), txn.expected, txn.removed)
         if problem is not None:
             failures.append(problem)
             break
     warnings: list[Issue] = []
     if not failures:
-        checked = verify.verify_install(plan)
+        checked = check() if check is not None else []
         failures.extend(i for i in checked if i.severity is Severity.ERROR)
         warnings = [i for i in checked if i.severity is not Severity.ERROR]
+        for path in verify.deleted_files_gone(ops):
+            failures.append(_err("install.still_there", f"{path.name} is still there after it was deleted"))
     if failures:
         leftovers = _rollback_once(txn)
         cause = failures[0].text
         summary = "some files could not be restored" if leftovers else "every change was undone"
-        return _result(
-            plan,
+        return OpsResult(
             False,
-            [*failures, _err("install.rolled_back", f"The install failed ({cause}); {summary}"), *leftovers, *housekeeping, *txn.notes],
+            (*failures, _err("install.rolled_back", f"{failed_text} ({cause}); {summary}"), *leftovers, *housekeeping, *txn.notes),
             backup_dir=txn.backup_dir,
         )
-
-    issues = [*plan.issues]
-    known = {i.code for i in issues}
-    issues.extend(i for i in gate if i.code not in known)
-    issues.extend(housekeeping)
-    issues.extend(txn.notes)
-    issues.extend(warnings)
-    issues.append(Issue(Severity.SUCCESS, "install.done", f"Installed {plan.symbol_name} into {plan.library}"))
-    return _result(plan, True, issues, touched=txn.touched, backup_dir=txn.backup_dir)
+    return OpsResult(
+        True,
+        touched=tuple(txn.touched),
+        removed=tuple(txn.removed),
+        backup_dir=txn.backup_dir,
+        gate=tuple(gate),
+        housekeeping=tuple(housekeeping),
+        notes=tuple(txn.notes),
+        warnings=tuple(warnings),
+    )
 
 
 def _make_folders(plan: InstallPlan, op: FileOp, undo: list[_Undo]) -> Issue | None:
@@ -474,18 +621,68 @@ def _still_fresh(op: FileOp, expected: dict[str, str | None]) -> Issue | None:
     return None
 
 
+def _unlink_with_retry(path: Path) -> Issue | None:
+    """Delete path; a file another program holds is retried for about a second before it is given up (D-05).
+
+    A file that is already gone is a failure here: the freshness check just saw it, so something else removed it.
+    """
+    for delay in DELETE_RETRY_DELAYS:
+        try:
+            path.unlink()
+            return None
+        except PermissionError:
+            time.sleep(delay)
+        except OSError as e:
+            return _err("install.delete_failed", f"{path.name} could not be deleted ({e.strerror or e})")
+    try:
+        path.unlink()
+        return None
+    except PermissionError as e:
+        return _err("install.in_use", f"{path.name} is in use and could not be deleted ({e.strerror or e})")
+    except OSError as e:
+        return _err("install.delete_failed", f"{path.name} could not be deleted ({e.strerror or e})")
+
+
+def _delete(
+    op: FileOp,
+    undo: list[_Undo],
+    removed: list[Path],
+    pre_image: bytes | None,
+    expected: dict[str, str | None],
+) -> Issue | None:
+    """Delete op's file: fresh first, then unlink; the undo entry puts the copy taken before the backup back."""
+    stale = _still_fresh(op, expected)
+    if stale is not None:
+        return stale
+    path = op.listed_path or op.path
+    # A link that appeared since the preflight is never followed
+    is_junction = getattr(os.path, "isjunction", lambda p: False)
+    if path.is_symlink() or is_junction(path):
+        return _err("install.link_refused", f"{path.name} is reached through a link, so it is not deleted. Nothing was changed")
+    problem = _unlink_with_retry(path)
+    if problem is not None:
+        return problem
+    expected[str(path).casefold()] = None
+    undo.append(_Undo("file", path, op.path, pre_image))
+    removed.append(op.path)
+    return None
+
+
 def _write(
-    plan: InstallPlan,
+    plan: _HasLayout,
     op: FileOp,
     source_bytes: bytes | None,
     undo: list[_Undo],
     touched: list[Path],
     pre_image: bytes | None,
     expected: dict[str, str | None],
+    removed: list[Path] | None = None,
 ) -> Issue | None:
     """Perform one op and record how to undo it; return an Issue when it failed."""
     if op.kind == "mkdir":
         return _make_folders(plan, op, undo)
+    if op.kind == "delete":
+        return _delete(op, undo, removed if removed is not None else [], pre_image, expected)
     data = source_bytes if source_bytes is not None else op.data
     if data is None:
         return _err("fs.write_failed", f"Could not write {op.path.name}: the plan carries no content for it")

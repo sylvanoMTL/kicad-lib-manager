@@ -113,14 +113,22 @@ class InstallOptions:
 
 @dataclass(frozen=True)
 class FileOp:
-    """One write. base_sha256 None means the path must not exist; listed_path is the on-disk spelling when it differs by case."""
+    """One write. base_sha256 None means the path must not exist; listed_path is the on-disk spelling when it differs by case.
 
-    kind: str  # "mkdir" | "model" | "footprint" | "symbol_lib"
+    A `delete` removes an existing file: base_sha256 (the hash of the whole file, as the plan saw it) is required,
+    and it carries no data and no source.
+    """
+
+    kind: str  # "mkdir" | "model" | "footprint" | "symbol_lib" | "delete"
     path: Path
     data: bytes | None = None
     source: PackageFile | None = None
     base_sha256: str | None = None
     listed_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind == "delete" and (self.base_sha256 is None or self.data is not None or self.source is not None):
+            raise ValueError("a delete operation needs base_sha256 and carries no data and no source")
 
 
 @dataclass(frozen=True)
@@ -245,6 +253,8 @@ class InstallPlan:
 
 @dataclass(frozen=True)
 class InstallResult:
+    """What an install did. removed holds the files a `delete` operation took away; they are never in touched."""
+
     ok: bool
     library: str
     new_library: bool
@@ -253,3 +263,22 @@ class InstallResult:
     backup_dir: Path | None = None
     vendor: str = ""
     source: Path | None = None
+    removed: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True)
+class KeptFile:
+    """One footprint or 3D model that stays when a part is deleted or replaced, and why (Phase 22, D-10, D-14).
+
+    kind is "footprint" or "model"; name is the footprint's name or the model's file name; path is the file.
+    users are the parts (or `the footprint X`) that use it; unread names what could not be read, so the file
+    stays because a part in it may use it. A delete leaves new_name empty; a replace names the file it writes
+    beside the old one.
+    """
+
+    kind: str
+    name: str
+    path: Path
+    users: tuple[str, ...]
+    new_name: str = ""
+    unread: tuple[str, ...] = ()

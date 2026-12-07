@@ -28,6 +28,7 @@ SCANNED = (
     "widgets/commit_changes_dialog.py",
     "importer/pending.py",
     "importer/usage.py",
+    "importer/delete_part.py",
 )
 
 _MIN_WORDS = 3  # a path, a ref name or a code (`commit.refused`) is shorter and is never shown as a sentence

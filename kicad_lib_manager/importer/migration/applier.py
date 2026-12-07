@@ -28,8 +28,8 @@ from .plan import MigrationOp, MigrationPlan
 
 MIGRATION_BACKUPS = "migrations"
 MIGRATION_BACKUPS_KEPT = 10
-# Sums to about 1 s: the same retry window fsutil.atomic_write_bytes gives a locked write (D-05)
-_DELETE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.3, 0.35)
+# Sums to about 1 s: the same retry window fsutil.atomic_write_bytes gives a locked write (D-05); one list with the install's deletes
+_DELETE_RETRY_DELAYS = install_applier.DELETE_RETRY_DELAYS
 _DELETE_RETRY_S = sum(_DELETE_RETRY_DELAYS)
 
 
@@ -137,21 +137,6 @@ def _lexical(path: Path) -> Path:
     return Path(os.path.normpath(str(path)))
 
 
-def _link_on_path(path: Path, custom_dir: Path) -> bool:
-    """True when any folder from custom_dir down to path's own parent is a symlink or junction."""
-    is_junction = getattr(os.path, "isjunction", lambda p: False)
-    try:
-        rel_parts = path.parent.relative_to(custom_dir).parts
-    except ValueError:
-        return False  # already reported by the containment check
-    current = custom_dir
-    for part in rel_parts:
-        current = current / part
-        if current.is_symlink() or is_junction(current):
-            return True
-    return False
-
-
 def _listed_names(folder: Path) -> list[str] | None:
     try:
         return os.listdir(folder)
@@ -215,7 +200,7 @@ def _preflight(plan: MigrationPlan) -> list[Issue]:
     issues = [
         _err("migration.link_refused", f"{op.rel} is reached through a symlink or junction; nothing was written")
         for op in plan.ops
-        if op.kind in ("write", "delete") and _link_on_path(op.path, custom_dir)
+        if op.kind in ("write", "delete") and install_applier.link_on_path(op.path, custom_dir)
     ]
     if issues:
         return issues

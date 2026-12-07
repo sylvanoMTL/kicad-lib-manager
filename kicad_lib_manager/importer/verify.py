@@ -22,7 +22,7 @@ from ..kicad_files import (
 from ..models import Issue, Severity
 from ..sexpr import Node, quote, unquote
 from .layout import RepoLayout
-from .plan import MODEL_DIR_VAR, InstallPlan, ToolContext
+from .plan import MODEL_DIR_VAR, FileOp, InstallPlan, ToolContext
 
 _DIGITS = re.compile(r"(\d+)")
 _WURTH_PREFIX = "WurthElektronik:"  # the legacy submodule folder, searched while it exists
@@ -95,6 +95,29 @@ def _model_issues(plan: InstallPlan, footprint: LoadedFile) -> list[Issue]:
     if not _listed_file(plan.layout.models_dir, plan.model_file):
         return [_err("verify.model_missing", f"{plan.model_file} is not in Custom/3DModels")]
     return []
+
+
+def deleted_files_gone(ops: Iterable[FileOp]) -> list[Path]:
+    """The files of the `delete` operations that are still on disk, under the spelling the plan named.
+
+    The folder listing (exact spelling) and a link-blind existence probe (the volume's own letter-case rule) must
+    both say the file is absent. An empty list is the proof that every deleted file is gone.
+    """
+    back: list[Path] = []
+    for op in ops:
+        if op.kind != "delete":
+            continue
+        path = op.listed_path or op.path
+        try:
+            listed = path.name in os.listdir(path.parent)
+        except FileNotFoundError:
+            listed = False
+        except OSError:
+            back.append(path)  # the folder cannot be listed, so nothing proves the file is gone
+            continue
+        if listed or os.path.lexists(path):
+            back.append(path)
+    return back
 
 
 def verify_install(plan: InstallPlan) -> list[Issue]:
