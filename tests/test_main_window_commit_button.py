@@ -12,6 +12,8 @@ import pytest
 from collectionfixtures import make_collection
 from gitfixtures import make_new_collection, write_atomic_part
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QWidget
 
 from kicad_lib_manager import gitstate, main_window
 from kicad_lib_manager.collection import Source
@@ -307,6 +309,172 @@ def test_closing_the_window_cancels_the_read(qtbot, make_window, monkeypatch):
     assert window._git_state == waiting(2)
 
 
+# -- back from another program ---------------------------------------------------------------------------------------
+
+
+def leave():
+    QGuiApplication.instance().applicationStateChanged.emit(Qt.ApplicationState.ApplicationInactive)
+
+
+def come_back():
+    QGuiApplication.instance().applicationStateChanged.emit(Qt.ApplicationState.ApplicationActive)
+
+
+def leave_and_return():
+    leave()
+    come_back()
+
+
+def test_coming_back_from_another_program_reads_again_without_a_rescan(qtbot, make_window, monkeypatch):
+    window = make_window(waiting(0, 0))
+    assert window._commit_changes_btn.isHidden() and not window._act_commit_changes.isEnabled()
+    reads = len(make_window.guard.calls)
+    scans = []
+    monkeypatch.setattr(window, "_start_scan", lambda *a, **k: scans.append(a))
+    monkeypatch.setattr(window, "_populate_tree", lambda *a, **k: scans.append(a))
+    result = window._scan_result
+    make_window.guard.answer = waiting(1)  # an edit made in KiCad while the app was in the background
+    leave_and_return()
+    qtbot.waitUntil(lambda: not window._commit_changes_btn.isHidden(), timeout=3000)
+    assert window._commit_changes_btn.text() == "Commit Changes (1)"
+    assert window._act_commit_changes.isEnabled() and "1 part in Custom is not committed" in window._act_commit_changes.toolTip()
+    assert len(make_window.guard.calls) == reads + 1
+    # only the count was read: no scan, no new tree, the saved scan result is the same object
+    assert scans == [] and window._scan_result is result
+
+
+def test_the_last_value_stays_while_the_return_read_runs(qtbot, make_window, monkeypatch):
+    window = make_window(waiting(3))
+    gate = threading.Event()
+    monkeypatch.setattr(main_window, "read_git_state", lambda repo_root, **kwargs: (gate.wait(20), waiting(4))[1])
+    leave_and_return()
+    qtbot.waitUntil(lambda: window._git_state_task is not None, timeout=5000)
+    qtbot.wait(100)
+    assert not window._commit_changes_btn.isHidden() and window._commit_changes_btn.text() == "Commit Changes (3)"
+    gate.set()
+    qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (4)", timeout=5000)
+
+
+def test_an_activation_without_leaving_reads_nothing(qtbot, make_window):
+    window = make_window(waiting(1))
+    reads = len(make_window.guard.calls)
+    come_back()  # the application never left
+    come_back()
+    # moving between this app's own windows is a change of the active window, not of the application's state
+    other = QWidget()
+    qtbot.addWidget(other)
+    other.show()
+    other.activateWindow()
+    window.activateWindow()
+    qtbot.wait(300)
+    assert len(make_window.guard.calls) == reads and window._git_state_task is None
+
+
+def test_two_quick_returns_make_at_most_two_reads(qtbot, make_window, monkeypatch):
+    window = make_window(waiting(1))
+    reads = []
+    gate = threading.Event()
+
+    def slow(repo_root, **kwargs):
+        reads.append(1)
+        gate.wait(20)
+        return waiting(2)
+
+    monkeypatch.setattr(main_window, "read_git_state", slow)
+    for _ in range(4):  # four returns while the first read is still running
+        leave_and_return()
+    qtbot.waitUntil(lambda: len(reads) == 1, timeout=5000)
+    qtbot.wait(100)
+    assert len(reads) == 1  # one at a time; the others ask for one more, not for a queue
+    gate.set()
+    qtbot.waitUntil(lambda: window._git_state == waiting(2) and window._git_state_task is None, timeout=5000)
+    qtbot.wait(200)
+    assert len(reads) == 2
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "pending-install", "migration", "pending-migration", "catalog", "commit-window"])
+def test_nothing_is_read_while_something_else_runs_and_nothing_waits_for_later(qtbot, make_window, monkeypatch, busy):
+    window = make_window(waiting(1))
+    reads = len(make_window.guard.calls)
+    undo = []
+    if busy == "scan":
+        window._scan_running = True
+        undo.append(lambda: setattr(window, "_scan_running", False))
+    elif busy == "import":
+        window._import_dialog = object()
+        undo.append(lambda: setattr(window, "_import_dialog", None))
+    elif busy == "pending-install":
+        window._pending_post_install = object()
+        undo.append(lambda: setattr(window, "_pending_post_install", None))
+    elif busy == "migration":
+        window._migration_dialog = object()
+        undo.append(lambda: setattr(window, "_migration_dialog", None))
+    elif busy == "pending-migration":
+        window._pending_migration = True
+        undo.append(lambda: setattr(window, "_pending_migration", False))
+    elif busy == "catalog":
+        monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+    else:
+        window._commit_changes_dialog = object()
+        undo.append(lambda: setattr(window, "_commit_changes_dialog", None))
+    try:
+        leave_and_return()
+        qtbot.wait(300)
+        assert len(make_window.guard.calls) == reads and window._git_state_task is None and not window._git_state_again
+    finally:
+        for step in undo:
+            step()
+
+
+def test_nothing_is_read_before_the_first_read_was_asked_for(qtbot, make_window):
+    window = make_window(waiting(1))
+    reads = len(make_window.guard.calls)
+    window._git_state_asked = False
+    leave_and_return()
+    qtbot.wait(300)
+    assert len(make_window.guard.calls) == reads
+
+
+def test_a_failed_return_read_keeps_the_value_and_a_waiting_one_still_runs(qtbot, make_window, monkeypatch, dialogs):
+    window = make_window(waiting(2))
+    before = log_text(window)
+    gate = threading.Event()
+    calls = []
+
+    def read(repo_root, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            gate.wait(20)
+            raise RuntimeError("the read broke")
+        return waiting(5)
+
+    monkeypatch.setattr(main_window, "read_git_state", read)
+    leave_and_return()
+    qtbot.waitUntil(lambda: len(calls) == 1, timeout=5000)
+    leave_and_return()  # asks for one more behind the running read
+    gate.set()
+    qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (5)", timeout=5000)
+    assert log_text(window) == before and dialogs.calls == []
+
+
+def test_no_timer_reads_after_a_return(qtbot, make_window):
+    make_window(waiting(1))
+    leave_and_return()
+    qtbot.wait(300)
+    reads = len(make_window.guard.calls)
+    qtbot.wait(400)
+    assert len(make_window.guard.calls) == reads
+
+
+def test_a_closed_window_no_longer_listens(qtbot, make_window):
+    window = make_window(waiting(1))
+    window.close()
+    reads = len(make_window.guard.calls)
+    leave_and_return()
+    qtbot.wait(200)
+    assert len(make_window.guard.calls) == reads
+
+
 # -- real git ------------------------------------------------------------------------------------------------------
 
 AMP_LIB = "Atomic_Amplifier_Operational"
@@ -380,3 +548,25 @@ def test_the_count_matches_the_window_for_the_owners_case(qtbot, real_window):
     assert window._git_state.parts == 2 and window._git_state.other_files == 5
     assert window._git_state.branch == "main" and window._git_state.git_found and window._git_state.is_repository
     assert not window._git_state.no_commits
+
+
+@pytest.mark.slow
+def test_an_edit_in_another_program_shows_when_the_app_comes_back(qtbot, real_window):
+    """The core case of Phase 22: correct a part in KiCad, come back, and the item and the button are true at once."""
+    repos, root, window = real_window()
+    repos.git(repos.custom, "add", "-A")
+    repos.git(repos.custom, "commit", "-m", "Everything")
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._commit_changes_btn.isHidden() and window._git_state.parts == 0, timeout=30000)
+    assert not window._act_commit_changes.isEnabled()
+    assert window._act_commit_changes.toolTip() == "Nothing to commit: every file in Custom is already committed."
+
+    leave()  # the user goes to KiCad and edits a part of Custom
+    write_atomic_part(repos.custom, REG_LIB, "NEWPART", others=("MCP1703T-1202E_CB",))
+    scans = []
+    window._start_scan = lambda *a, **k: scans.append(a)
+    come_back()
+    qtbot.waitUntil(lambda: not window._commit_changes_btn.isHidden(), timeout=3000)
+    assert window._commit_changes_btn.text() == "Commit Changes (1)"
+    assert window._act_commit_changes.isEnabled() and window._act_commit_changes.toolTip().startswith("1 part in Custom")
+    assert scans == []  # no Rescan was needed

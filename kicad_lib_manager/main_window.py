@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedLayout, QGroupBox,
 )
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt, qVersion
-from PySide6.QtGui import QAction, QCloseEvent, QCursor, QDesktopServices, QFont, QFontMetrics, QKeySequence
+from PySide6.QtGui import (
+    QAction, QCloseEvent, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QKeySequence,
+)
 import PySide6
 import shiboken6
 
@@ -691,6 +693,11 @@ class MainWindow(QMainWindow):
         self._git_state: GitState | None = None
         self._git_state_task: BackgroundTask | None = None
         self._git_state_seq = 0
+        # Coming back to the app from another program counts again (an edit of Custom made there): armed once a read
+        # was asked for, remembers that the app was left, and keeps at most one more read waiting behind a running one
+        self._git_state_asked = False
+        self._git_state_again = False
+        self._app_was_left = False
         # The start-time release check of D-03: once per start, a log line and a Help item, never a dialog
         self._release_check: BackgroundTask | None = None
         self._release_check_seq = 0
@@ -737,6 +744,8 @@ class MainWindow(QMainWindow):
         self._start_scan(reuse_cache=True)
         self._start_git_check()
         self._start_release_check()
+        # Back from another program: count again what Custom holds (an edit made there is then seen without a Rescan)
+        QGuiApplication.instance().applicationStateChanged.connect(self._on_application_state_changed)
 
     @contextmanager
     def _busy_cursor(self):
@@ -4202,6 +4211,8 @@ class MainWindow(QMainWindow):
         """
         if self._closing:
             return
+        self._git_state_asked = True
+        self._git_state_again = False  # this read answers any wish for one more
         self._git_state_seq += 1
         seq = self._git_state_seq
         root = self._root
@@ -4225,16 +4236,53 @@ class MainWindow(QMainWindow):
         self._git_state_task = None
         self._git_state = state
         self._refresh_git_controls()
+        self._read_again_if_asked()
 
     def _on_git_state_failed(self, seq: int):
         # A failed read keeps the last value and says nothing: a reminder is never a reason for a message
         if seq != self._git_state_seq or self._closing:
             return
         self._git_state_task = None
+        self._read_again_if_asked()
+
+    def _on_application_state_changed(self, state):
+        """The app was left for another program and is active again: read Custom once more (never a timer).
+
+        Moving between this app's own windows and dialogs never changes the application's state, so it reads nothing.
+        """
+        if state != Qt.ApplicationState.ApplicationActive:
+            self._app_was_left = True
+            return
+        if not self._app_was_left:
+            return
+        self._app_was_left = False
+        self._refresh_git_state_on_return()
+
+    def _git_return_blocked(self) -> bool:
+        """True while a scan, the import, migration or Commit Changes window or a catalog job runs: their end counts."""
+        return (
+            self._closing or not self._git_state_asked or self._git_busy_reason() is not None
+            or self._commit_changes_dialog is not None
+        )
+
+    def _refresh_git_state_on_return(self):
+        if self._git_return_blocked():
+            return
+        if self._git_state_task is not None:
+            self._git_state_again = True  # one more after the running read, not a queue
+            return
+        self._refresh_git_state()
+
+    def _read_again_if_asked(self):
+        if self._git_state_again:
+            self._git_state_again = False
+            if not self._git_return_blocked():
+                self._refresh_git_state()
 
     def _forget_git_state(self):
         """The folder changed: the old answer says nothing about the new one, and an older read must not return."""
         self._git_state_seq += 1
+        self._git_state_again = False
         if self._git_state_task is not None:
             self._git_state_task.cancel()
             self._git_state_task = None
@@ -4242,7 +4290,12 @@ class MainWindow(QMainWindow):
         self._refresh_git_controls()
 
     def _stop_git_state(self):
+        try:
+            QGuiApplication.instance().applicationStateChanged.disconnect(self._on_application_state_changed)
+        except (RuntimeError, TypeError):
+            pass  # already disconnected
         self._git_state_seq += 1
+        self._git_state_again = False
         if self._git_state_task is not None:
             self._git_state_task.cancel()
             self._git_state_task = None

@@ -234,3 +234,25 @@ def test_read_never_raises(tmp_path):
     ctx, _ = fake_git(root, crash=True)
     got = gitstate.read_git_state(root, git=ctx)
     assert isinstance(got, GitState) and (got.parts, got.other_files) == (None, None)
+
+
+def test_the_read_takes_no_optional_lock(tmp_path, monkeypatch):
+    """A background read must never make a git command the user runs at that moment fail on index.lock.
+
+    Every call of the read carries GIT_OPTIONAL_LOCKS=0 (the status call refreshes the index only with an optional lock),
+    whatever the user's own environment says, and no other GIT_ variable of it.
+    """
+    monkeypatch.setenv("GIT_OPTIONAL_LOCKS", "1")
+    monkeypatch.setenv("GIT_INDEX_FILE", "somewhere")
+    root = make_collection(tmp_path / "lib")
+    envs: list[dict] = []
+    ctx, _ = fake_git(root, status="?? Notes.txt\0")
+    inner = ctx.runner
+
+    def spy(argv, **kwargs):
+        envs.append(dict(kwargs["env"]))
+        return inner(argv, **kwargs)
+
+    gitstate.read_git_state(root, git=GitContext(ctx.exe, spy))
+    assert envs and all(env["GIT_OPTIONAL_LOCKS"] == "0" for env in envs)
+    assert all("GIT_INDEX_FILE" not in env for env in envs)

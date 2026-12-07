@@ -277,3 +277,23 @@ None. No network and no new write path: the read starts local Git calls only (`s
 ---
 *Phase: 22-correcting-parts-and-git*
 *Completed: 2026-12-07*
+
+## Follow-up: the count is read again when the user comes back to the app (coordinator request, after the plan)
+
+**Why:** with a count known to be zero the item says `Nothing to commit: every file in Custom is already committed.`, which is false after an edit of Custom in KiCad until a Rescan. Correcting a part in KiCad and committing it here is the core case of the phase (D-03).
+
+**What changed** (commit `fix(22-08): read the Git state again when the app is active again`):
+
+- `MainWindow._on_application_state_changed` is connected to `QGuiApplication.applicationStateChanged` at the end of `__init__` and disconnected in `_stop_git_state` (closeEvent). Any state other than active sets `_app_was_left`; `ApplicationActive` triggers only when the app was left before, so moving between the app's own windows and dialogs (the application's state does not change) reads nothing, and neither does a second activation without a leave.
+- `_refresh_git_state_on_return`: nothing before the first read was asked for (`_git_state_asked`), nothing while `_git_busy_reason()` is set (scan, import window or pending install, migration window or pending migration, catalog) or the Commit Changes window is open (their end refreshes anyway). A running read gets `_git_state_again = True`: one more read after it (`_read_again_if_asked`, also after a failed read, and only if still not blocked), not a queue. Any other `_refresh_git_state()` clears the wish. The read is the same `_refresh_git_state` (worker, sequence number, last value kept, no flicker); it touches neither the saved scan nor the trees (a test spies `_start_scan` and `_populate_tree` and compares `_scan_result`). No timer.
+- Optional locks: `gitops._env` already sets `GIT_OPTIONAL_LOCKS=0` for every call (after stripping every other `GIT_*` variable of the user's environment), so `read_git_state` and `read_pending` take no optional lock and nothing in gitops needed changing. `test_the_read_takes_no_optional_lock` pins it on every call of the read, with a hostile `GIT_OPTIONAL_LOCKS=1` and `GIT_INDEX_FILE` in the environment (this test passes on the code before the fix, as the property already held; the others of the follow-up fail without it).
+- Docs: UI-SPEC section 2 (the refresh points, marked as added after plan 22-08), the CLAUDE.md Action bar bullet and the Selecting Libraries sentence of the User Guide.
+
+**Tests:** `tests/test_main_window_commit_button.py` +16 (41 in all): an edit between leaving and returning turns the item on and shows the button without a Rescan (quick with the guard's `.calls`, and one slow on real git: commit everything, leave, write a part, return, `Commit Changes (1)` within the 3 s wait with no scan started); the last value stays while the return read runs; an activation without leaving and a move between own windows read nothing; four quick returns make exactly two reads; nothing in each of seven busy states and nothing waits for later; nothing before the first read was asked for; a failed read keeps the value and a waiting one still runs; no timer; a closed window no longer listens. `tests/test_gitstate.py` +1. `tests/test_help_dialog.py` pins the new guide words. Touched and related modules with `--full`: 359 passed (commit_changes_git, commit_changes_dialog, commit_button, git_menu, gitstate, help_dialog, docs_split, menu_regroup, plain_language). Quick gate: 7283 passed, 4 skipped, 152 s. Pre-publish scan clean.
+
+**Note on method:** one multi-edit of `main_window.py` (CRLF) was again done with a Python script that replaced exact text with `\r\n` line ends (counts equal before and after, 4843 and 4843); the other edits used the Edit tool.
+
+**What later plans must know:**
+- Every end of a Git step in Custom that happens while the app is active (Pull, Delete Part, Replace Part) still calls `_refresh_git_state()` itself; the return trigger only covers edits made in other programs.
+- A test that emits `applicationStateChanged` uses `Qt.ApplicationState.ApplicationInactive` then `ApplicationActive` on `QGuiApplication.instance()`; an Active alone does nothing. Windows built in tests listen until closed, so a test that leaves and returns reads once per open window; build one window per test.
+- A plan that adds a state in which the app must not read (a new window that writes in Custom) adds it to `_git_busy_reason` (rules 4 to 7), which this trigger and the menu share.

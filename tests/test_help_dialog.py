@@ -1759,6 +1759,7 @@ def test_the_commit_button_and_the_menu_item_are_named_where_a_part_is_left_unco
     selecting = _page_text("selecting")
     assert "Commit Changes (n)" in selecting and "Git → Commit Changes..." in selecting
     assert "right after Rescan" in selecting and "nothing pops up" in selecting
+    assert "come back to the app from another program" in selecting and "without a Rescan" in selecting
     importing = _page_text("importing")
     assert "Commit Changes (n)" in importing and "Git → Commit Changes... commits it later" in importing
     migrating = _page_text("migrating")
