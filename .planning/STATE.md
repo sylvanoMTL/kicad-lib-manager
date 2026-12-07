@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 15
+current_plan: 2
 status: executing
-stopped_at: Phase 22 UI-SPEC approved
-last_updated: "2026-12-07T14:10:26.788Z"
-last_activity: 2026-12-06
-last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 9904c64ca1d729dfd5be23733a2ba3319f22a9bd
+stopped_at: Completed 22-01-PLAN.md
+last_updated: "2026-12-07T14:41:49.384Z"
+last_activity: 2026-12-07
+last_activity_desc: Phase 22 execution started
+state_head: 26ffaf1f784ee965c91ac2b3a2b9edf681b296c2
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 139
+  completed_plans: 140
   percent: 78
 ---
 
@@ -26,15 +26,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-26)
 
 **Core value:** A downloaded vendor package ends up as a correctly named, correctly linked part in the right `Custom/` library (Footprint field `<Lib>:<FP>`, 3D model at `${CUSTOM_3DMODEL_DIR}/<file>.step`) without hand-editing any KiCad file.
-**Current focus:** Phase 18 — Project-Local Table Model
+**Current focus:** Phase 22 — Correcting Parts and Git
 
 ## Current Position
 
-Phase: 22 (Correcting Parts and Git) — READY TO EXECUTE
-Current Plan: 15
+Phase: 22 (Correcting Parts and Git) — EXECUTING
+Current Plan: 2
 Total Plans in Phase: 23
 Status: Ready to execute
-Last activity: 2026-12-06 - Completed quick task 261206-if5: Drop the app folder Nuitka puts on PATH in the compiled app
+Last activity: 2026-12-07 — Phase 22 execution started
 
 Progress: [████████░░] 78%
 
@@ -183,6 +183,7 @@ Progress: [████████░░] 78%
 | Phase 21 P12 | 10 min | 2 tasks | 7 files |
 | Phase 21 P13 | 15min | 3 tasks | 9 files |
 | Phase 21 P14 | 3 days elapsed (owner waits) | 3 tasks | 0 files |
+| Phase 22 P01 | 28 min | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -345,6 +346,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 21]: 21-12: the release notes template is checked in the build's prerequisite stage and the uninstaller's _?= argument is never quoted (NSIS reads it verbatim)
 - [Phase 21]: 21-13: docs state only what is built; PKG-02, PKG-05 and PKG-06 stay Pending until the dry run and the hand test
 - [Phase 21]: 2026-12-07: hand test passed; Phase 22 (Git menu, commit later, replace and delete a part) is built before the v3.0.0 release, which waits in plan 21-15
+- [Phase 22]: 22-01: one sentence per Git text in gittexts.py (identity sentence shared word for word by the Commit step strip, the migration refusal and the log); probe_commit reads the branch before the busy and identity checks; a missing Git name and email is probe state no_identity
+- [Phase 22]: 22-01: counts.py is the one counting helper and tests/test_plain_language.py (BANNED, SCANNED) keeps Git jargon out of every scanned module; later plans extend SCANNED
 
 ### Pending Todos
 
@@ -406,9 +409,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T12:15:49.863Z
-Stopped at: Phase 22 UI-SPEC approved
-Resume file: .planning/phases/22-correcting-parts-and-git/22-UI-SPEC.md
+Last session: 2026-12-07T14:41:45.409Z
+Stopped at: Completed 22-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 
