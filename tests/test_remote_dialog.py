@@ -598,3 +598,25 @@ def test_the_real_core_is_the_default_and_names_the_gitconfig_functions():
     assert core.set_remote is gitconfig.set_remote
     assert core.remove_remote is gitconfig.remove_remote
 
+
+
+def test_every_button_says_what_it_will_do(qtbot, make_dialog):
+    dialog = make_dialog(Script(Remote(GOOD)))
+    assert dialog._remove_button.toolTip() == (
+        "Unlink Custom from its remote. Your commits stay, and nothing on GitHub is deleted. You are asked first."
+    )
+    assert dialog._close_button.toolTip() == "Close this window. An address you typed but did not save is not kept."
+    type_into(dialog._address, OTHER)
+    assert dialog._save_button.toolTip() == "Link Custom to the address in the box. Nothing is sent to GitHub."
+    for button in (dialog._remove_button, dialog._save_button, dialog._close_button):
+        assert button.toolTip() == button.statusTip()
+    dialog._remove_button.click()
+    assert dialog._confirm_button.toolTip() == "Unlink Custom from its remote now. Nothing on GitHub is deleted."
+    assert dialog._keep_button.toolTip() == "Keep the link as it is and go back."
+
+
+def test_a_window_with_the_remote_already_saved_says_so_and_offers_nothing_but_remove(qtbot, make_dialog):
+    dialog = make_dialog(Script(Remote(GOOD)))
+    assert "there is nothing to change here" in dialog._next_step.text()
+    assert "Remove Remote to unlink Custom (nothing on GitHub is deleted)" in dialog._next_step.text()
+    assert not dialog._save_button.isEnabled()

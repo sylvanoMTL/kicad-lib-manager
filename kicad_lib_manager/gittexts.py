@@ -54,6 +54,7 @@ STEP_CRASHED = (
 # what pushing means for a commit that was just made
 NOT_PUSHED_NO_REMOTE = "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
 NOT_PUSHED_PARENT = "Not pushed: push the parent repository with a Git tool outside this app."
+NOT_PUSHED_SOME = "Not pushed: Custom has commits that wait. Use Git > Push to send them."  # a remote is set, the count is not known
 
 
 def too_old(needed: str, found: str) -> str:
@@ -103,10 +104,14 @@ def unfinished_failure(short: str, exit_code: int | None = None) -> str:
     )
 
 
-def not_pushed(ahead: int | None) -> str:
-    """The line after a commit in Custom: no remote yet (ahead is None), or how many commits wait for Git > Push."""
+def not_pushed(ahead: int | None, *, remote: bool = False) -> str:
+    """The line after a commit in Custom: how many commits wait for Git > Push, or that there is no remote yet.
+
+    ahead is None when it is not known: with remote False Custom has no remote (set one with Git > Remote...), with remote
+    True a remote is set and only the count is missing.
+    """
     if ahead is None:
-        return NOT_PUSHED_NO_REMOTE
+        return NOT_PUSHED_SOME if remote else NOT_PUSHED_NO_REMOTE
     if ahead == 1:
         return f"Not pushed: {plural(1, 'commit')} waits. Use Git > Push to send it."
     return f"Not pushed: {plural(ahead, 'commit')} wait. Use Git > Push to send them."

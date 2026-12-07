@@ -69,7 +69,10 @@ NEXT_NONE_READY = (
     "Press Save Remote to link Custom to this address. Nothing is sent now: this app contacts GitHub only when "
     "you push, pull or check."
 )
-NEXT_SAME = "Custom is linked to this repository, so there is nothing to change here. You can close this window."
+NEXT_SAME = (
+    "Custom is linked to this repository, so there is nothing to change here. You can close this window, or press "
+    "Remove Remote to unlink Custom (nothing on GitHub is deleted)."
+)
 NEXT_CHANGE = (
     "Press Save Remote to link Custom to this address instead of the current one. "
     "Your commits stay in Custom, and nothing on GitHub changes."
@@ -97,6 +100,7 @@ SAVE_TIP_WAIT = "Wait a moment: the window is reading or writing the settings of
 REMOVE_TIP = "Unlink Custom from its remote. Your commits stay, and nothing on GitHub is deleted. You are asked first."
 REMOVE_CONFIRM_TIP = "Unlink Custom from its remote now. Nothing on GitHub is deleted."
 KEEP_TIP = "Keep the link as it is and go back."
+CLOSE_TIP = "Close this window. An address you typed but did not save is not kept."
 
 SAVED = "Custom is linked to {address}. Press Git > Check Remote to see what is waiting."
 REMOVED = "Custom is no longer linked to a remote."
@@ -311,6 +315,8 @@ class RemoteDialog(QDialog):
         self._close_button = QPushButton(CLOSE_TEXT)
         self._close_button.setAutoDefault(True)
         self._close_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
+        self._close_button.setToolTip(CLOSE_TIP)
+        self._close_button.setStatusTip(CLOSE_TIP)
         self._close_button.clicked.connect(self.reject)
         bar.addWidget(self._close_button)
         outer.addLayout(bar)

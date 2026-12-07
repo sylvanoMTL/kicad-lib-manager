@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import gitops, gittexts
+from .. import gitconfig, gitops, gittexts
 from ..gitops import GitContext, GitRun
 from ..models import Issue, Severity
 from . import commit_gate
@@ -530,11 +530,31 @@ def _failed(code: str, text: str, output: str = "") -> CommitOutcome:
     return CommitOutcome(output=output, issues=(Issue(Severity.ERROR, code, text),))
 
 
-def _not_pushed(upstream: tuple[str, int] | None, *, parent: bool = False) -> Issue:
-    """The Not pushed line after a commit. Plan 22-13 teaches Custom's line the difference between no remote and nothing pushed yet."""
+def _not_pushed(
+    upstream: tuple[str, int] | None, *, parent: bool = False, waiting: int | None = None, remote: bool = False
+) -> Issue:
+    """The Not pushed line after a commit: the commits that wait (upstream's count, else `waiting`) or no remote yet.
+
+    waiting is the number of commits when Custom has a remote but nothing was pushed to it yet (no tracking branch);
+    remote says a remote is set, so an unknown count never reads as "no remote".
+    """
     if parent:
         return Issue(Severity.INFO, "commit.not_pushed", gittexts.NOT_PUSHED_PARENT)
-    return Issue(Severity.INFO, "commit.not_pushed", gittexts.not_pushed(upstream[1] if upstream else None))
+    ahead = upstream[1] if upstream else waiting
+    return Issue(Severity.INFO, "commit.not_pushed", gittexts.not_pushed(ahead, remote=remote))
+
+
+def _custom_not_pushed(ctx: GitContext, custom: Path, upstream: tuple[str, int] | None) -> Issue:
+    """Custom's Not pushed line: with a tracking branch its count; else, with a remote set, all commits wait; else no remote.
+
+    The remote is read from Custom's own local settings (gitconfig): the commit path never touches the network.
+    """
+    if upstream is not None:
+        return _not_pushed(upstream)
+    found = gitconfig.read_remote(ctx, custom)
+    if isinstance(found, gitconfig.Remote):
+        return _not_pushed(None, waiting=gitops.count_commits(ctx, custom, "HEAD"), remote=True)
+    return _not_pushed(None)  # no remote (or the settings could not be read: the sentence that names Git > Remote...)
 
 
 def _exit_text(run: GitRun | Issue) -> str:
@@ -755,7 +775,7 @@ def _unfinished_outcome(
         text = gittexts.unfinished_timeout(short)
     else:
         text = gittexts.unfinished_failure(short, None if isinstance(run, Issue) else run.returncode)
-    issues = [Issue(Severity.WARNING, "commit.custom_unfinished", text), _not_pushed(upstream)]
+    issues = [Issue(Severity.WARNING, "commit.custom_unfinished", text), _custom_not_pushed(ctx, custom, upstream)]
     fields = _custom_fields(short, branch, upstream)
     manual = label = ""
     if bump_parent:
@@ -971,7 +991,7 @@ def run_commit(
     upstream = gitops.upstream_ahead(ctx, custom)
     issues = [
         Issue(Severity.SUCCESS, "commit.custom_done", f"Committed {short} on {branch} in Custom"),
-        _not_pushed(upstream),
+        _custom_not_pushed(ctx, custom, upstream),
     ]
     fields = _custom_fields(short, branch, upstream)
     # the commit holds exactly the planned files, or the user is told it does not (RESEARCH Pitfall 1)

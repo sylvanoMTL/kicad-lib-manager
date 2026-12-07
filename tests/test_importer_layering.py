@@ -161,6 +161,8 @@ ALLOWED: dict[str, set[str]] = {
         "models",
         "collection",
         "gitops",
+        "gitconfig",  # the not-pushed line reads Custom's remote from its local settings (Phase 22-13); no network module
+        "gitaddress",
         "gittexts",
         "importer.plan",
         "importer.commit_plan",

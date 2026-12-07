@@ -1858,7 +1858,17 @@ def test_ahead_counts_and_not_pushed_lines(tmp_path):
     other = make_superproject(tmp_path / "git_b")
     other.git(other.custom, "switch", "-c", "feature/z")
     alone = commit_step.run_commit(_plan(other), MESSAGE, False, git=_ctx())
+    # a remote is set but nothing was pushed from this branch yet (no tracking branch): every commit waits (plan 22-13)
+    assert alone.custom_upstream is None
     assert [i.text for i in alone.issues if i.severity is Severity.INFO] == [
+        "Not pushed: 2 commits wait. Use Git > Push to send them."
+    ]
+
+    third = make_superproject(tmp_path / "git_c")
+    third.git(third.custom, "switch", "-c", "feature/y")
+    third.git(third.custom, "remote", "remove", "origin")
+    bare = commit_step.run_commit(_plan(third), MESSAGE, False, git=_ctx())
+    assert [i.text for i in bare.issues if i.severity is Severity.INFO] == [
         "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
     ]
 
@@ -1877,6 +1887,23 @@ def test_not_pushed_sentence_counts_commits(ahead, text):
     assert commit_step._not_pushed(upstream).text == text
     assert commit_step._not_pushed(upstream, parent=True).text == (
         "Not pushed: push the parent repository with a Git tool outside this app."
+    )
+
+
+@pytest.mark.parametrize(
+    ("waiting", "remote", "text"),
+    [
+        (None, False, "Not pushed: Custom has no remote yet. Set one with Git > Remote..."),
+        (1, True, "Not pushed: 1 commit waits. Use Git > Push to send it."),
+        (7, True, "Not pushed: 7 commits wait. Use Git > Push to send them."),
+        (None, True, "Not pushed: Custom has commits that wait. Use Git > Push to send them."),  # a remote, the count unknown
+    ],
+)
+def test_not_pushed_line_tells_no_remote_from_a_remote_nothing_was_pushed_to(waiting, remote, text):
+    assert commit_step._not_pushed(None, waiting=waiting, remote=remote).text == text
+    # a tracking branch always decides by its own count
+    assert commit_step._not_pushed(("origin/main", 3), waiting=waiting, remote=remote).text == (
+        "Not pushed: 3 commits wait. Use Git > Push to send them."
     )
 
 

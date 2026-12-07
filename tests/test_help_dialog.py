@@ -1720,7 +1720,8 @@ PINNED_SECTIONS = [
     ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
     ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
     ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
-    ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "history"), ("git", "git-name-and-email"),
+    ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "remote-push-and-pull"), ("git", "history"),
+    ("git", "git-name-and-email"),
     ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
     ("migrating", "afterwards"),
     ("restoring", "restore-process"),
@@ -1737,14 +1738,15 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 54 and len(PINNED_KEYS) == 21
+    assert len(PINNED_SECTIONS) == 55 and len(PINNED_KEYS) == 21
 
 
 def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
     page = _page_text("git")
     assert help_dialog.page_sections("git") == [
         ("the-git-menu", "The Git menu"), ("committing-your-changes", "Committing your changes"),
-        ("history", "History"), ("git-name-and-email", "Git name and email"),
+        ("remote-push-and-pull", "Remote, push and pull"), ("history", "History"),
+        ("git-name-and-email", "Git name and email"),
     ]
     for text in ("Git → Commit Changes...", "Ctrl+Shift+C", "Other files", "Nothing to commit", "Commit"):
         assert text in page, text
@@ -1948,3 +1950,24 @@ def test_the_git_page_has_a_history_section_before_git_name_and_email_that_says_
     table = table[table.index("The Git menu"):table.index("Committing your changes")]
     assert "History..." in table and "never waits either" in table
     assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge") if re.search(rf"\b{word}\b", section)]
+
+
+def test_the_git_page_has_a_remote_section_between_committing_and_history_in_plain_words():
+    """Plan 22-13: the section `Remote, push and pull` stands between Committing your changes and History."""
+    labels = [label for _anchor, label in help_dialog.page_sections("git")]
+    assert labels.index("Committing your changes") < labels.index("Remote, push and pull") < labels.index("History")
+    section = _section_text("git", "Remote, push and pull")
+    for text in (
+        "A remote is a copy of Custom kept on GitHub", "Git → Remote...", "Nothing in that window contacts GitHub",
+        "never creates, renames or deletes anything on GitHub", "an empty repository on GitHub", "no README",
+        "https://github.com/owner/repository", "Save Remote", "None set yet", "says by itself whether there is something to do",
+        "available only when pressing it would change something", "Remove Remote", "Keep Remote",
+        "nothing on GitHub is deleted", "Only https addresses are accepted", "never stored, shown or written to the log",
+        "never asks for, sees or stores your password", "Not pushed: Custom has no remote yet",
+    ):
+        assert text in section, text
+    table = _page_text("git")
+    table = table[table.index("The Git menu"):table.index("Committing your changes")]
+    assert "Remote..." in table and table.index("Remote...") < table.index("History...")
+    assert "Remote... never waits" in table
+    assert not [word for word in ("HEAD", "ref", "origin", "upstream", "staged", "merge", "token") if re.search(rf"\b{word}\b", section)]
