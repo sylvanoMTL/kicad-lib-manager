@@ -98,6 +98,8 @@ COMMIT_ROOTS = (
     "changes",
     "atomic_fixes",
     "widgets.commit_panel",
+    "widgets.commit_host",
+    "widgets.commit_changes_dialog",
     "widgets.import_dialog",
     "widgets.migration_dialog",
 )

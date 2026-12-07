@@ -7,7 +7,7 @@ Issue is shown as plain text.
 
 import math
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QKeyEvent, QResizeEvent, QShowEvent, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit,
@@ -142,6 +142,7 @@ class CommitPanel(QWidget):
     file_activated = Signal(str)  # CommitFile.rel of a file that had changes before the import
     check_again_requested = Signal()  # the user wants the files and the atomic rule checked again (D-07, D-11)
     open_check_requested = Signal(str, str)  # rel_path of the symbol library and the part to show first (D-07)
+    message_edited = Signal()  # the user typed in the message box (never emitted for a message the panel or its host set)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -157,6 +158,10 @@ class CommitPanel(QWidget):
         self._pending_manual: str = ""  # the manual-command label text of that refusal, empty when none
         self._parent_wanted: bool | None = None  # the user's parent choice; None until the first probe
         self._updating = False  # True while the panel itself changes the parent box
+        self._setting_message = False  # True while the panel or its host puts a message into the box
+        self._message_typed = False  # True once the user typed over the message (a host stops rewriting it)
+        self._outcome_held = False  # True while an outcome stays on show through the next probe (a window that commits again)
+        self._sections: dict[str, list] = {}  # section name -> its widgets and layouts, in order (take_section)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -236,7 +241,8 @@ class CommitPanel(QWidget):
         self._other_label.hide()
         lay.addWidget(self._other_label)
 
-        lay.addWidget(_heading("Message"))
+        self._message_heading = _heading("Message")
+        lay.addWidget(self._message_heading)
         self._message = QPlainTextEdit()
         self._message.setAccessibleName("Commit message")
         self._message.setTabChangesFocus(True)
@@ -312,8 +318,23 @@ class CommitPanel(QWidget):
         # extra height from a host collects below the last section instead of spreading the rows
         lay.addStretch(1)
 
+        # the named groups a host can take whole (take_section); the layouts are the rows built above
+        self._sections = {
+            "header": [title_row, self._parent_label],
+            "strip": [strip_row],
+            "gate": [self._gate_lines, self._old_label, gate_row],
+            "files": [heading_row, self._files_list, self._changed_hint, self._dirty_hint, self._other_label],
+            "message": [self._message],
+            "parent": [
+                self._parent_check, self._parent_reason, self._earlier_label, self._preview_heading, self._parent_preview,
+            ],
+            "step": [self._step_row],
+            "outcome": [self._outcome_frame, self._manual_label, self._output],
+        }
+
         self._message.textChanged.connect(self._refresh_parent_and_commit)
         self._message.textChanged.connect(self._fit_message)
+        self._message.textChanged.connect(self._on_message_changed)
         self._parent_check.toggled.connect(self._on_parent_toggled)
         self._parent_check.toggled.connect(self._refresh_parent_and_commit)
         self._set_state("probing")
@@ -325,6 +346,71 @@ class CommitPanel(QWidget):
         self.layout().removeWidget(self.commit_button)
         self.commit_button.hide()  # the host reparents it and shows it again
         return self.commit_button
+
+    def take_section(self, name: str) -> QWidget:
+        """Hand a named group of widgets (header, strip, gate, files, message, parent, step, outcome) to a host.
+
+        The widgets leave the panel's column and come back in one container in the same order and spacing; the
+        panel keeps driving them (visibility, texts, state). A panel that gives nothing away looks as before.
+        """
+        members = self._sections.pop(name)  # a section can be taken once
+        box = QWidget()
+        inner = QVBoxLayout(box)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(theme.SP_SM)
+        column = self.layout()
+        for member in members:
+            if isinstance(member, QWidget):
+                column.removeWidget(member)
+                inner.addWidget(member)
+            else:
+                column.removeItem(member)
+                inner.addLayout(member)
+        if name == "message":
+            column.removeWidget(self._message_heading)  # a host writes its own heading beside the box
+            self._message_heading.hide()
+            self._message.installEventFilter(self)  # the panel no longer resizes with the box: fit it on its own resize
+        return box
+
+    def tab_widgets(self) -> list[QWidget]:
+        """The panel's focusable controls in the order a host puts them in its Tab chain (message to Check again)."""
+        return [self._message, self._parent_check, self._open_check_button, self._check_again_button]
+
+    def set_title(self, text: str):
+        """The heading of the header (a host with a window of its own names it)."""
+        self._title.setText(text)
+
+    def set_message_text(self, text: str, *, reset_typed: bool = False):
+        """Put a generated message into the box and open it on its first line.
+
+        Emits no message_edited and does not mark the message as typed over; reset_typed also forgets that the
+        user typed (the next generated message may replace the box again).
+        """
+        self._setting_message = True
+        try:
+            self._message.setPlainText(text)
+        finally:
+            self._setting_message = False
+        if reset_typed:
+            self._message_typed = False
+        self._open_message_on_subject()
+
+    def message_typed(self) -> bool:
+        """True once the user typed in the message box since the panel last showed a plan."""
+        return self._message_typed
+
+    def show_idle(self, *, keep_outcome: bool = False):
+        """No plan to judge (a host with nothing ticked): no refusal, no strip, Commit off.
+
+        keep_outcome leaves the outcome of the last commit on show, as begin_reprobe does.
+        """
+        self._probe = None
+        self._outcome_held = keep_outcome and bool(self._outcome_labels)
+        if not self._outcome_held:
+            self._clear_outcome()
+        self._drop_pending()
+        self._branch_label.setStyleSheet("")
+        self._set_state("idle")
 
     def state(self) -> str:
         return self._state
@@ -353,17 +439,25 @@ class CommitPanel(QWidget):
         self._changed_hint.hide()
         self._activatable = set()
         self._other_label.hide()
-        self._message.setPlainText(default_message(cplan))
+        self._setting_message = True
+        try:
+            self._message.setPlainText(default_message(cplan))
+        finally:
+            self._setting_message = False
+        self._message_typed = False
         self._open_message_on_subject()
         self._branch_label.setText("Custom branch: checking...")
         self._branch_label.setStyleSheet("")
+        self._outcome_held = False
         self._clear_outcome()
         self._set_state("probing")
 
-    def begin_reprobe(self, cplan: CommitPlan | None = None):
+    def begin_reprobe(self, cplan: CommitPlan | None = None, *, keep_outcome: bool = False):
         """Wait for a fresh probe without losing the message, the parent choice or a pending refusal (D-11).
 
         With a new plan only the file list is refreshed; it keeps the open or closed state the user set.
+        keep_outcome leaves the outcome of a commit on show through this probe and the next one: a window that
+        commits again shows what the last commit did until the user starts the next one.
         """
         if cplan is not None:
             self._plan = cplan
@@ -371,7 +465,9 @@ class CommitPanel(QWidget):
         self._probe = None
         self._branch_label.setText("Custom branch: checking...")
         self._branch_label.setStyleSheet("")
-        self._clear_outcome()
+        self._outcome_held = keep_outcome and bool(self._outcome_labels)
+        if not self._outcome_held:
+            self._clear_outcome()
         self._show_pending()
         self._set_state("probing")
 
@@ -397,7 +493,8 @@ class CommitPanel(QWidget):
     def apply_probe(self, probe: CommitProbe):
         """Switch to the probe's state and show what it found."""
         self._probe = probe
-        self._clear_outcome()
+        if not self._outcome_held:
+            self._clear_outcome()
         if probe.state in ("refused", "unavailable"):
             self._drop_pending()  # the probe's own reason replaces the old refusal
         else:
@@ -458,6 +555,9 @@ class CommitPanel(QWidget):
         self._set_state("offer_switch")
 
     def set_committing(self):
+        if self._outcome_held:  # the next commit starts: the last one's outcome goes
+            self._outcome_held = False
+            self._clear_outcome()
         self._step.setText("Committing...")
         self._set_state("committing")
 
@@ -467,6 +567,7 @@ class CommitPanel(QWidget):
 
     def show_outcome(self, outcome: CommitOutcome):
         """Show what the commit did: done, failed after a partial success (D-03), or waiting for a fresh probe."""
+        self._outcome_held = False
         self._clear_outcome()
         extra = self._render_issues(outcome.issues)
         output = outcome.output.splitlines()
@@ -526,6 +627,17 @@ class CommitPanel(QWidget):
         if height != self._message_height:
             self._message_height = height
             box.setFixedHeight(height)
+
+    def _on_message_changed(self):
+        if not self._setting_message:
+            self._message_typed = True
+            self.message_edited.emit()
+
+    def eventFilter(self, watched, event):
+        """Only installed once a host took the message box away: its own resize refits it (the panel's no longer does)."""
+        if watched is self._message and event.type() == QEvent.Type.Resize:
+            self._fit_message()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QResizeEvent):
         super().resizeEvent(event)

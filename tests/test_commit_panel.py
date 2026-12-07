@@ -1464,3 +1464,108 @@ def test_panel_branch_beside_heading(qtbot, tmp_path):
     title, branch = panel._title.geometry(), panel._branch_label.geometry()
     assert abs(title.center().y() - branch.center().y()) <= theme.SP_XS
     assert title.right() < branch.left()
+
+
+# -- Phase 22: a host that places the panel's own groups of widgets (the Commit Changes window) ------------
+
+
+SECTIONS = ("header", "strip", "gate", "files", "message", "parent", "step", "outcome")
+
+
+def test_take_section_hands_a_group_to_a_host_and_the_panel_keeps_driving_it(qtbot, tmp_path):
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    panel = CommitPanel()
+    qtbot.addWidget(panel)
+    host = QWidget()
+    qtbot.addWidget(host)
+    column = QVBoxLayout(host)
+    taken = {name: panel.take_section(name) for name in SECTIONS}
+    for box in taken.values():
+        column.addWidget(box)
+    host.resize(500, 800)
+    host.show()
+    panel.hide()  # every group left it: the panel is only the controller now
+    # the widgets are the host's now, in the order the panel had them
+    assert panel._strip.parentWidget() is taken["strip"]
+    assert panel._message.parentWidget() is taken["message"]
+    assert panel._title.window() is host and panel._branch_label.window() is host
+
+    panel.show_plan(make_cplan(tmp_path))
+    panel.apply_probe(make_probe(state="refused", reason="Custom is not on a branch."))
+    assert panel._strip.isVisible()
+    assert panel._strip.text() == "⚠ Commit refused: Custom is not on a branch."
+    assert not panel.commit_button.isEnabled()
+    panel.apply_probe(make_probe(parent_dir=tmp_path))
+    assert not panel._strip.isVisible()
+    assert panel._message.isVisible() and panel._parent_check.isVisible()
+    # the message box fits its text on its own resize once the panel no longer resizes with it
+    panel.set_message_text("\n".join(f"line {n}" for n in range(9)))
+    qtbot.wait(50)
+    assert panel._message.height() > commit_panel._message_box_height(panel._message, commit_panel._MESSAGE_LINES)
+
+
+def test_a_section_can_be_taken_once_and_unknown_sections_do_not_exist(qtbot, tmp_path):
+    panel = CommitPanel()
+    qtbot.addWidget(panel)
+    panel.take_section("strip")
+    with pytest.raises(KeyError):
+        panel.take_section("strip")
+    with pytest.raises(KeyError):
+        panel.take_section("nowhere")
+
+
+def test_a_panel_that_gives_nothing_away_keeps_its_one_column(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, make_probe(parent_dir=tmp_path))
+    for widget in (panel._strip, panel._message, panel._parent_check, panel._title, panel._files_list):
+        assert panel.isAncestorOf(widget)
+    assert panel._message.parentWidget() is panel and panel._title.parentWidget() is panel
+    assert panel.layout().indexOf(panel._message) >= 0 and panel.layout().indexOf(panel._message_heading) >= 0
+
+
+def test_set_message_text_never_counts_as_typing(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, make_probe(parent_dir=tmp_path))
+    heard = []
+    panel.message_edited.connect(lambda: heard.append(1))
+    assert not panel.message_typed()
+    panel.set_message_text("Add A, B")
+    assert panel.message() == "Add A, B" and not panel.message_typed() and heard == []
+    panel._message.insertPlainText(" more")  # the user types
+    assert panel.message_typed() and heard == [1]
+    panel.set_message_text("Add C")  # a host rewriting the box does not clear the fact that the user typed
+    assert panel.message_typed()
+    panel.set_message_text("Add D", reset_typed=True)
+    assert not panel.message_typed()
+    panel._message.insertPlainText("!")
+    panel.show_plan(make_cplan(tmp_path))  # a new plan starts a new message
+    assert not panel.message_typed()
+
+
+def test_an_outcome_stays_through_the_next_probes_until_the_next_commit(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, make_probe(parent_dir=tmp_path))
+    panel.set_committing()
+    panel.show_outcome(make_outcome(custom_commit="abc1234", custom_branch="main", issues=(
+        Issue(Severity.SUCCESS, "commit.custom_done", "Committed abc1234 on main in Custom"),
+    )))
+    assert panel.state() == "done" and panel.outcome_lines() == ["✓ Committed abc1234 on main in Custom"]
+    panel.begin_reprobe(make_cplan(tmp_path, 2), keep_outcome=True)
+    assert panel.state() == "probing" and panel.outcome_lines() == ["✓ Committed abc1234 on main in Custom"]
+    panel.apply_probe(make_probe(parent_dir=tmp_path))
+    assert panel.state() == "ready" and panel.outcome_lines() == ["✓ Committed abc1234 on main in Custom"]
+    panel.begin_reprobe(make_cplan(tmp_path, 2))  # a host that does not ask keeps the old behaviour
+    assert panel.outcome_lines() == []
+    panel.show_outcome(make_outcome(custom_commit="abc1234", issues=(Issue(Severity.SUCCESS, "x", "Committed"),)))
+    panel.begin_reprobe(keep_outcome=True)
+    panel.apply_probe(make_probe(parent_dir=tmp_path))
+    panel.set_committing()  # the next commit starts: the last outcome goes
+    assert panel.outcome_lines() == []
+
+
+def test_idle_is_a_panel_with_no_plan_to_judge(qtbot, tmp_path):
+    panel, _ = new_panel(qtbot, tmp_path, make_probe(state="refused", reason="No.", parent_dir=tmp_path))
+    assert panel._strip.isVisibleTo(panel)
+    panel.show_idle()
+    assert panel.state() == "idle" and not panel.commit_button.isEnabled()
+    assert not panel._strip.isVisibleTo(panel) and not panel._gate_lines.isVisibleTo(panel)
+    panel.begin_reprobe(make_cplan(tmp_path))
+    assert panel.state() == "probing"

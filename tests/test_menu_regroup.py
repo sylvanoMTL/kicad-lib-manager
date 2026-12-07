@@ -1,4 +1,4 @@
-"""The main window's menu bar reads File / Libraries / KiCad / Settings / Help (Phase 19, MENU-01 to MENU-03).
+"""The main window's menu bar reads File / Libraries / Git / KiCad / Settings / Help (Phase 19, MENU-01 to MENU-03; Git: Phase 22).
 
 Offscreen MainWindow tests. Every moved action is the object it was before, so the busy rules, the tips and the
 shortcuts travel with it; the tests walk the real menu bar (tests/menu_helpers.py) and compare it with the layout of
@@ -22,7 +22,8 @@ from kicad_lib_manager.models import ScanResult
 SHOW_PLAIN = plain_text(main_window.SHOW_FOLDER_TEXT)
 
 # The UI-SPEC Layout block as menu_layout flattens it: items and separators, not the five menu titles; the Library
-# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (28 entries)
+# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (29 entries;
+# every plan of Phase 22 that adds a Git or Libraries item extends this list and its count)
 LAYOUT = [
     "File > Import Part...",
     "File > ---",
@@ -35,6 +36,7 @@ LAYOUT = [
     "Libraries > Migrate to Atomic Libraries...",
     "Libraries > ---",
     "Libraries > Library Catalog...",
+    "Git > Commit Changes...",
     "KiCad > Generate Tables",
     "KiCad > Restore Backup...",
     "Settings > Library Folder",
@@ -54,7 +56,7 @@ LAYOUT = [
     "Help > About",
 ]
 
-# The eleven shortcuts of D-07, portable text -> path; no other action carries one
+# The twelve shortcuts (the eleven of D-07 and Ctrl+Shift+C of Phase 22), portable text -> path; no other action carries one
 EXPECTED_SHORTCUTS = {
     "Ctrl+I": "File > Import Part...",
     "Ctrl+Q": "File > Exit",
@@ -62,6 +64,7 @@ EXPECTED_SHORTCUTS = {
     "Ctrl+Shift+A": "Libraries > Check Atomic Parts...",
     "Ctrl+Shift+M": "Libraries > Migrate to Atomic Libraries...",
     "Ctrl+Shift+L": "Libraries > Library Catalog...",
+    "Ctrl+Shift+C": "Git > Commit Changes...",
     "Ctrl+G": "KiCad > Generate Tables",
     "Ctrl+R": "KiCad > Restore Backup...",
     "Ctrl+K": "Settings > Set KiCad Footprint Path...",
@@ -71,9 +74,10 @@ EXPECTED_SHORTCUTS = {
 
 # The mnemonic letters of the UI-SPEC table: the bar, then every menu and submenu, in item order
 MNEMONICS = {
-    "": ["F", "L", "K", "S", "H"],
+    "": ["F", "L", "G", "K", "S", "H"],
     "File": ["I", "X"],
     "Libraries": ["R", "S", "D", "A", "M", "C"],
+    "Git": ["C"],
     "KiCad": ["G", "R"],
     "Settings": ["L", "F", "V", "P"],
     "Settings > Library Folder": ["O", "N", "K", "L", "H"],
@@ -87,6 +91,7 @@ SAME_OBJECTS = {
     "Libraries > Check Atomic Parts...": "_act_check_atomic",
     "Libraries > Migrate to Atomic Libraries...": "_act_migrate",
     "Libraries > Library Catalog...": "_act_catalog",
+    "Git > Commit Changes...": "_act_commit_changes",
     "KiCad > Generate Tables": "_act_generate",
     "KiCad > Restore Backup...": "_act_restore",
     "Settings > Set KiCad Footprint Path...": "_act_set_kicad_path",
@@ -152,17 +157,18 @@ def mnemonic(text: str) -> str:
     return found.group(1).upper() if found else ""
 
 
-def test_menu_bar_reads_file_libraries_kicad_settings_help(make_menu_window):
+def test_menu_bar_reads_file_libraries_git_kicad_settings_help(make_menu_window):
     window = make_menu_window()
     titles = [plain_text(action.text()) for action in window.menuBar().actions()]
-    assert titles == ["File", "Libraries", "KiCad", "Settings", "Help"]
+    assert titles == ["File", "Libraries", "Git", "KiCad", "Settings", "Help"]
     menus = top_menus(window)
     assert [menu.objectName() for menu in menus] == [
-        "menuFile", "menuLibraries", "menuKiCad", "menuSettings", "menuHelp",
+        "menuFile", "menuLibraries", "menuGit", "menuKiCad", "menuSettings", "menuHelp",
     ]
     assert menus[0] is window._file_menu and menus[1] is window._libraries_menu
-    assert menus[2] is window._kicad_menu and menus[3] is window._settings_menu
-    assert menus[4] is window._help_menu
+    assert menus[2] is window._git_menu and menus[3] is window._kicad_menu
+    assert menus[4] is window._settings_menu and menus[5] is window._help_menu
+    assert window._git_menu.minimumWidth() == 320
     assert window._library_folder_menu.objectName() == "menuLibraryFolder"
     assert window._recent_menu.objectName() == "menuRecentCollections"
     assert all(menu.toolTipsVisible() for menu in (*menus, window._library_folder_menu, window._recent_menu))
@@ -170,7 +176,7 @@ def test_menu_bar_reads_file_libraries_kicad_settings_help(make_menu_window):
 
 def test_menu_layout_is_the_ui_spec_layout(make_menu_window):
     window = make_menu_window()
-    assert len(LAYOUT) == 28
+    assert len(LAYOUT) == 29
     assert menu_layout(window) == LAYOUT
     # No separator first or last in a menu, never two in a row
     for menu in (*top_menus(window), window._library_folder_menu):
@@ -238,6 +244,7 @@ DISABLED_DURING_SCAN = {
     "Libraries > Deselect All",
     "Libraries > Check Atomic Parts...",
     "Libraries > Migrate to Atomic Libraries...",
+    "Git > Commit Changes...",
     "KiCad > Generate Tables",
     "Settings > Library Folder > Open Library Collection...",
     "Settings > Library Folder > New Library Collection...",
@@ -508,7 +515,7 @@ def test_menus_fit_the_longest_items(make_menu_window):
 
 CLAUDE_MD = Path(__file__).resolve().parent.parent / "CLAUDE.md"
 SHORTCUT_ROW = re.compile(r"^- `([^`]+)` — (.+) \(([^()]+)\)$")
-MENU_BAR_BULLET = re.compile(r"^- \*\*(File|Libraries|KiCad|Settings|Help)\*\*: (.+)$")
+MENU_BAR_BULLET = re.compile(r"^- \*\*(File|Libraries|Git|KiCad|Settings|Help)\*\*: (.+)$")
 
 
 def claude_md_lines(start: str, end: str) -> list[str]:
@@ -528,8 +535,8 @@ def test_menu_shortcuts_match_claude_md(make_menu_window):
         assert found is not None, f"not a shortcut row: {line!r}"
         key, action, brackets = found.groups()
         parsed.append((key, action.rstrip("."), brackets.split(";")[0].strip()))
-    assert len(parsed) == 11
-    # The keys, in the order of the list (D-07), are the eleven shortcuts of the app
+    assert len(parsed) == 12
+    # The keys, in the order of the list (D-07), are the twelve shortcuts of the app
     assert [key for key, _action, _menu in parsed] == list(EXPECTED_SHORTCUTS)
     by_key = {key: (action, menu) for key, action, menu in parsed}
     shortcut_actions = {
@@ -551,7 +558,7 @@ def test_claude_md_menu_bar_block_is_the_layout(make_menu_window):
     block = [line for line in claude_md_lines("### Menu Bar", "### Menu Shortcuts") if line.strip()]
     found = [MENU_BAR_BULLET.match(line) for line in block]
     assert all(found), block
-    assert [match.group(1) for match in found] == ["File", "Libraries", "KiCad", "Settings", "Help"]
+    assert [match.group(1) for match in found] == ["File", "Libraries", "Git", "KiCad", "Settings", "Help"]
     # What the walked menu bar holds, per menu, in order: the Library Folder entries go in brackets
     shown = {}
     for path in menu_layout(window):

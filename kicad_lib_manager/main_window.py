@@ -71,6 +71,7 @@ from .widgets.licences_dialog import LicencesDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
+from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
@@ -115,6 +116,8 @@ CHECKOUT_CONFIG_BASE: Path | None = None
 # None means the real MigrationCore; tests pass a fake core through the (patched)
 # MigrationDialog class instead, so this seam mirrors IMPORT_CORE but usually stays None
 MIGRATION_CORE: MigrationCore | None = None
+# None means the real Commit Changes core (git, the probe and the commit); tests pass fakes or a real scratch collection
+COMMIT_CHANGES_CORE: CommitChangesCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
@@ -209,6 +212,12 @@ _RESCAN_TITLE = "Rescan"
 _ATOMIC_TITLE = "Check Atomic Parts"
 _MIGRATE_TITLE = "Migrate to Atomic Libraries"
 _KICAD_PATH_TITLE = "Set KiCad Footprint Path"
+# Git > Commit Changes... (Phase 22, GIT-01): its title, its tips and the refusals of a trigger that arrives while busy
+_COMMIT_TITLE = "Commit Changes"
+_COMMIT_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
+_COMMIT_WAIT_SCAN = "Wait for the scan to finish."
+_COMMIT_WAIT_IMPORT = "Close the import window first."
+_COMMIT_WAIT_MIGRATION = "Close the migration window first."
 # The log line of a scan request that arrives while a scan runs
 _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 # The log line of an action that needs a scan result before the first scan ended
@@ -596,6 +605,7 @@ class MainWindow(QMainWindow):
         self._licences_dialog: LicencesDialog | None = None
         self._atomic_dialog: AtomicCheckDialog | None = None
         self._migration_dialog: MigrationDialog | None = None
+        self._commit_changes_dialog: CommitChangesDialog | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -630,6 +640,7 @@ class MainWindow(QMainWindow):
         self._close_after_chooser = False
         self._close_after_dialog = False  # the import dialog is finishing: close this window after it
         self._close_after_migration = False  # same, for the migration window (D-17)
+        self._close_after_commit_changes = False  # same, for the Commit Changes window
         # Folder checks of the one-click switches run off the GUI thread; only the newest request may
         # switch (T-15-24). The checks run on daemon threads (widgets/background), never on a QThread: a
         # check blocked on a dead drive is abandoned at exit instead of aborting the process. closeEvent
@@ -746,7 +757,7 @@ class MainWindow(QMainWindow):
             )
 
     def _build_menu(self):
-        """The menu bar: File / Libraries / KiCad / Settings / Help (Phase 19, D-01 to D-08).
+        """The menu bar: File / Libraries / Git / KiCad / Settings / Help (Phase 19, D-01 to D-08; Git is Phase 22).
 
         Every action is created once and added to the menu it lives in; its tips, shortcut, connection and the
         enabled rules of _refresh_busy_controls and _refresh_library_actions go with the object.
@@ -757,6 +768,8 @@ class MainWindow(QMainWindow):
         self._file_menu = file_menu
         libraries_menu = menubar.addMenu("&Libraries")
         self._libraries_menu = libraries_menu
+        git_menu = menubar.addMenu("&Git")
+        self._git_menu = git_menu
         kicad_menu = menubar.addMenu("&KiCad")
         self._kicad_menu = kicad_menu
         settings_menu = menubar.addMenu("&Settings")
@@ -764,8 +777,8 @@ class MainWindow(QMainWindow):
         help_menu = menubar.addMenu("&Help")
         self._help_menu = help_menu
         for menu, name in (
-            (file_menu, "menuFile"), (libraries_menu, "menuLibraries"), (kicad_menu, "menuKiCad"),
-            (settings_menu, "menuSettings"), (help_menu, "menuHelp"),
+            (file_menu, "menuFile"), (libraries_menu, "menuLibraries"), (git_menu, "menuGit"),
+            (kicad_menu, "menuKiCad"), (settings_menu, "menuSettings"), (help_menu, "menuHelp"),
         ):
             menu.setObjectName(name)
             menu.setToolTipsVisible(True)
@@ -773,6 +786,7 @@ class MainWindow(QMainWindow):
         # KiCad... never clip beside their shortcuts; File, KiCad and Help keep Qt's natural width
         libraries_menu.setMinimumWidth(352)
         settings_menu.setMinimumWidth(352)
+        git_menu.setMinimumWidth(320)  # Commit Changes...  Ctrl+Shift+C never clips
 
         # File (D-02): Import Part..., a separator, Exit
         # Kept as attributes: _set_scan_running toggles them while a scan runs
@@ -838,6 +852,14 @@ class MainWindow(QMainWindow):
         self._act_catalog.setStatusTip(_CATALOG_TIP)
         self._act_catalog.triggered.connect(lambda: self._open_catalog())
         libraries_menu.addAction(self._act_catalog)
+
+        # Git (Phase 22): Commit Changes... is its first item; the other Git items are added by the plans that build them
+        self._act_commit_changes = QAction("&Commit Changes...", self)
+        self._act_commit_changes.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        self._act_commit_changes.setToolTip(_COMMIT_TIP)
+        self._act_commit_changes.setStatusTip(_COMMIT_TIP)
+        self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
+        git_menu.addAction(self._act_commit_changes)
 
         # KiCad (D-04): Generate Tables, Restore Backup...
         self._act_generate = QAction("&Generate Tables", self)
@@ -1857,12 +1879,13 @@ class MainWindow(QMainWindow):
         catalog = self._catalog_busy()
         catalog_gated = (
             self._rescan_btn, self._act_rescan, self._act_generate, self._generate_btn,
-            self._act_import, self._import_part_action,
+            self._act_import, self._import_part_action, self._act_commit_changes,
         )
         for control in (
             self._rescan_btn, self._act_rescan, self._act_set_kicad_path,
             self._act_generate, self._generate_btn, self._act_import,
             self._import_part_action, self._act_check_atomic, self._act_setup_chooser,
+            self._act_commit_changes,
         ):
             waiting = catalog and any(control is gated for gated in catalog_gated)
             control.setEnabled(not scan and not waiting)
@@ -2819,6 +2842,52 @@ class MainWindow(QMainWindow):
         if dialog is not None:
             dialog.deleteLater()
         self._refresh_library_actions()
+
+    def _commit_changes_refusal(self) -> str | None:
+        """Why Commit Changes cannot open right now (UI-SPEC section 1, rules 4 to 7), or None."""
+        if self._worker is not None:
+            return _COMMIT_WAIT_SCAN
+        if self._import_dialog is not None or self._pending_post_install is not None:
+            return _COMMIT_WAIT_IMPORT
+        if self._migration_dialog is not None or self._pending_migration:
+            return _COMMIT_WAIT_MIGRATION
+        if self._catalog_busy():
+            return _WAIT_FOR_CATALOG
+        return None
+
+    def _open_commit_changes(self):
+        """Open the Commit Changes window, refusing like Import Part while busy; one window at a time."""
+        refusal = self._commit_changes_refusal()
+        if refusal is not None:
+            self._log.log(refusal, "info")
+            self._notify(_COMMIT_TITLE, [refusal], "info")
+            return
+        if self._commit_changes_dialog is not None:
+            self._commit_changes_dialog.raise_()
+            self._commit_changes_dialog.activateWindow()
+            return
+        dialog = CommitChangesDialog(
+            self._root,
+            self._kicad_fp_dir,
+            core=COMMIT_CHANGES_CORE,
+            show_guide=self.show_guide,
+            atomic_backup_root=ATOMIC_BACKUP_ROOT,
+            parent=self,
+        )
+        dialog.issues_logged.connect(self._log_issues)
+        dialog.atomic_fixes_applied.connect(self._on_atomic_fixes_applied)
+        dialog.finished.connect(self._on_commit_changes_finished)
+        self._commit_changes_dialog = dialog
+        centre_window(dialog, self)
+        dialog.open()
+
+    def _on_commit_changes_finished(self, _result: int):
+        dialog, self._commit_changes_dialog = self._commit_changes_dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+        if self._close_after_commit_changes:
+            self._close_after_commit_changes = False
+            QTimer.singleShot(0, self.close)
 
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
@@ -4529,6 +4598,17 @@ class MainWindow(QMainWindow):
             dialog.reject()
             if dialog.is_finishing():
                 self._close_after_dialog = True
+                event.ignore()
+                return
+        # A Commit Changes commit cannot be interrupted either: the window stays until it ends (T-22-09)
+        commit_changes = self._commit_changes_dialog
+        if commit_changes is not None:
+            if commit_changes.is_committing():
+                event.ignore()
+                return
+            commit_changes.reject()
+            if commit_changes.is_busy():  # a read still ends: this window waits for it, then closes
+                self._close_after_commit_changes = True
                 event.ignore()
                 return
         # A migration run or commit cannot be interrupted either (MIG-01, MIG-04)

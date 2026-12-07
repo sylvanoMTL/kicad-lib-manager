@@ -24,6 +24,8 @@ SCANNED = (
     "importer/commit_step.py",
     "importer/migration/precheck.py",
     "widgets/commit_panel.py",
+    "widgets/commit_host.py",
+    "widgets/commit_changes_dialog.py",
     "importer/pending.py",
 )
 

@@ -10,7 +10,6 @@ controls, the Files tab, Run itself and the commit step; this plan only enables 
 import dataclasses
 import hashlib
 import html
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,10 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..importer.commit_plan import CommitPlan
-from ..importer.commit_step import (
-    CommitProbe, changed_diff, combined_view, pre_import_diff, probe_commit, recheck_commit, run_commit, switch_to_main,
-)
+from ..importer.commit_step import changed_diff, pre_import_diff, probe_commit, recheck_commit, run_commit, switch_to_main
 from ..importer.content import ContentText, MAX_READ, binary_text, cap_lines, decode_text, diff_text, sha256_file
 from ..importer.footprint_index import build_index
 from ..importer.form import FIELD_LABELS, TEXT_LABELS, library_badge
@@ -66,6 +62,7 @@ from ..library_scanner import ConfirmAnswer
 from ..models import Issue, Severity
 from ..settings import migration_draft_file
 from . import notify
+from .commit_host import CommitStepHost
 from .commit_panel import CommitPanel
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
@@ -319,194 +316,6 @@ class _LoadOutcome:
     loaded: "LoadedDraft | Issue"
 
 
-class _CommitStepHost:
-    """The import dialog's commit glue (import_dialog.py lines 3196-3450), copied almost verbatim: a
-    generation-cancelled probe, Check again, commit, switch to main, and the amber-file diff views.
-
-    Known debt (RESEARCH F-10): this duplicates import_dialog.py's own commit-step methods rather than
-    factoring them into one shared base; extracting that base would touch import_dialog.py, outside this
-    plan's isolation boundary. A future plan should fold the two implementations together.
-    """
-
-    def __init__(self, dialog: "MigrationDialog", panel: CommitPanel, core: "MigrationCore", kicad_fp_dir, spawn):
-        self._dialog = dialog
-        self._panel = panel
-        self._core = core
-        self._kicad_fp_dir = kicad_fp_dir
-        self._spawn = spawn
-        self._plan: CommitPlan | None = None
-        self._probe: CommitProbe | None = None
-        self._probe_worker: TaskWorker | None = None
-        self._git_worker: TaskWorker | None = None
-        self._probe_cancels: list[threading.Event] = []
-        self._closing = False
-
-        panel.commit_requested.connect(self._on_commit_requested)
-        panel.switch_requested.connect(self._on_switch_requested)
-        panel.file_activated.connect(self._on_file_activated)
-        panel.check_again_requested.connect(self._on_check_again)
-        panel.open_check_requested.connect(self._on_open_check_requested)
-
-    def is_committing(self) -> bool:
-        return self._git_worker is not None
-
-    def start(self, plan: CommitPlan):
-        self._plan = plan
-        self._panel.show_plan(plan)
-        self._start_probe()
-
-    def shutdown(self):
-        """Stop any running probe/check (never a commit itself) when the Result view is torn down."""
-        self._closing = True
-        for event in self._probe_cancels:
-            event.set()
-
-    def _begin_probe_generation(self) -> threading.Event:
-        for older in self._probe_cancels:
-            older.set()
-        event = threading.Event()
-        self._probe_cancels = [event]
-        self._probe = None
-        return event
-
-    def _start_probe(self, *, reprobe: bool = False):
-        if self._closing or self._plan is None:
-            return
-        event = self._begin_probe_generation()
-        if reprobe:
-            self._panel.begin_reprobe()
-        core, fp_dir, plan = self._core, self._kicad_fp_dir, self._plan
-
-        def task(progress):
-            return core.probe_commit(plan, kicad_fp_dir=fp_dir, cancelled=event.is_set)
-
-        worker = self._spawn(task)
-        self._probe_worker = worker
-        worker.result.connect(lambda probe, w=worker: self._on_probe_done(w, probe))
-        worker.start()
-
-    def _on_probe_done(self, worker: TaskWorker, probe: CommitProbe):
-        if worker is not self._probe_worker:
-            return
-        self._probe_worker = None
-        if self._closing:
-            return
-        self._probe = probe
-        self._panel.apply_probe(probe)
-        if probe.issues:
-            self._dialog.issues_logged.emit(list(probe.issues))
-
-    def _on_check_again(self):
-        if self._git_worker is not None or self._probe_worker is not None or self._closing or self._plan is None:
-            return
-        event = self._begin_probe_generation()
-        self._panel.begin_reprobe()
-        core, fp_dir, plan = self._core, self._kicad_fp_dir, self._plan
-
-        def task(progress):
-            return core.recheck_commit(plan, kicad_fp_dir=fp_dir, cancelled=event.is_set)
-
-        worker = self._spawn(task)
-        self._probe_worker = worker
-        worker.result.connect(lambda result, w=worker: self._on_recheck_done(w, result))
-        worker.start()
-
-    def _on_recheck_done(self, worker: TaskWorker, result):
-        if worker is not self._probe_worker:
-            return
-        self._probe_worker = None
-        if self._closing:
-            return
-        new_plan, probe = result
-        self._plan = new_plan
-        self._panel.begin_reprobe(new_plan)
-        self._probe = probe
-        self._panel.apply_probe(probe)
-        if probe.issues:
-            self._dialog.issues_logged.emit(list(probe.issues))
-
-    def _on_switch_requested(self):
-        if self._git_worker is not None or self._probe_worker is not None or self._closing or self._plan is None:
-            return
-        core, plan = self._core, self._plan
-        self._panel.set_switching()
-        worker = self._spawn(lambda progress: core.switch_to_main(plan))
-        self._git_worker = worker
-        worker.result.connect(lambda outcome, w=worker: self._on_switch_done(w, outcome))
-        worker.start()
-
-    def _on_switch_done(self, worker: TaskWorker, outcome):
-        if self._git_worker is worker:
-            self._git_worker = None
-        if self._closing:
-            return
-        self._dialog.issues_logged.emit(list(outcome.issues))
-        if outcome.ok:
-            self._start_probe(reprobe=True)
-            return
-        texts = [i.text for i in outcome.issues if i.severity is Severity.ERROR] or [i.text for i in outcome.issues]
-        shown = texts[0] if texts else "git could not switch Custom to main"
-        self._panel.show_switch_failed(shown)
-        self._dialog._notify("Commit", [shown], "error")
-
-    def _on_commit_requested(self, message: str, bump_parent: bool):
-        if self._git_worker is not None or self._probe_worker is not None or self._closing or self._plan is None:
-            return
-        probe = self._probe
-        if probe is None:
-            return
-        core, fp_dir, plan = self._core, self._kicad_fp_dir, self._plan
-        self._panel.set_committing()
-        worker = self._spawn(
-            lambda progress, br=probe.branch: core.run_commit(
-                plan, message, bump_parent, expected_branch=br, progress=progress, kicad_fp_dir=fp_dir,
-            )
-        )
-        self._git_worker = worker
-        worker.progress.connect(self._on_commit_progress)
-        worker.result.connect(lambda outcome, w=worker: self._on_commit_done(w, outcome))
-        worker.start()
-
-    def _on_commit_progress(self, message: str, current: int, total: int):
-        if self.is_committing():
-            self._panel.set_step(message)
-
-    def _on_commit_done(self, worker: TaskWorker, outcome):
-        if self._git_worker is worker:
-            self._git_worker = None
-        if self._closing:
-            return
-        self._panel.show_outcome(outcome)
-        if outcome.issues:
-            self._dialog.issues_logged.emit(list(outcome.issues))
-        if not self._panel.committed():
-            self._start_probe(reprobe=True)
-            problems = [i for i in outcome.issues if i.severity in (Severity.ERROR, Severity.WARNING)]
-            if problems:
-                self._dialog._notify("Commit", [i.text for i in problems], notify.level_for(problems))
-
-    def _on_file_activated(self, rel: str):
-        cplan, probe = self._plan, self._probe
-        if cplan is None or self._closing:
-            return
-        core = self._core
-        cfile = next((f for f in cplan.files if f.rel == rel), None)
-        stale = probe.stale if probe is not None else ()
-        marked = cfile is not None and bool(cfile.note or cfile.display in stale)
-        dirty = probe is not None and rel in probe.dirty_before
-        if marked and dirty:
-            self._dialog._run_content(
-                lambda cp=cplan, r=rel: combined_view(core.changed_diff(cp, r), core.pre_import_diff(cp, r))
-            )
-        elif marked:
-            self._dialog._run_content(lambda cp=cplan, r=rel: core.changed_diff(cp, r))
-        else:
-            self._dialog._run_content(lambda cp=cplan, r=rel: core.pre_import_diff(cp, r))
-
-    def _on_open_check_requested(self, rel_path: str, name: str):
-        self._dialog.atomic_check_requested.emit(rel_path, name)
-
-
 class MigrationDialog(QDialog):
     """Window-modal migration window (it blocks the main window, so the Result view shows and changes the
     Destination itself). Opens to a refusal page or the grouped, gated part list (D-15, D-25)."""
@@ -554,7 +363,7 @@ class MigrationDialog(QDialog):
         self._running = False
         self._run_worker: TaskWorker | None = None
         self._result_plan: MigrationPlan | None = None
-        self._commit_host: "_CommitStepHost | None" = None
+        self._commit_host: CommitStepHost | None = None
         self._commit_panel: CommitPanel | None = None
 
         self._rebuild_timer = QTimer(self)
@@ -1892,7 +1701,13 @@ class MigrationDialog(QDialog):
         panel = CommitPanel()
         self._commit_panel = panel
         self._commit_panel_host.layout().addWidget(panel)
-        host = _CommitStepHost(self, panel, self._core, self._kicad_fp_dir, self._spawn)
+        host = CommitStepHost(
+            panel, self._core, self._kicad_fp_dir, self._spawn,
+            log=lambda issues: self.issues_logged.emit(issues),
+            run_content=lambda build: self._run_content(build),
+            open_check=lambda rel_path, name: self.atomic_check_requested.emit(rel_path, name),
+            notify=lambda title, lines, level: self._notify(title, lines, level),
+        )
         self._commit_host = host
         host.start(cplan)
 
