@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QPushButton, QSizePolicy
 
+from kicad_lib_manager import gittexts
+from kicad_lib_manager.importer import commit_step
 from kicad_lib_manager.importer.commit_gate import AtomicFailure, BrokenLink, GateResult, refusal_summary
 from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe, SwitchOutcome
 from kicad_lib_manager.importer.content import ContentText
@@ -986,3 +988,405 @@ def test_a_probe_that_crashes_is_commit_unavailable_in_the_strip(qtbot, make_dia
         "Open Git > Commit Changes... again to see what is still waiting."
     )
     assert dialogs.calls == [] and not dialog._commit_button.isEnabled()
+
+
+# -- every state of the window (UI-SPEC section 3, the States table) -------------------------------------------
+
+
+def state_probe(state: str, reason: str = "", **fields) -> CommitProbe:
+    return CommitProbe(state=state, reason=reason, branch=fields.pop("branch", "main"), head="abc1234def", parent_mode="none", **fields)
+
+
+def test_state_probing_says_so_and_the_ticks_stay_usable(qtbot, make_dialog, tmp_path):
+    release = threading.Event()
+    script = Script([two_parts(tmp_path)], probe_for=lambda plan: (release.wait(10), ready_probe())[1])
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._tree.topLevelItemCount() == 3, timeout=10000)
+    assert dialog._panel.state() == "probing"
+    strip = dialog._panel._strip
+    assert strip.text() == "Checking Custom and the parent repo..." and strip.isVisibleTo(dialog)
+    assert theme.MUTED in strip.styleSheet() and theme.AMBER_TINT not in strip.styleSheet()
+    assert not dialog._commit_button.isEnabled() and dialog._commit_button.text() == "Commit"
+    item = dialog._tree.topLevelItem(0)
+    assert item.flags() & Qt.ItemFlag.ItemIsUserCheckable and dialog._select_all.isEnabled()  # a click starts the check again
+    item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert dialog.ticked_parts() == ["MCP1703T-1202E_CB"] and dialog._panel.state() == "probing"
+    release.set()
+    wait_ready(qtbot, dialog)
+
+
+def test_state_ready_has_no_strip_and_commit_needs_something_ticked_and_a_message(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    assert not dialog._panel._strip.isVisibleTo(dialog)
+    assert dialog._commit_button.isEnabled() and dialog._commit_button.text() == "Commit"
+    assert not dialog._panel._gate_lines.isVisibleTo(dialog)
+    assert not dialog._panel._open_check_button.isVisibleTo(dialog) and not dialog._panel._check_again_button.isVisibleTo(dialog)
+
+
+def test_state_offer_switch_offers_the_switch_and_a_failed_switch_is_the_strip_and_the_log(qtbot, make_dialog, tmp_path, dialogs):
+    reason = "Custom is not on a branch: it is on the old commit 3f9a2c1, which is part of main. main is 2 commits ahead."
+    probe = state_probe("offer_switch", reason, branch=None, detached=True)
+    script = Script([two_parts(tmp_path)], probe=probe)
+    failed = f"{gittexts.SWITCH_FAILED}\nfatal: a file would be overwritten"
+    script.switch_outcome = SwitchOutcome(False, (Issue(Severity.ERROR, "commit.switch_failed", failed),), "fatal: a file would be overwritten")
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=10000)
+    panel = dialog._panel
+    assert panel._strip.text() == f"⚠ {reason} Switch to main before committing."
+    assert panel._switch_button.isVisibleTo(dialog) and panel._switch_button.isEnabled() and panel._switch_button.text() == "Switch to main"
+    assert not dialog._commit_button.isEnabled()
+    assert dialog._tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable  # the tree stays live
+    qtbot.mouseClick(panel._switch_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: panel.outcome_lines() != [], timeout=10000)
+    assert panel.outcome_lines() == [f"✖ {gittexts.SWITCH_FAILED}"] and panel.state() == "offer_switch"
+    assert failed in [issue.text for issue in dialog.logged]
+    assert dialogs.calls == [] and len(script.switches) == 1 and not dialog.is_committing()
+
+
+def test_state_offer_switch_goes_to_ready_after_the_switch(qtbot, make_dialog, tmp_path):
+    switched = []
+    reason = "Custom is not on a branch: it is on the old commit 3f9a2c1, which is part of main. main is 2 commits ahead."
+
+    def probe_for(plan):
+        return ready_probe() if switched else state_probe("offer_switch", reason, branch=None, detached=True)
+
+    script = Script([two_parts(tmp_path)], probe_for=probe_for)
+    script.switch_outcome = SwitchOutcome(True, (Issue(Severity.SUCCESS, "commit.switched", "Switched Custom to main"),))
+    script.switch_to_main = lambda plan: (switched.append(plan), script.switch_outcome)[1]
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=10000)
+    qtbot.mouseClick(dialog._panel._switch_button, Qt.MouseButton.LeftButton)
+    wait_ready(qtbot, dialog)
+    assert switched and dialog._commit_button.isEnabled()
+
+
+@pytest.mark.parametrize("state, strip", [
+    ("unavailable", "⚠ Commit unavailable: An earlier Git step was not finished in Custom. Finish or cancel it with a Git tool outside this app, then try again."),
+    ("refused", "⚠ Commit refused: Custom is not on a branch. Switch it to main with a Git tool outside this app, then try again."),
+])
+def test_states_unavailable_and_refused_lock_the_ticks_and_keep_commit_off(qtbot, make_dialog, tmp_path, state, strip):
+    reason = strip.split(": ", 1)[1]
+    dialog = make_dialog(Script([two_parts(tmp_path)], probe=state_probe(state, reason)))
+    qtbot.waitUntil(lambda: dialog._panel.state() == state, timeout=10000)
+    assert dialog._panel._strip.text() == strip and not dialog._commit_button.isEnabled()
+    assert not (dialog._tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    assert not dialog._select_all.isEnabled() and not dialog._deselect_all.isEnabled()
+    assert dialog._tree.topLevelItemCount() == 3  # the tree stays: it still scrolls, expands and selects
+
+
+def test_state_no_identity_is_the_contract_sentence_with_two_buttons(qtbot, make_dialog, tmp_path, dialogs):
+    probe = state_probe("no_identity", gittexts.IDENTITY_UNKNOWN, issues=(Issue(Severity.WARNING, "commit.no_identity", gittexts.IDENTITY_UNKNOWN),))
+    dialog = make_dialog(Script([two_parts(tmp_path)], probe=probe))
+    qtbot.waitUntil(lambda: dialog._panel.state() == "no_identity", timeout=10000)
+    panel = dialog._panel
+    assert panel._strip.text() == f"⚠ {gittexts.IDENTITY_UNKNOWN}"
+    assert panel._check_again_button.isVisibleTo(dialog) and not dialog._commit_button.isEnabled()
+    assert dialog._tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable
+    assert gittexts.IDENTITY_UNKNOWN in [issue.text for issue in dialog.logged] and dialogs.calls == []
+
+
+def test_state_committing_shows_the_step_the_bar_and_the_note_and_locks_the_ticks(qtbot, make_dialog, tmp_path):
+    script = Script([two_parts(tmp_path)])
+    script.block = threading.Event()
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: script.entered.is_set(), timeout=10000)
+    panel = dialog._panel
+    assert panel._step.text() == "Committing..." and panel._step_row.isVisibleTo(dialog)
+    assert panel._progress.minimum() == 0 and panel._progress.maximum() == 0  # the indeterminate bar
+    assert dialog._committing_note.text() == "Committing cannot be stopped halfway." and dialog._committing_note.isVisibleTo(dialog)
+    assert not dialog._select_all.isEnabled() and not dialog._write_again.isEnabled()
+    assert not (dialog._tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    script.block.set()
+    qtbot.waitUntil(lambda: not dialog.is_committing(), timeout=10000)
+
+
+def test_state_done_names_what_was_committed_after_the_existing_line_and_before_the_parent_lines(qtbot, make_dialog, tmp_path):
+    five = changes_of(tmp_path, [part(tmp_path, AMP, name) for name in ("A", "B", "C", "D", "E")], others=())
+    outcome = CommitOutcome(
+        custom_commit="abc1234", custom_branch="main",
+        issues=(
+            Issue(Severity.SUCCESS, "commit.custom_done", "Committed abc1234 on main in Custom"),
+            Issue(Severity.SUCCESS, "commit.parent_done", "Committed 9f8e7d6 on main in the parent repository"),
+        ),
+    )
+    dialog = make_dialog(Script([five, changes_of(tmp_path, [], others=())], outcome=outcome))
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog._stack.currentIndex() == 1, timeout=10000)
+    assert dialog._panel.outcome_lines() == [
+        "✓ Committed abc1234 on main in Custom",
+        "Committed: A, B, C and 2 more (11 files).",
+        "✓ Committed 9f8e7d6 on main in the parent repository",
+    ]
+    # nothing is left: the (hidden) button says so, and Close takes the focus
+    assert dialog._commit_button.text() == "Committed"
+    assert dialog.focusWidget() is dialog._close_button
+
+
+def test_state_failed_is_a_commit_that_was_made_with_a_problem_afterwards(qtbot, make_dialog, tmp_path, dialogs):
+    problem = "Committed abc1234 in Custom, but Git reported a problem afterwards (exit code 1). Open Git > History... to check that the commit is there."
+    outcome = CommitOutcome(custom_commit="abc1234", custom_branch="main", issues=(Issue(Severity.ERROR, "commit.custom_unfinished", problem),))
+    script = Script([two_parts(tmp_path), changes_of(tmp_path, [part(tmp_path, REG, "MCP1703T-1202E_CB")])], outcome=outcome)
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    seen = []
+    dialog.committed.connect(lambda out: seen.append((dialog._panel.state(), dialog._commit_button.text())))
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(seen), timeout=10000)
+    assert seen == [("failed", "Committed in Custom only")]  # the panel's own state and text, as the commit ended
+    assert dialog._panel.outcome_lines() == [f"✖ {problem}", "Committed: LM324N, MCP1703T-1202E_CB, the other files (8 files)."]
+    assert problem in [issue.text for issue in dialog.logged] and dialogs.calls == []
+    qtbot.waitUntil(lambda: [p.name for p in dialog._changes.parts] == ["MCP1703T-1202E_CB"], timeout=10000)  # the tree was read again
+
+
+def test_committed_is_emitted_once_per_commit_that_was_made(qtbot, make_dialog, tmp_path):
+    script = Script([two_parts(tmp_path), changes_of(tmp_path, [part(tmp_path, REG, "MCP1703T-1202E_CB")]), changes_of(tmp_path, [], others=())])
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    heard = []
+    dialog.committed.connect(heard.append)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(dialog._changes.parts) == 1, timeout=10000)
+    wait_ready(qtbot, dialog)
+    assert len(heard) == 1
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog._stack.currentIndex() == 1, timeout=10000)
+    assert len(heard) == 2 and len(script.commits) == 2
+
+
+def test_a_file_changed_after_the_read_is_marked_and_refused_until_check_again(qtbot, make_dialog, tmp_path):
+    changed = {"now": True}
+    first = two_parts(tmp_path)
+    stale_display = "Custom/3DModels/LM324N.step"
+
+    def probe_for(plan):
+        if changed["now"]:
+            return state_probe("gated", commit_step.stale_text((stale_display,)), stale=(stale_display,), gate=GateResult())
+        return ready_probe()
+
+    script = Script([first], probe_for=probe_for)
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    item = dialog._items[key_of(AMP, "LM324N")]
+    row = item.child(2)
+    assert row.text(0) == f"⚠ {stale_display}  (changed since install)" and row.foreground(0).color().name().lower() == theme.AMBER.lower()
+    assert dialog._panel._strip.text() == f"⚠ Commit refused: {commit_step.stale_text((stale_display,))}"  # the existing stale text
+    assert "Untick" not in dialog._panel._strip.text() and not dialog._commit_button.isEnabled()
+    assert dialog._panel._check_again_button.isVisibleTo(dialog)
+    changed["now"] = False
+    reads = script.read_count
+    qtbot.mouseClick(dialog._panel._check_again_button, Qt.MouseButton.LeftButton)
+    wait_ready(qtbot, dialog)
+    assert script.read_count == reads + 1
+    assert dialog._items[key_of(AMP, "LM324N")].child(2).text(0) == stale_display and dialog._commit_button.isEnabled()
+
+
+def test_check_again_keeps_the_ticks_and_the_message_the_user_typed(qtbot, make_dialog, tmp_path):
+    stale = ["x"]
+    script = Script([two_parts(tmp_path)], probe_for=lambda plan: (
+        state_probe("gated", "stale", stale=("Custom/3DModels/LM324N.step",), gate=GateResult()) if stale else ready_probe()))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Unchecked)
+    dialog._panel._message.setPlainText("My own words")
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    stale.clear()
+    qtbot.mouseClick(dialog._panel._check_again_button, Qt.MouseButton.LeftButton)
+    wait_ready(qtbot, dialog)
+    assert dialog.ticked_parts() == ["LM324N"] and dialog._panel.message() == "My own words"
+    assert dialog._write_again.isVisibleTo(dialog)
+
+
+# -- long names, markup and many rows (backstops) ---------------------------------------------------------------
+
+
+def test_long_names_elide_never_widen_the_window_and_markup_is_shown_as_typed(qtbot, make_dialog, tmp_path):
+    name = "A&B <b>bold</b> " + "n" * 140
+    library = "Atomic_" + "L" * 150
+    long_rel = "Footprints/Atomic_Footprints.pretty/" + "f" * 150 + ".kicad_mod"
+    sym = f"Symbols/{library}.kicad_sym"
+    files = (pfile(tmp_path, sym, "symbol_lib"), pfile(tmp_path, long_rel, "footprint"), pfile(tmp_path, "3DModels/" + "m" * 150 + ".step", "model"))
+    first = PendingPart(library, sym, name, "added", files)
+    second = PendingPart(library, sym, name + "2", "added", (files[0],))
+    other = part(tmp_path, REG, "MCP")
+    reason = "R" * 150
+    gate = GateResult(blocking=(AtomicFailure(library, f"Custom/{sym}", name, "description", reason),))
+    script = Script(
+        [changes_of(tmp_path, [first, second, other])],
+        probe_for=lambda plan: gated(gate) if sym in {f.rel for f in plan.files} else ready_probe(),
+    )
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    qtbot.wait(100)
+    tree = dialog._tree
+    item = dialog._items[first.key]
+    # shown as typed, in full as the tooltip, elided in the middle
+    assert item.text(0) == name and item.text(1) == library and item.toolTip(0) == name and item.toolTip(1) == library
+    assert tree.textElideMode() == Qt.TextElideMode.ElideMiddle
+    assert item.child(0).toolTip(0) == reason and item.child(0).text(0) == f"⚠ {reason}"
+    file_row = next(item.child(i) for i in range(item.childCount()) if item.child(i).data(0, Qt.ItemDataRole.UserRole + 2) == long_rel)
+    assert file_row.toolTip(0) == f"Custom/{long_rel}"
+    # no horizontal scroll bar, and the window keeps its size and its minimum
+    assert tree.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff and not tree.horizontalScrollBar().isVisible()
+    assert (dialog.width(), dialog.height()) == (900, 640)
+    assert dialog.layout().minimumSize().width() <= dialog.minimumWidth()
+    assert dialog._commit_button.geometry().right() <= dialog.rect().right()
+    for label in (dialog._summary, dialog._tie_label, dialog._other_label, dialog._old_label, dialog._panel._strip):
+        assert label.textFormat() == Qt.TextFormat.PlainText and label.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Ignored
+    assert name in dialog._tie_label.text()
+    # the outcome names it too, as typed
+    dialog._items[first.key].setCheckState(0, Qt.CheckState.Unchecked)  # the tied pair goes: nothing refuses the rest
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: len(dialog._panel.outcome_lines()) >= 2, timeout=10000)
+    assert dialog._panel.outcome_lines()[1] == "Committed: MCP, the other files (5 files)."
+    assert all(label.textFormat() == Qt.TextFormat.PlainText for label in dialog._panel._outcome_labels)
+
+
+def big_part(tmp_path: Path, number: int) -> PendingPart:
+    library, name = f"Atomic_Library_{number:03d}", f"PART-{number:03d}"
+    sym = f"Symbols/{library}.kicad_sym"
+    files = (
+        pfile(tmp_path, sym, "symbol_lib"),
+        pfile(tmp_path, f"Footprints/Atomic_Footprints.pretty/{name}.kicad_mod", "footprint"),
+        pfile(tmp_path, f"3DModels/{name}.step", "model"),
+        pfile(tmp_path, f"Footprints/Atomic_Footprints.pretty/{name}_ALT.kicad_mod", "footprint"),
+        pfile(tmp_path, f"3DModels/{name}_ALT.step", "model"),
+    )
+    return PendingPart(library, sym, name, "added", files)
+
+
+def test_200_parts_and_1000_files_open_fast_scroll_on_their_own_and_keep_commit_in_view(qtbot, make_dialog, tmp_path):
+    import time
+
+    changes = changes_of(tmp_path, [big_part(tmp_path, number) for number in range(200)])
+    script = Script([changes])
+    started = time.perf_counter()
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._tree.topLevelItemCount() == 201, timeout=10000)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, f"the window took {elapsed:.2f} s to list 200 parts and 1000 files"
+    wait_ready(qtbot, dialog)
+    tree = dialog._tree
+    for item in dialog._items.values():
+        item.setExpanded(True)  # every one of the 1000 file rows is on the tree
+    assert sum(item.childCount() for item in dialog._items.values()) == 1000
+    assert tree.verticalScrollBar().maximum() > 0 and tree.verticalScrollBar().isVisible()  # the tree scrolls on its own
+    assert not tree.horizontalScrollBar().isVisible()
+    assert (dialog.width(), dialog.height()) == (900, 640)  # the rows did not make the window taller
+    commit = dialog._commit_button
+    assert commit.isVisibleTo(dialog) and dialog.rect().contains(commit.geometry())
+    assert commit.mapTo(dialog, commit.rect().bottomRight()).y() <= dialog.height()
+    # a tick change on that many rows is answered at once
+    started = time.perf_counter()
+    dialog._items[next(iter(dialog._items))].setCheckState(0, Qt.CheckState.Unchecked)
+    assert time.perf_counter() - started < 0.5
+    assert dialog._summary.text() == "Will commit 199 parts and the other files (997 files)."
+
+
+# -- the two prohibitions of the plan --------------------------------------------------------------------------
+
+
+def test_no_part_is_hidden_or_preselected_away_and_the_commit_holds_what_is_ticked(qtbot, make_dialog, tmp_path):
+    parts = [part(tmp_path, AMP, "A", "added"), part(tmp_path, REG, "B", "changed"), part(tmp_path, "Atomic_Connector", "C", "removed")]
+    changes = changes_of(tmp_path, parts)
+    script = Script([changes])
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    shown = [dialog._tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) for i in range(dialog._tree.topLevelItemCount())]
+    assert shown[:3] == [item.key for item in parts] and len(shown) == 4  # every part and the group is a row, none hidden
+    assert all(dialog._tree.topLevelItem(i).checkState(0) == Qt.CheckState.Checked for i in range(4))  # all ticked, none ticked away
+    dialog._items[parts[1].key].setCheckState(0, Qt.CheckState.Unchecked)
+    dialog._items[parts[1].key].setCheckState(0, Qt.CheckState.Checked)
+    dialog._items[parts[0].key].setCheckState(0, Qt.CheckState.Unchecked)
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(script.commits), timeout=10000)
+    plan = script.commits[0][0]
+    ticked_rows = {parts[1].key, parts[2].key}
+    wanted = {f.rel for item in parts if item.key in ticked_rows for f in item.files} | {f.rel for f in changes.other_files}
+    assert {f.rel for f in plan.files} == wanted  # exactly the rows that were ticked at the click
+    assert not {f.rel for f in parts[0].files} & {f.rel for f in plan.files}
+
+
+def test_a_failing_part_cannot_be_committed_by_any_order_of_ticks_edits_or_checks(qtbot, make_dialog, tmp_path):
+    script = failing_script(tmp_path, (REG, "MCP1703T-1202E_CB"))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    bad = lambda: dialog._items[key_of(REG, "MCP1703T-1202E_CB")]  # a read builds the rows again
+
+    def press_commit():
+        qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+        qtbot.keyClick(dialog._commit_button, Qt.Key.Key_Space)
+        qtbot.keyClick(dialog._panel._message, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        qtbot.wait(30)
+        assert script.commits == []
+
+    press_commit()  # refused, nothing ticked away
+    dialog._panel._message.setPlainText("My own words")  # an edit does not clear the refusal
+    press_commit()
+    qtbot.mouseClick(dialog._panel._check_again_button, Qt.MouseButton.LeftButton)  # nor does a check
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    press_commit()
+    qtbot.mouseClick(dialog._deselect_all, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(dialog._select_all, Qt.MouseButton.LeftButton)  # all ticked again, the failing part with them
+    press_commit()
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    # the part unticked: Commit is on after the new probe; ticked again it is off at once, before any probe answers
+    bad().setCheckState(0, Qt.CheckState.Unchecked)
+    wait_ready(qtbot, dialog)
+    bad().setCheckState(0, Qt.CheckState.Checked)
+    assert not dialog._commit_button.isEnabled() and dialog._panel.state() == "probing"
+    press_commit()
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    press_commit()
+    # only unticked can it be committed, and then without the failing part's files
+    bad().setCheckState(0, Qt.CheckState.Unchecked)
+    wait_ready(qtbot, dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(script.commits), timeout=10000)
+    sent = {f.rel for f in script.commits[0][0].files}
+    assert sent.isdisjoint({f.rel for f in part(tmp_path, REG, "MCP1703T-1202E_CB").files})
+    assert sent >= {f.rel for f in part(tmp_path, AMP, "LM324N").files}
+
+
+# -- Open Check Atomic Parts... on the first failing part -------------------------------------------------------
+
+
+def test_open_check_atomic_parts_opens_on_the_first_failing_part_and_its_fixes_read_everything_again(qtbot, make_dialog, tmp_path, monkeypatch):
+    from PySide6.QtCore import Signal
+    from PySide6.QtWidgets import QDialog
+
+    from kicad_lib_manager.widgets import commit_changes_dialog
+
+    class FakeCheck(QDialog):
+        issues_logged = Signal(list)
+        applied = Signal(list)
+        made: list = []
+
+        def __init__(self, scan, root, *, focus, backup_root, parent):
+            super().__init__(parent)
+            self.focus = focus
+            FakeCheck.made.append(self)
+
+    monkeypatch.setattr(commit_changes_dialog, "AtomicCheckDialog", FakeCheck)
+    script = failing_script(tmp_path, (REG, "MCP1703T-1202E_CB"))
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
+    fixed = []
+    dialog.atomic_fixes_applied.connect(fixed.append)
+    button = dialog._panel._open_check_button
+    assert button.text() == "Open Check Atomic Parts…" and button.isVisibleTo(dialog)
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)  # a second press brings the open one forward
+    assert len(FakeCheck.made) == 1
+    assert FakeCheck.made[0].focus == (f"Custom/Symbols/{REG}.kicad_sym", "MCP1703T-1202E_CB")
+    reads = script.read_count
+    note = Issue(Severity.INFO, "atomic.fixed", "Fixed 1 part")
+    FakeCheck.made[0].applied.emit([note])
+    qtbot.waitUntil(lambda: script.read_count == reads + 1, timeout=10000)  # what waits is read again, nothing is committed
+    assert fixed == [[note]] and script.commits == []
+    FakeCheck.made[0].close()

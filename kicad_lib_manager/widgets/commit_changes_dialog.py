@@ -923,7 +923,7 @@ class CommitChangesDialog(QDialog):
             return outcome
         line = Issue(Severity.INFO, "commit.pending_done", committed_line(note[0], note[1], note[2]))
         issues = list(outcome.issues)
-        at = next((i + 1 for i, issue in enumerate(issues) if issue.severity is Severity.SUCCESS), 0)
+        at = next((i + 1 for i, issue in enumerate(issues) if issue.severity is Severity.SUCCESS), min(1, len(issues)))
         issues.insert(at, line)
         return dataclasses.replace(outcome, issues=tuple(issues))
 
