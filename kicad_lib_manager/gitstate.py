@@ -26,6 +26,7 @@ LOCAL_MIN_GIT = gitops.MIN_GIT_VERSION
 NET_MIN_GIT = (2, 32)
 
 COMMIT_CHANGES = "commit_changes"
+HISTORY = "history"
 GIT_IDENTITY = "git_identity"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
@@ -35,6 +36,7 @@ BUSY_MIGRATION = "Close the migration window first."
 BUSY_CATALOG = "Wait for the library catalog to finish."
 
 COMMIT_ITEM_TEXT = "&Commit Changes..."
+HISTORY_ITEM_TEXT = "&History..."
 IDENTITY_ITEM_TEXT = "Git &Name and Email..."
 BUTTON_TEXT = "Commit Changes"
 
@@ -55,6 +57,9 @@ NOTHING_TO_COMMIT_TIP = "Nothing to commit: every file in Custom is already comm
 PARTS_TIP = "{count} in Custom {verb} not committed. Review them and commit the ones you want (Ctrl+Shift+C)."
 OTHER_FILES_TIP = "Files in Custom are not committed. Review them and commit them (Ctrl+Shift+C)."
 NOT_KNOWN_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
+
+# The tip of an enabled History item
+HISTORY_TIP = "Look at the commits of Custom. Nothing can be changed there."
 
 # The tip of an enabled Git Name and Email item
 IDENTITY_TIP = "See and set the name and email Git puts on your commits."
@@ -154,6 +159,14 @@ def commit_changes_state(state: GitState | None, busy: str | None = None) -> Ite
     return ItemState(COMMIT_ITEM_TEXT, True, _commit_tip(state))
 
 
+def history_state(state: GitState | None) -> ItemState:
+    """Git > History...: rules 1 to 3 only. It reads the commits of Custom and writes nothing, so no busy rule."""
+    refusal = _first_failing(state, LOCAL_MIN_GIT)
+    if refusal is not None:
+        return ItemState(HISTORY_ITEM_TEXT, False, refusal)
+    return ItemState(HISTORY_ITEM_TEXT, True, HISTORY_TIP)
+
+
 def git_identity_state(state: GitState | None) -> ItemState:
     """Git > Git Name and Email...: rules 1 to 3 only. It reads and writes settings, never files of Custom, so no busy rule."""
     refusal = _first_failing(state, LOCAL_MIN_GIT)
@@ -168,7 +181,11 @@ def menu_states(state: GitState | None, *, busy: str | None = None) -> dict[str,
     busy is one of the four sentences BUSY_SCAN, BUSY_IMPORT, BUSY_MIGRATION or BUSY_CATALOG (rules 4 to 7), the first
     that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table.
     """
-    return {COMMIT_CHANGES: commit_changes_state(state, busy), GIT_IDENTITY: git_identity_state(state)}
+    return {
+        COMMIT_CHANGES: commit_changes_state(state, busy),
+        HISTORY: history_state(state),
+        GIT_IDENTITY: git_identity_state(state),
+    }
 
 
 def commit_button_shown(state: GitState | None) -> bool:

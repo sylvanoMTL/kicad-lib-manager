@@ -76,6 +76,7 @@ from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
 from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
+from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
@@ -124,6 +125,8 @@ MIGRATION_CORE: MigrationCore | None = None
 COMMIT_CHANGES_CORE: CommitChangesCore | None = None
 # None means the real Git Name and Email functions (they read and write Git's settings); tests pass fakes
 IDENTITY_CORE: IdentityCore | None = None
+# None means the real History reads (git log and diff-tree of Custom); tests pass fakes
+HISTORY_CORE: HistoryCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
 
@@ -610,6 +613,7 @@ class MainWindow(QMainWindow):
         self._migration_dialog: MigrationDialog | None = None
         self._commit_changes_dialog: CommitChangesDialog | None = None
         self._git_identity_dialog: GitIdentityDialog | None = None
+        self._history_dialog: HistoryDialog | None = None
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -879,6 +883,12 @@ class MainWindow(QMainWindow):
         self._act_commit_changes.triggered.connect(lambda: self._open_commit_changes())
         git_menu.addAction(self._act_commit_changes)
         git_menu.addSeparator()
+        # History reads the commits of Custom and writes nothing: rules 1 to 3 only, no busy rule, no shortcut
+        self._act_history = QAction(gitstate.HISTORY_ITEM_TEXT, self)
+        self._act_history.setToolTip(gitstate.HISTORY_TIP)
+        self._act_history.setStatusTip(gitstate.HISTORY_TIP)
+        self._act_history.triggered.connect(lambda: self._open_history())
+        git_menu.addAction(self._act_history)
         # Git Name and Email follows rules 1 to 3 only (it reads and writes settings, never files of Custom); no shortcut
         self._act_git_identity = QAction(gitstate.IDENTITY_ITEM_TEXT, self)
         self._act_git_identity.setToolTip(gitstate.IDENTITY_TIP)
@@ -2966,6 +2976,23 @@ class MainWindow(QMainWindow):
         self._git_identity_dialog = None
         self._refresh_git_state()  # a commit that could not be signed before may be possible now
 
+    def _open_history(self):
+        """Open the History window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason())[gitstate.HISTORY]
+        if not item.enabled:
+            return
+        if self._history_dialog is not None:
+            self._history_dialog.raise_()
+            self._history_dialog.activateWindow()
+            return
+        self._history_dialog = open_history_window(
+            self._root, self, core=HISTORY_CORE, show_guide=self.show_guide,
+            on_log=self._log_issues, on_closed=self._on_history_closed,
+        )
+
+    def _on_history_closed(self):
+        self._history_dialog = None  # it reads only: nothing in Custom changed, so no count is read again
+
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
         if self._worker is not None:
@@ -4361,6 +4388,11 @@ class MainWindow(QMainWindow):
         self._act_git_identity.setEnabled(identity.enabled)
         self._act_git_identity.setToolTip(identity.tip)
         self._act_git_identity.setStatusTip(identity.tip)
+        history = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
+        self._act_history.setText(history.text)
+        self._act_history.setEnabled(history.enabled)
+        self._act_history.setToolTip(history.tip)
+        self._act_history.setStatusTip(history.tip)
 
     def _start_release_check(self):
         """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""
@@ -4827,6 +4859,10 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             identity.reject()
+        # The History window only reads: it closes with the main window and drops its reads
+        history = self._history_dialog
+        if history is not None:
+            history.reject()
         # A migration run or commit cannot be interrupted either (MIG-01, MIG-04)
         migration = self._migration_dialog
         if migration is not None:

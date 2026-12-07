@@ -352,6 +352,82 @@ def commit_files(ctx: GitContext, repo: Path, rev: str = "HEAD") -> list[str] | 
     return [name for name in run.raw.decode("utf-8", errors="replace").split("\0") if name]
 
 
+@dataclass(frozen=True)
+class LogEntry:
+    """One commit of the history: the full id, the commit time (seconds since 1970), author name, subject and the rest of the message."""
+
+    sha: str
+    time: int
+    author: str
+    subject: str
+    body: str
+
+
+_LOG_FORMAT = "--format=%H%x1f%ct%x1f%an%x1f%s%x1f%b"  # NUL ends each commit (-z); a unit separator ends each field
+_SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # a full SHA-1 or SHA-256 id, as git itself prints it
+
+
+def commit_log(ctx: GitContext, repo: Path, limit: int = 500) -> tuple[list[LogEntry], bool] | Issue:
+    """The newest `limit` commits of HEAD in git's own order (newest first), and whether older ones exist.
+
+    One more than the limit is asked for, so `True` means there are commits beyond the ones returned. A repository
+    whose branch has no commit yet gives `([], False)`, never an error. Messages and names are read as UTF-8 (the
+    log is asked to re-encode them) with replacement characters for damaged bytes; they are returned as typed.
+    """
+    if head_commit(ctx, repo) is None:
+        if current_branch(ctx, repo) is not None:  # the branch exists and holds nothing yet
+            return [], False
+        return Issue(Severity.ERROR, "git.failed", "git could not find the current commit of this repository")
+    run = run_git(
+        ctx, repo, "log", "-n", str(limit + 1), "-z", "--no-color", "--no-show-signature", "--encoding=UTF-8", _LOG_FORMAT
+    )
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git log failed (git exit {run.returncode})\n{run.output}")
+    entries = []
+    for record in run.raw.decode("utf-8", errors="replace").split("\0"):
+        record = record.lstrip("\n")  # a log without -z would put a line break between commits; harmless to drop
+        if not record:
+            continue
+        fields = record.split("\x1f", 4)
+        if len(fields) < 5 or not _SHA_RE.fullmatch(fields[0]):
+            continue  # a field that holds a unit separator of its own: the record is not trusted
+        try:
+            when = int(fields[1])
+        except ValueError:
+            when = 0
+        entries.append(LogEntry(fields[0], when, fields[2], fields[3], fields[4].rstrip("\n")))
+    return entries[:limit], len(entries) > limit
+
+
+_STATUS_WORDS = {"A": "Added", "D": "Removed"}  # every other letter (M, T, ...) reads as Changed
+
+
+def commit_file_changes(ctx: GitContext, repo: Path, sha: str) -> list[tuple[str, str]] | None:
+    """(Added | Changed | Removed, path) for each file a commit changed, in git's path order; None when git cannot list them.
+
+    A merge commit is compared with its first parent only (`diff-tree` prints nothing for a merge by default, and with
+    -m it prints the files against every parent, so `log -m --first-parent` does the listing); a first commit lists
+    all its files; renames are shown as a removed and an added file. sha must be a full commit id such as commit_log returns.
+    """
+    if not _SHA_RE.fullmatch(sha):
+        return None
+    run = run_git(
+        ctx, repo, "log", "-n", "1", "-m", "--first-parent", "--name-status", "--no-renames", "-z", "--no-show-signature",
+        "--format=", sha, "--",
+    )
+    if not _ok(run):
+        return None
+    fields = run.raw.decode("utf-8", errors="replace").split("\0")
+    changes = []
+    for index in range(0, len(fields) - 1, 2):  # a status letter, then the path
+        letter, path = fields[index], fields[index + 1]
+        if letter and path:
+            changes.append((_STATUS_WORDS.get(letter[0], "Changed"), path))
+    return changes
+
+
 def status_entries(ctx: GitContext, repo: Path) -> list[str] | Issue:
     """The path of every changed or untracked file (`status --porcelain=v1 -z -uall`), each counted once.
 

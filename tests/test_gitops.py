@@ -568,3 +568,113 @@ def test_status_changes_starts_one_process_whatever_the_number_of_files():
     runner, calls = _recorder(stdout=b"".join(b"?? f%d.txt\0" % n for n in range(500)))
     entries = gitops.status_changes(GitContext(Path("git"), runner), REPO)
     assert len(entries) == 500 and len(calls) == 1
+
+
+# -- the History reads (Phase 22, plan 12, GIT-04): fake runner, no process ---------------------------------
+
+SHA_A = "a1" * 20
+SHA_B = "b2" * 20
+SHA_C = "c3" * 20
+
+
+def _record(sha, when, author, subject, body=""):
+    return f"{sha}\x1f{when}\x1f{author}\x1f{subject}\x1f{body}".encode()
+
+
+def _log_runner(log_out=b"", *, head=True, branch=b"main\n", log_code=0):
+    """Answers rev-parse (is there a commit), symbolic-ref (which branch) and log; records every argv."""
+    calls = []
+
+    def runner(argv, **kwargs):
+        calls.append(list(argv))
+        sub = argv[6]
+        if sub == "rev-parse":
+            return subprocess.CompletedProcess(argv, 0 if head else 1, SHA_A.encode() + b"\n" if head else b"", b"")
+        if sub == "symbolic-ref":
+            return subprocess.CompletedProcess(argv, 0 if branch else 1, branch or b"", b"")
+        if sub == "log":
+            return subprocess.CompletedProcess(argv, log_code, log_out, b"")
+        raise AssertionError(f"unexpected git {sub}")
+
+    return runner, calls
+
+
+def test_commit_log_argv_asks_for_one_more_than_the_limit_in_utf8_and_reads_records():
+    out = (
+        _record(SHA_A, 1700000000, "Alex Example", "Add 2 parts", "Second paragraph\n\nImport-Source: x\n") + b"\0"
+        + _record(SHA_B, 1699990000, "Ann Example", "Add LM358N", "") + b"\0"
+    )
+    runner, calls = _log_runner(out)
+    entries, more = gitops.commit_log(GitContext(Path("git"), runner), REPO, limit=500)
+
+    log_argv = next(argv for argv in calls if argv[6] == "log")
+    assert log_argv[6:9] == ["log", "-n", "501"]
+    assert "-z" in log_argv and "--encoding=UTF-8" in log_argv and "--no-show-signature" in log_argv
+    assert more is False
+    assert [(e.sha, e.time, e.author, e.subject) for e in entries] == [
+        (SHA_A, 1700000000, "Alex Example", "Add 2 parts"),
+        (SHA_B, 1699990000, "Ann Example", "Add LM358N"),
+    ]
+    assert entries[0].body == "Second paragraph\n\nImport-Source: x"  # the trailing line break of a body is dropped
+    assert entries[1].body == ""
+
+
+def test_commit_log_says_there_are_more_only_when_one_more_than_the_limit_came_back():
+    three = b"".join(_record(sha, 1700000000, "A", "s") + b"\0" for sha in (SHA_A, SHA_B, SHA_C))
+    runner, _ = _log_runner(three)
+    entries, more = gitops.commit_log(GitContext(Path("git"), runner), REPO, limit=2)
+    assert [e.sha for e in entries] == [SHA_A, SHA_B] and more is True
+    entries, more = gitops.commit_log(GitContext(Path("git"), runner), REPO, limit=3)
+    assert len(entries) == 3 and more is False
+
+
+def test_commit_log_of_a_branch_without_commits_is_empty_and_starts_no_log():
+    runner, calls = _log_runner(head=False)
+    assert gitops.commit_log(GitContext(Path("git"), runner), REPO) == ([], False)
+    assert not [argv for argv in calls if argv[6] == "log"]
+
+
+def test_commit_log_with_no_commit_and_no_branch_is_an_issue_not_an_empty_list():
+    runner, _ = _log_runner(head=False, branch=b"")
+    result = gitops.commit_log(GitContext(Path("git"), runner), REPO)
+    assert isinstance(result, Issue) and result.code == "git.failed"
+
+
+def test_commit_log_failure_is_an_issue():
+    runner, _ = _log_runner(log_code=128)
+    result = gitops.commit_log(GitContext(Path("git"), runner), REPO)
+    assert isinstance(result, Issue) and result.code == "git.failed"
+
+
+def test_commit_log_damaged_bytes_become_replacement_characters_and_a_stray_separator_drops_only_that_record():
+    good = _record(SHA_A, 1700000000, "Ann Zz", "subject").replace(b"Zz", b"\xff\xfe")
+    stray = f"{SHA_B}\x1f1700000000\x1fAnn\x1fsub\x1fject\x1fbody".encode()  # a unit separator inside the subject
+    runner, _ = _log_runner(good + b"\0" + stray + b"\0")
+    entries, _more = gitops.commit_log(GitContext(Path("git"), runner), REPO)
+    assert [e.sha for e in entries] == [SHA_A, SHA_B]
+    assert "�" in entries[0].author
+    assert entries[1].subject == "sub"  # the fifth field takes the rest, so nothing is lost or crashes
+
+
+def test_commit_file_changes_argv_and_words():
+    out = b"A\0Symbols/a.kicad_sym\0M\0Footprints/b.kicad_mod\0D\0old.txt\0T\0link\0"
+    runner, calls = _recorder(stdout=out)
+    result = gitops.commit_file_changes(GitContext(Path("git"), runner), REPO, SHA_A)
+
+    ((argv, _),) = calls
+    assert argv[6] == "log"
+    assert {"-n", "1", "-m", "--first-parent", "--name-status", "--no-renames", "-z", "--format="} <= set(argv)
+    assert argv[-2:] == [SHA_A, "--"]  # the id is a revision and never a path
+    assert result == [("Added", "Symbols/a.kicad_sym"), ("Changed", "Footprints/b.kicad_mod"), ("Removed", "old.txt"), ("Changed", "link")]
+
+
+@pytest.mark.parametrize("text", ["HEAD", "abc", "--all", "-p", SHA_A.upper(), SHA_A + "g", ""])
+def test_commit_file_changes_takes_only_a_full_commit_id_and_starts_nothing_else(text):
+    runner, calls = _recorder()
+    assert gitops.commit_file_changes(GitContext(Path("git"), runner), REPO, text) is None
+    assert calls == []
+
+
+def test_commit_file_changes_unreadable_is_none():
+    runner, _ = _recorder(returncode=128)
+    assert gitops.commit_file_changes(GitContext(Path("git"), runner), REPO, SHA_A) is None

@@ -124,7 +124,35 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "git_identity"}
+    assert set(menu_states(state(1))) == {"commit_changes", "history", "git_identity"}
+
+
+# -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
+
+
+def history(given, busy=None):
+    return menu_states(given, busy=busy)[gitstate.HISTORY]
+
+
+def test_the_history_item_is_enabled_with_its_tip_before_any_answer_and_for_every_ready_custom():
+    expected = gitstate.ItemState("&History...", True, "Look at the commits of Custom. Nothing can be changed there.")
+    assert history(None) == expected
+    assert history(state(1)) == expected
+    assert history(state(0, 0)) == expected  # nothing to commit does not matter: the history of a clean Custom is there to read
+    assert history(GitState(True, CHECKED, True, "main", True, 0, 0)) == expected  # no commit yet: the window says so itself
+
+
+def test_the_history_item_follows_rules_1_to_3_in_order():
+    assert history(GitState(False, None, False, None, False, None, None)).tip == gitstate.GIT_MISSING_TIP
+    assert history(GitState(True, (2, 1), True, "main", False, 0, 0)).tip.startswith("This needs Git 2.25")
+    refused = history(GitState(True, CHECKED, False, None, False, 0, 0))
+    assert (refused.enabled, refused.tip) == (False, gitstate.NOT_A_REPOSITORY_TIP)
+
+
+@pytest.mark.parametrize("busy", [gitstate.BUSY_SCAN, gitstate.BUSY_IMPORT, gitstate.BUSY_MIGRATION, gitstate.BUSY_CATALOG])
+def test_the_history_item_has_no_busy_rule(busy):
+    assert history(state(1), busy).enabled
+    assert history(state(1), busy).tip == gitstate.HISTORY_TIP
 
 
 # -- Git > Git Name and Email...: rules 1 to 3 only (plan 22-10) ---------------------------------------------------

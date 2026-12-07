@@ -374,3 +374,116 @@ def test_a_disabled_identity_item_is_ignored_silently(make_window, dialogs):
     window = make_window(GitState(False, None, False, None, False, None, None))
     window._open_git_identity()
     assert window._git_identity_dialog is None and dialogs.calls == []
+
+
+# -- Git > History... (plan 22-12): rules 1 to 3 only, one window, no busy rule, no shortcut --------------------------
+
+
+def make_history_core(calls=None):
+    from pathlib import Path
+
+    from kicad_lib_manager.widgets.history_dialog import HistoryCore
+
+    return HistoryCore(
+        find_git=lambda root: gitops.GitContext(Path("git")),
+        commit_log=lambda ctx, repo, limit=500: ([], False),
+        commit_file_changes=lambda ctx, repo, sha: [],
+        current_branch=lambda ctx, repo: "main",
+    )
+
+
+@pytest.mark.parametrize("busy", ["scan", "import", "catalog"])
+def test_the_history_item_has_no_busy_rule(make_window, monkeypatch, busy):
+    window = make_window(hold_scan=busy == "scan")
+    try:
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", object())
+        if busy == "catalog":
+            monkeypatch.setattr(window, "_catalog_busy", lambda: True)
+        window._refresh_git_controls()
+        assert window._git_busy_reason() is not None
+        item = window._act_history
+        assert item.isEnabled()
+        assert item.toolTip() == item.statusTip() == "Look at the commits of Custom. Nothing can be changed there."
+    finally:
+        if busy == "scan":
+            make_window.release(window)
+        if busy == "import":
+            monkeypatch.setattr(window, "_import_dialog", None)
+
+
+@pytest.mark.parametrize(
+    ("state", "tip"),
+    [
+        (GitState(False, None, False, None, False, None, None), gitstate.GIT_MISSING_TIP),
+        (GitState(True, (2, 1), True, "main", False, 0, 0), "This needs Git 2.25 or newer; Git 2.1 was found. Update Git for Windows."),
+        (GitState(True, (2, 49, 0), False, None, False, None, None), gitstate.NOT_A_REPOSITORY_TIP),
+    ],
+)
+def test_the_history_item_follows_rules_1_to_3(make_window, state, tip):
+    window = make_window(state)
+    item = window._act_history
+    assert not item.isEnabled()
+    assert item.toolTip() == item.statusTip() == tip
+
+
+def test_the_history_item_has_no_shortcut_and_sits_between_the_separator_and_git_name_and_email(make_window):
+    from menu_helpers import menu_layout
+
+    window = make_window()
+    assert window._act_history.shortcut().isEmpty()
+    assert window._act_history.text() == "&History..."
+    git = [path for path in menu_layout(window) if path.startswith("Git > ")]
+    assert git == ["Git > Commit Changes...", "Git > ---", "Git > History...", "Git > Git Name and Email..."]
+
+
+def test_the_item_opens_one_window_and_closing_it_changes_nothing_in_the_count(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "HISTORY_CORE", make_history_core())
+    window = make_window()
+    window.show()
+    reads_before = len(make_window.guard.calls)
+    window._act_history.trigger()
+    dialog = window._history_dialog
+    assert dialog is not None and dialog.isVisible() and dialog.parent() is window
+    window._act_history.trigger()  # a second trigger raises the same window
+    assert window._history_dialog is dialog
+    qtbot.waitUntil(lambda: dialog.shown_state() == "empty", timeout=10000)
+    dialog._close_button.click()
+    assert window._history_dialog is None
+    qtbot.wait(100)
+    assert len(make_window.guard.calls) == reads_before  # it reads only: nothing in Custom changed
+
+
+def test_a_failed_history_read_is_logged_once_and_opens_no_dialog(qtbot, make_window, monkeypatch, dialogs):
+    from kicad_lib_manager.models import Issue, Severity
+
+    core = make_history_core()
+    monkeypatch.setattr(main_window, "HISTORY_CORE", core.__class__(
+        find_git=core.find_git, commit_log=lambda ctx, repo, limit=500: Issue(Severity.ERROR, "git.failed", "git log failed"),
+        commit_file_changes=core.commit_file_changes, current_branch=core.current_branch,
+    ))
+    window = make_window()
+    window.show()
+    window._act_history.trigger()
+    dialog = window._history_dialog
+    qtbot.waitUntil(lambda: dialog.shown_state() == "unreadable", timeout=10000)
+    assert [line for line in log_lines(window) if line.startswith("The history of Custom could not be read: git log failed.")]
+    assert dialogs.calls == []
+    dialog._close_button.click()
+
+
+def test_closing_the_main_window_closes_the_history_window(qtbot, make_window, monkeypatch):
+    monkeypatch.setattr(main_window, "HISTORY_CORE", make_history_core())
+    window = make_window()
+    window.show()
+    window._act_history.trigger()
+    dialog = window._history_dialog
+    qtbot.waitUntil(lambda: dialog.shown_state() == "empty", timeout=10000)
+    window.close()
+    assert not dialog.isVisible()
+
+
+def test_a_disabled_history_item_is_ignored_silently(make_window, dialogs):
+    window = make_window(GitState(False, None, False, None, False, None, None))
+    window._open_history()
+    assert window._history_dialog is None and dialogs.calls == []
