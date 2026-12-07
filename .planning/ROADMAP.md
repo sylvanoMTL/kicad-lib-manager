@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 2/23 plans executed
+**Plans:** 3/23 plans executed
 
 Plans:
 **Wave 1**
@@ -584,7 +584,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [x] 22-02-PLAN.md — Tracer: the owner's forgotten parts read from `git status` and committed by part (Qt-free); ties, sorting and the generated message
-- [ ] 22-03-PLAN.md — Counts in the number's form: the scan line, the self check's pinned line, the catalog texts
+- [x] 22-03-PLAN.md — Counts in the number's form: the scan line, the self check's pinned line, the catalog texts
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 22-04-PLAN.md — Tracer: the Git menu with Commit Changes... (`Ctrl+Shift+C`) commits the two forgotten parts; the shared commit host; the User Guide page Git
