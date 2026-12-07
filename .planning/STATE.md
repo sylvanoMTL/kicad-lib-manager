@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 5
+current_plan: 6
 status: executing
-stopped_at: Completed 22-04-PLAN.md
-last_updated: "2026-12-07T15:52:31.828Z"
+stopped_at: Completed 22-05-PLAN.md
+last_updated: "2026-12-07T16:18:16.425Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 435ab798aa5b86949dea240a51b38047bb4ad85b
+state_head: 7c949c9c78898ab6ea3b3e80016dab11bbb4537f
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 143
+  completed_plans: 144
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -187,6 +187,7 @@ Progress: [████████░░] 78%
 | Phase 22 P02 | 29 min | 2 tasks | 11 files |
 | Phase 22 P03 | 25 min | 2 tasks | 20 files |
 | Phase 22 P04 | 27 min | 2 tasks | 14 files |
+| Phase 22 P05 | 70min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -357,6 +358,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Counts of libraries are written only by counts.py; verb-carrying sentences pick is/are from the same number (catalog.ops.clash_sentence, catalog_dialog.in_your_scan)
 - [Phase 22]: Commit Changes window: CommitStepHost shared by the migration window and the Commit Changes window; CommitPanel.take_section moves the panel's own widgets to a host (22-04)
 - [Phase 22]: Commit Changes: ticks locked only in committing/unavailable/refused; outcome of a commit stays through the next probes; Enter outside the tree is the default button Close (22-04)
+- [Phase 22]: 22-05: a deletion is judged against the state the commit leaves (last commit's copy of files outside the plan); anything unreadable counts as a user of every file
 
 ### Pending Todos
 
@@ -418,8 +420,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T15:52:27.616Z
-Stopped at: Completed 22-04-PLAN.md
+Last session: 2026-12-07T16:18:12.660Z
+Stopped at: Completed 22-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

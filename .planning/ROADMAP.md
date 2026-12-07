@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 4/23 plans executed
+**Plans:** 5/23 plans executed
 
 Plans:
 **Wave 1**
@@ -588,7 +588,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 22-04-PLAN.md — Tracer: the Git menu with Commit Changes... (`Ctrl+Shift+C`) commits the two forgotten parts; the shared commit host; the User Guide page Git
-- [ ] 22-05-PLAN.md — Who uses a footprint or 3D model, read from disk; a commit that deletes a used file is refused
+- [x] 22-05-PLAN.md — Who uses a footprint or 3D model, read from disk; a commit that deletes a used file is refused
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 22-06-PLAN.md — The Commit Changes window complete: reasons, ties, the live message, every state
