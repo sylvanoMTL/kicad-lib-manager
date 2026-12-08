@@ -22,7 +22,7 @@ SAMPLE_DOMAINS = ("example.com", "example.org", "example.net")
 _DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]):[\\/]+([^\\/\s]*)")
 _GIT_BASH_PATH = re.compile(r"(?<![\w:/.])/[A-Za-z]/(?:Users|Git_Repo_Clones|Documents|home)\b")
 _HOME_FOLDER = re.compile(r"[\\/](?:Users|home)[\\/]|AppData|%USERPROFILE%|%LOCALAPPDATA%|%APPDATA%", re.IGNORECASE)
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+_EMAIL = re.compile(r"([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 _TEMP_FOLDER = re.compile(r"doc-pictures|guide-pictures", re.IGNORECASE)
 
 
@@ -58,8 +58,12 @@ _OWN = _own_names()
 _DENY = _deny_terms()
 
 
-def refused(text: str) -> str | None:
-    """Why ``text`` may not be on a picture (the rule, never the text), or None when it may."""
+def refused(text: str, *, recorded: bool = False) -> str | None:
+    """Why ``text`` may not be on a picture (the rule, never the text), or None when it may.
+
+    ``recorded`` is for text read back out of a finished recording, where a stray character of the file's own framing can
+    stick to the front of a string: an address then needs a name of two characters or more before the @.
+    """
     if not text:
         return None
     for match in _DRIVE_PATH.finditer(text):
@@ -70,7 +74,9 @@ def refused(text: str) -> str | None:
     if _TEMP_FOLDER.search(text):
         return "a folder of this run"
     for match in _EMAIL.finditer(text):
-        if match.group(1).lower() not in SAMPLE_DOMAINS:
+        if recorded and len(match.group(1)) < 2:
+            continue
+        if match.group(2).lower() not in SAMPLE_DOMAINS:
             return "an e-mail address that is not at example.com"
     lowered = text.lower()
     for name in _OWN:
@@ -87,7 +93,7 @@ def scan_bytes(data: bytes) -> str | None:
     for decoded in (data.decode("utf-16-le", errors="ignore"), data[1:].decode("utf-16-le", errors="ignore"),
                     data.decode("latin-1", errors="ignore")):
         for chunk in re.split(r"[\x00-\x08\x0b-\x1f]+", decoded):
-            why = refused(chunk)
+            why = refused(chunk, recorded=True)
             if why:
                 return why
     return None

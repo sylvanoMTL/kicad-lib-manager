@@ -69,19 +69,20 @@ def _wrap(body: str) -> str:
     return f"<html><head><style>{CSS}</style></head><body>{body}</body></html>"
 
 
-def _figure(picture: str, alt: str, width: int, rows: list[tuple[str, str]]) -> str:
+def _figure(picture: str, alt: str, width: int, rows: list[tuple[str, ...]]) -> str:
     """A picture of the guide folder (see pic_browser) and the table under it: one row for each numbered circle.
 
-    A row is the control's own label, as the window shows it, and one plain sentence of what it does. The numbers of the
-    table are the numbers of the picture's circles, in the same order. `width` is the widest the picture is shown; the
-    browser cuts it down to its pane.
+    A row is the control's own label, as the window shows it, and one plain sentence of what it does; a third text is a
+    last column (the shortcut of a menu item). The numbers of the table are the numbers of the picture's circles, in the
+    same order. `width` is the widest the picture is shown; the browser cuts it down to its pane.
     """
     cells = []
-    for number, (name, text) in enumerate(rows, 1):
+    for number, (name, text, *more) in enumerate(rows, 1):
+        extra = f"<td>{more[0]}</td>" if more else ""
         cells.append(
             f'<tr><td width="26" align="center" bgcolor="{ACCENT}">'
             f'<span style="color:{SURFACE_BASE};font-weight:bold">{number}</span></td>'
-            f"<td width=\"28%\"><b>{name}</b></td><td>{text}</td></tr>"
+            f"<td width=\"28%\"><b>{name}</b></td><td>{text}</td>{extra}</tr>"
         )
     return (
         f'<p style="line-height:100%"><img src="{picture}" width="{width}" alt="{html.escape(alt, quote=True)}"></p>'
@@ -423,9 +424,15 @@ HELP_PAGES["library_tree"] = _wrap(
     "footprint and its 3D model when no other part uses them. A footprint or a 3D model that another part "
     "still uses stays, and the question names it under <b>Files that stay</b>, with the parts that use it. A "
     "part that other parts are built on cannot be deleted until those parts are gone.</p>"
-    "<p><b>Keep Part</b> is the safe answer. It has the focus, and Enter, Esc and the close box all choose it. "
-    "Only a click on <b>Delete Part</b> deletes anything. The files are copied to a backup folder first, and "
-    "if anything goes wrong while they are deleted, every file is put back and one message says why.</p>"
+    + _figure("delete-question.pic", "The question of Delete Part, with its controls numbered", 616, [
+        ("Delete LM324N", "The part and the library it is in."),
+        ("What will be deleted", "A table of what goes and where it is: the symbol, and the footprint and 3D model "
+         "that no other part uses."),
+        ("Delete Part", "Only a click on <b>Delete Part</b> deletes anything: no key does."),
+        ("Keep Part", "<b>Keep Part</b> is the safe answer. It has the focus, and Enter, Esc and the close box all choose it."),
+    ]) +
+    "<p>The files are copied to a backup folder first, and if anything goes wrong while they are deleted, every "
+    "file is put back and one message says why.</p>"
     "<p>Parts you already placed from this library in your KiCad projects will show a missing symbol: the "
     "part is gone from the library they point at. If KiCad is open, close its Symbol Editor first, or it can "
     "write the old part back. If KiCad reads another folder than the one this app works on, the question and "
@@ -440,6 +447,18 @@ HELP_PAGES["library_tree"] = _wrap(
     "<b>Commit Changes (n)</b> counts it, and <b>Git &rarr; Commit Changes...</b> lists the part as "
     "<i>Removed</i> whenever you want to commit it. Deleting a part that was never "
     "committed leaves nothing about it to commit; the backup is then the only copy.</p>"
+    + _figure("part-deleted-result.pic", "The result of Delete Part, with its controls numbered", 430, [
+        ("Deleted NE555P", "What was deleted, and a count of warnings next to it."),
+        ("Files deleted", "The files that went. A library's last part takes its library file with it."),
+        ("Files kept", "The files another part uses, with the parts that use them."),
+        ("Open folder", "Opens the backup folder, which holds the files before they were deleted."),
+    ]) +
+    _figure("part-deleted-commit.pic", "The Commit step of the Part Deleted window, with its controls numbered", 430, [
+        ("Files to commit", "Exactly the files the delete changed, each marked <i>deleted</i> when it went."),
+        ("Message", "Proposed from the part and its library, and yours to change."),
+        ("Commit", "Commits the files. Nothing is committed without a click on it."),
+        ("Close", "Closes the window. The deletion then stays as a change in <code>Custom</code>."),
+    ])
 )
 
 HELP_PAGES["selecting"] = _wrap(
@@ -735,24 +754,25 @@ HELP_PAGES["importing"] = _wrap(
     "beside the first. <b>Overwrite</b> for the part's own symbol, footprint or 3D model is the same as ticking "
     "the box, so there is one way to replace a part, and it always shows you what changes first.</p>"
     "<p>Once it is ticked, the box shows what the replace does before anything is written:</p>"
-    "<ul>"
-    "<li><b>What differs</b> is a table of what is not the same in the installed part and in the package: the "
-    "pins, the footprint, the 3D model, and then every field by its own name (Datasheet, Description, "
-    "Manufacturer, Keywords, and fields you added yourself, such as House PN). Only differences are listed. "
-    "A long value wraps over up to three lines, so you can read the installed value and the package's side by "
-    "side; the whole text is in its tooltip, and the table scrolls on its own when many rows differ. "
-    "The MPN and the Value name the part, so they are never listed; a package with another MPN is another part, "
-    "and <b>Replace Part</b> stays off.</li>"
-    "<li><b>Keep mine</b> is a tick on every field row. Tick it to keep the value of the installed part, with "
-    "its visibility in KiCad, instead of the package's. A field that only the installed part has, such as one "
-    "you added yourself, starts ticked, so it is still there after the replace; take the tick off to remove it. "
-    "Every other field starts unticked, so the package's value is used and the table shows you what changes. "
-    "The preview on the right shows the values that will be written.</li>"
-    "<li><b>Files that will be removed</b> lists the old footprint and 3D model files that no other part uses. "
-    "They are backed up first; if they were committed, Git still has them.</li>"
-    "<li><b>Files kept for other parts</b> lists the files another part uses, names those parts, and says "
-    "which new file is added beside each. The files of other parts are never changed.</li>"
-    "</ul>"
+    + _figure("replace-box.pic", "The Already installed box with the replace ticked, its parts numbered", 606, [
+        ("Replace the installed part", "The tick is yours: the app never sets it. It is cleared when you change the "
+         "part, the target library or the package."),
+        ("What differs", "A table of what is not the same in the installed part and in the package: the "
+         "pins, the footprint, the 3D model, and then every field by its own name (Datasheet, Description, "
+         "Manufacturer, Keywords, and fields you added yourself, such as House PN). Only differences are listed. "
+         "A long value wraps over up to three lines, so you can read the installed value and the package's side by "
+         "side; the whole text is in its tooltip, and the table scrolls on its own when many rows differ. "
+         "The MPN and the Value name the part, so they are never listed; a package with another MPN is another part, "
+         "and <b>Replace Part</b> stays off. <b>Keep mine</b> is a tick on every field row: tick it to keep the value "
+         "of the installed part, with its visibility in KiCad, instead of the package's. A field that only the "
+         "installed part has, such as one you added yourself, starts ticked, so it is still there after the "
+         "replace; take the tick off to remove it. Every other field starts unticked, so the package's value is "
+         "used. The preview on the right shows the values that will be written."),
+        ("Files that will be removed", "The old footprint and 3D model files that no other part uses. "
+         "They are backed up first; if they were committed, Git still has them."),
+        ("Files kept for other parts", "The files another part uses, with the parts that use them and the new file "
+         "that is added beside each. The files of other parts are never changed."),
+    ]) +
     "<p>If KiCad is open, an amber line asks you to close its Symbol Editor first, or it can write the old part "
     "back. If the installed part was not committed yet, another amber line says that after the replace only the "
     "backup keeps its old version.</p>"
@@ -1134,27 +1154,26 @@ HELP_PAGES["git"] = _wrap(
     "<h3>The Git menu</h3>"
     "<p>The menu sits between <b>Libraries</b> and <b>KiCad</b>. The menu itself is never greyed out, so you can "
     "always read the tip of each item; an item that has to wait says why in its tip.</p>"
-    "<table>"
-    "<tr><th>Item</th><th>What it does</th><th>Shortcut</th></tr>"
-    "<tr><td><b>Commit Changes...</b></td><td>Shows everything in Custom that is not committed, part by part, "
-    "and commits the parts you tick.</td><td><code>Ctrl+Shift+C</code></td></tr>"
-    "<tr><td><b>Check Remote</b></td><td>Asks the repository Custom is linked to what is waiting: how many commits "
-    "you could send and how many it holds that you do not have. Nothing is sent or changed.</td><td>none</td></tr>"
-    "<tr><td><b>Push</b></td><td>Sends the commits of Custom's current branch to the repository it is linked to, "
-    "all the missing ones in one step, or nothing. After Check Remote its name says how many, for example "
-    "<i>Push (2 commits)</i>. Parts that are not committed are not sent.</td><td>none</td></tr>"
-    "<tr><td><b>Pull</b></td><td>Brings the commits the repository holds and you do not into Custom, only when that is "
-    "clean: it moves Custom forward, or combines your commits and theirs in one new commit when you changed "
-    "different files. It changes nothing, and names the files, when you and the repository changed the same file "
-    "or when a file with changes that are not committed is in the way. After Check Remote its name says how many, "
-    "for example <i>Pull (1 commit)</i>.</td><td>none</td></tr>"
-    "<tr><td><b>Remote...</b></td><td>Links Custom to a copy of it on GitHub by its web address, and changes or "
-    "removes the link. Nothing is sent.</td><td>none</td></tr>"
-    "<tr><td><b>History...</b></td><td>Lists the commits of Custom, newest first, and shows the message and the "
-    "files of the one you select. Nothing can be changed there.</td><td>none</td></tr>"
-    "<tr><td><b>Git Name and Email...</b></td><td>Shows the name and email Git puts on your commits and lets "
-    "you change them.</td><td>none</td></tr>"
-    "</table>"
+    + _figure("git-menu.pic", "The Git menu after a Check Remote, with its items numbered", 320, [
+        ("Commit Changes...", "Shows everything in Custom that is not committed, part by part, "
+         "and commits the parts you tick.", "<code>Ctrl+Shift+C</code>"),
+        ("Check Remote", "Asks the repository Custom is linked to what is waiting: how many commits "
+         "you could send and how many it holds that you do not have. Nothing is sent or changed.", "none"),
+        ("Push", "Sends the commits of Custom's current branch to the repository it is linked to, "
+         "all the missing ones in one step, or nothing. After Check Remote its name says how many, for example "
+         "<i>Push (2 commits)</i>. Parts that are not committed are not sent.", "none"),
+        ("Pull", "Brings the commits the repository holds and you do not into Custom, only when that is "
+         "clean: it moves Custom forward, or combines your commits and theirs in one new commit when you changed "
+         "different files. It changes nothing, and names the files, when you and the repository changed the same file "
+         "or when a file with changes that are not committed is in the way. After Check Remote its name says how many, "
+         "for example <i>Pull (1 commit)</i>; it is greyed out when there is nothing to pull, as here.", "none"),
+        ("Remote...", "Links Custom to a copy of it on GitHub by its web address, and changes or "
+         "removes the link. Nothing is sent.", "none"),
+        ("History...", "Lists the commits of Custom, newest first, and shows the message and the "
+         "files of the one you select. Nothing can be changed there.", "none"),
+        ("Git Name and Email...", "Shows the name and email Git puts on your commits and lets "
+         "you change them.", "none"),
+    ]) +
     "<p>Commit Changes... waits the way Import Part does: while a scan runs, while the import window or the "
     "migration window is open and while the library catalog works on the collection. Git Name and Email... "
     "never waits: it only reads and writes settings. History... never waits either: it only reads. Remote... "
@@ -1176,10 +1195,18 @@ HELP_PAGES["git"] = _wrap(
     "committing them, or at any time you want to see what is waiting. The window opens at once, reads Custom in "
     "the background and says <i>Checking Custom and the parent repo...</i> while it looks.</p>"
     "<p>The list on the left has one row for each part that was added, changed or removed, with its library and "
-    "its status. Open a row to see the files that belong to it. Every row starts ticked. The last row, <b>Other "
-    "files</b>, holds the files that belong to no part: the README, <code>.gitignore</code> and the starter "
-    "files of a new collection. Untick what you want to keep for later; only the ticked parts and files are "
-    "committed.</p>"
+    "its status. Open a row to see the files that belong to it. Every row starts ticked. Untick what you want to "
+    "keep for later; only the ticked parts and files are committed.</p>"
+    + _figure("commit-changes-list.pic", "The list of the Commit Changes window, with its controls numbered", 463, [
+        ("Select All", "Ticks every row."),
+        ("Deselect All", "Unticks every row."),
+        ("Changes", "One row for each part, with its library and its status. A part that breaks the atomic rule "
+         "is amber, and the row under it says why."),
+        ("LM393DR", "A part whose footprint has no 3D model. It is ticked like the others, but it keeps "
+         "<b>Commit</b> switched off until you untick it or fix it."),
+        ("Other files", "The files that belong to no part: the README, <code>.gitignore</code> and the starter "
+         "files of a new collection."),
+    ]) +
     "<p>Parts whose changes are in the same library file are committed together: ticking one ticks the others, "
     "and the window says why. A footprint or a 3D model that two parts share does not tie them.</p>"
     "<p>The message on the right is built from the ticked parts, for example <code>Add LM324N, "
@@ -1189,6 +1216,13 @@ HELP_PAGES["git"] = _wrap(
     "<p>The same check as in an import's Commit step runs before anything is committed: a ticked part that "
     "breaks the atomic rule keeps <b>Commit</b> switched off until you untick it or fix it. A file outside "
     "Custom is never committed.</p>"
+    + _figure("commit-changes-commit.pic", "The right side of the Commit Changes window, with its controls numbered", 340, [
+        ("Message", "Built from the ticked parts. It follows your ticks until you type in it; after that it is yours."),
+        ("Open Check Atomic Parts…", "Opens the check on the part that breaks the rule, so you can fix it."),
+        ("Check again", "Takes the files as they are now and checks the rule again. It never commits."),
+        ("Commit", "Commits the ticked parts. It is off while a ticked part breaks the rule."),
+        ("Close", "Closes the window. It is the default button."),
+    ]) +
     "<p>Nothing is committed until you click <b>Commit</b>. No key does it for you: Enter does not commit, and "
     "neither does <code>Ctrl+Return</code>. <b>Close</b> is the default button, and Esc closes the window, "
     "except while a commit runs. After a commit the committed parts leave the list, the parts you left unticked "
@@ -1206,6 +1240,17 @@ HELP_PAGES["git"] = _wrap(
     "see your parts. Then paste its web address into <b>Web "
     "address</b>, for example <code>https://github.com/owner/repository</code>, and press <b>Save Remote</b>. "
     "Until a remote is set, the window shows <i>None set yet</i>.</p>"
+    + _figure("remote.pic", "The Remote window with an address typed, its controls numbered", 640, [
+        ("Current remote", "The address Custom is linked to now, or <i>None set yet</i>."),
+        ("Web address", "Where you paste the address of the empty repository. A line under the box says whether it "
+         "is an https address; it is checked as you type, and nothing is sent."),
+        ("Create an empty repository on GitHub", "Opens GitHub's page for a new repository in your browser."),
+        ("Check Address", "Asks the repository at the typed address whether it exists and whether it is empty. "
+         "It saves nothing."),
+        ("Save Remote", "Links Custom to the address. It is available only when pressing it would change something. "
+         "Nothing is sent."),
+        ("Close", "Closes the window."),
+    ]) +
     "<p>The window says by itself whether there is something to do. With no remote it names the next step; with "
     "the remote already saved it says there is nothing to change and you can close it. <b>Save Remote</b> is "
     "available only when pressing it would change something. To use another repository, paste its address and "
@@ -1236,6 +1281,12 @@ HELP_PAGES["git"] = _wrap(
     "After <b>Check Remote</b> the item reads <i>Push (2 commits)</i>; a commit you make in the app updates that "
     "number without asking GitHub, and the item is greyed out with <i>Nothing to push</i> when GitHub already has "
     "everything. Push does nothing by itself: not after a commit and not after an import.</p>"
+    + _figure("git-step.pic", "The small window of a finished push, with its controls numbered", 456, [
+        ("Pushed 2 commits", "The result, in one sentence, in a block tinted by what happened: green for done, "
+         "amber for something to know, red for something that failed."),
+        ("Show", "Lists, in at most eight lines, what Git said."),
+        ("Close", "Closes the window. While the step runs the window has <b>Cancel</b> instead."),
+    ]) +
     "<p>Push sends only what is committed. Parts that are not committed yet stay in Custom: use <b>Git &rarr; "
     "Commit Changes...</b> first.</p>"
     "<p>When GitHub does not accept the push, the window says so in one sentence and nothing is sent. GitHub may "
@@ -1293,12 +1344,16 @@ HELP_PAGES["git"] = _wrap(
     "of its message and a 7-character id. Only the newest 500 commits are read; when there are more, a line under "
     "the list says <i>Showing the newest 500 commits.</i> The newest commit is selected when the window "
     "opens.</p>"
-    "<p>Below the list you see the whole message of the selected commit and <b>Files changed</b>: every file it "
-    "added, changed or removed, with its path starting at <code>Custom</code>. This is how you see which parts a "
-    "commit held. An imported part brings its symbol library, its footprint and its 3D model, so the commit of one "
-    "part lists those files and nothing of the parts you imported later. A commit with more than 200 files shows "
-    "the first 200 and says how many more there are. For a commit that joined two lines of work the list shows "
-    "what it brought in.</p>"
+    + _figure("history.pic", "The History window, with its controls numbered", 736, [
+        ("Date", "The commits, newest first: date and time, the first line of the message and the 7-character id."),
+        ("Files changed", "Every file the selected commit added, changed or removed, with its path starting at "
+         "<code>Custom</code>. This is how you see which parts a commit held. An imported part brings its symbol "
+         "library, its footprint and its 3D model, so the commit of one part lists those files and nothing of the "
+         "parts you imported later. A commit with more than 200 files shows the first 200 and says how many more "
+         "there are. For a commit that joined two lines of work the list shows what it brought in."),
+        ("Close", "Closes the window. Nothing in it can change anything."),
+    ]) +
+    "<p>Above <b>Files changed</b> the window shows the whole message of the selected commit.</p>"
     "<p>A new collection has no commit yet. The window then says <i>No commits yet.</i> and tells you to commit "
     "your parts with Git &rarr; Commit Changes... first. If the history cannot be read, one red line says why and "
     "what to do next.</p>"
@@ -1312,9 +1367,17 @@ HELP_PAGES["git"] = _wrap(
     "<b>Git &rarr; Git Name and Email...</b> at any time to see who signs your commits.</p>"
     "<p>The window shows the name and email Git uses for <code>Custom</code> and where they come from: "
     "<i>Custom only</i>, <i>all your repositories</i>, <i>Git's own settings outside this app (your Windows "
-    "account or the computer)</i> or <i>not set</i>. Type a name and an email and press <b>Save for Custom</b>: "
-    "they are written for <code>Custom</code> only. Nothing is guessed from your Windows account or from "
+    "account or the computer)</i> or <i>not set</i>. Nothing is guessed from your Windows account or from "
     "GitHub.</p>"
+    + _figure("git-identity.pic", "The Git Name and Email window with a name and an email typed, its controls numbered", 536, [
+        ("Set for:", "Where the name and email Git uses now come from, here <i>not set</i>."),
+        ("Name", "Type the name that goes on your commits."),
+        ("Email", "Type the email that goes on your commits."),
+        ("Use these for all my repositories on this Windows account", "Never ticked for you. Ticked, the button reads "
+         "<b>Save for All Repositories</b>."),
+        ("Save for Custom", "Writes the name and email for <code>Custom</code> only."),
+        ("Close", "Closes the window."),
+    ]) +
     "<p>When Git already has a name and an email, the fields start with them and the window says <i>Git "
     "already has your name and email, so you can close this window</i>: nothing needs doing. <b>Save</b> is "
     "available only when pressing it would change something; with the fields as they are, its tip reads "

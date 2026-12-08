@@ -4,17 +4,316 @@
       "name": "main-window-top.pic",
       "surface": "main-window",
       "margin": 4,
-      "group": ["collectionBox", "projectBox", "actionBar"],
-      "controls": ["libraryFolder", "projectCombo", "browseProjectButton", "generateTablesButton", "importPartButton", "rescanButton", "commitChangesButton"],
-      "labels": ["Library collection", "KiCad project", "Browse...", "Generate Tables", "+ Import Part into Custom...", "Rescan", "Commit Changes (2)"]
+      "group": [
+        "collectionBox",
+        "projectBox",
+        "actionBar"
+      ],
+      "controls": [
+        "libraryFolder",
+        "projectCombo",
+        "browseProjectButton",
+        "generateTablesButton",
+        "importPartButton",
+        "rescanButton",
+        "commitChangesButton"
+      ],
+      "labels": [
+        "Library collection",
+        "KiCad project",
+        "Browse...",
+        "Generate Tables",
+        "+ Import Part into Custom...",
+        "Rescan",
+        "Commit Changes (2)"
+      ]
     },
     {
       "name": "main-window-trees.pic",
       "surface": "main-window-wide",
       "margin": 4,
-      "group": ["selectAllButton", "deselectAllButton", "symbolsHeading", "symbolTree"],
-      "controls": ["selectAllButton", "deselectAllButton", "symbolTree"],
-      "labels": ["Select All", "Deselect All", "Symbols"]
+      "group": [
+        "selectAllButton",
+        "deselectAllButton",
+        "symbolsHeading",
+        "symbolTree"
+      ],
+      "controls": [
+        "selectAllButton",
+        "deselectAllButton",
+        "symbolTree"
+      ],
+      "labels": [
+        "Select All",
+        "Deselect All",
+        "Symbols"
+      ]
+    },
+    {
+      "name": "git-menu.pic",
+      "surface": "git-menu",
+      "margin": 0,
+      "side": "text",
+      "group": [
+        "menuGit"
+      ],
+      "controls": [
+        "actCommitChanges",
+        "actCheckRemote",
+        "actPush",
+        "actPull",
+        "actRemote",
+        "actHistory",
+        "actGitIdentity"
+      ],
+      "labels": [
+        "Commit Changes...",
+        "Check Remote",
+        "Push",
+        "Pull",
+        "Remote...",
+        "History...",
+        "Git Name and Email..."
+      ]
+    },
+    {
+      "name": "commit-changes-list.pic",
+      "surface": "commit-changes",
+      "margin": 4,
+      "group": [
+        "changesHeading",
+        "selectAllButton",
+        "deselectAllButton",
+        "changesTree",
+        "otherChangesNote"
+      ],
+      "controls": [
+        "selectAllButton",
+        "deselectAllButton",
+        "changesTree",
+        "changesTree#LM393DR",
+        "changesTree#Other files"
+      ],
+      "labels": [
+        "Select All",
+        "Deselect All",
+        "Changes",
+        "LM393DR",
+        "Other files"
+      ]
+    },
+    {
+      "name": "commit-changes-commit.pic",
+      "surface": "commit-changes",
+      "margin": 4,
+      "group": [
+        "messageTitle",
+        "commitMessage",
+        "openCheckButton",
+        "checkAgainButton",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "controls": [
+        "commitMessage",
+        "openCheckButton",
+        "checkAgainButton",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Message",
+        "Open Check Atomic Parts\u2026",
+        "Check again",
+        "Commit",
+        "Close"
+      ]
+    },
+    {
+      "name": "remote.pic",
+      "surface": "remote",
+      "margin": 4,
+      "group": [
+        "pages"
+      ],
+      "controls": [
+        "currentRemote",
+        "webAddress",
+        "repositoryLink",
+        "checkAddressButton",
+        "saveRemoteButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Current remote",
+        "Web address",
+        "Create an empty repository on GitHub",
+        "Check Address",
+        "Save Remote",
+        "Close"
+      ]
+    },
+    {
+      "name": "git-step.pic",
+      "surface": "step-push",
+      "margin": 4,
+      "group": [
+        "stepHeading",
+        "showOutputToggle",
+        "closeButton"
+      ],
+      "controls": [
+        "stepHeading",
+        "showOutputToggle",
+        "closeButton"
+      ],
+      "labels": [
+        "Pushed 2 commits",
+        "Show",
+        "Close"
+      ]
+    },
+    {
+      "name": "history.pic",
+      "surface": "history",
+      "margin": 4,
+      "group": [
+        "branchLine",
+        "pages",
+        "closeButton"
+      ],
+      "controls": [
+        "commitList",
+        "filesTree",
+        "closeButton"
+      ],
+      "labels": [
+        "Date",
+        "Files changed",
+        "Close"
+      ]
+    },
+    {
+      "name": "git-identity.pic",
+      "surface": "identity",
+      "margin": 4,
+      "group": [
+        "currentName",
+        "currentEmail",
+        "currentSource",
+        "nameField",
+        "emailField",
+        "allRepositoriesTick",
+        "saveButton",
+        "closeButton"
+      ],
+      "controls": [
+        "currentSource",
+        "nameField",
+        "emailField",
+        "allRepositoriesTick",
+        "saveButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Set for:",
+        "Name",
+        "Email",
+        "Use these for all my repositories on this Windows account",
+        "Save for Custom",
+        "Close"
+      ]
+    },
+    {
+      "name": "replace-box.pic",
+      "surface": "replace-box",
+      "margin": 4,
+      "group": [
+        "replaceBox"
+      ],
+      "controls": [
+        "replaceTick",
+        "differsTable",
+        "removedList",
+        "keptBlock"
+      ],
+      "labels": [
+        "Replace the installed part",
+        "What differs",
+        "Files that will be removed",
+        "Files kept for other parts"
+      ]
+    },
+    {
+      "name": "delete-question.pic",
+      "surface": "delete-question",
+      "margin": 4,
+      "group": [
+        "questionLead",
+        "deletedHeading",
+        "deletedTable",
+        "answerButtons"
+      ],
+      "controls": [
+        "questionLead",
+        "deletedTable",
+        "deleteButton",
+        "keepButton"
+      ],
+      "labels": [
+        "Delete LM324N",
+        "What will be deleted",
+        "Delete Part",
+        "Keep Part"
+      ]
+    },
+    {
+      "name": "part-deleted-result.pic",
+      "surface": "part-deleted",
+      "margin": 4,
+      "group": [
+        "resultBanner",
+        "filesHeading",
+        "filesList",
+        "keptList",
+        "openFolderButton"
+      ],
+      "controls": [
+        "resultBanner",
+        "filesList",
+        "keptList",
+        "openFolderButton"
+      ],
+      "labels": [
+        "Deleted NE555P",
+        "Files deleted",
+        "Files kept",
+        "Open folder"
+      ]
+    },
+    {
+      "name": "part-deleted-commit.pic",
+      "surface": "part-deleted",
+      "margin": 4,
+      "group": [
+        "commitHeading",
+        "commitFilesList",
+        "commitMessage",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "controls": [
+        "commitFilesList",
+        "commitMessage",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Files to commit",
+        "Message",
+        "Commit",
+        "Close"
+      ]
     }
   ],
   "readme": {}

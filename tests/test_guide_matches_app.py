@@ -44,7 +44,6 @@ EMPHASIS = {
     "KiCad's add-ons stay in KiCad's global lists.", "failure strip", "Select All / Deselect All",
     "Replacing a part that is already installed",  # the heading of a page of this guide
     "Download Version X.Y.Z...", "Library Catalog... (2 updates)", "Skip WurthElektronik",  # the app builds these from a name
-    "Commit Changes (2)",  # the button as the picture of the main window shows it, with the count of its sample
     "Settings > Apps > Installed apps",  # Windows' own settings
     "Cross-reference", "auto-detect", "false warnings", "driven by symbols", "scoped per source",
 }
@@ -211,7 +210,10 @@ def test_every_menu_path_the_readme_claude_md_and_the_templates_name_is_an_item_
 
 def test_the_git_menu_of_the_guide_lists_the_real_items_in_the_real_order_with_the_real_shortcuts(real_menu, qtbot):
     page = HELP_PAGES["git"]
-    rows = re.findall(r"<tr><td><b>(.*?)</b></td><td>.*?</td><td>(.*?)</td></tr>", page, re.S)
+    # the rows of the numbered table under the picture of the Git menu: the number, the item, what it does, the shortcut
+    table = page[page.index('src="git-menu.pic"'):]
+    table = table[:table.index("</table>")]
+    rows = re.findall(r'<tr><td width="26"[^>]*>.*?</td><td width="28%"><b>(.*?)</b></td><td>.*?</td><td>(.*?)</td></tr>', table, re.S)
     named = [(plain(item), plain(shortcut)) for item, shortcut in rows]
     assert [item for item, _ in named] == [
         "Commit Changes...", "Check Remote", "Push", "Pull", "Remote...", "History...", "Git Name and Email...",
@@ -225,7 +227,10 @@ def test_the_git_menu_of_the_guide_lists_the_real_items_in_the_real_order_with_t
 def test_every_name_the_story_pages_quote_in_bold_is_a_text_of_the_app(strings):
     wrong = []
     for key in STORY_PAGES:
-        for text in _bold(HELP_PAGES[key]):
+        # The name cell of a picture's table is the control's label in the sample window (its sample part, host and count
+        # included): the capture checks it against the text of the window while it draws (tests/test_guide_pictures.py)
+        page = re.sub(r'<td width="28%"><b>.*?</b></td>', "", HELP_PAGES[key], flags=re.S)
+        for text in _bold(page):
             if text in EMPHASIS or ARROW in text or text.endswith((".", ":")) or len(text.split()) > 9:
                 continue
             for piece in re.split(r"\s+/\s+|,\s+", text):

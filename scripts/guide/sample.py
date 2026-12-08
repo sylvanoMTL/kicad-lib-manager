@@ -5,6 +5,8 @@ ones the pictures may show (privacy.py): the collection ``Example_Parts``, the p
 example.com and addresses at github.com/example.
 """
 
+import os
+import subprocess
 from pathlib import Path
 
 # What a window shows instead of its real (temporary) folder: a neutral sample folder (privacy.py allows it)
@@ -22,16 +24,18 @@ PARTS = (
     ("Atomic_Amplifier_Operational", "LM324N", "Texas Instruments", "Quad operational amplifier, DIP-14",
      "DIP-14_W7.62mm", "LM324N.step", "https://www.ti.com/lit/ds/symlink/lm324.pdf"),
     ("Atomic_Amplifier_Operational", "LM358N", "Texas Instruments", "Dual operational amplifier, DIP-8",
-     "DIP-8_W7.62mm", "LM358N.step", "https://www.ti.com/lit/ds/symlink/lm358.pdf"),
-    ("Atomic_Amplifier_Operational", "TL072CP", "Texas Instruments", "Dual JFET-input operational amplifier, SOIC-8",
-     "SOIC-8_3.9x4.9mm_P1.27mm", "TL072CP.step", "https://www.ti.com/lit/ds/symlink/tl072.pdf"),
+     "DIP-8_W7.62mm", "DIP-8_W7.62mm.step", "https://www.ti.com/lit/ds/symlink/lm358.pdf"),
+    ("Atomic_Comparator", "LM393DR", "Texas Instruments", "Dual differential comparator, SOIC-8",
+     "SOIC-8_3.9x4.9mm_P1.27mm", "LM393DR.step", "https://www.ti.com/lit/ds/symlink/lm393.pdf"),
+    ("Atomic_Timer", "NE555P", "Texas Instruments", "Precision timer, DIP-8",
+     "DIP-8_W7.62mm", "DIP-8_W7.62mm.step", "https://www.ti.com/lit/ds/symlink/ne555.pdf"),
     ("Atomic_Regulator_Linear", "TLV70033DDCR", "Texas Instruments", "200 mA LDO regulator, 3.3 V, SOT-23-5",
      "SOT-23-5", "TLV70033DDCR.step", "https://www.ti.com/lit/ds/symlink/tlv700.pdf"),
     ("Atomic_Regulator_Linear", "LM1117-3.3", "Texas Instruments", "800 mA LDO regulator, 3.3 V, SOT-223",
      "SOT-223-3_TabPin2", "LM1117-3.3.step", "https://www.ti.com/lit/ds/symlink/lm1117.pdf"),
 )
 # A part that breaks the atomic rule: its 3D model is not in the 3DModels folder
-BROKEN_PART = "TL072CP"
+BROKEN_PART = "LM393DR"
 
 
 def symbol_text(name: str, manufacturer: str, description: str, footprint: str, datasheet: str) -> str:
@@ -68,8 +72,11 @@ def footprint_text(name: str, model: str | None) -> str:
     )
 
 
-def write_collection(folder: Path, *, with_broken_part: bool = True) -> Path:
-    """Write the collection ``folder/Custom`` of the sample parts (symbols, one footprint library, 3D models)."""
+def write_collection(folder: Path, *, with_broken_part: bool = True, only: tuple[str, ...] | None = None) -> Path:
+    """Write the collection ``folder/Custom`` of the sample parts (symbols, one footprint library, 3D models).
+
+    ``only`` limits it to the parts of these names (a library file then holds just those); every call rewrites the files.
+    """
     custom = Path(folder) / "Custom"
     symbols = custom / "Symbols"
     footprints = custom / "Footprints" / "Atomic_Footprints.pretty"
@@ -77,13 +84,13 @@ def write_collection(folder: Path, *, with_broken_part: bool = True) -> Path:
     for sub in (symbols, footprints, models):
         sub.mkdir(parents=True, exist_ok=True)
     by_library: dict[str, list[tuple]] = {}
-    for part in PARTS:
+    for part in (p for p in PARTS if only is None or p[1] in only):
         by_library.setdefault(part[0], []).append(part)
     for library, parts in by_library.items():
         text = '(kicad_symbol_lib\n  (version 20231120)\n  (generator "kicad_symbol_editor")\n  (generator_version "8.0")\n'
         text += "".join(symbol_text(p[1], p[2], p[3], p[4], p[6]) for p in parts) + ")\n"
         (symbols / f"{library}.kicad_sym").write_text(text, encoding="utf-8", newline="\n")
-    for _library, symbol, _man, _desc, footprint, model, _ds in PARTS:
+    for _library, symbol, _man, _desc, footprint, model, _ds in (p for p in PARTS if only is None or p[1] in only):
         broken = with_broken_part and symbol == BROKEN_PART
         (footprints / f"{footprint}.kicad_mod").write_text(
             footprint_text(footprint, None if broken else model), encoding="utf-8", newline="\n"
@@ -100,3 +107,38 @@ def write_project(folder: Path, name: str = "Example_Board") -> Path:
     pro = project / f"{name}.kicad_pro"
     pro.write_text('{"meta": {"filename": "' + name + '.kicad_pro", "version": 1}}\n', encoding="utf-8", newline="\n")
     return pro
+
+
+def git(folder: Path, *args: str) -> str:
+    """Run Git in a folder (the process is isolated by surfaces.py: no global or system settings, no network)."""
+    done = subprocess.run(
+        ["git", "-C", str(folder), *args], capture_output=True, text=True, check=True, timeout=60,
+        env={**os.environ, "GIT_AUTHOR_DATE": "2026-11-20T10:00:00", "GIT_COMMITTER_DATE": "2026-11-20T10:00:00"},
+    )
+    return done.stdout
+
+
+def make_repository(custom: Path, *, name: str = PERSON, email: str = PERSON_EMAIL) -> None:
+    """Make ``custom`` a Git repository on branch main whose signature is the sample person's (local settings only)."""
+    git(custom, "init", "-q", "-b", "main")
+    if name:
+        git(custom, "config", "user.name", name)
+    if email:
+        git(custom, "config", "user.email", email)
+
+
+def commit_all(custom: Path, message: str, when: str) -> None:
+    """Commit every file of ``custom`` as it is now, dated ``when`` (ISO)."""
+    git(custom, "add", "-A")
+    subprocess.run(
+        ["git", "-C", str(custom), "commit", "-q", "-m", message], capture_output=True, text=True, check=True, timeout=60,
+        env={**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when},
+    )
+
+
+def commit_all_staged(custom: Path, message: str, when: str) -> None:
+    """Commit what is staged in ``custom``, dated ``when`` (ISO)."""
+    subprocess.run(
+        ["git", "-C", str(custom), "commit", "-q", "-m", message], capture_output=True, text=True, check=True, timeout=60,
+        env={**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when},
+    )

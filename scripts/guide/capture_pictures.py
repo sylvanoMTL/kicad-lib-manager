@@ -44,6 +44,7 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -70,6 +71,7 @@ CALLOUT_OFFSET = 3  # logical px a corner circle's centre sits above and left of
 CALLOUT_GAP = 2  # logical px between a circle and the control it stands beside or inside
 CALLOUT_LINE = 11  # logical px from a control's top to the middle of its first line of text
 CALLOUT_RING = 1.5  # logical px of the light ring round a circle
+MENU_TEXT_INSET = 12  # logical px from a menu row's left edge to its label in the Windows style
 CALLOUT_STEPS = 8  # how many times a circle may move right to clear an earlier one
 READING_BAND = 6  # logical px two controls' tops may differ and still be "on the same line"
 SETTLE_MS = 500  # wait after building a surface (check marks and focus frames animate in)
@@ -96,6 +98,7 @@ class PictureSpec:
     controls: tuple[str, ...] = ()  # numbered controls, in reading order
     show: str | None = None  # a tab page (objectName) to make current first
     margin: int = GROUP_MARGIN  # logical px the picture shows around its group
+    side: str = ""  # a menu entry's circle: "text" just after its label (a shortcut sits at the far end), "right" at the row's end
     labels: tuple[str, ...] = ()  # each numbered control's label as the guide's table names it; one for each control
 
 
@@ -129,6 +132,7 @@ def load_specs(path: Path) -> list[PictureSpec]:
                 show=raw.get("show"),
                 margin=int(raw.get("margin", GROUP_MARGIN)),
                 labels=tuple(str(x) for x in raw.get("labels") or ()),
+                side=str(raw.get("side", "")),
             )
         )
     if not specs:
@@ -359,6 +363,23 @@ def control_rects(top: Any, spec: PictureSpec, area: Any) -> list[Any]:
     return rects
 
 
+def menu_label_ends(top: Any, spec: PictureSpec, rects: Sequence[Any]) -> list[Any]:
+    """The rows of a menu cut to what follows their label, so a circle lands just after the text (a shortcut is at the far end)."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QMenu
+
+    if not isinstance(top, QMenu):
+        raise RuntimeError(f"{spec.name}: side 'text' is for a menu")
+    metrics = QFontMetrics(top.font())
+    cut = []
+    for reference, rect in zip(spec.controls, rects):
+        action = next(a for a in top.actions() if a.objectName() == reference)
+        end = rect.left() + MENU_TEXT_INSET + metrics.horizontalAdvance(action.text().replace("&", "")) + CALLOUT_GAP + 3
+        cut.append(QRect(end, rect.top(), max(1, rect.right() - end), rect.height()))
+    return cut
+
+
 def check_reading_order(name: str, rects: Sequence[Any], references: Sequence[str] = ()) -> None:
     """Each next control starts lower, or on the same line (tops within READING_BAND) further right."""
     for index in range(1, len(rects)):
@@ -581,7 +602,7 @@ def render_picture(picture: Any, width: int | None = None, ratio: float = 2.0) -
 
 def widget_texts(top: Any, area: Any) -> list[str]:
     """Every text a widget inside ``area`` draws or holds: labels, buttons, fields, list and tree and table cells, menus."""
-    from PySide6.QtCore import QPoint, QRect, Qt
+    from PySide6.QtCore import QAbstractListModel, QModelIndex, QPoint, QRect, Qt
     from PySide6.QtWidgets import (
         QAbstractButton, QAbstractItemView, QComboBox, QGroupBox, QLabel, QLineEdit, QMenu, QPlainTextEdit,
         QTabBar, QTextEdit, QTreeWidget, QTreeWidgetItemIterator, QWidget,
@@ -596,6 +617,8 @@ def widget_texts(top: Any, area: Any) -> list[str]:
             continue
         if isinstance(widget, QLabel):
             found.append(widget.text())
+            if "<" in widget.text():  # a link label holds markup: what a reader sees is the text without it
+                found.append(re.sub(r"<[^>]+>", "", widget.text()))
         elif isinstance(widget, QAbstractButton):
             found.append(widget.text())
         elif isinstance(widget, QGroupBox):
@@ -614,8 +637,9 @@ def widget_texts(top: Any, area: Any) -> list[str]:
         if isinstance(widget, QAbstractItemView):
             model = widget.model()
             if model is not None:
-                columns = model.columnCount()
-                stack = [model.index(r, 0) for r in range(model.rowCount())]
+                nothing = QModelIndex()
+                columns = 1 if isinstance(model, QAbstractListModel) else model.columnCount(nothing)
+                stack = [model.index(r, 0, nothing) for r in range(model.rowCount(nothing))]
                 while stack:
                     index = stack.pop()
                     for column in range(columns):
@@ -635,10 +659,11 @@ def widget_texts(top: Any, area: Any) -> list[str]:
 
 
 def check_labels(spec: PictureSpec, texts: Sequence[str]) -> None:
-    """Each label the guide's table names for a control must be a text the picture shows (the app's own word, `&` aside)."""
+    """Each label the guide's table names for a control must be a text the picture shows, or the start of one (`&` aside)."""
     shown = {" ".join(text.replace("&", "").split()) for text in texts}
+    shown |= {text.lstrip(" ⚠✖✓ℹ") for text in shown}  # a warning, error, tick or info mark starts some lines
     for control, label in zip(spec.controls, spec.labels):
-        if label not in shown:
+        if label not in shown and not any(text.startswith(label) for text in shown):
             raise RuntimeError(f"{spec.name}: the label {label!r} of {control} is no text of the window")
 
 
@@ -766,11 +791,14 @@ def capture_child(
                 texts = widget_texts(shown, area)
                 refuse_texts(spec.name, texts)
                 check_labels(spec, texts)
+                if spec.side == "text":
+                    rects = menu_label_ends(shown, spec, rects)
                 centres = place_callouts(
                     rects,
                     QRect(0, 0, area.width(), area.height()),
                     spec.name,
-                    kinds=[control_kind(shown, r) for r in spec.controls],
+                    kinds=["list" if spec.side == "right" and kind == "menu" else kind
+                           for kind in (control_kind(shown, r) for r in spec.controls)],
                     obstacles=drawn_rects(shown, area),
                 )
                 picture = record_picture(shown, area, centres)
@@ -943,7 +971,7 @@ def run_capture(args: argparse.Namespace, spec_path: Path, surfaces_ref: str) ->
         out.mkdir(parents=True, exist_ok=True)
         wanted = {s.name for s in specs}
         for stale in out.glob("*.pic"):  # a picture the spec no longer names does not stay behind
-            if stale.name not in wanted:
+            if stale.name not in wanted and not getattr(args, "partial", False):
                 stale.unlink()
         for spec in specs:
             shutil.copyfile(folder / spec.name, out / spec.name)
@@ -982,6 +1010,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--platform", default="windows" if sys.platform == "win32" else None,
                         help="QT_QPA_PLATFORM for the child (default windows on Windows; offscreen needs --font)")
     parser.add_argument("--font", default=None, help="app font family for the child (needed with offscreen)")
+    parser.add_argument("--only", default=None, help="make only the pictures whose name starts with one of these (comma separated); keeps the other files")
     parser.add_argument("--demo", action="store_true", help="run the built-in example")
     parser.add_argument("--dry", action="store_true", help="list the pictures, write nothing")
     try:
@@ -995,6 +1024,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         surfaces_ref = "@demo"
     else:
         spec_path, surfaces_ref = args.spec, args.surfaces
+    if args.only:
+        wanted = tuple(part.strip() for part in args.only.split(",") if part.strip())
+        data = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+        data["pictures"] = [p for p in data["pictures"] if p["name"].startswith(wanted)]
+        if not data["pictures"]:
+            print(f"error: no picture starts with {args.only}", file=sys.stderr)
+            return 2
+        spec_path = Path(tempfile.mkdtemp(prefix="doc-pictures-only-")) / "pictures.json"
+        spec_path.write_text(json.dumps(data), encoding="utf-8")
+    args.partial = bool(args.only)
     if args.dry:
         for spec in load_specs(spec_path):
             print(f"dry: {spec.name} (surface {spec.surface}, {len(spec.controls)} numbers)")
