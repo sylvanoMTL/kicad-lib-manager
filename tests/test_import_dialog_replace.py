@@ -312,6 +312,250 @@ def test_a_different_mpn_is_refused_and_replace_part_stays_off(qtbot, make_dialo
     assert any("The MPN is different" in note.text() for note in dialog._replace_box._notes)
 
 
+# -- the tick and the kept fields belong to one part in one library --------------------------------------------------
+
+
+def test_the_tick_and_the_kept_fields_are_cleared_when_the_library_changes(qtbot, make_dialog, packages):
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    tick_replace(qtbot, dialog)
+    dialog._replace_box.set_keep("description", True)
+    wait_current(qtbot, dialog)
+    assert dialog._replace_box.kept_fields() == {"description": True}
+
+    set_library(dialog, OTHER_LIB)  # the part is not in this library
+    wait_current(qtbot, dialog)
+    assert not dialog._replace_box.is_active() and not dialog._replace_box.is_replacing()
+    assert dialog._replace_box.kept_fields() == {}
+    assert dialog._install_btn.text() == "Install Part"
+
+    set_library(dialog, LIB)  # back where the part is: offered again, never ticked again
+    wait_current(qtbot, dialog)
+    assert dialog._replace_box.is_active()
+    assert not dialog._replace_box.is_replacing() and dialog._replace_box.kept_fields() == {}
+    assert dialog._install_btn.text() == "Install Part" and not dialog._plan.is_replace
+
+
+def test_the_tick_is_cleared_while_the_library_name_is_typed(qtbot, make_dialog, packages):
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    tick_replace(qtbot, dialog)
+    dialog._library_combo.setEditText(LIB[:-1])
+    dialog._on_library_text_edited(LIB[:-1])
+    assert not dialog._replace_box.is_replacing()  # at once, before the quiet period ends
+    wait_current(qtbot, dialog)
+    assert not dialog._replace_box.is_replacing()
+
+
+def test_another_part_of_the_package_clears_the_tick(qtbot, make_dialog, packages, tmp_path):
+    install_wrong_part(qtbot, make_dialog, packages)
+    folder = tmp_path / "two"
+    folder.mkdir()
+    members = [
+        (f"{PART}.kicad_sym", vendor_symbol_lib(PART, units=2, props=ATOMIC_PROPS)),
+        ("OTHER.kicad_sym", vendor_symbol_lib("OTHER9", units=1, props=ATOMIC_PROPS)),
+        ("SOIC-14.kicad_mod", vendor_footprint("SOIC-14", pads=("1", "2", "3", "4"))),
+        (f"{PART}.step", NEW_STEP),
+    ]
+    dialog = make_dialog(make_zip(folder / "two.zip", members))
+    assert dialog._symbol_combo is not None
+    dialog._symbol_combo.setCurrentIndex(0)
+    wait_current(qtbot, dialog)
+    assert dialog._chosen_symbol_name() == PART and dialog._replace_box.is_active()
+    tick_replace(qtbot, dialog)
+    assert dialog._replace_box.is_replacing()
+
+    dialog._symbol_combo.setCurrentIndex(1)
+    wait_current(qtbot, dialog)
+    assert dialog._chosen_symbol_name() == "OTHER9"
+    assert not dialog._replace_box.is_replacing() and not dialog._replace_box.is_active()
+
+
+def test_a_new_package_starts_with_no_tick(qtbot, make_dialog, packages):
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    tick_replace(qtbot, dialog)
+    dialog._on_change()
+    qtbot.waitUntil(lambda: dialog._stack.currentWidget() is dialog._start_page, timeout=30000)
+    assert not dialog._replace_box.is_replacing() and not dialog._replace_box.is_active()
+    dialog.open_path(packages["corrected"])
+    wait_current(qtbot, dialog)
+    set_library(dialog, LIB)
+    wait_current(qtbot, dialog)
+    assert dialog._replace_box.is_active() and not dialog._replace_box.is_replacing()
+
+
+# -- an older answer never replaces a newer one -----------------------------------------------------------------------
+
+
+def test_replace_part_is_off_until_the_newest_answer_is_there(qtbot, make_dialog, packages, gates):
+    install_wrong_part(qtbot, make_dialog, packages)
+    started: list[bool] = []
+
+    def gated_replace(candidate, options, layout, tools=ToolContext(), **kwargs):
+        gate = threading.Event()
+        gates.append(gate)
+        started.append(True)
+        assert gate.wait(30)
+        return real_build_replace_plan(candidate, options, layout, tools, **kwargs)
+
+    dialog = make_dialog(packages["corrected"], core_with(build_replace_plan=gated_replace))
+    dialog._replace_box.tick().click()  # the replace build starts and is held
+    qtbot.waitUntil(lambda: len(started) == 1, timeout=30000)
+    assert dialog._install_btn.text() == "Replace Part" and not dialog._install_btn.isEnabled()
+    assert not dialog._plan.is_replace  # the plan on screen is still the import's
+
+    dialog._replace_box.tick().click()  # untick while the first answer is still being built
+    assert not dialog._install_btn.isEnabled()
+    gates[0].set()  # the answer to the older request arrives now
+    wait_current(qtbot, dialog)
+    # it never replaced the newer one: the plan on screen is the plain import's, and the button says so
+    assert not dialog._plan.is_replace and dialog._install_btn.text() == "Install Part"
+    assert not dialog._replace_box.is_replacing()
+
+    dialog._replace_box.tick().click()  # tick again: a new replace build, held at its own gate
+    qtbot.waitUntil(lambda: len(started) == 2, timeout=30000)
+    assert not dialog._install_btn.isEnabled()
+    gates[1].set()
+    wait_current(qtbot, dialog)
+    assert dialog._plan.is_replace and dialog._install_btn.isEnabled()
+
+
+def test_a_press_with_the_tick_off_never_applies_a_replace_plan(qtbot, make_dialog, packages):
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    tick_replace(qtbot, dialog)
+    assert dialog._install_btn.isEnabled()
+    applied = []
+    dialog._core = replace(dialog._core, apply_plan=lambda plan, **kw: applied.append(plan))
+    # the tick was taken off without the window noticing: the plan on screen is a replace and the tick is off
+    dialog._replace_box.clear()
+    dialog._install_btn.setEnabled(True)
+    dialog._on_install_clicked()
+    assert applied == [] and not dialog.is_installing()
+
+
+# -- a replace that fails has one surface; a plain install keeps its own ---------------------------------------------
+
+
+def flaky_writes(monkeypatch, fail_on: int) -> dict:
+    real = fsutil.atomic_write_bytes
+    state = {"calls": 0, "failed": False}
+
+    def flaky(path, data, **kwargs):
+        if not state["failed"]:
+            state["calls"] += 1
+            if state["calls"] == fail_on:
+                state["failed"] = True
+                return Issue(Severity.ERROR, "fs.write_failed", "injected")
+        return real(path, data, **kwargs)
+
+    monkeypatch.setattr(fsutil, "atomic_write_bytes", flaky)
+    return state
+
+
+def test_a_failed_replace_is_one_dialog_one_log_line_and_the_old_part_is_still_there(
+    qtbot, make_dialog, packages, atomic_custom, monkeypatch, dialogs
+):
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    lines = logged_lines(dialog)
+    tick_replace(qtbot, dialog)
+    before = digest_tree(atomic_custom.custom_dir)
+    state = flaky_writes(monkeypatch, 2)
+
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    wait_current(qtbot, dialog)
+
+    assert state["failed"]
+    (call,) = dialogs.calls
+    assert (call.title, call.level) == ("Replace Part", "error") and call.parent is dialog
+    (sentence,) = call.lines
+    assert sentence.startswith(f"{PART} could not be replaced: ")
+    assert f"Nothing was changed and the old part is still in {LIB}. " in sentence
+    assert "Close any program that has these files open, then press Replace Part again. The backup is in " in sentence
+    assert "backups" in sentence.rsplit("The backup is in ", 1)[1]
+    # one surface: no banner, and the log holds the same sentence once
+    assert dialog._failure_banner.isHidden()
+    assert [issue.text for issue in lines if issue.text.startswith(f"{PART} could not be replaced")] == [sentence]
+    assert digest_tree(atomic_custom.custom_dir) == before  # the old part is byte for byte as it was
+    assert dialog._stack.currentWidget() is dialog._edit_page
+    assert dialog._replace_box.is_replacing() and dialog._install_btn.text() == "Replace Part"
+    assert dialog._install_btn.isEnabled()  # ready to try again
+
+
+def test_a_worker_that_crashes_is_the_same_one_dialog(qtbot, make_dialog, packages, dialogs):
+    install_wrong_part(qtbot, make_dialog, packages)
+
+    def broken(plan, *, backup_root=None, progress=None):
+        raise RuntimeError("boom")
+
+    dialog = make_dialog(packages["corrected"], core_with(apply_plan=broken))
+    lines = logged_lines(dialog)
+    tick_replace(qtbot, dialog)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    wait_current(qtbot, dialog)
+
+    (call,) = dialogs.calls
+    assert (call.title, call.level) == ("Replace Part", "error")
+    assert call.lines[0].startswith(f"{PART} could not be replaced: RuntimeError: boom. ")
+    assert dialog._failure_banner.isHidden()
+    assert [issue.text for issue in lines if "could not be replaced" in issue.text] == [call.lines[0]]
+    assert dialog._install_btn.isEnabled() and dialog._install_btn.text() == "Replace Part"
+
+
+def test_a_refusal_at_the_last_question_keeps_its_own_sentence(qtbot, make_dialog, packages, dialogs):
+    install_wrong_part(qtbot, make_dialog, packages)
+    sentence = "Another part now uses SOIC-8.kicad_mod. Nothing was changed. Rescan the libraries, then try again."
+
+    def refusing(plan, *, backup_root=None, progress=None):
+        issue = Issue(Severity.WARNING, "replace.in_use_now", sentence)
+        return InstallResult(ok=False, library=plan.library, new_library=False, touched=(), issues=(issue,))
+
+    dialog = make_dialog(packages["corrected"], core_with(apply_plan=refusing))
+    lines = logged_lines(dialog)
+    tick_replace(qtbot, dialog)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    wait_current(qtbot, dialog)
+    (call,) = dialogs.calls
+    assert (call.title, call.lines, call.level) == ("Replace Part", (sentence,), "warning")
+    assert [issue.text for issue in lines].count(sentence) == 1 and dialog._failure_banner.isHidden()
+
+
+def test_a_replace_that_could_not_put_every_file_back_does_not_say_nothing_was_changed(
+    qtbot, make_dialog, packages, dialogs, tmp_path
+):
+    install_wrong_part(qtbot, make_dialog, packages)
+    saved = tmp_path / "backups" / "install_1"
+
+    def rolled_back_badly(plan, *, backup_root=None, progress=None):
+        issues = (
+            Issue(Severity.ERROR, "install.unexpected", "The install stopped unexpectedly (OSError: disk)"),
+            Issue(Severity.ERROR, "install.rollback_failed", "SOIC-8.kicad_mod could not be restored"),
+        )
+        return InstallResult(ok=False, library=plan.library, new_library=False, touched=(), issues=issues, backup_dir=saved)
+
+    dialog = make_dialog(packages["corrected"], core_with(apply_plan=rolled_back_badly))
+    tick_replace(qtbot, dialog)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    (call,) = dialogs.calls
+    assert call.title == "Replace Part" and "some files could not be put back" in call.lines[0]
+    assert "Nothing was changed" not in call.lines[0] and str(saved) in call.lines[0]
+
+
+def test_a_plain_install_that_fails_keeps_its_banner_and_its_dialog(qtbot, make_dialog, packages, monkeypatch, dialogs):
+    dialog = make_dialog(packages["wrong"])
+    state = flaky_writes(monkeypatch, 2)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: dialog._failure_banner.isVisible() and len(dialogs.calls) == 1, timeout=30000)
+    assert state["failed"] and dialogs.calls[0].title == "Install Part"
+    assert dialog._install_btn.text() in ("Install Part", "Installing...")
+
+
 # -- the owner's case through the real windows, on real git ---------------------------------------------------------
 
 
@@ -426,3 +670,41 @@ def test_acceptance_a_wrong_part_imported_again_is_replaced_and_committed(qtbot,
     assert ["A", f"Footprints/{footprint_library_for(AMPLIFIER_LIBRARY)}.pretty/SOIC-14.kicad_mod"] in changed
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() != wrong_head
     assert dialogs.calls == []
+
+
+def test_a_replace_that_removes_nothing_logs_no_removed_line(qtbot, make_dialog, packages, tmp_path):
+    install_wrong_part(qtbot, make_dialog, packages)
+    same_footprint = package(tmp_path / "again", "again.zip", units=2, pads=("1", "2", "3"))  # SOIC-8 again, other content
+    dialog = make_dialog(same_footprint)
+    lines = logged_lines(dialog)
+    tick_replace(qtbot, dialog)
+    assert ", 0 removed, " in dialog._strip.text()
+    result = install(qtbot, dialog)
+    texts = [issue.text for issue in lines if issue.code.startswith("replace.")]
+    assert texts == [
+        f"Replaced {PART} in {LIB}",
+        f"{len(result.touched)} files written, 0 removed. Backup: {result.backup_dir}",
+    ]
+    assert dialog._result_view._removed_box.isHidden()  # nothing removed: no empty list
+    assert not dialog._result_view._backup_row.isHidden()  # the backup row is always shown after a replace
+
+
+def test_the_replace_info_names_the_conflicts_it_settled_and_the_sentences_take_no_folder_when_none_was_made(
+    qtbot, make_dialog, packages
+):
+    from kicad_lib_manager.importer.replace import failed_text, not_restored_text, replaced_text
+
+    install_wrong_part(qtbot, make_dialog, packages)
+    dialog = make_dialog(packages["corrected"])
+    tick_replace(qtbot, dialog)
+    settled = dialog._plan_answer.info.settled
+    assert f"symbol:{LIB}:{PART}" in settled and all(key in {c.key for c in dialog._plan.conflicts} for key in settled)
+    assert dialog._plan.unresolved_conflicts == ()  # nothing is left to choose: the window shows no conflict row
+
+    assert failed_text("P", "L", "it broke.") == (
+        "P could not be replaced: it broke. Nothing was changed and the old part is still in L. "
+        "Close any program that has these files open, then press Replace Part again."
+    )
+    assert failed_text("P", "L", "it broke", "C:/bk").endswith(" The backup is in C:/bk.")
+    assert not_restored_text("P", "L").endswith("Check L before you go on.")
+    assert replaced_text("A\nB", "L") == "Replaced A B in L"
