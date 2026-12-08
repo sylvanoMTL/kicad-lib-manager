@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import counts
-from ..importer import delete_part
+from ..importer import delete_part, replace
 from ..importer.delete_part import DeleteResult
 from ..importer.plan import InstallPlan, InstallResult
 from ..models import Severity
@@ -364,6 +364,29 @@ class ImportResultView(QWidget):
         files.addWidget(self._files_list)
         lay.addLayout(files)
 
+        # Files removed (a replace only, plan 22-20): the old files the replace deleted; hidden for an install
+        self._removed_box = QWidget()
+        removed = QVBoxLayout(self._removed_box)
+        removed.setContentsMargins(0, 0, 0, 0)
+        removed.setSpacing(theme.SP_XS)
+        self._removed_heading = _heading("Files removed (0)")
+        self._removed_list = _FilesList()
+        self._removed_toggle = ListToggle(self._removed_list, "Files removed")
+        removed_row = QHBoxLayout()
+        removed_row.setSpacing(theme.SP_SM)
+        removed_row.addWidget(self._removed_heading)
+        removed_row.addWidget(self._removed_toggle)
+        removed_row.addStretch(1)
+        removed.addLayout(removed_row)
+        self._removed_list.setAccessibleName("Files removed")
+        self._removed_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._removed_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._removed_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._removed_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        removed.addWidget(self._removed_list)
+        self._removed_box.hide()
+        lay.addWidget(self._removed_box)
+
         # Files kept (Part Deleted window only, plan 22-18): the files other parts still use; hidden until show_deleted
         self._kept_box = QWidget()
         kept = QVBoxLayout(self._kept_box)
@@ -488,18 +511,30 @@ class ImportResultView(QWidget):
         """Fill every block from a successful install. The status rows start without a state."""
         self.clear_commit_panel()
         self._leave_deleted_mode()
-        self._banner.setText(f"✓ Installed {plan.symbol_name} into {result.library}")
+        # A replace (plan 22-20, UI-SPEC section 7) differs from an install in the banner, the Files removed list and the
+        # backup row, which is always shown; every other block is the install's own
+        replaced = bool(getattr(plan, "is_replace", False))
+        if replaced:
+            self._banner.setText(f"✓ {replace.replaced_text(plan.symbol_name, result.library)}")
+        else:
+            self._banner.setText(f"✓ Installed {plan.symbol_name} into {result.library}")
         self._banner.setToolTip(self._banner.text())
         self._kicad_notice.hide()
         self._set_warnings(result.issues)
         self._reset_status()
         self._fill_files(result.touched, Path(repo_root))
+        if replaced:
+            rows = [(self._shown_path(path, Path(repo_root)), path) for path in result.removed]
+            self._removed_box.setVisible(bool(rows))
+            self._fill_rows(self._removed_list, self._removed_toggle, self._removed_heading, "Files removed", rows)
         self._backup_dir = result.backup_dir
-        if result.backup_dir is None:
+        if result.backup_dir is None and not replaced:
             self._backup_row.hide()
         else:
-            self._backup_label.set_full_text(f"Backup folder: {result.backup_dir}")
+            # a replace always shows where its backup is; a folder that is not known says so and offers none to open
+            self._backup_label.set_full_text(f"Backup folder: {result.backup_dir or 'not made'}")
             self._backup_row.show()
+            self.open_folder_button.setEnabled(result.backup_dir is not None)
 
     def show_deleted(self, result: DeleteResult):
         """Fill every block from a delete that was done (plan 22-18, UI-SPEC section 8): the Part Deleted window.
@@ -517,6 +552,7 @@ class ImportResultView(QWidget):
         self._kicad_notice.hide()
         self._set_warnings([issue for issue in result.issues if issue.severity in (Severity.WARNING, Severity.ERROR)])
         self._reset_status()
+        self._removed_box.hide()
         self._status_labels["tables"].hide()
         self._files_heading.setText("Files deleted (0)")
         self._files_list.setAccessibleName("Files deleted")
@@ -540,6 +576,7 @@ class ImportResultView(QWidget):
         self._status_labels["tables"].show()
         self._files_list.setAccessibleName("Files written")
         self._kept_box.hide()
+        self._removed_box.hide()
         self.open_folder_button.setEnabled(True)
 
     @staticmethod

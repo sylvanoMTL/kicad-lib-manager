@@ -360,7 +360,9 @@ def test_cli_runs_once_across_rebuilds(eq_layout):
 
 # -- plan 05-09 Task 2: the blocking reasons, in the UI-SPEC order ------------------------------------
 
-from kicad_lib_manager.importer.form import FormStatus, Reason, blocking_reasons, noop_text, ready_text  # noqa: E402
+from kicad_lib_manager.importer.form import (  # noqa: E402
+    FormStatus, Reason, blocking_reasons, noop_text, ready_text, replace_ready_text,
+)
 from kicad_lib_manager.importer.plan import Conflict, InstallPlan  # noqa: E402
 from kicad_lib_manager.importer.preview import FileCounts  # noqa: E402
 from kicad_lib_manager.importer.stems import name_verdict  # noqa: E402
@@ -578,7 +580,10 @@ def replace_resolution(conflict: Conflict, resolution: Resolution) -> Conflict:
 
 def test_ready_and_noop_text():
     assert ready_text(FileCounts(2, 1, 0)) == "✓ Ready to install: 2 new, 1 modified, 0 unchanged files"
-    assert noop_text("Lib") == "Nothing to install: this part is already in Lib."
+    assert noop_text("LM324N", "Lib") == "LM324N is already installed in Lib. Tick Replace the installed part to replace it."
+    assert replace_ready_text(FileCounts(2, 1, 3, 1)) == (
+        "✓ Ready to replace: 2 new, 1 modified, 1 removed, 3 unchanged files"
+    )
 
 
 # -- plan 05-10 Task 1: conflict choices are kept by key (D-14a) ----------------------------------

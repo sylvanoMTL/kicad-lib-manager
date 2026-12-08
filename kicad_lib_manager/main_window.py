@@ -36,6 +36,7 @@ from .gitstate import GitState, SyncCounts, read_git_state
 from .importer import delete_part
 from .importer.layout import RepoLayout
 from .importer.migration.inventory import migration_reason
+from .importer.replace import replaced_text
 from .kicad_process import kicad_running
 from .kicad_setup import (
     CHECKOUT_MISMATCH, PIN_ACTION_TEXT, atomic_libraries_pinned, checkout_mismatch, configured_library_folder,
@@ -366,6 +367,9 @@ class _PostInstall:
     checkout_text: str | None = None
     # Set by the table step when a table was written: the path variables are offered after the dialog
     sync_path_vars: bool = False
+    # True for a replace of an installed part (Phase 22, plan 22-20): its step titles its dialog Replace Part and says
+    # its warnings in the rows and the log only
+    replaced: bool = False
 
     @property
     def new_library(self) -> bool:
@@ -2749,11 +2753,17 @@ class MainWindow(QMainWindow):
         if pending.checkout_text is not None:
             warnings.append(pending.checkout_text)
         # One dialog for the whole table step (A4): a refusal or a failed write at its level, else the
-        # done-with-a-warning sentences; the rows and the log lines are already set
+        # done-with-a-warning sentences; the rows and the log lines are already set. A replace titles the dialog of a
+        # real problem Replace Part and opens none for a warning: its rows and the log carry those lines (UI-SPEC section 10)
+        title = "Replace Part" if pending.replaced else "Install Part"
         if problems:
-            self._notify("Install Part", [issue.text for issue in problems] + warnings, notify.level_for(problems))
-        elif warnings:
-            self._notify("Install Part", warnings, "warning", done=True)
+            self._notify(title, [issue.text for issue in problems] + warnings, notify.level_for(problems))
+        elif warnings and not pending.replaced:
+            self._notify(title, warnings, "warning", done=True)
+        if pending.replaced:
+            # the replace changed Custom (and may have deleted files): the Commit Changes count is read again, also while
+            # the import window is still open
+            self._refresh_git_state()
         # The path variables are offered after the dialog, like Generate: after every table write, never silently
         if pending.sync_path_vars:
             self._sync_path_vars()
@@ -3670,8 +3680,12 @@ class MainWindow(QMainWindow):
             fp_rel_path=plan.pretty_path.relative_to(root).as_posix() if in_repo else None,
             new_footprint_lib=plan.new_footprint_lib and in_repo,
             checkout_text=text,
+            replaced=bool(getattr(plan, "is_replace", False)),
         )
-        self.statusBar().showMessage(f"Installed {plan.symbol_name} into {result.library}", 5000)
+        if self._pending_post_install.replaced:
+            self.statusBar().showMessage(replaced_text(plan.symbol_name, result.library), 5000)
+        else:
+            self.statusBar().showMessage(f"Installed {plan.symbol_name} into {result.library}", 5000)
         self._set_import_status("library_list", "Rescanning...", Severity.INFO)
         if self._pending_post_install.new_library:
             self._set_import_status("tables", "Updating...", Severity.INFO)

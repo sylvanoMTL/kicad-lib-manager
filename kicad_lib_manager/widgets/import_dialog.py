@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .. import counts as counting
 from ..importer.adapters.base import attach_models
 from ..importer.applier import apply_plan
 from ..importer.candidate import ImportCandidate
@@ -49,13 +50,16 @@ from ..importer.footprint_index import build_index, rank, rank_with_pads
 from ..importer.form import (
     FIELD_LABELS, FIELD_NAMES, TEXT_LABELS, TEXT_NAMES, UPDATING_REASON, FieldDefaults, FormStatus, FormValues,
     Reason, blocking_reasons, build_options, carry_resolutions, field_defaults, kind_label, library_badge,
-    noop_text, ready_text,
+    noop_text, ready_text, replace_ready_text,
 )
 from ..importer.layout import RepoLayout, list_symbol_libs
 from ..importer.package import MAX_KICAD_TEXT_BYTES, MAX_KICAD_TEXT_NODES, Package, open_model_source, open_package
 from ..importer.plan import Conflict, InstallOptions, InstallPlan, InstallResult, PartText, Resolution, ToolContext
-from ..importer.planner import build_plan, detect_tools
+from ..importer.planner import build_plan, default_symbol_name, detect_tools
 from ..importer.preview import file_counts, preview_sections
+from ..importer.replace import (
+    ReplaceInfo, build_replace_plan, failed_text, identical_text, not_restored_text, replaced_text,
+)
 from ..importer.siblings import SiblingIndex, own_index, pick, stock_index
 from ..importer.stems import ATOMIC_PREFIX, allowed_stems, name_verdict
 from ..importer.suggest import LibrarySuggestion, existing_libraries, suggest_library, suggestion_text
@@ -72,6 +76,7 @@ from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_result import ElidedLabel, ImportResultView
 from .preview_tree import PreviewTree
+from .replace_box import ReplaceBox
 from .theme import (
     AMBER, AMBER_TINT, BORDER, DISPLAY_PT, ERROR, ERROR_TINT, FIELD_FRAME_QSS, HEADING_PT, LINK, MONO_FAMILY,
     MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_LG, SP_MD, SP_SM, SP_XL, SP_XS, SUCCESS, SURFACE,
@@ -379,6 +384,7 @@ class ImportCore:
     detect_candidate: Callable = detect_candidate
     detect_tools: Callable = detect_tools
     build_plan: Callable = build_plan
+    build_replace_plan: Callable = build_replace_plan
     apply_plan: Callable = apply_plan
     kicad_running: Callable = kicad_running
     list_symbol_libs: Callable = list_symbol_libs
@@ -430,6 +436,49 @@ class RejectedModel:
 
     source: str
     issue: Issue
+
+
+@dataclass(frozen=True)
+class BuildAnswer:
+    """What a build worker hands to the GUI thread: the plan, and what the replace box needs to know about it (Phase 22).
+
+    part is the default name of the part the import would add when the target library already holds it, else "".
+    info is the ReplaceInfo of a replace plan and is None for a plain import's plan: the box was not ticked when the
+    build was asked for, so the installed part was only looked at, never planned for.
+    """
+
+    plan: InstallPlan
+    part: str = ""
+    info: ReplaceInfo | None = None
+
+    @property
+    def replacing(self) -> bool:
+        return self.info is not None and bool(getattr(self.plan, "is_replace", False))
+
+
+def build_answer(core: ImportCore, candidate, options: InstallOptions, layout, tools, ticked: bool, keep) -> BuildAnswer:
+    """Plan the import, or, with the replace tick on, the replace of the installed part; runs on a worker thread.
+
+    The tick and the kept fields are the caller's snapshot from the moment of the request, never read from the window.
+    A build that was not asked to replace never builds a replace plan and so never reads the installed part's files
+    beyond the planner's own look at the library.
+    """
+    if ticked:
+        built = core.build_replace_plan(
+            candidate, options, layout, tools, build=core.build_plan, keep=dict(keep) or None
+        )
+        return BuildAnswer(built.plan, built.info.part, built.info)
+    plan = core.build_plan(candidate, options, layout, tools)
+    part = ""
+    if getattr(plan, "installed_symbols", ()):
+        part = default_symbol_name(candidate, options) or ""
+        if part not in plan.installed_symbols:
+            part = ""
+    return BuildAnswer(plan, part)
+
+
+def _is_replace(plan) -> bool:
+    return bool(getattr(plan, "is_replace", False))
 
 
 class ImportDialog(QDialog):
@@ -496,6 +545,12 @@ class ImportDialog(QDialog):
         self._plan: InstallPlan | None = None
         self._plan_gen = -1
         self._plan_options: InstallOptions | None = None
+        self._plan_answer: BuildAnswer | None = None  # what the build of self._plan said about the installed part
+        # The replace tick and the kept fields of a rebuild that waits for the running one (PART-01: a build is matched to
+        # the tick it was asked with, and an older answer never replaces a newer one)
+        self._queued_replace: tuple[bool, dict[str, bool]] = (False, {})
+        # (library, vendor symbol) the tick was given for: another part or library clears it (T-22-48)
+        self._replace_target: tuple[str, str] | None = None
         self._build_failed = False
 
         # Left-pane choices (plan 05-07). The item controls exist only for the package that is open.
@@ -914,6 +969,12 @@ class ImportDialog(QDialog):
         left_lay = QVBoxLayout(left)
         left_lay.setContentsMargins(0, 0, 0, 0)
         left_lay.setSpacing(8)
+        # Shown only when the part the import would add is already in the target library; never ticked by the app
+        self._replace_box = ReplaceBox()
+        self._replace_box.toggled.connect(self._on_replace_toggled)
+        self._replace_box.keep_changed.connect(self._request_rebuild)
+        self._reason_targets["replace"] = self._replace_box.tick()
+        left_lay.addWidget(self._replace_box)
         left_lay.addWidget(self._heading("Items"))
         self._items_host = QWidget()
         self._items_form = QFormLayout(self._items_host)
@@ -1947,9 +2008,13 @@ class ImportDialog(QDialog):
         self._clear_library_section()
         self._tools = None
         self._queued = None
+        self._queued_replace = (False, {})
         self._plan = None
         self._plan_gen = -1
         self._plan_options = None
+        self._plan_answer = None
+        self._replace_target = None
+        self._replace_box.clear()  # a new or discarded package starts with no tick and no kept field
         self._build_failed = False
         self._failure_banner.hide()
         self._first_plan_seen = False
@@ -1962,7 +2027,55 @@ class ImportDialog(QDialog):
         self._update_install_state()
 
     def _snapshot_options(self) -> InstallOptions:
+        self._sync_replace_target()
         return build_options(self._form_values(), self._defaults, self._linked_fp)
+
+    # -- Replace the installed part (Phase 22, PART-01): the tick, and what it is matched to ---------------------
+
+    def _replace_key(self) -> tuple[str, str]:
+        """The target library and the vendor symbol the controls select: what a tick is given for."""
+        return (self._library_combo.currentText().strip(), self._chosen_symbol_name() or "")
+
+    def _sync_replace_target(self):
+        """Clear the tick and the kept fields when the part or the target library is not the one they were given for (T-22-48)."""
+        if self._replace_target is not None and (self._candidate is None or self._replace_target != self._replace_key()):
+            self._replace_target = None
+            self._replace_box.clear()
+
+    def _on_replace_toggled(self, checked: bool):
+        """The user ticked or unticked Replace the installed part: the plan is built again for the new state.
+
+        Nothing is written. The kept fields belong to the tick, so an unticked box starts again from the defaults.
+        """
+        if checked:
+            self._replace_target = self._replace_key()
+        else:
+            self._replace_target = None
+            self._replace_box.forget_kept()
+        self._request_rebuild()
+
+    def _replacing(self) -> bool:
+        """True while the replace tick is on for a part that is installed."""
+        return self._replace_box.is_replacing()
+
+    def _settled_keys(self) -> frozenset[str]:
+        """The conflict keys a replace settles itself (this part's symbol, footprint and 3D model): never shown as rows."""
+        answer = self._plan_answer
+        if answer is None or not answer.replacing or self._plan is None or self._plan_gen != self._gen:
+            return frozenset()
+        return frozenset(answer.info.settled)
+
+    def _sync_replace_box(self, answer: BuildAnswer):
+        """Show the replace box for an accepted plan whose part is installed, hide it (and the tick) when it is not."""
+        plan = answer.plan
+        installed = bool(answer.part) and answer.part in getattr(plan, "installed_symbols", ())
+        box = self._replace_box
+        if not installed:
+            self._replace_target = None
+            box.clear()
+            return
+        box.show_installed(answer.part, plan.library, answer.info.uncommitted if answer.info is not None else False)
+        box.show_info(answer.info)
 
     def _form_values(self) -> FormValues:
         """Read the controls: item choices as vendor names, one footprint (D-14)."""
@@ -2237,7 +2350,7 @@ class ImportDialog(QDialog):
 
     def _set_tab_order(self):
         """Items come after the page's widgets in creation order, so chain the whole left pane by hand."""
-        chain: list[QWidget] = [self._change_btn]
+        chain: list[QWidget] = [self._change_btn, self._replace_box.tick()]
         for widget in (
             self._symbol_combo,
             self._fp_combo,
@@ -2555,17 +2668,19 @@ class ImportDialog(QDialog):
 
     # -- conflicts: one row per conflict, choices kept by key (PREV-05, D-12, D-14a) ----------------
 
-    def _sync_conflicts(self, plan: InstallPlan):
+    def _sync_conflicts(self, plan: InstallPlan, settled: frozenset[str] = frozenset()):
         """Show the accepted plan's conflicts: prune the choices to its keys, update rows in place by key.
 
         A row that stays keeps its widgets, so focus and typed rename text survive the rebuild. A key
-        that vanished takes its row and choice with it; a new key starts unresolved.
+        that vanished takes its row and choice with it; a new key starts unresolved. The keys a replace settled
+        itself (settled: this part's own symbol, footprint and 3D model) get no row; another part's conflict does.
         """
         self._resolutions = carry_resolutions(self._resolutions, plan)
-        wanted = [conflict.key for conflict in plan.conflicts]
+        shown = [conflict for conflict in plan.conflicts if conflict.key not in settled]
+        wanted = [conflict.key for conflict in shown]
         for key in [key for key in self._conflict_rows if key not in wanted]:
             self._remove_conflict_row(key)
-        for index, conflict in enumerate(plan.conflicts):
+        for index, conflict in enumerate(shown):
             row = self._conflict_rows.get(conflict.key)
             if row is None:
                 row = self._add_conflict_row(conflict)
@@ -2961,16 +3076,20 @@ class ImportDialog(QDialog):
             return
         self._gen += 1
         options = self._snapshot_options()
+        # The tick and the kept fields are read now, with the options: the build is matched to what was asked for
+        replace_state = (self._replacing(), self._replace_box.kept_fields())
         if self._building is not None or self._oneoff is not None or self._finishing or self.is_installing():
             self._queued = options
+            self._queued_replace = replace_state
         else:
-            self._start_build(options)
+            self._start_build(options, replace_state)
         self._update_install_state()
 
-    def _start_build(self, options: InstallOptions):
+    def _start_build(self, options: InstallOptions, replace_state: tuple[bool, dict[str, bool]] = (False, {})):
         core, candidate, layout, tools = self._core, self._candidate, self._repo_layout, self._tools
+        ticked, keep = replace_state
         worker = self._spawn(
-            lambda progress: core.build_plan(candidate, options, layout, tools), tag=self._gen
+            lambda progress: build_answer(core, candidate, options, layout, tools, ticked, keep), tag=self._gen
         )
         worker.options = options
         self._building = worker
@@ -2995,7 +3114,8 @@ class ImportDialog(QDialog):
             return
         if self._queued is not None:
             options, self._queued = self._queued, None
-            self._start_build(options)
+            replace_state, self._queued_replace = self._queued_replace, (False, {})
+            self._start_build(options, replace_state)
             return
         while self._oneoff_jobs:
             session, options, on_result = self._oneoff_jobs.pop(0)
@@ -3024,21 +3144,24 @@ class ImportDialog(QDialog):
             self._pump_builds()
             self._update_install_state()
 
-    def _on_build_result(self, worker: TaskWorker, plan: InstallPlan):
+    def _on_build_result(self, worker: TaskWorker, answer: BuildAnswer):
         if self._closing:
             if self._building is worker:
                 self._building = None
             return
         if worker.tag == self._gen and not self.is_installing():
+            plan = answer.plan
             self._plan = plan
             self._plan_gen = worker.tag
             self._plan_options = worker.options
+            self._plan_answer = answer
             self._build_failed = False
             self._first_plan_seen = True
+            self._sync_replace_box(answer)
             self._preview.render(preview_sections(plan, self._candidate, worker.options))
             self._preview_stack.setCurrentWidget(self._preview)
             self._show_plan_in_form(plan)
-            self._sync_conflicts(plan)
+            self._sync_conflicts(plan, self._settled_keys())
         # else: a newer request exists; this result is stale and dropped untouched
         self._build_ended(worker)
         self._update_install_state()
@@ -3102,12 +3225,14 @@ class ImportDialog(QDialog):
         """The controls as blocking_reasons reads them. "Updating" means a rebuild is dirty, running, queued or lost."""
         plan = self._plan
         current = plan is not None and self._plan_gen == self._gen
+        settled = self._settled_keys()
         return FormStatus(
             updating=self._updating() or (not current and not self._build_failed),
             build_failed=self._build_failed,
             library=self._library_combo.currentText(),
             mpn_text=self._field_edits["mpn"].text(),
-            resolutions=dict(self._resolutions),
+            # a choice made for an item a replace settles itself is not asked for: no blank Rename reason for a hidden row
+            resolutions={key: res for key, res in self._resolutions.items() if key not in settled},
             # An official footprint uses none of the vendor models, so a rejected one does not block
             model_error=(
                 self._model_rejection.issue.text
@@ -3137,6 +3262,7 @@ class ImportDialog(QDialog):
         self._sync_add_model_button()
         if self.is_installing():
             return
+        self._sync_replace_target()
         plan = self._plan
         current = plan is not None and self._plan_gen == self._gen
         shown = plan if current else None
@@ -3148,14 +3274,17 @@ class ImportDialog(QDialog):
             # The amber frames follow the live text, so they hold while a rebuild catches up
             detail = blocking_reasons(replace(status, updating=False), shown) if status.updating else reasons
         self._apply_blocked_frames({r.target for r in detail})
+        replacing = self._replacing()
         ready = (
             self._candidate is not None
             and current
             and not reasons
             and not plan.blocked
             and not plan.is_noop
+            # the plan on screen was built for the tick as it stands now, so Replace Part can only apply a replace plan
+            and replacing == _is_replace(plan)
         )
-        self._install_btn.setText("Install Part")
+        self._install_btn.setText("Replace Part" if replacing else "Install Part")
         self._install_btn.setEnabled(bool(ready))
         # The choices wait for the first plan; a failed first build must not lock the user out
         self._left_scroll.setEnabled(self._first_plan_seen or self._build_failed)
@@ -3193,10 +3322,17 @@ class ImportDialog(QDialog):
                 f"⚠ Install is blocked: {links}", rich=True, style=f"background-color: {AMBER_TINT};", tooltip=tooltip
             )
         elif plan.is_noop:
-            self._set_strip(noop_text(plan.library), style=f"color: {MUTED};")
+            answer = self._plan_answer
+            part = (answer.part if answer is not None else "") or plan.symbol_name
+            if self._replacing():
+                # a replace with nothing to write: the package is the part that is installed (or differs only in what is kept)
+                self._set_strip(identical_text(part, plan.library), style=f"color: {MUTED};")
+            else:
+                self._set_strip(noop_text(part, plan.library), style=f"color: {MUTED};")
         else:
             counts = file_counts(plan, self._candidate, self._plan_options)
-            self._set_strip(ready_text(counts), style=f"color: {SUCCESS};")
+            text = replace_ready_text(counts) if self._replacing() else ready_text(counts)
+            self._set_strip(text, style=f"color: {SUCCESS};")
 
     def _on_reason_link(self, href: str):
         """A reason in the strip was clicked: focus the control that fixes it and scroll it into view."""
@@ -3226,6 +3362,8 @@ class ImportDialog(QDialog):
         if not self._install_btn.isEnabled() or self.is_installing() or self._plan is None:
             return
         plan = self._plan  # the rendered object, never a rebuilt copy (PREV-07)
+        if _is_replace(plan) != self._replacing():
+            return  # a replace plan is applied only with the tick on, and an import only with it off (T-22-48)
         core, backup_root = self._core, self._backup_root
         self._failure_banner.hide()
         # The worker gets the plan captured above and never reads self._plan from its thread (WR-04).
@@ -3235,7 +3373,7 @@ class ImportDialog(QDialog):
             lambda progress, p=plan: core.apply_plan(p, backup_root=backup_root, progress=progress)
         )
         self._install_worker = worker
-        self._install_step.set_full_text("Installing...")
+        self._install_step.set_full_text("Replacing..." if _is_replace(plan) else "Installing...")
         self._install_bar.setValue(0)
         self._set_install_ui(True)
         worker.progress.connect(self._on_install_progress)
@@ -3252,7 +3390,7 @@ class ImportDialog(QDialog):
         self._sync_add_model_button()
         if installing:
             self._install_btn.setEnabled(False)
-            self._install_btn.setText("Installing...")
+            self._install_btn.setText("Replacing..." if self._replacing() else "Installing...")
         self._sync_cancel_button()
 
     def _sync_cancel_button(self):
@@ -3270,8 +3408,9 @@ class ImportDialog(QDialog):
             self._install_worker = None
         self._install_bar.setValue(100)  # apply_plan's step index never reaches the total
         self._set_install_ui(False)
-        self.issues_logged.emit(list(result.issues))
+        replacing = _is_replace(plan)
         if result.ok:
+            self.issues_logged.emit(self._replaced_issues(plan, result) if replacing else list(result.issues))
             # The Result page replaced the preview, so a conflict view held during the install would be stale
             # (the owner-approved refinement of D-08). A rebuild asked for meanwhile is dropped for the same
             # reason: it would refresh a preview that is gone. That second drop is not named in the refinement.
@@ -3283,7 +3422,11 @@ class ImportDialog(QDialog):
             self.installed.emit(result, plan)
             self._pump_builds()  # nothing is held now, so this starts nothing
             return
-        self._show_failure(result.issues, result.backup_dir)
+        if replacing:
+            self._show_replace_failure(plan, result)
+        else:
+            self.issues_logged.emit(list(result.issues))
+            self._show_failure(result.issues, result.backup_dir)
         self._pump_builds()  # the jobs held during the install start now, in the order they were asked for
         # Files on disk may have changed: rebuild so a retry cannot hit the stale-plan guard
         self._request_rebuild()
@@ -3292,12 +3435,67 @@ class ImportDialog(QDialog):
         if self._install_worker is worker:
             self._install_worker = None
         self._set_install_ui(False)
-        issue = Issue(Severity.ERROR, "import.step_failed", f"Import step failed: {text}")
-        self.issues_logged.emit([issue])
-        # The worker itself broke, so nothing says every file was restored
-        self._show_failure([issue], None, title=_FAILED_PLAIN)
+        if _is_replace(self._plan):
+            # The worker itself broke: the same one surface as a failed replace, without a claim about the backup folder
+            part, library = self._plan.replace_skip[1], self._plan.library
+            self._report_replace_failure(failed_text(part, library, text), "error", [])
+        else:
+            issue = Issue(Severity.ERROR, "import.step_failed", f"Import step failed: {text}")
+            self.issues_logged.emit([issue])
+            # The worker itself broke, so nothing says every file was restored
+            self._show_failure([issue], None, title=_FAILED_PLAIN)
         self._pump_builds()  # the jobs held during the install start now (05-REVIEW WR-03)
         self._request_rebuild()
+
+    # -- a replace that was done or failed (Phase 22, UI-SPEC sections 7 and 10) ------------------------------
+
+    def _replaced_issues(self, plan: InstallPlan, result: InstallResult) -> list[Issue]:
+        """The log lines of a replace that was done: the sentence of the banner first, then the files and the backup.
+
+        The apply step's own success line (`Installed ...`) is the first line of a plain install; a replace says
+        `Replaced ...` instead, then `{n} files written, {k} removed. Backup: {folder}` and, only when files were
+        removed, `Removed unused files: {names}`. Every other line of the apply step (a warning, a note) stays.
+        """
+        sentence = replaced_text(plan.symbol_name, result.library)
+        written = counting.plural(len(result.touched), "file")
+        summary = f"{written} written, {len(result.removed)} removed."
+        if result.backup_dir is not None:
+            summary += f" Backup: {result.backup_dir}"
+        lines = [
+            Issue(Severity.SUCCESS, "replace.done", sentence),
+            Issue(Severity.INFO, "replace.summary", summary),
+        ]
+        if result.removed:
+            lines.append(Issue(Severity.INFO, "replace.removed", f"Removed unused files: {', '.join(path.name for path in result.removed)}"))
+        others = [issue for issue in result.issues if issue.code != "install.done"]
+        return [*lines, *others]
+
+    def _show_replace_failure(self, plan: InstallPlan, result: InstallResult):
+        """A replace that did not happen: one dialog titled Replace Part with the sentence, the same sentence in the log.
+
+        The install's failure banner is not shown (the dialog is the one surface). A refusal at the last question (a part
+        began to use a file since the plan was made) already carries its whole sentence; every other failure reads
+        `{part} could not be replaced: {reason}. ...`, and one that could not put every file back says so instead of
+        claiming that nothing was changed.
+        """
+        part, library = plan.replace_skip[1], plan.library
+        folder = str(result.backup_dir) if result.backup_dir is not None else ""
+        errors = [issue for issue in result.issues if issue.severity is Severity.ERROR]
+        refused = next((issue for issue in result.issues if issue.code == "replace.in_use_now"), None)
+        if refused is not None:
+            sentence, level = refused.text, "warning"
+        elif any(issue.code == "install.rollback_failed" for issue in errors):
+            sentence, level = not_restored_text(part, library, folder), "error"
+        else:
+            reason = errors[0].text if errors else "the replace did not finish"
+            sentence, level = failed_text(part, library, reason, folder), "error"
+        others = [issue for issue in result.issues if issue.severity is not Severity.ERROR and issue is not refused]
+        self._report_replace_failure(sentence, level, others)
+
+    def _report_replace_failure(self, sentence: str, level: str, others):
+        severity = Severity.WARNING if level == "warning" else Severity.ERROR
+        self.issues_logged.emit([Issue(severity, "replace.failed", sentence), *others])
+        self._notify("Replace Part", [sentence], level)
 
     def _show_result(self, plan: InstallPlan, result: InstallResult):
         view = self._result_view

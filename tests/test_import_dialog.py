@@ -385,9 +385,12 @@ def test_noop_plan_disables_install(qtbot, make_dialog):
     wait_plan(qtbot, second)
     set_library(second, LIB)
     wait_plan(qtbot, second)
-    qtbot.waitUntil(lambda: second._strip.text().startswith("Nothing to install"), timeout=30000)
-    assert second._strip.text() == f"Nothing to install: this part is already in {LIB}."
+    qtbot.waitUntil(lambda: second._strip.text().endswith("Tick Replace the installed part to replace it."), timeout=30000)
+    assert second._strip.text() == (
+        f"CSD85301Q2 is already installed in {LIB}. Tick Replace the installed part to replace it."
+    )
     assert not second._install_btn.isEnabled()
+    assert second._replace_box.is_active() and not second._replace_box.is_replacing()  # the box offers it, never ticked
 
 
 def test_refused_package_stays_on_start_and_logs(qtbot, make_dialog, tmp_path):
@@ -2170,7 +2173,7 @@ def test_ready_line_and_install_enabled(qtbot, make_item_dialog):
 
 
 def test_noop_strip(qtbot, make_item_dialog):
-    """A plan with nothing to write reads 'Nothing to install' in MUTED and keeps Install off."""
+    """A plan with nothing to write says the part is already installed, in MUTED, and keeps Install off."""
 
     def noop_build(candidate, options, layout, tools=ToolContext(), **kwargs):
         return replace(real_build_plan(candidate, options, layout, tools, **kwargs), ops=())
@@ -2179,7 +2182,9 @@ def test_noop_strip(qtbot, make_item_dialog):
     wait_current(qtbot, dialog)
     fill_description(qtbot, dialog)
     assert dialog._plan.is_noop
-    assert dialog._strip.text() == f"Nothing to install: this part is already in {LIB}."
+    assert dialog._strip.text() == (
+        f"CSD85301Q2 is already installed in {LIB}. Tick Replace the installed part to replace it."
+    )
     assert MUTED.lower() in dialog._strip.styleSheet().lower()
     assert not dialog._install_btn.isEnabled()
 

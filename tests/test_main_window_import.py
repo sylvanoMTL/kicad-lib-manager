@@ -1556,6 +1556,68 @@ def test_status_rows_existing_library_listed_has_no_hint(qtbot, make_window, tmp
     assert dialog.rows["tables"] == ("Not needed: existing libraries", Severity.INFO)
 
 
+def replace_plan(repo: Path, library: str = LIB, **plan_options):
+    """A stand-in for the plan of a replace: the stand-in plan with the one flag the window reads."""
+    plan = stub_plan(repo, library, **plan_options)
+    plan.is_replace = True
+    return plan
+
+
+def run_replace(qtbot, w, repo, library: str = LIB, new_library: bool = False):
+    """Report a replace to the window with a recording dialog; return the dialog."""
+    dialog = RecordingDialog()
+    w._import_dialog = dialog
+    try:
+        w._on_import_installed(installed_for(library, new_library), replace_plan(repo, library, new_library=new_library))
+        qtbot.waitUntil(lambda: w._worker is None, timeout=30000)
+        settle(qtbot, w)
+    finally:
+        w._import_dialog = None
+    return dialog
+
+
+def test_a_replace_says_replaced_counts_custom_again_and_opens_no_warning_dialog(
+    qtbot, make_window, tmp_path, dialogs, _no_git_state_read
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    usb_tables(repo)  # the library is in no table: the install says so as a warning, in its rows and its dialog
+    w = make_window([scan_with(with_installed=False), scan_with(), scan_with()], repo=repo)
+
+    # the same install, once as an import: the hint is a warning, so the table step opens its done-with-a-warning dialog
+    before = len(_no_git_state_read.calls)
+    run_install(qtbot, w, repo, LIB, False)
+    plain_reads = len(_no_git_state_read.calls) - before
+    assert [(call.title, call.done) for call in dialogs.calls] == [("Install Part", True)]
+    assert w.statusBar().currentMessage() == f"Installed CSD85301Q2 into {LIB}"
+    dialogs.calls.clear()
+
+    before = len(_no_git_state_read.calls)
+    dialog = run_replace(qtbot, w, repo)
+    replace_reads = len(_no_git_state_read.calls) - before
+
+    assert w.statusBar().currentMessage() == f"Replaced CSD85301Q2 in {LIB}"
+    assert dialog.rows["library_list"] == (f"Updated; {LIB} is selected", Severity.SUCCESS)
+    assert dialog.rows["generate_hint"][1] is Severity.WARNING  # the rows carry the line ...
+    assert dialogs.calls == []  # ... and no done-with-a-warning dialog opens
+    assert replace_reads == plain_reads + 1  # Custom changed (and files were deleted): the count is read once more
+    assert w._pending_post_install is None
+
+
+def test_a_replace_titles_the_dialog_of_a_real_problem_replace_part(qtbot, make_window, tmp_path, dialogs):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    old_sym, old_fp = usb_tables(repo, shared_listed=False)
+    w = make_window([scan_with(with_installed=False), scan_with(lib=NEW_LIB)], repo=repo)
+    w._dest_combo.setCurrentText("")  # no KiCad project: the table step that must add a row refuses
+
+    dialog = run_replace(qtbot, w, repo, NEW_LIB, new_library=True)
+
+    assert dialog.rows["tables"] == (NO_DEST, Severity.WARNING)
+    assert [(call.title, call.lines, call.level) for call in dialogs.calls] == [("Replace Part", (NO_DEST,), "warning")]
+    assert (repo / "sym-lib-table").read_bytes() == old_sym and (repo / "fp-lib-table").read_bytes() == old_fp
+
+
 def test_status_rows_new_library_already_listed(qtbot, make_window, tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

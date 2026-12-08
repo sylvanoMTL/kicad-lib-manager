@@ -87,23 +87,36 @@ def not_committed_text(part: str) -> str:
     return f"The installed {sanitize_line(part)} is not committed yet. After the replace, its old version is kept only in the backup."
 
 
-def already_installed_text(part: str, library: str) -> str:
-    """The strip while the box is not ticked and the plan is a no-op."""
-    return f"{sanitize_line(part)} is already installed in {sanitize_line(library)}. Tick Replace the installed part to replace it."
-
-
 def identical_text(part: str, library: str) -> str:
     """The strip when there is nothing to replace (an identical package, or only kept fields differ)."""
     return f"Nothing to replace: this package is identical to {sanitize_line(part)} in {sanitize_line(library)}."
 
 
-def failed_text(part: str, library: str, reason: str, folder: str) -> str:
-    """The dialog and log sentence of a replace that failed and was put back from the backup."""
-    return (
+def replaced_text(part: str, library: str) -> str:
+    """The banner of the Result view, the status bar and the first log line of a replace that was done."""
+    return f"Replaced {sanitize_line(part)} in {sanitize_line(library)}"
+
+
+def failed_text(part: str, library: str, reason: str, folder: str = "") -> str:
+    """The dialog and log sentence of a replace that failed and was put back from the backup.
+
+    folder is the backup folder; a failure before any backup was made has none, and the last sentence is left out.
+    """
+    text = (
         f"{sanitize_line(part)} could not be replaced: {sanitize_line(reason).rstrip('.')}. "
         f"Nothing was changed and the old part is still in {sanitize_line(library)}. "
-        f"Close any program that has these files open, then press Replace Part again. The backup is in {sanitize_line(folder)}."
+        "Close any program that has these files open, then press Replace Part again."
     )
+    return f"{text} The backup is in {sanitize_line(folder)}." if folder else text
+
+
+def not_restored_text(part: str, library: str, folder: str = "") -> str:
+    """The sentence of a replace that failed and could not put every file back: it must not say nothing was changed."""
+    text = (
+        f"{sanitize_line(part)} could not be replaced, and some files could not be put back. "
+        f"Check {sanitize_line(library)} before you go on."
+    )
+    return f"{text} The original files are in {sanitize_line(folder)}." if folder else text
 
 
 def unreadable_text(part: str, library: str) -> str:
@@ -175,7 +188,9 @@ class ReplaceInfo:
     the plan has nothing to write (an identical package, or one whose only differences are fields kept with Keep mine);
     the rows stay. details_only is True when no row differs but the symbol still does (its drawing or other details), so
     the window says DETAILS_ONLY_TEXT. mpn_differs is True when the package has another MPN than the installed part (the
-    plan is refused). base_of names the parts built on this one (the plan is refused).
+    plan is refused). base_of names the parts built on this one (the plan is refused). settled holds the keys of the
+    conflicts the replace settled itself (this part's symbol, footprint and 3D model): the plan carries them with their
+    resolution, and the window does not show them as rows to choose from.
     """
 
     part: str
@@ -188,6 +203,7 @@ class ReplaceInfo:
     details_only: bool = False
     mpn_differs: bool = False
     base_of: tuple[str, ...] = ()
+    settled: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -785,7 +801,8 @@ def build_replace_plan(
 
     def info(at: InstallPlan, **more) -> ReplaceInfo:
         return ReplaceInfo(
-            part, library, uncommitted=uncommitted, differences=_table(old, at, rows), mpn_differs=mpn_differs, **more
+            part, library, uncommitted=uncommitted, differences=_table(old, at, rows), mpn_differs=mpn_differs,
+            settled=tuple(own), **more,
         )
 
     if mpn_differs:

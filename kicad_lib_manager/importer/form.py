@@ -335,8 +335,17 @@ def ready_text(counts) -> str:
     return f"✓ Ready to install: {counts.new} new, {counts.modified} modified, {counts.unchanged} unchanged files"
 
 
-def noop_text(library: str) -> str:
-    return f"Nothing to install: this part is already in {library}."
+def replace_ready_text(counts) -> str:
+    """The strip line for a replace that can be done; counts is a preview.FileCounts (UI-SPEC section 7)."""
+    return (
+        f"✓ Ready to replace: {counts.new} new, {counts.modified} modified, {counts.removed} removed, "
+        f"{counts.unchanged} unchanged files"
+    )
+
+
+def noop_text(part: str, library: str) -> str:
+    """The strip for a plan with nothing to write while Replace the installed part is not ticked (UI-SPEC section 7)."""
+    return f"{part} is already installed in {library}. Tick Replace the installed part to replace it."
 
 
 def library_badge(name: str, existing: Collection[str], allowed: frozenset[str] | None = None) -> str:
