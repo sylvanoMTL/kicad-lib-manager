@@ -30,3 +30,18 @@ All four are fixed in plan 22-25.
   **Fixed in 22-25 where it did harm:** the false "not committed yet" is gone (`gitops.committed_forms` compares with the
   CRLF form Git checks out and the LF form it stores). Reading the system-wide settings is unchanged and now harmless for
   the comparison; plan 22-26 may write the sample files of the pictures with LF.
+
+## Found in plan 22-27 (not fixed there)
+
+- **A model that comes back with another letter case keeps Git's old spelling.** `LM324N.step` is committed, deleted, and an
+  import brings `LM324N.STEP`: the commit now works and records the new content under `LM324N.step` (the review's fix). A fresh
+  clone then has `LM324N.step` while the footprint names `LM324N.STEP`. Windows and KiCad on Windows do not care; the atomic
+  check compares names exactly, so it would report the model as missing in the clone. A fix would record the rename itself.
+  status: open
+- **A file saved by another program while a failed delete or install is being undone is overwritten by the undo.** The window
+  is the time of the write itself plus about one second of retries for a locked file. It is the pattern of 22-REVIEW CR-01,
+  in `importer/applier._rollback`; the original is in the backup folder, the save made in that second is not.
+  status: open
+- **Only Custom is asked who uses a file.** A part of another hand-made folder of the collection (not `Custom`, `ThirdParty` or
+  `WurthElektronik`) that links `Atomic_Footprints:...` is not seen by Delete Part and Replace Part.
+  status: open
