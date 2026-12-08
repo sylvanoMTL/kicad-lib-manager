@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 18
+current_plan: 19
 status: executing
-stopped_at: Completed 22-17-PLAN.md
-last_updated: "2026-12-07T23:50:45.166Z"
+stopped_at: Completed 22-18-PLAN.md
+last_updated: "2026-12-08T00:23:32.500Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 2e560f936e1332f50f91e7dfa1d6e3b08ea49576
+state_head: fd09ed17750ffe50173f2b8655d967e2d5878cc4
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 156
+  completed_plans: 157
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 18
+Current Plan: 19
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -200,6 +200,7 @@ Progress: [████████░░] 78%
 | Phase 22 P15 | 40min | 2 tasks | 15 files |
 | Phase 22 P16 | 110 min | 2 tasks | 17 files |
 | Phase 22 P17 | 180 min | 2 tasks | 13 files |
+| Phase 22 P18 | about 2h | 2 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -388,6 +389,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-15: a push that ended after its commits began to be sent says it does not know whether they arrived (uncertain outcome, counts dropped); Check Remote finds out
 - [Phase 22]: 22-16: Pull checks every file it touches before writing (uncommitted work in any letter case, files held open, unfinished step, foreign history) and moves Custom forward with one merge --ff-only of the full id; Custom is read again alone by scan_own; Pull is not for real use before 22-17 (the undo after a failed update)
 - [Phase 22]: 22-17: Pull combines only when no file overlaps; the undo goes to the commit recorded before the first write and moves the branch back only from a commit the Pull made, leaving the files as the newer commit holds them when it cannot
+- [Phase 22]: 22-18: Delete Part locks the window like a scan in every phase (planning, question, running) with its own busy sentence; the close of the window waits for a running delete
 
 ### Pending Todos
 
@@ -450,8 +452,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-07T23:50:42.814Z
-Stopped at: Completed 22-17-PLAN.md
+Last session: 2026-12-08T00:23:30.113Z
+Stopped at: Completed 22-18-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
