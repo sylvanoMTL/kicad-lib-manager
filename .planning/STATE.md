@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 29
+current_plan: 23
 status: executing
-stopped_at: Completed 22-28-PLAN.md; next 22-29, then 22-23 (owner check)
-last_updated: "2026-12-08T12:33:40.638Z"
+stopped_at: Completed 22-29-PLAN.md; next 22-23 again (owner check)
+last_updated: "2026-12-08T14:01:37.521Z"
 last_activity: 2026-12-08
-last_activity_desc: Completed plan 22-28 (review findings in Check Remote, Push and Pull, and the undo of the importer)
-state_head: d789c65df4b4cb446111e79fb6db67b6f4983e03
+last_activity_desc: Completed plan 22-29 (review findings in the windows; the library is read by one rule)
+state_head: b2e50036cbf11d4fc512364211e85576612a5da7
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 169
-  completed_plans: 167
+  completed_plans: 168
   percent: 78
 ---
 
@@ -31,10 +31,10 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 22-29 (22-28 is done; then 22-23 again, whose SUMMARY is halted)
+Current Plan: 22-23 again (22-29 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
 Total Plans in Phase: 29
 Status: Ready to execute
-Last activity: 2026-12-08 — Completed plan 22-28
+Last activity: 2026-12-08 — Completed plan 22-29
 
 Progress: [████████░░] 78%
 
@@ -210,6 +210,7 @@ Progress: [████████░░] 78%
 | Phase 22 P26 | about 3h | 2 tasks | 62 files |
 | Phase 22 P27 | 64min | 2 tasks | 29 files |
 | Phase 22 P28 | 181min | 2 tasks | 41 files |
+| Phase 22 P29 | 85 min | 2 tasks | 20 files |
 
 ## Accumulated Context
 
@@ -416,6 +417,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Plan 22-28: a finished Pull is never taken back; an undo changes a file only while it holds exactly what the app put there (pullfiles.py, fsutil.put_back)
 - [Phase 22]: Plan 22-28: the combining commit of a Pull is made in a temporary folder outside Custom, because git merge in Custom resets every tracked file when it fails
 - [Phase 22]: Plan 22-28: without a note of what the remote holds, the Commit step gives no number of waiting commits
+- [Phase 22]: Plan 22-29: the ticks of Commit Changes are locked while Git works, and the press of Commit compares the plan and the message with the tree
+- [Phase 22]: Plan 22-29: MainWindow._reading() is the one answer to whether the library is being read; two reads never overlap, the second waits
+- [Phase 22]: Plan 22-29: a library a Pull brings and the project's lists name is ticked; a Rescan ignores rows that came into the lists after the ticks were read
 
 ### Pending Todos
 
@@ -478,8 +482,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T12:33:38.161Z
-Stopped at: Completed 22-28-PLAN.md; next 22-29, then 22-23 (owner check, dist/OWNER-CHECK.md)
+Last session: 2026-12-08T14:01:35.087Z
+Stopped at: Completed 22-29-PLAN.md; next 22-23 again (owner check, dist/OWNER-CHECK.md)
 Resume file: None
 
 ## Operator Next Steps
