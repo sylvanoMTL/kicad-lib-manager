@@ -909,7 +909,7 @@ MENU_NUMBERS = {
 }
 IMPORTING_SECTIONS = [
     "Start", "Items", "Target library", "Footprint", "Fields", "Atomic check", "Conflicts",
-    "Install and result", "Commit", "Library tables",
+    "Replacing a part that is already installed", "Install and result", "Commit", "Library tables",
 ]
 
 
@@ -971,7 +971,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert numbers["importing#conflicts"] == "4.4.7"
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
-        28 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
+        29 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
         + len(help_dialog.page_sections("installing")) + len(help_dialog.page_sections("git"))
     )
     first = outline[0]
@@ -1029,7 +1029,7 @@ def test_clicking_a_section_scrolls_to_its_heading(qtbot):
 
     _click_row(dialog, _find_item(dialog, "importing#commit"))
     qtbot.waitUntil(lambda: _current_key(dialog) == "importing#commit", timeout=30000)
-    qtbot.waitUntil(lambda: _heading_is_in_view(browser, "4.4.9 Commit"), timeout=30000)
+    qtbot.waitUntil(lambda: _heading_is_in_view(browser, "4.4.10 Commit"), timeout=30000)
 
 
 def test_menu_expands_the_shown_page_only(qtbot):
@@ -1715,6 +1715,7 @@ PINNED_SECTIONS = [
     ("generating", "pin-atomic-libraries-in-kicad"),
     ("importing", "start"), ("importing", "items"), ("importing", "target-library"), ("importing", "footprint"),
     ("importing", "fields"), ("importing", "atomic-check"), ("importing", "conflicts"),
+    ("importing", "replacing-a-part-that-is-already-installed"),
     ("importing", "install-and-result"), ("importing", "commit"), ("importing", "library-tables"),
     ("catalog", "what-the-catalog-is"), ("catalog", "adding-a-library"), ("catalog", "adding-by-web-address"),
     ("catalog", "libraries-from-kicad-s-add-on-list"), ("catalog", "if-a-library-cannot-be-added-yet"),
@@ -1738,7 +1739,7 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 57 and len(PINNED_KEYS) == 21
+    assert len(PINNED_SECTIONS) == 58 and len(PINNED_KEYS) == 21
 
 
 def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
@@ -2059,12 +2060,42 @@ def test_the_library_tree_page_explains_deleting_a_part_before_the_user_tries_it
         assert word not in text, word
 
 
-def test_the_git_page_ends_with_the_first_half_of_correcting_a_part():
-    """Plan 22-19: the delete half (plan 22-21 adds the replace half); the pinned h3 pairs only grew."""
+def test_the_git_page_ends_with_correcting_a_part_delete_and_replace():
+    """Plan 22-19 wrote the delete half, plan 22-21 adds the replace half; the pinned h3 pairs only grew."""
     assert help_dialog.page_sections("git")[-1] == ("correcting-a-part", "Correcting a part")
     text = _section_text("git", "Correcting a part")
     for phrase in (
         "without a terminal", "Delete Part...", "Keep Part is the safe answer", "never committed", "Part Deleted",
         "Commit Changes (n)", "Git → Commit Changes... lists it as Removed", "Git → History...", "Git → Push",
+        # the replace half
+        "import the corrected package again", "Replace the installed part", "Keep mine",
+        "a field you added yourself stays unless you take its tick off", "Replace LM324N in Atomic_Amplifier_Operational",
     ):
         assert phrase in text, phrase
+    for word in ("HEAD", "staged", "upstream", "origin", "merge"):
+        assert word not in text, word
+
+
+def test_importing_explains_replacing_a_part_that_is_already_installed():
+    assert help_dialog.page_sections("importing")[7] == (
+        "replacing-a-part-that-is-already-installed", "Replacing a part that is already installed"
+    )
+    text = _section_text("importing", "Replacing a part that is already installed")
+    for phrase in (
+        "LM324N is already installed in Atomic_Amplifier_Operational.", "Replace the installed part",
+        "The app never ticks it for you.",
+        "LM324N is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both.",
+        "Overwrite for the part's own symbol, footprint or 3D model is the same as ticking the box",
+        "What differs", "Keep mine", "starts ticked, so it is still there after the replace",
+        "Files that will be removed", "backed up first", "Files kept for other parts",
+        "close its Symbol Editor first", "not committed yet", "Replace Part", "Replaced LM324N in Atomic_Amplifier_Operational",
+        "Files removed", "Replace LM324N in Atomic_Amplifier_Operational", "the old part is still in the library",
+    ):
+        assert phrase in text, phrase
+    for word in ("ki_keywords", "ki_fp_filters", "HEAD", "staged", "S-expression"):
+        assert word not in text, word
+
+
+def test_no_page_holds_the_old_no_op_sentence():
+    for key, page in HELP_PAGES.items():
+        assert "Nothing to install" not in page, key
