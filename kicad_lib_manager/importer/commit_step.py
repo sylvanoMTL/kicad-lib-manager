@@ -29,6 +29,7 @@ from .commit_plan import (
     rebaseline,
     subject_of,
     with_added_files,
+    without_untracked,
 )
 from .content import MAX_READ, ContentText, binary_text, diff_text
 
@@ -53,6 +54,9 @@ class CommitProbe:
     parent_mode is "gitlink" when the library folder is a parent repo that records Custom as a submodule,
     "none" for a collection with no parent repo (D4, ROOT-09); then parent_dir, parent_reason and
     gitlink_old stay empty and no parent commit is offered.
+
+    plan is the plan as Git sees it (settled): the removed files Git never had are not in it. The panel lists its
+    files and proposes its message, and run_commit commits the same. None when Git was not asked that far.
     """
 
     state: str
@@ -79,6 +83,16 @@ class CommitProbe:
     identical: frozenset[str] = frozenset()  # planned rels whose bytes already equal HEAD (D-13)
     all_identical: bool = False  # every planned file equals HEAD: no Custom commit is possible (D-14)
     gate: GateResult | None = None  # what the atomic gate found; set for every probe that could commit (GIT-06)
+    plan: CommitPlan | None = None
+
+    @property
+    def nothing_text(self) -> str:
+        """Why there is nothing to commit (for a probe with all_identical)."""
+        return _nothing_text(self.plan)
+
+
+def _nothing_text(cplan: CommitPlan | None) -> str:
+    return gittexts.NOTHING_TO_RECORD if cplan is not None and cplan.never_committed else gittexts.NOTHING_NEW
 
 
 @dataclass(frozen=True)
@@ -216,6 +230,49 @@ def _parent_state(ctx: GitContext, cplan: CommitPlan) -> tuple[bool, str, str | 
     return True, "", branch, gitops.committed_gitlink(ctx, root, cplan.custom_rel)
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def settled(ctx: GitContext, cplan: CommitPlan) -> CommitPlan | Issue:
+    """The plan as Git sees it: each path under the spelling Git has, without the removed files Git never had.
+
+    A removed file that the last commit does not hold is in neither the commit before nor the commit after, so it is
+    no part of one, also when another tool had marked it for a commit (22-REVIEW WR-01). A path Git has under another
+    letter case is that file when the disk agrees: the two names open one file, or the removed file is gone under
+    both (WR-09). The lists are read whole, so the number of files does not matter (WR-08). Reads only; a settled plan
+    settles to itself. An Issue when Git cannot list its files.
+    """
+    if not cplan.files:
+        return cplan
+    custom = cplan.custom_dir
+    index = gitops.index_paths(ctx, custom)
+    if isinstance(index, Issue):
+        return index
+    head = gitops.head_paths(ctx, custom)
+    if isinstance(head, Issue):
+        return head
+    spellings: dict[str, list[str]] = {}
+    for path in (*sorted(index), *sorted(head - index)):
+        spellings.setdefault(path.casefold(), []).append(path)
+    files, gone = [], []
+    for cfile in cplan.files:
+        known = spellings.get(cfile.rel.casefold(), [])
+        if cfile.rel in known:
+            tracked = cfile.rel
+        elif cfile.deleted:
+            tracked = next((path for path in known if path in head and not (custom / path).exists()), "")
+        else:
+            tracked = next((path for path in known if _same_file(custom / path, cfile.path)), "")
+        if cfile.deleted and tracked not in head:
+            gone.append(cfile.rel)
+        files.append(replace(cfile, tracked_as=tracked))
+    return without_untracked(replace(cplan, files=tuple(files)), gone)
+
+
 ALREADY_IN_HEAD = "Already committed as they are, so not in this commit: "
 
 
@@ -230,17 +287,17 @@ def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[
     status does not list equals HEAD, and every listed one differs, so no file costs a git process of its own.
     """
     if cplan.pending:
-        entries = gitops.status_entries(ctx, cplan.custom_dir)
+        entries = gitops.status_changes(ctx, cplan.custom_dir)  # both names of a rename, as the plan lists them
         if isinstance(entries, Issue):
             return frozenset()  # unknown: nothing is claimed identical, so nothing is skipped
-        listed = {path.casefold() for path in entries}
+        listed = {entry.path.casefold() for entry in entries}
         return frozenset(file.rel for file in cplan.files if file.rel.casefold() not in listed)
     found = set()
     for file in cplan.files:
         if cancelled is not None and cancelled():
             break
         digest = file_sha256(file.path)
-        if digest is not None and gitops.head_matches_digest(ctx, cplan.custom_dir, file.rel, digest):
+        if digest is not None and not file.deleted and gitops.head_matches_digest(ctx, cplan.custom_dir, file.git_rel, digest):
             found.add(file.rel)
     return frozenset(found)
 
@@ -278,7 +335,7 @@ def _dirty_before(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bo
             break
         if file.base_sha256 is None:
             continue
-        if not gitops.head_matches_digest(ctx, cplan.custom_dir, file.rel, file.base_sha256):
+        if not gitops.head_matches_digest(ctx, cplan.custom_dir, file.git_rel, file.base_sha256):
             dirty.add(file.rel)
     return frozenset(dirty)
 
@@ -289,7 +346,9 @@ def _other_changes(ctx: GitContext, cplan: CommitPlan) -> tuple[int, tuple[Issue
     if isinstance(entries, Issue):
         text = f"Could not count the other changes in Custom: {entries.text}"
         return 0, (Issue(Severity.WARNING, "commit.status_failed", text),)
+    # a removed file Git never had can still be in its list (`AD`): it is this step's own, not another change
     touched = {file.rel.casefold() for file in cplan.files}
+    touched |= {rel.casefold() for rel in cplan.never_committed if not (cplan.custom_dir / rel).exists()}
     return sum(1 for path in entries if path.casefold() not in touched), ()
 
 
@@ -347,7 +406,8 @@ def _preexisting(
         issues=issues,
         stale=changed_since_install(cplan),
         identical=identical,
-        all_identical=bool(cplan.files) and identical == {f.rel for f in cplan.files},
+        all_identical=bool(cplan.files or cplan.never_committed) and identical == {f.rel for f in cplan.files},
+        plan=cplan,
     )
 
 
@@ -401,6 +461,12 @@ def probe_commit(
             issues=(issue,),
             **seen,
         )
+    found = settled(ctx, cplan)
+    if isinstance(found, Issue):
+        return _unavailable("unavailable", gittexts.FILES_NOT_LISTED, **seen)
+    cplan = found
+    if _is_cancelled(cancelled):
+        return _unavailable("unavailable", CANCELLED, **seen)
     if branch is None:
         short = gitops.short_hash(ctx, custom) or head[:7] or "unknown"
         state, reason, ref, ahead = _detached_state(ctx, cplan, short)
@@ -581,7 +647,7 @@ def _precheck(
 ) -> Issue | None:
     """The first reason the commit must not start, or None. Reads only; nothing is written (D-11, D-16).
 
-    Everything the probe saw is checked again here, because the Result view can stay open while the
+    cplan is the settled plan. Everything the probe saw is checked again here, because the Result view can stay open while the
     files or either repo change. That includes the atomic gate (GIT-06, D-03).
     """
     errors = [issue for issue in cplan.issues if issue.severity is Severity.ERROR]
@@ -620,11 +686,7 @@ def _precheck(
     if gate.refused:
         lines = "\n".join(failure_lines(gate))
         return Issue(Severity.ERROR, "commit.atomic", f"Not committed: {refusal_summary(gate)}.\n{lines}")
-    rels = [f.rel for f in cplan.files]
-    tracked = gitops.tracked_paths(ctx, custom, rels)
-    if isinstance(tracked, Issue):
-        return Issue(Severity.ERROR, "commit.custom_failed", f"Commit in Custom failed: {tracked.text}; nothing was committed")
-    ignored = gitops.ignored_paths(ctx, custom, [rel for rel in rels if rel not in tracked])
+    ignored = gitops.ignored_paths(ctx, custom, [f.rel for f in cplan.files if not f.tracked_as])
     if isinstance(ignored, Issue):
         return Issue(Severity.ERROR, "commit.custom_failed", f"Commit in Custom failed: {ignored.text}; nothing was committed")
     if ignored:  # never added with a force flag (RESEARCH Pitfall 4)
@@ -955,35 +1017,47 @@ def run_commit(
     Every refusal is decided by _precheck before the first git write. A rejected Custom commit leaves
     HEAD unchanged and undoes the app's own intent-to-add entries; a failed parent commit keeps the
     Custom commit (D-03). Nothing is retried and nothing is pushed.
-    expected_branch is the branch the probe saw.
+    expected_branch is the branch the probe saw. The plan is settled first (see settled), so the commit holds what
+    the probe's plan lists. The files are compared with what the gate judged once more right before `git commit`,
+    and the committed content once after it: other content is a warning and nothing is undone (22-REVIEW IN-02).
     """
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
         return _failed("commit.custom_failed", f"Commit unavailable: {_git_problem(ctx)}")
     step = progress or (lambda *args: None)
     custom = cplan.custom_dir
+    found = settled(ctx, cplan)
+    listed = not isinstance(found, Issue)
+    if listed:
+        cplan = found
     refusal = _precheck(ctx, cplan, expected_branch, bump_parent, kicad_fp_dir)
     if refusal is not None:
         return CommitOutcome(issues=(refusal,))
-    rels = [f.rel for f in cplan.files]
+    if not listed:  # after the precheck: a Custom that is no repository has its own sentence there
+        return _failed("commit.custom_failed", f"Not committed. {gittexts.FILES_NOT_LISTED}")
     # decided from the bytes on disk right before the write, so a file edited meanwhile is not mistaken (D-13)
     identical = _identical_to_head(ctx, cplan)
-    if rels and identical == set(rels):
+    if (cplan.files or cplan.never_committed) and identical == {f.rel for f in cplan.files}:
         if not bump_parent:
-            return _failed("commit.nothing_to_commit", "Not committed: Custom already holds these files.")
+            text = f"Not committed. {gittexts.NOTHING_TO_RECORD}." if cplan.never_committed else "Not committed: Custom already holds these files."
+            return _failed("commit.nothing_to_commit", text)
         held = Issue(Severity.INFO, "commit.already_in_head", "Nothing to commit in Custom: it already holds these files")
         return _parent_step(ctx, cplan, message, [held], {}, step=step, short="", parent_only=True)
     step("Committing in Custom...", 0, 2)
-    tracked = gitops.tracked_paths(ctx, custom, rels)
-    if isinstance(tracked, Issue):
-        return _failed("commit.custom_failed", f"Commit in Custom failed: {tracked.text}; nothing was committed")
-    new = [rel for rel in rels if rel not in tracked]
+    rels = [f.git_rel for f in cplan.files]
+    # only a file Git does not have needs the mark: `commit --only` finds a path of its list or of the last commit itself
+    new = [f.rel for f in cplan.files if not f.tracked_as]
     if new:
         added = gitops.add_intent(ctx, custom, new)
         if _run_failed(added):
             gitops.unstage(ctx, custom, new)
             return _custom_failure(added, committing=False)
     before = gitops.head_commit(ctx, custom)
+    stale = changed_since_install(cplan)  # the gate takes seconds: a file saved meanwhile was not judged (IN-02)
+    if stale:
+        if new:
+            gitops.unstage(ctx, custom, new)
+        return _failed("commit.stale_file", "Not committed: " + stale_text(stale, pending=cplan.pending))
     run = gitops.commit_paths(ctx, custom, message, rels)
     if _run_failed(run):
         # git may have made the commit and then failed or timed out (a slow hook or signing step): HEAD tells (D-12)
@@ -1009,8 +1083,8 @@ def run_commit(
         extra = sorted(set(committed_files) - planned)
         absent = planned - set(committed_files)
         # a planned file proven equal to HEAD is not a missing file: git had nothing to commit for it (D-13)
-        already = [f.display for f in cplan.files if f.rel in absent and f.rel in identical]
-        real_missing = sorted(absent - identical)
+        already = [f.display for f in cplan.files if f.git_rel in absent and f.rel in identical]
+        real_missing = sorted(absent - {f.git_rel for f in cplan.files if f.rel in identical})
         if already:
             issues.append(Issue(Severity.INFO, "commit.already_in_head", ALREADY_IN_HEAD + ", ".join(already)))
         if extra or real_missing:
@@ -1021,9 +1095,36 @@ def run_commit(
                 f"{extra} added, {real_missing} missing.{stop}",
             ))
             return CommitOutcome(issues=tuple(issues), **fields)
+    unchecked = _unchecked_content(ctx, cplan)
+    if unchecked:
+        text = gittexts.unchecked_content(", ".join(unchecked), len(unchecked))
+        issues.append(Issue(Severity.WARNING, "commit.unchecked_content", text))
     if not bump_parent:
         return CommitOutcome(issues=tuple(issues), **fields)
     return _parent_step(ctx, cplan, message, issues, fields, step=step, short=short)
+
+
+def _unchecked_content(ctx: GitContext, cplan: CommitPlan) -> list[str]:
+    """The display paths of the files whose committed content is not what the plan (and so the gate) had (22-REVIEW IN-02).
+
+    A file that still holds the planned bytes and that git calls clean is committed as planned, whatever git does to
+    its line ends, so one status answers for every file. Only a file that differs on disk or that git lists is read
+    from the commit and compared.
+    """
+    entries = gitops.status_changes(ctx, cplan.custom_dir)
+    listed = set() if isinstance(entries, Issue) else {entry.path.casefold() for entry in entries}
+    moved = set(changed_since_install(cplan))
+    found = []
+    for cfile in cplan.files:
+        if cfile.display not in moved and cfile.git_rel.casefold() not in listed:
+            continue
+        if cfile.deleted:
+            same = gitops.head_blob(ctx, cplan.custom_dir, cfile.git_rel) is None
+        else:
+            same = gitops.head_matches_digest(ctx, cplan.custom_dir, cfile.git_rel, cfile.expected_sha256)
+        if not same:
+            found.append(cfile.display)
+    return found
 
 
 def _parent_step(

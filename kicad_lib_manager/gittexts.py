@@ -29,6 +29,12 @@ UNFINISHED_STEP_PARENT = "an earlier Git step was not finished in the parent rep
 
 VERSION_UNKNOWN = "Git did not answer, so its version is not known. Reinstall Git for Windows, then restart the app."
 
+FILES_NOT_LISTED = "Git could not list the files of Custom. Close other programs that use Custom, then try again."
+
+# nothing to commit: the strip of the Commit step, and the answer of a commit that has nothing to do
+NOTHING_NEW = "Nothing to commit: Custom already holds these files"
+NOTHING_TO_RECORD = "Nothing to commit: the deleted files were never committed, so Git has nothing to record"
+
 # a branch of Custom, and what is not a branch
 NO_MAIN_BRANCH = (
     "Custom has no main branch, so there is nothing to switch to. "
@@ -85,6 +91,15 @@ def detached_behind(short: str) -> str:
     return (
         f"Your main is behind the remote's main and does not contain the commit Custom is on ({short}). "
         "Nothing was switched or committed. Use Git > Pull to bring main up to date, then try again."
+    )
+
+
+def unchecked_content(files: str, count: int) -> str:
+    """A commit that holds other content than the check before it judged: another program saved a file in between."""
+    who = "it was" if count == 1 else "they were"
+    return (
+        f"{files} changed while {who} being committed, so the commit holds content that was not checked. "
+        "Use Libraries > Check Atomic Parts... to check it, then commit a correction if it needs one."
     )
 
 

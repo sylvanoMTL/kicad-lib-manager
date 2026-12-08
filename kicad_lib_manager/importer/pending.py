@@ -217,8 +217,15 @@ class _Classifier:
                 self.problems.append(f"{entry.path} is a repository of its own, so it is not committed here.")
                 continue
             state = _file_status(entry.code)
-            if state is not None:
-                self.status.setdefault(entry.path.casefold(), (entry.path, state))
+            if state is None:
+                continue
+            first = self.status.setdefault(entry.path.casefold(), (entry.path, state))
+            if {first[1], state} == {REMOVED, ADDED}:
+                # taken out of Git's list but still in the folder (`D ` and `??`): the last commit and the folder both
+                # hold it, so it is a change, under the spelling of the last commit (22-REVIEW IN-03)
+                known = entry.path if state == REMOVED else first[0]
+                if entry.path == first[0] or self.work(known) is not None:
+                    self.status[entry.path.casefold()] = (known, CHANGED)
         self.files: dict[str, PendingFile] = {}
         self._models: dict[tuple[str, str], tuple[str, ...]] = {}
 
@@ -372,6 +379,22 @@ def _work_reader(custom_dir: Path) -> Reader:
     return read
 
 
+def _without_unchanged(ctx: GitContext, custom_dir: Path, entries: list[StatusEntry]) -> list[StatusEntry]:
+    """The entries without a file that was only taken out of Git's list: it holds what the last commit holds, so nothing differs."""
+    codes: dict[str, list[StatusEntry]] = {}
+    for entry in entries:
+        codes.setdefault(entry.path.casefold(), []).append(entry)
+    same: set[str] = set()
+    for folded, found in codes.items():
+        known = next((entry.path for entry in found if _file_status(entry.code) == REMOVED), None)
+        if known is None or not any(entry.code == "??" for entry in found):
+            continue
+        digest = file_sha256(custom_dir / known)
+        if digest is not None and gitops.head_matches_digest(ctx, custom_dir, known, digest):
+            same.add(folded)
+    return [entry for entry in entries if entry.path.casefold() not in same] if same else entries
+
+
 def read_pending(
     repo_root: Path,
     *,
@@ -404,6 +427,7 @@ def read_pending(
         return entries
     if any("U" in entry.code or entry.code in _UNMERGED for entry in entries):
         return Issue(Severity.ERROR, "pending.unfinished_step", gittexts.UNFINISHED_STEP)
+    entries = _without_unchanged(ctx, custom_dir, entries)
     if cancelled is not None and cancelled():
         return Issue(Severity.INFO, "pending.cancelled", CANCELLED)
 

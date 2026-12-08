@@ -120,6 +120,14 @@ def not_restored_text(part: str, library: str, folder: str = "") -> str:
     return f"{text} The original files are in {sanitize_line(folder)}." if folder else text
 
 
+def stopped_text(part: str, library: str, reason: str) -> str:
+    """The sentence of a replace whose own step broke, so nobody knows which files are back (22-REVIEW WR-02)."""
+    return (
+        f"{sanitize_line(part)} could not be replaced: {sanitize_line(reason).rstrip('.')}. "
+        f"The replace stopped unexpectedly, so some files may have changed. Check {sanitize_line(library)} before you go on."
+    )
+
+
 def unreadable_text(part: str, library: str) -> str:
     return (
         f"{sanitize_line(library)} could not be read, so {sanitize_line(part)} cannot be replaced. "

@@ -59,6 +59,7 @@ from ..importer.planner import build_plan, default_symbol_name, detect_tools
 from ..importer.preview import file_counts, preview_sections
 from ..importer.replace import (
     ReplaceInfo, build_replace_plan, failed_text, identical_text, not_restored_text, own_conflict_keys, replaced_text,
+    stopped_text,
 )
 from ..importer.siblings import SiblingIndex, own_index, pick, stock_index
 from ..importer.stems import ATOMIC_PREFIX, allowed_stems, name_verdict
@@ -637,6 +638,7 @@ class ImportDialog(QDialog):
         self._probe_cancels: list[threading.Event] = []
         self._probe_cancelled_by_close = False  # a close stopped the probe; Cancel of that close probes again
         self._close_had_focus = False  # Close held the focus when a git job disabled it
+        self._files_unsure = False  # an install or replace failed and not every file is known to be back
         self._not_committed_logged = False  # the D-02 line is logged once per dialog
         self._closing = False
         # The Finishing state (D-06): Change... or an open asked for while a build runs waits here, with the
@@ -3495,6 +3497,8 @@ class ImportDialog(QDialog):
             self.installed.emit(result, plan)
             self._pump_builds()  # nothing is held now, so this starts nothing
             return
+        if any(issue.code == "install.rollback_failed" for issue in result.issues):
+            self._files_unsure = True
         if replacing:
             self._show_replace_failure(plan, result)
         else:
@@ -3504,14 +3508,19 @@ class ImportDialog(QDialog):
         # Files on disk may have changed: rebuild so a retry cannot hit the stale-plan guard
         self._request_rebuild()
 
+    def files_unsure(self) -> bool:
+        """True when a failed install or replace may have left Custom changed: the main window reads it again."""
+        return self._files_unsure
+
     def _on_install_failed(self, worker: TaskWorker, text: str):
         if self._install_worker is worker:
             self._install_worker = None
         self._set_install_ui(False)
+        self._files_unsure = True
         if _is_replace(self._plan):
-            # The worker itself broke: the same one surface as a failed replace, without a claim about the backup folder
+            # The worker itself broke: the same one surface as a failed replace, without a claim that nothing was changed
             part, library = self._plan.replace_skip[1], self._plan.library
-            self._report_replace_failure(failed_text(part, library, text), "error", [])
+            self._report_replace_failure(stopped_text(part, library, text), "error", [])
         else:
             issue = Issue(Severity.ERROR, "import.step_failed", f"Import step failed: {text}")
             self.issues_logged.emit([issue])

@@ -3094,6 +3094,8 @@ class MainWindow(QMainWindow):
         if self._close_after_dialog:
             self._close_after_dialog = False
             QTimer.singleShot(0, self.close)
+        elif dialog is not None and dialog.files_unsure():
+            self._rescan_own()  # a failed install could not put every file back: show what Custom holds now
 
     def _open_atomic_check(self, focus: tuple[str, str] | None = None):
         """Open Check Atomic Parts on the last scan; it never scans or checks on the GUI thread (D-12)."""
@@ -3279,11 +3281,15 @@ class MainWindow(QMainWindow):
     def _on_delete_done(self, result):
         self._end_delete_run()
         if not result.ok:
-            # Every file is back (or the lines say which are not): one dialog with the first sentence, the same in the log
+            # Every file is back, or the first sentence says that some are not: one dialog with it, the same in the log
             first = result.issues[0]
             self._log_issues(list(result.issues))
             self._notify(_DELETE_TITLE, [first.text], notify.level_for([first]))
             self._set_delete_phase(None)
+            if first.code == "delete.not_restored":
+                # the trees would still show what was there before: Custom is read again (22-REVIEW WR-02)
+                self._rescan_own(on_done=self._close_if_asked_after_delete)
+                return
             self._refresh_git_state()
             self._close_if_asked_after_delete()
             return

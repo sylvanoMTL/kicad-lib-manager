@@ -39,7 +39,6 @@ _GLYPHS = {Severity.SUCCESS: "✓ ", Severity.ERROR: "✖ ", Severity.WARNING: "
 _STRIP_PREFIX = {"unavailable": "Commit unavailable: ", "refused": "Commit refused: ", "gated": "Commit refused: "}
 IDENTITY_BUTTON_TEXT = "Git Name and Email..."  # the button of the no_identity strip (the window of plan 22-10)
 _PARENT_ONLY_LABEL = "Commit in Parent Only"  # the button when only the parent repository can be committed (D-14)
-_NOTHING_TO_COMMIT = "Nothing to commit: Custom already holds these files"
 _CHANGED_MARK = "changed since install"  # bare words; the row adds the parentheses
 _ADDED_MARK = "added: linked by a committed part"
 _DIRTY_MARK = "also changed before this import"
@@ -535,9 +534,27 @@ class CommitPanel(QWidget):
         row = files.sizeHintForRow(0) if files.count() else files.fontMetrics().height() + theme.SP_SM
         files.setFixedHeight(row * min(max(files.count(), 1), _FILES_ROWS) + 2 * files.frameWidth())
         self._files_toggle.set_rows(files.count(), keep_state=keep_state)
+        if not files.count():
+            files.hide()  # the heading says 0: no empty box under it
+
+    def _take_settled_plan(self, settled: CommitPlan | None):
+        """List the files the commit will hold, as the probe found them with Git, and propose their message.
+
+        A removed file that Git never had is not part of a commit (22-REVIEW WR-01). A message the user typed stays.
+        """
+        shown = self._plan
+        if settled is None or shown is None or settled is shown:
+            return
+        self._plan = settled
+        if [f.rel for f in settled.files] != [f.rel for f in shown.files]:
+            self._fill_files(settled, keep_state=True)
+        before, after = default_message(shown), default_message(settled)
+        if before != after and not self._message_typed and self._message.toPlainText() == before:
+            self.set_message_text(after)
 
     def apply_probe(self, probe: CommitProbe):
         """Switch to the probe's state and show what it found."""
+        self._take_settled_plan(probe.plan)
         self._probe = probe
         if not self._outcome_held:
             self._clear_outcome()
@@ -893,7 +910,7 @@ class CommitPanel(QWidget):
         elif state == "offer_switch":
             text, alert = f"⚠ {reason} Switch to main before committing.".replace("  ", " "), True
         elif state == "ready" and probe is not None and probe.all_identical:
-            text, alert = f"⚠ {_NOTHING_TO_COMMIT}", True  # D-14
+            text, alert = f"⚠ {probe.nothing_text}", True  # D-14
         else:
             self._strip.hide()
             return

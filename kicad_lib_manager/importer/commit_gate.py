@@ -176,8 +176,9 @@ def _head_view_context(
     """
     planned: dict[str, tuple[str, bytes]] = {}
     absent: set[str] = set()
+    git_rels = {cfile.rel: cfile.git_rel for cfile in cplan.files}  # git's spelling can differ by letter case
     for link, rel in committed_footprints.items():
-        data = gitops.head_blob(ctx, cplan.custom_dir, rel)
+        data = gitops.head_blob(ctx, cplan.custom_dir, git_rels.get(rel, rel))
         if data is None:
             absent.add(link)
         else:
@@ -393,7 +394,7 @@ def run_gate(
             problems.append(f"{library}: the library could not be checked ({why})")
             continue
         rel_path = f"{cplan.custom_rel}/{cfile.rel}"
-        judged = _with_changed_parents(root, changes.symbol_changes(ctx, cplan.custom_dir, cfile.rel, root))
+        judged = _with_changed_parents(root, changes.symbol_changes(ctx, cplan.custom_dir, cfile.git_rel, root))
         committed[key] = (root, judged)
         seen: set[str] = set()
         for ref in kicad_files.find_symbols(root):
@@ -516,7 +517,7 @@ def linked_custom_files(
         index: dict[str, kicad_files.SymbolRef] = {}
         for ref in kicad_files.find_symbols(root):
             index.setdefault(ref.name, ref)
-        for name in changes.symbol_changes(ctx, cplan.custom_dir, cfile.rel, root):
+        for name in changes.symbol_changes(ctx, cplan.custom_dir, cfile.git_rel, root):
             ref = index.get(name)
             if ref is None:
                 continue

@@ -489,6 +489,62 @@ def test_a_failed_delete_is_one_dialog_with_the_sentence_every_file_is_back_and_
     assert "LM324N" in rows_of(window, LIB) and window._delete_phase is None
 
 
+def test_a_delete_that_cannot_put_a_file_back_says_so_and_the_trees_show_what_custom_holds(
+    qtbot, make_window, dialogs, tmp_path, monkeypatch
+):
+    """22-REVIEW WR-02: the model is open in another program and the library file is locked when it has to be restored."""
+    layout = build_scene(tmp_path / "scene")
+    window = make_window(layout)
+    dialog = open_question(qtbot, window, LIB, "LM324N")
+    real, writes = fsutil.atomic_write_bytes, []
+
+    def write(path, data, **kwargs):
+        if Path(path).suffix == ".kicad_sym":
+            writes.append(path)
+            if len(writes) == 2:
+                return delete_part.Issue(delete_part.Severity.ERROR, "fs.write_failed", "injected")
+        return real(path, data, **kwargs)
+
+    monkeypatch.setattr(fsutil, "atomic_write_bytes", write)
+    monkeypatch.setattr(
+        applier, "_unlink_with_retry",
+        lambda path: delete_part.Issue(delete_part.Severity.ERROR, "install.in_use", f"{Path(path).name} is in use and could not be deleted"),
+    )
+
+    press_delete(qtbot, dialog)
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    wait_free(qtbot, window)
+
+    call = dialogs.calls[0]
+    assert (call.title, call.level, len(call.lines)) == ("Delete Part", "error", 1)
+    assert call.lines[0].startswith(f"LM324N could not be deleted, and some files could not be put back. Check {LIB} before you go on. ")
+    assert str(make_window.backups) in call.lines[0] and "Nothing was changed" not in call.lines[0]
+    assert call.lines[0] in log_lines(window)
+    # the part is gone from the library file, and the tree says so without a Rescan; its files are still there
+    qtbot.waitUntil(lambda: "LM324N" not in rows_of(window, LIB), timeout=30000)
+    assert "LM358N" in rows_of(window, LIB) and (layout.models_dir / "LM324N.step").is_file()
+    assert window._deleted_dialog is None and len(dialogs.calls) == 1
+
+
+@pytest.mark.parametrize("unsure", [False, True])
+def test_custom_is_read_again_after_an_import_window_that_could_not_put_every_file_back(make_window, monkeypatch, unsure):
+    """The same rule for Install Part and Replace Part: the trees never go on showing a state that is gone."""
+    window = make_window()
+    reads = []
+    monkeypatch.setattr(window, "_rescan_own", lambda on_done=None: reads.append(on_done))
+
+    class Closed:
+        def deleteLater(self):
+            pass
+
+        def files_unsure(self):
+            return unsure
+
+    window._import_dialog = Closed()
+    window._on_import_dialog_finished(0)
+    assert reads == ([None] if unsure else []) and window._import_dialog is None
+
+
 # -- while it runs: nothing else starts, and the window waits ----------------------------------------------------------
 
 
@@ -930,3 +986,37 @@ def test_generate_tables_drops_the_row_of_a_library_that_went_with_its_last_part
     assert gone in log_lines(window)  # the existing line of a library that left the collection
     assert (project / "sym-lib-table_backup_1").read_text(encoding="utf-8") == before_sym  # the old lists are backed up
     assert LIB in text and SHARED in (project / "fp-lib-table").read_text(encoding="utf-8")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "library, name",
+    [("Atomic_Amplifier_Operational", "LM324N"), ("Atomic_Regulator_Linear", "MCP1703T-1202E_CB")],
+    ids=["library committed", "library never committed"],
+)
+def test_deleting_a_part_that_was_never_committed_says_that_nothing_is_left_to_commit(
+    qtbot, make_window, tmp_path, real_git_state, dialogs, library, name
+):
+    """22-REVIEW WR-01 through the windows: import, do not commit, delete. Commit is off and says why in plain words."""
+    repos, root = make_new_collection(tmp_path / "git_scene")
+    head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    window = make_window(root=root)
+    qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (2)", timeout=30000)
+    dialog = open_question(qtbot, window, library, name, from_menu=True)
+    assert dialog.plan().uncommitted and dialog.plan().never_committed
+    press_delete(qtbot, dialog)
+    result_window = wait_result(qtbot, window)
+
+    panel = result_window.commit_panel()
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=60000)
+    assert panel._strip.text() == "\u26a0 Nothing to commit: the deleted files were never committed, so Git has nothing to record"
+    assert not panel._strip.isHidden()
+    assert panel._files_heading.text() == "Files to commit (0)" and panel._files_list.isHidden()
+    assert not result_window.result_view()._commit_button.isEnabled()
+    result_window.result_view().close_button.click()
+    qtbot.waitUntil(lambda: window._deleted_dialog is None, timeout=5000)
+
+    # nothing about the part waits: no Not committed line, and only the other part is counted
+    assert NOT_COMMITTED not in log_lines(window)
+    qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (1)", timeout=30000)
+    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == head and dialogs.calls == []

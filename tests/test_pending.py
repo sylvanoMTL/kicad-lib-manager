@@ -665,3 +665,25 @@ def test_every_sentence_of_the_gate_is_on_exactly_one_row():
 
     assert sum(len(lines) for lines in rows.values()) == 6
     assert len({line for lines in rows.values() for line in lines}) == 6
+
+
+# -- a file taken out of Git's list that is still in the folder (22-REVIEW IN-03) ------------------------------------
+
+
+def test_a_path_with_a_removed_and_an_untracked_entry_is_changed():
+    before, after = lib(part("LM358N")), lib(part("LM358N"), part("LM324N"))
+    status = [("D ", AMP_SYM), ("D ", "README.md"), (NEW, AMP_SYM), (NEW, "README.md")]
+
+    changes = run(status, {AMP_SYM: after, "README.md": b"new"}, {AMP_SYM: before, "README.md": b"old"})
+
+    assert summary(changes) == [("LM324N", ADDED)]  # LM358N is the same in both, so it is no change and not removed
+    assert [(f.rel, f.status) for f in changes.other_files] == [("README.md", CHANGED)]
+    cplan = pending_commit_plan(changes, [p.key for p in changes.parts], True)
+    assert [(f.rel, f.deleted) for f in cplan.files] == [("README.md", False), (AMP_SYM, False)]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_two_spellings_of_one_file_are_one_change_under_the_spelling_of_the_last_commit(order):
+    status = [("D ", "3DModels/LM324N.step"), (NEW, "3DModels/LM324N.STEP")][::order]
+    changes = run(status, {"3DModels/LM324N.step": b"x", "3DModels/LM324N.STEP": b"x"})
+    assert [(f.rel, f.status) for f in changes.other_files] == [("3DModels/LM324N.step", CHANGED)]

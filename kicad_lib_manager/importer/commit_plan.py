@@ -6,10 +6,10 @@ messages follow the D-18 layout, so the panel and the tests share one source of 
 
 import hashlib
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..models import Issue, Severity
 from .plan import InstallPlan, InstallResult
@@ -34,6 +34,12 @@ class CommitFile:
     note: str = ""  # NOTE_CHANGED or NOTE_ADDED once Check again has seen the file differ (D-08, D-10)
     installed: bytes | None = None  # the bytes the install wrote, for the "changed since install" diff; None for a model
     deleted: bool = False  # the commit removes this tracked file; expected_sha256 is "" and the file is fresh while absent
+    tracked_as: str = ""  # git's own spelling of the path, set once git was asked (commit_step.settled); "" for a file git does not have
+
+    @property
+    def git_rel(self) -> str:
+        """The path to hand to git: its own spelling, which can differ from the disk's by letter case (22-REVIEW WR-09)."""
+        return self.tracked_as or self.rel
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,28 @@ class CommitPlan:
     pending: bool = False  # built from `git status` (Commit Changes): every file already differs from HEAD, so no per-file HEAD reads
     replaced: bool = False  # the install replaced an installed part (Phase 22, D-16): the subject says Replace
     removed: tuple[str, ...] = ()  # the names of the footprint and 3D model files a replace deleted, for the Removed: line
+    never_committed: tuple[str, ...] = ()  # deleted paths the last commit does not hold: without_untracked took them out
+    # for a plan with its own message: the message when these paths (relative to Custom) are not part of the commit
+    message_without: Callable[[frozenset[str]], str] | None = field(default=None, compare=False, repr=False)
+
+
+def without_untracked(cplan: CommitPlan, gone: Collection[str]) -> CommitPlan:
+    """The plan without the deleted files (rel) git never committed: the list, the Removed: line and the message agree.
+
+    Such a file is in neither the last commit nor the folder, so there is nothing to record about it (22-REVIEW WR-01).
+    """
+    if not gone:
+        return cplan
+    files = tuple(f for f in cplan.files if f.rel not in gone)
+    names = {PurePosixPath(f.rel).name.casefold() for f in files if f.deleted}
+    everything = (*cplan.never_committed, *(f.rel for f in cplan.files if f.rel in gone))
+    return replace(
+        cplan,
+        files=files,
+        removed=tuple(name for name in cplan.removed if name.casefold() in names),
+        never_committed=everything,
+        message=cplan.message_without(frozenset(everything)) if cplan.message_without is not None else cplan.message,
+    )
 
 
 def sanitize_line(text: str) -> str:

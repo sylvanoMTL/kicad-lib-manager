@@ -468,7 +468,8 @@ HELP_PAGES["library_tree"] = _wrap(
         ("Keep Part", "<b>Keep Part</b> is the safe answer. It has the focus, and Enter, Esc and the close box all choose it."),
     ]) +
     "<p>The files are copied to a backup folder first, and if anything goes wrong while they are deleted, every "
-    "file is put back and one message says why.</p>"
+    "file is put back and one message says why. If a file cannot be put back, for example because another program "
+    "holds it, the message says so and names the backup folder with the original files.</p>"
     "<p>Parts you already placed from this library in your KiCad projects will show a missing symbol: the "
     "part is gone from the library they point at. If KiCad is open, close its Symbol Editor first, or it can "
     "write the old part back. If KiCad reads another folder than the one this app works on, the question and "
@@ -482,7 +483,8 @@ HELP_PAGES["library_tree"] = _wrap(
     "window without committing, the deletion stays as a change in <code>Custom</code>: the log says so once, "
     "<b>Commit Changes (n)</b> counts it, and <b>Git &rarr; Commit Changes...</b> lists the part as "
     "<i>Removed</i> whenever you want to commit it. Deleting a part that was never "
-    "committed leaves nothing about it to commit; the backup is then the only copy.</p>"
+    "committed leaves nothing about it to commit: <b>Commit</b> is off and the Commit step says <i>Nothing to "
+    "commit</i>; the backup is then the only copy.</p>"
     + _figure("part-deleted-result.pic", "The result of Delete Part, with its controls numbered", 430, [
         ("Deleted NE555P", "What was deleted, and a count of warnings next to it."),
         ("Files deleted", "The files that went. A library's last part takes its library file with it."),
@@ -875,7 +877,9 @@ HELP_PAGES["importing"] = _wrap(
     "was <b>Install Part</b>: the app makes a backup, replaces the part in one step, and the result says "
     "<i>Replaced LM358N in Atomic_Amplifier_Operational</i> with a <b>Files removed</b> list. The Commit step "
     "proposes the message <i>Replace LM358N in Atomic_Amplifier_Operational</i>, with a <i>Removed</i> line when "
-    "files went. If anything goes wrong, one message says why and the old part is still in the library.</p>"
+    "committed files went. It works the same when the wrong part was never committed: the commit then simply holds the "
+    "corrected part. If anything goes wrong, one message says why and the old part is still in the library; if a file "
+    "cannot be put back, the message says so and names the backup folder.</p>"
     "<h3>Install and result</h3>"
     "<p>The preview on the right shows what the install will do, and it is built again each time you change "
     "something. When the part is ready, a green line under the left column counts the files that are new, "

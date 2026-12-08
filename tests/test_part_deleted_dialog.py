@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
 from kicad_lib_manager.importer import delete_part
+from kicad_lib_manager.importer.commit_plan import without_untracked
 from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe
 from kicad_lib_manager.importer.delete_part import DeleteResult, DeleteRow
 from kicad_lib_manager.importer.plan import KeptFile
@@ -402,3 +403,70 @@ def test_a_150_character_name_or_path_elides_in_the_middle_and_widens_nothing(qt
     assert view._banner.textFormat() == Qt.TextFormat.PlainText
     assert row.textFormat() == Qt.TextFormat.PlainText
     assert "&" in view._files_list.item(0).text() and "<b>" in view._files_list.item(0).text()
+
+
+# -- the Commit step shows what Git will record (22-REVIEW WR-01) -------------------------------------------------------
+
+
+def settled_core(gone_names, **probe_fields) -> DeleteCore:
+    """A core whose probe answers as Git would for a collection that never had the files gone_names."""
+
+    def probe(cplan, **kwargs):
+        gone = [f.rel for f in cplan.files if Path(f.rel).name in gone_names]
+        return ready_probe(plan=without_untracked(cplan, gone), **probe_fields)
+
+    return DeleteCore(probe_commit=probe, run_commit=None)
+
+
+def wait_ready(qtbot, window):
+    panel = window.commit_panel()
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=20000)
+    return panel
+
+
+def test_a_file_git_never_had_leaves_the_list_and_the_message(qtbot, tmp_path):
+    window = PartDeletedDialog(real_result(tmp_path), None, core=settled_core({"LM324N.step"}))
+    qtbot.addWidget(window)
+
+    panel = wait_ready(qtbot, window)
+
+    assert panel._files_heading.text() == "Files to commit (2)"
+    texts = [panel._files_list.item(row).text() for row in range(panel._files_list.count())]
+    assert not any("LM324N.step" in text for text in texts) and any("LM324N.kicad_mod (deleted)" in text for text in texts)
+    assert panel.message() == f"Remove LM324N from {LIB}\n\nSymbol: LM324N\nFootprint: {SHARED}:LM324N"
+    assert panel.commit_button.isEnabled()
+
+
+def test_a_message_the_user_typed_stays_when_the_list_is_settled(qtbot, tmp_path):
+    result, hold = real_result(tmp_path), threading.Event()
+    core = settled_core({"LM324N.step"})
+    real = core.probe_commit
+
+    def probe(cplan, **kwargs):
+        hold.wait(20)
+        return real(cplan, **kwargs)
+
+    window = PartDeletedDialog(result, None, core=DeleteCore(probe_commit=probe, run_commit=None))
+    qtbot.addWidget(window)
+    panel = window.commit_panel()
+    panel._message.setPlainText("My own words")
+    hold.set()
+    wait_ready(qtbot, window)
+    assert panel.message() == "My own words" and panel._files_heading.text() == "Files to commit (2)"
+
+
+def test_nothing_is_left_to_commit_when_git_never_had_the_part(qtbot, tmp_path):
+    logged = []
+    core = settled_core({"LM324N.step", "LM324N.kicad_mod", f"{LIB}.kicad_sym"}, all_identical=True)
+    window = PartDeletedDialog(real_result(tmp_path, last=True), None, core=core)
+    qtbot.addWidget(window)
+    window.issues_logged.connect(logged.extend)
+    window.show()
+
+    panel = wait_ready(qtbot, window)
+
+    assert panel._strip.text() == "⚠ Nothing to commit: the deleted files were never committed, so Git has nothing to record"
+    assert panel._files_heading.text() == "Files to commit (0)" and panel._files_list.isHidden()
+    assert not panel.commit_button.isEnabled()
+    window.result_view().close_button.click()
+    assert NOT_COMMITTED not in [issue.text for issue in logged]

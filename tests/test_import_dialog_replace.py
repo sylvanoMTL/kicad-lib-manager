@@ -503,6 +503,9 @@ def test_a_worker_that_crashes_is_the_same_one_dialog(qtbot, make_dialog, packag
     (call,) = dialogs.calls
     assert (call.title, call.level) == ("Replace Part", "error")
     assert call.lines[0].startswith(f"{PART} could not be replaced: RuntimeError: boom. ")
+    # nobody knows what the broken step did: it does not claim that nothing was changed (22-REVIEW WR-02)
+    assert call.lines[0].endswith(f"The replace stopped unexpectedly, so some files may have changed. Check {LIB} before you go on.")
+    assert "Nothing was changed" not in call.lines[0] and dialog.files_unsure()
     assert dialog._failure_banner.isHidden()
     assert [issue.text for issue in lines if "could not be replaced" in issue.text] == [call.lines[0]]
     assert dialog._install_btn.isEnabled() and dialog._install_btn.text() == "Replace Part"
@@ -672,6 +675,65 @@ def test_acceptance_a_wrong_part_imported_again_is_replaced_and_committed(qtbot,
     assert ["A", f"Footprints/{footprint_library_for(AMPLIFIER_LIBRARY)}.pretty/SOIC-14.kicad_mod"] in changed
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() != wrong_head
     assert dialogs.calls == []
+
+
+@pytest.mark.slow
+@requires_git
+def test_acceptance_a_wrong_part_that_was_never_committed_is_replaced_and_committed(qtbot, real_window, tmp_path, dialogs):
+    """22-REVIEW WR-01, the owner's way: import wrong, do not commit, import the right package with Replace, Commit."""
+    repos, root = make_new_collection(tmp_path / "git_scene")
+    window = real_window(root)
+    folder = tmp_path / "packages"
+    wrong = package(folder, "wrong.zip", symbol="LM2904", footprint="SOIC-8")
+    corrected = package(
+        folder, "corrected.zip", symbol="LM2904", footprint="SOIC-14", pads=("1", "2", "3", "4"), units=2, step=NEW_STEP
+    )
+    library = "Atomic_Comparator"  # a library of its own: nothing of it was ever committed
+    first = import_through_the_window(qtbot, window, wrong, library, replace_it=False)
+    qtbot.waitUntil(lambda: first._commit_panel.state() == "ready", timeout=60000)
+    first._result_view.close_button.click()
+    qtbot.waitUntil(lambda: window._import_dialog is None, timeout=30000)
+    qtbot.waitUntil(lambda: window._worker is None and not window._scan_running, timeout=30000)
+    head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+
+    second = import_through_the_window(qtbot, window, corrected, library, replace_it=True)
+    assert not second._result_view._removed_box.isHidden()  # the result still says that the old footprint is gone
+    panel = second._commit_panel
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=60000)
+    pretty = f"Footprints/{footprint_library_for(library)}.pretty"
+    files = ["3DModels/LM2904.step", f"{pretty}/SOIC-14.kicad_mod", f"Symbols/{library}.kicad_sym"]
+    shown = [panel._files_list.item(row).text() for row in range(panel._files_list.count())]
+    assert [text.removeprefix("\u26a0 ") for text in shown] == [f"Custom/{rel}" for rel in files]
+    assert panel._files_heading.text() == "Files to commit (3)"
+    assert panel.message().splitlines()[0] == f"Replace LM2904 in {library}" and "Removed:" not in panel.message()
+    commit_in_result(qtbot, second)
+
+    changed = repos.git(repos.custom, "diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", "HEAD").splitlines()
+    assert sorted(changed) == sorted(f"A\t{rel}" for rel in files)
+    assert repos.git(repos.custom, "rev-parse", "HEAD~1").strip() == head
+    # the new library is in no project's list (none is picked), which Install Part says; the commit needs no dialog
+    assert {call.title for call in dialogs.calls} <= {"Install Part"}
+
+
+def test_a_failed_replace_that_left_files_changed_is_remembered_for_the_main_window(qtbot, make_dialog, packages, dialogs):
+    install_wrong_part(qtbot, make_dialog, packages)
+
+    def answer(*codes):
+        issues = tuple(Issue(Severity.ERROR, code, code) for code in codes)
+        return lambda plan, **kw: InstallResult(ok=False, library=plan.library, new_library=False, touched=(), issues=issues)
+
+    dialog = make_dialog(packages["corrected"], core_with(apply_plan=answer("install.in_use", "install.rolled_back")))
+    tick_replace(qtbot, dialog)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=30000)
+    wait_current(qtbot, dialog)
+    assert not dialog.files_unsure()  # every file is back
+
+    dialog._core = replace(dialog._core, apply_plan=answer("install.in_use", "install.rollback_failed"))
+    qtbot.waitUntil(lambda: dialog._install_btn.isEnabled(), timeout=30000)
+    dialog._install_btn.click()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 2, timeout=30000)
+    assert dialog.files_unsure()
 
 
 def test_a_replace_that_removes_nothing_logs_no_removed_line(qtbot, make_dialog, packages, tmp_path):

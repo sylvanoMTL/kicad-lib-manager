@@ -960,3 +960,44 @@ def test_a_model_of_the_same_name_in_a_folder_of_kicad_or_the_catalog_does_not_k
     assert plan.kept == () and plan.models == ("PART1.step",)
     assert apply_delete(plan, backup_root=tmp_path / "bk").ok
     assert not (layout.models_dir / "PART1.step").exists()
+
+
+# -- "nothing was changed" is said only when every file is back (22-REVIEW WR-02) ---------------------------------
+
+
+@pytest.mark.parametrize("first_problem", ["locked", "changed meanwhile"])
+def test_a_failure_that_cannot_put_a_file_back_names_the_backup_and_does_not_say_nothing_was_changed(
+    layout, tmp_path, monkeypatch, first_problem
+):
+    library = _library(layout, LIB, _part("LM324N"), _part("LM358N"))
+    _with_files(layout, "LM324N")
+    plan = _plan(layout, library, "LM324N")
+    original = library.read_bytes()
+    real_write, writes = fsutil.atomic_write_bytes, []
+
+    def write(path, data, **kwargs):
+        writes.append(Path(path).name)
+        if len(writes) == 2:  # the library file is locked when it has to be put back
+            return Issue(Severity.ERROR, "fs.write_failed", "the file is in use")
+        if first_problem == "changed meanwhile":
+            footprint = layout.footprints_dir / f"{SHARED}.pretty" / "LM324N.kicad_mod"
+            footprint.write_bytes(footprint.read_bytes() + b"\n")
+        return real_write(path, data, **kwargs)
+
+    monkeypatch.setattr(fsutil, "atomic_write_bytes", write)
+    if first_problem == "locked":
+        _flaky_deletes(monkeypatch, 1)
+
+    result = apply_delete(plan, backup_root=tmp_path / "bk")
+
+    assert not result.ok and library.read_bytes() != original
+    lead = result.issues[0]
+    assert (lead.severity, lead.code) == (Severity.ERROR, "delete.not_restored")
+    assert lead.text == (
+        f"LM324N could not be deleted, and some files could not be put back. Check {LIB} before you go on. "
+        f"The original files are in {result.backup_dir}."
+    )
+    assert (result.backup_dir / f"{LIB}.kicad_sym_backup_1").read_bytes() == original
+    # the lines after it name the file that is not back; none of them claims that nothing was changed
+    assert any(f"{LIB}.kicad_sym could not be restored" in issue.text for issue in result.issues[1:])
+    assert not any("Nothing was changed" in issue.text for issue in result.issues)

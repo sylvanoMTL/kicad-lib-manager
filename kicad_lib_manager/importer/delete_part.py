@@ -19,6 +19,7 @@ import hashlib
 import os
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from .. import counts, fsutil, gitops, kicad_files
@@ -130,6 +131,15 @@ def library_status_text(plan: "DeletePlan") -> str:
     return f"{library} now holds {counts.plural(plan.remaining, 'part')}."
 
 
+def not_restored_text(part: str, library: str, folder: Path | str = "") -> str:
+    """A delete that failed and could not put every file back: it must not say nothing was changed (22-REVIEW WR-02)."""
+    text = (
+        f"{sanitize_line(part)} could not be deleted, and some files could not be put back. "
+        f"Check {sanitize_line(library)} before you go on."
+    )
+    return f"{text} The original files are in {sanitize_line(str(folder))}." if folder else text
+
+
 def delete_failed_text(plan: "DeletePlan", reason: str) -> str:
     return (
         f"{sanitize_line(plan.part)} could not be deleted: {sanitize_line(reason)}. Nothing was changed. "
@@ -157,7 +167,8 @@ class DeletePlan:
     ops are the operations for applier.run_ops. kept names the footprint and 3D models that stay and why.
     footprint is `Library:Name` when the footprint goes, else ""; model is the first 3D model file that goes
     (models holds all of them), else "". uncommitted is True when the part is not in the last commit (or Git
-    cannot say), so only the backup keeps it.
+    cannot say), so only the backup keeps it. never_committed is True only when Git says that the last commit's copy
+    of the library holds no part of this name: the library file then has nothing about this part to commit.
     """
 
     layout: RepoLayout
@@ -175,6 +186,7 @@ class DeletePlan:
     library_path: Path
     remaining_names: tuple[str, ...] = ()
     models: tuple[str, ...] = ()
+    never_committed: bool = False
 
     @property
     def library_data(self) -> bytes | None:
@@ -326,18 +338,37 @@ def model_files(layout: RepoLayout, footprint: Path) -> tuple[list[Path], bool] 
     return found, True
 
 
-def is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, block: str) -> bool:
-    """True when the last commit of Custom holds this very part (the same text); False when it does not or Git cannot say."""
+def _own_repository(ctx: GitContext | None, layout: RepoLayout) -> bool:
+    """True when Custom is the top folder of a git repository."""
     if ctx is None:
         return False
-    custom = layout.custom_dir
-    top = gitops.show_toplevel(ctx, custom)
+    top = gitops.show_toplevel(ctx, layout.custom_dir)
     try:
-        same = top is not None and top.resolve() == custom.resolve()
+        return top is not None and top.resolve() == layout.custom_dir.resolve()
     except OSError:
-        same = False
-    if not same:
         return False
+
+
+def is_never_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str) -> bool:
+    """True when Git says the last commit holds no part of this name in this library; False when it does or Git cannot say."""
+    if not _own_repository(ctx, layout):
+        return False
+    held = gitops.head_paths(ctx, layout.custom_dir)
+    if isinstance(held, Issue):
+        return False
+    spelled = next((path for path in held if path.casefold() == rel.casefold()), None)
+    if spelled is None:
+        return True
+    data = gitops.head_blob(ctx, layout.custom_dir, spelled)
+    loaded = kicad_files.parse_bytes(data, rel, max_nodes=MAX_KICAD_TEXT_NODES) if data is not None else None
+    return isinstance(loaded, kicad_files.LoadedFile) and kicad_files.find_symbol(loaded.root, part) is None
+
+
+def is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, block: str) -> bool:
+    """True when the last commit of Custom holds this very part (the same text); False when it does not or Git cannot say."""
+    if not _own_repository(ctx, layout):
+        return False
+    custom = layout.custom_dir
     # every form the committed file can have on disk: the one git would check out (CRLF under autocrlf) and the one
     # it stores (LF, which is what the app writes); the second costs a git process only when the first does not match
     for old in gitops.committed_forms(ctx, custom, rel):
@@ -472,7 +503,8 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         rows.append(DeleteRow("Library file", _shown(layout.repo_root, lib_path), lib_path))
 
     block = kicad_files.block_text(loaded.source.text, ref.node)
-    uncommitted = not is_committed(git_context(layout, git), layout, rel, part, block)
+    ctx = git_context(layout, git)
+    uncommitted = not is_committed(ctx, layout, rel, part, block)
     return DeletePlan(
         layout=layout,
         library=library,
@@ -489,6 +521,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         library_path=lib_path,
         remaining_names=tuple(other.name for other in others),
         models=tuple(models_gone),
+        never_committed=uncommitted and is_never_committed(ctx, layout, rel, part),
     )
 
 
@@ -545,7 +578,8 @@ def apply_delete(plan: DeletePlan, *, backup_root: Path | None = None, progress=
     """Carry out the plan as one transaction; a failure puts every file back and says why in plain words.
 
     The result's first issue is the one to show: a refusal (a file gained a user, a file changed since the question),
-    the failure sentence, or the success line. No KiCad tool is started: the written library is parsed again.
+    the failure sentence, or the success line. A failure that could not put every file back has the code
+    delete.not_restored and names the backup folder: only a failure with every file back says nothing was changed. No KiCad tool is started: the written library is parsed again.
     """
     done = applier.run_ops(
         plan.layout,
@@ -562,7 +596,11 @@ def apply_delete(plan: DeletePlan, *, backup_root: Path | None = None, progress=
         first = done.issues[0] if done.issues else Issue(Severity.ERROR, "delete.failed", "no reason was given")
         if first.code == "delete.in_use_now":
             return DeleteResult(False, plan, issues=done.issues, backup_dir=done.backup_dir)
-        if first.code == "install.stale_plan":
+        if any(issue.code == "install.rollback_failed" for issue in done.issues):
+            # whatever the first problem was, the files are not as they were
+            text = not_restored_text(plan.part, plan.library, done.backup_dir or "")
+            lead = Issue(Severity.ERROR, "delete.not_restored", text)
+        elif first.code == "install.stale_plan":
             # the applier's sentence starts with the name of the file that changed
             changed = next((op.path.name for op in plan.ops if first.text.startswith(op.path.name)), plan.library_path.name)
             lead = Issue(Severity.WARNING, "delete.stale", changed_text(changed))
@@ -583,29 +621,45 @@ def apply_delete(plan: DeletePlan, *, backup_root: Path | None = None, progress=
 # -- the commit ---------------------------------------------------------------------------------------------
 
 
-def delete_message(plan: DeletePlan) -> str:
-    """The proposed commit message (UI-SPEC section 8): the subject, then what went."""
+def delete_message(plan: DeletePlan, without: frozenset[str] = frozenset()) -> str:
+    """The proposed commit message (UI-SPEC section 8): the subject, then what went.
+
+    without holds the deleted paths (relative to Custom) that the commit does not remove because Git never had them.
+    """
     part, library = sanitize_line(plan.part), sanitize_line(plan.library)
+    left_out = {rel.casefold() for rel in without}
+    # the names of the files the commit removes: a footprint and a 3D model never share one, so the name is enough
+    gone = [op.path for op in plan.ops if op.kind == "delete"]
+    names = {path.name for path in gone if path.relative_to(plan.layout.custom_dir).as_posix().casefold() not in left_out}
     body = [f"Symbol: {part}"]
-    if plan.footprint:
+    if plan.footprint and any(name.casefold().endswith(_FOOTPRINT_SUFFIX) for name in names):
         body.append(f"Footprint: {sanitize_line(plan.footprint)}")
-    if plan.models:
-        body.append(f"3D model: {', '.join(sanitize_line(name) for name in plan.models)}")
-    if plan.last_part:
+    models = [sanitize_line(name) for name in plan.models if name in names]
+    if models:
+        body.append(f"3D model: {', '.join(models)}")
+    if plan.last_part and plan.library_path.name in names:
         body.append(f"Library: {library} (deleted)")
     return f"Remove {part} from {library}\n\n" + "\n".join(body)
 
 
 def delete_commit_plan(result: DeleteResult, *, today: date | None = None) -> CommitPlan:
     """The files the delete changed, as the commit step takes them: the library file changed (or deleted when it was the
-    last part) and every other deleted file marked deleted, with the message of the contract (D-16)."""
+    last part) and every other deleted file marked deleted, with the message of the contract (D-16).
+
+    A part the last commit never held (never_committed) leaves the library file out: what still differs in it is another
+    part's change, which Git > Commit Changes... commits under its own name. The commit step then takes out the files
+    Git never had, so a part that was never committed leaves nothing to commit (22-REVIEW WR-01)."""
     plan = result.plan
     layout = plan.layout
     removed = set(result.removed)
     files: list[CommitFile] = []
+    left_out: list[str] = []
     for op in plan.ops:
         rel = op.path.relative_to(layout.custom_dir).as_posix()
         display = f"{layout.custom_dir.name}/{rel}"
+        if plan.never_committed and op.path == plan.library_path:
+            left_out.append(rel)
+            continue
         if op.kind == "delete":
             if op.path in removed:
                 files.append(CommitFile(rel, display, op.path, kind_of(rel), "", op.base_sha256, deleted=True))
@@ -629,4 +683,6 @@ def delete_commit_plan(result: DeleteResult, *, today: date | None = None) -> Co
         backup_dir=result.backup_dir,
         issues=(),
         message=delete_message(plan),
+        never_committed=tuple(left_out),
+        message_without=partial(delete_message, plan),
     )

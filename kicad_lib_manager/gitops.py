@@ -306,17 +306,39 @@ def committed_gitlink(ctx: GitContext, parent: Path, rel: str) -> str | None:
     return meta[2] if len(meta) == 3 and meta[1] == "commit" else None
 
 
-def tracked_paths(ctx: GitContext, repo: Path, rels) -> set[str] | Issue:
-    """Which of rels git already tracks."""
-    rels = list(rels)
-    if not rels:
-        return set()
-    run = run_git(ctx, repo, "ls-files", "-z", "--", *rels)
+def index_paths(ctx: GitContext, repo: Path) -> frozenset[str] | Issue:
+    """Every path git tracks (its list of files, the index), as git spells it.
+
+    The whole list and no path argument: Windows limits a command line to about 32,000 characters, and `ls-files`
+    reads no paths from stdin, so a question about several hundred files is answered from this list.
+    """
+    run = run_git(ctx, repo, "ls-files", "-z")
     if isinstance(run, Issue):
         return run
     if run.returncode != 0:
         return Issue(Severity.ERROR, "git.failed", f"git ls-files failed (git exit {run.returncode})\n{run.output}")
-    return {name for name in run.stdout.split("\0") if name}
+    return frozenset(name for name in run.stdout.split("\0") if name)
+
+
+def head_paths(ctx: GitContext, repo: Path) -> frozenset[str] | Issue:
+    """Every path the last commit holds, as git spells it; empty when the branch has no commit yet."""
+    if head_commit(ctx, repo) is None:
+        return frozenset()
+    run = run_git(ctx, repo, "ls-tree", "-r", "-z", "--name-only", "HEAD")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git ls-tree failed (git exit {run.returncode})\n{run.output}")
+    return frozenset(name for name in run.stdout.split("\0") if name)
+
+
+def tracked_paths(ctx: GitContext, repo: Path, rels) -> set[str] | Issue:
+    """Which of rels git already tracks; a list of any length."""
+    rels = set(rels)
+    if not rels:
+        return set()
+    listed = index_paths(ctx, repo)
+    return listed if isinstance(listed, Issue) else rels & listed
 
 
 def ignored_paths(ctx: GitContext, repo: Path, rels) -> list[str] | Issue:
@@ -485,7 +507,8 @@ def status_entries(ctx: GitContext, repo: Path) -> list[str] | Issue:
     """The path of every changed or untracked file (`status --porcelain=v1 -z -uall`), each counted once.
 
     A rename or copy entry is followed by its source path in the next NUL field; it is skipped, so the
-    entry counts once under its new path.
+    entry counts once under its new path. A file taken out of git's list that is still on disk has two
+    entries (`D ` and `??`) and counts once too.
     """
     run = run_git(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     if isinstance(run, Issue):
@@ -502,7 +525,7 @@ def status_entries(ctx: GitContext, repo: Path) -> list[str] | Issue:
         if entry[0] in "RC" or entry[1] in "RC":
             index += 1
         paths.append(entry[3:])
-    return paths
+    return list(dict.fromkeys(paths))
 
 
 @dataclass(frozen=True)
