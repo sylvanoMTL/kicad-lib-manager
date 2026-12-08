@@ -27,6 +27,7 @@ from ..models import Issue, Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel, _heading
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 WINDOW_TITLE = "Git Name and Email"
@@ -120,6 +121,16 @@ def _coloured(colour: str) -> QLabel:
     return label
 
 
+@named_widgets(
+    "gitIdentityDialog",
+    {
+        "_help_button": "helpButton", "_already_set": "alreadySetNote", "_now_name": "currentName",
+        "_now_email": "currentEmail", "_now_source": "currentSource", "_name": "nameField",
+        "_name_message": "nameMessage", "_email": "emailField", "_email_message": "emailMessage",
+        "_tick": "allRepositoriesTick", "_tick_hint": "tickHint", "_replace_line": "replaceWarning",
+        "_result": "resultRow", "_save_button": "saveButton", "_close_button": "closeButton"
+    },
+)
 class GitIdentityDialog(QDialog):
     """Window-modal Git Name and Email window (over the window that opened it).
 

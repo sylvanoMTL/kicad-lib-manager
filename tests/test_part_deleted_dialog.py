@@ -21,6 +21,7 @@ from kicad_lib_manager.models import Issue, Severity
 from kicad_lib_manager.widgets import theme
 from kicad_lib_manager.widgets.help_dialog import help_outline
 from kicad_lib_manager.widgets.part_deleted_dialog import HELP_TOPIC, DeleteCore, PartDeletedDialog
+from kicad_lib_manager.widgets.path_text import plain_tip
 
 NOT_COMMITTED = (
     "Not committed yet: the deleted part stays as an uncommitted change in Custom. "
@@ -374,12 +375,12 @@ def test_a_150_character_name_or_path_elides_in_the_middle_and_widens_nothing(qt
     view = window.result_view()
 
     assert window.width() == short.width()  # the long names did not widen the window
-    assert view._banner.toolTip() == f"✓ Deleted {name} from {library}"  # shown as typed, whole in the tooltip
+    assert view._banner.toolTip() == plain_tip(f"✓ Deleted {name} from {library}")  # shown as typed, whole in the tooltip
     for widget in (view._files_list, view._kept_list):
         assert widget.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         assert widget.textElideMode() == Qt.TextElideMode.ElideMiddle
     first = view._files_list.item(0)
-    assert first.text().endswith(f"Deleted {name}") and first.toolTip() == first.text()  # the whole text is the tooltip
+    assert first.text().endswith(f"Deleted {name}") and first.toolTip() == plain_tip(first.text())  # the whole text, as typed, is the tooltip
     assert view._backup_label.toolTip() == f"Backup folder: {result.backup_dir}"  # elided in the middle, whole in the tooltip
     assert "..." in view._backup_label.text() or "…" in view._backup_label.text()
     assert view._backup_label.text() != view._backup_label.full_text()

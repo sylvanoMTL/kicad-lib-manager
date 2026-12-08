@@ -41,6 +41,16 @@ SCANNED = (
     "widgets/part_deleted_dialog.py",
     "importer/replace.py",
     "widgets/replace_box.py",
+    # added in plan 22-22: the modules the phase touched whose texts a user reads (counts, the commit message, the import
+    # window and its result, the preview, the applier's reasons, the tooltip rule, and the main window with its Git menu)
+    "counts.py",
+    "importer/commit_plan.py",
+    "importer/applier.py",
+    "widgets/import_dialog.py",
+    "widgets/import_result.py",
+    "widgets/preview_tree.py",
+    "widgets/path_text.py",
+    "main_window.py",
 )
 
 _MIN_WORDS = 3  # a path, a ref name or a code (`commit.refused`) is shorter and is never shown as a sentence
@@ -206,3 +216,70 @@ def test_the_git_page_of_the_user_guide_uses_plain_words():
     text = html.unescape(re.sub(r"<[^>]+>", " ", HELP_PAGES["git"]))
     assert len(text.split()) > 150
     assert banned_in(text) == []
+
+
+def test_every_page_of_the_user_guide_uses_plain_words():
+    """Plan 22-22: the pages the phase touched (importing, library tree, library folder, migrating, shortcuts) and every other one."""
+    import html
+    import re
+
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    for key, page in HELP_PAGES.items():
+        text = html.unescape(re.sub(r"<[^>]+>", " ", page))
+        assert banned_in(text) == [], f"the page {key} holds {banned_in(text)}"
+
+
+# The texts section 9b of the UI contract replaced. None may come back in a module, a help page, the README, CLAUDE.md, a
+# packaging text or a collection template (a comment or a docstring may describe the old state: only shown text is scanned).
+OLD_TEXTS = (
+    "Also commit the Custom ref in the parent repo",
+    "detached HEAD at",
+    "Custom: detached HEAD",
+    "is not a git work tree",
+    "is in progress in Custom",
+    "git did not report its version",
+    "or newer is needed (found",
+    "Nothing to install",
+    "Not pushed —",
+    "has no upstream",
+    "git refused to switch Custom to main",
+    "the parent repo is on a detached",
+    "Custom has no main branch (neither main nor origin/main exists)",
+    "Not committed: Custom is on a detached HEAD",
+)
+
+
+def _doc_files() -> list[Path]:
+    root = PACKAGE_DIR.parent
+    files = [root / "README.md", root / "CLAUDE.md"]
+    files += sorted((root / "packaging").glob("*.md"))
+    for folder in ("scripts/catalog/collection", "scripts/split/collection"):
+        files += sorted((root / folder).glob("*.md"))
+    return [path for path in files if path.is_file()]
+
+
+def test_none_of_the_old_texts_of_section_9b_is_left_anywhere_a_user_reads():
+    import html
+    import re
+
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    found = []
+    for path in sorted(PACKAGE_DIR.rglob("*.py")):
+        for text in user_texts(path):
+            found += [f"{path.name}: {old!r}" for old in OLD_TEXTS if old in text]
+    for key, page in HELP_PAGES.items():
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", page))
+        found += [f"help page {key}: {old!r}" for old in OLD_TEXTS if old in " ".join(plain.split())]
+    for path in _doc_files():
+        text = path.read_text(encoding="utf-8")
+        found += [f"{path.name}: {old!r}" for old in OLD_TEXTS if old in text]
+    assert found == []
+
+
+def test_the_old_text_scan_does_see_a_planted_old_text(tmp_path):
+    planted = tmp_path / "planted.py"
+    planted.write_text('SHOWN = "Custom: detached HEAD at 3f9a2c1 and nothing else"\n', encoding="utf-8")
+    found = [old for text in user_texts(planted) for old in OLD_TEXTS if old in text]
+    assert "Custom: detached HEAD" in found and "detached HEAD at" in found

@@ -36,6 +36,7 @@ from ..models import Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import OPEN_ROWS_MAX, ListToggle
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 ACTIONS = {gittexts.STEP_CHECK: "Check Remote", gittexts.STEP_PUSH: "Push", gittexts.STEP_PULL: "Pull"}
@@ -100,6 +101,14 @@ def _muted(text: str = "") -> QLabel:
     return label
 
 
+@named_widgets(
+    "gitStepDialog",
+    {
+        "_heading": "stepHeading", "_progress": "stepProgress", "_step_label": "stepLine", "_scope": "stepScope",
+        "_note": "signInNote", "_output": "gitOutput", "_show_toggle": "showOutputToggle",
+        "_cancel_button": "cancelButton", "_close_button": "closeButton"
+    },
+)
 class GitStepDialog(QDialog):
     """Window-modal step window. outcome_ready(SyncOutcome) is emitted once, when the step ends, before an automatic close."""
 

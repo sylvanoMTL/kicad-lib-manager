@@ -22,6 +22,7 @@ from ..importer.commit_step import MANUAL_LABEL, CommitOutcome, CommitProbe
 from ..models import Issue, Severity
 from . import theme
 from .import_result import ElidedLabel, ListToggle, _heading, _plain_label
+from .object_names import named_widgets
 
 _FILES_ROWS = 6  # rows shown before the file list scrolls
 _MESSAGE_LINES = 4  # fewest lines of the message box
@@ -129,6 +130,22 @@ def _readonly_box(lines: int) -> QPlainTextEdit:
     return box
 
 
+@named_widgets(
+    "commitPanel",
+    {
+        "_title": "commitHeading", "_branch_label": "branchLine", "_parent_label": "parentBranchLine",
+        "_strip": "statusStrip", "_switch_button": "switchToMainButton", "_gate_lines": "gateLines",
+        "_old_label": "panelOldNote", "_open_check_button": "openCheckButton", "_identity_button": "identityButton",
+        "_check_again_button": "checkAgainButton", "_files_heading": "commitFilesHeading",
+        "_files_list": "commitFilesList", "_files_toggle": "commitFilesToggle", "_changed_hint": "changedHint",
+        "_dirty_hint": "dirtyHint", "_other_label": "panelOtherLine", "_message_heading": "messageHeading",
+        "_message": "commitMessage", "_parent_check": "parentOption", "_parent_reason": "parentReason",
+        "_earlier_label": "earlierCommitsLine", "_preview_heading": "parentPreviewHeading",
+        "_parent_preview": "parentPreview", "_blank_label": "blankMessageLine", "commit_button": "panelCommitButton",
+        "_step": "stepLine", "_progress": "commitProgress", "_outcome_frame": "outcomeFrame",
+        "_manual_label": "manualLine", "_output": "gitOutput",
+    },
+)
 class CommitPanel(QWidget):
     """State machine: probing, then unavailable | refused | offer_switch | ready, then committing, then done | failed.
 

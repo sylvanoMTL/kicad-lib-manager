@@ -39,6 +39,7 @@ from .content_view import ContentViewDialog
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .import_dialog import TaskWorker
 from .import_result import _heading
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 WINDOW_TITLE = "Commit Changes"
@@ -216,6 +217,16 @@ def _muted(text: str = "", *, wrap: bool = True) -> QLabel:
     return label
 
 
+@named_widgets(
+    "commitChangesDialog",
+    {
+        "_help_button": "helpButton", "_committing_note": "committingNote", "_splitter": "mainSplitter",
+        "_count_label": "partsCount", "_select_all": "selectAllButton", "_deselect_all": "deselectAllButton",
+        "_tree": "changesTree", "_tie_label": "tieNote", "_other_label": "otherChangesNote",
+        "_old_label": "oldFailuresNote", "_write_again": "writeAgainButton", "_summary": "summaryLine",
+        "_commit_button": "commitButton", "_close_button": "closeButton", "_panel": "commitPanel"
+    },
+)
 class CommitChangesDialog(QDialog):
     """Window-modal Commit Changes window (it blocks the main window, so the main window needs no busy rule for it).
 

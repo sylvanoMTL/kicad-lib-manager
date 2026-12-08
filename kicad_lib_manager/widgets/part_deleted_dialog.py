@@ -27,6 +27,7 @@ from .content_view import ContentViewDialog
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .import_dialog import TaskWorker, screen_area
 from .import_result import ImportResultView
+from .object_names import named_widgets
 
 WINDOW_TITLE = "Part Deleted - KiCad Library Manager"
 HELP_TEXT = "Help"
@@ -50,6 +51,12 @@ class DeleteCore:
     changed_diff: object = changed_diff
 
 
+@named_widgets(
+    "partDeletedDialog",
+    {
+        "_view": "resultView", "_commit_panel": "commitPanel"
+    },
+)
 class PartDeletedDialog(QDialog):
     """The result of a delete that was done, with the Commit step. Emits issues_logged(list[Issue])."""
 

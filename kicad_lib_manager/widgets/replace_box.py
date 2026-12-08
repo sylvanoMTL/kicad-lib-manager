@@ -27,6 +27,7 @@ from ..importer import replace as replace_text
 from ..importer.replace import Difference, ReplaceInfo
 from . import theme
 from .import_result import OPEN_ROWS_MAX, ListToggle, WrappedLabel, _FilesList
+from .object_names import named_widgets
 from .path_text import elide_path, plain_tip
 
 TICK_TEXT = "Replace the installed part"  # public: the tests, the help page and the focus target name the tick with it
@@ -209,6 +210,17 @@ class _PathDelegate(QStyledItemDelegate):
         option.textElideMode = Qt.TextElideMode.ElideNone
 
 
+@named_widgets(
+    "replaceBox",
+    {
+        "_heading": "installedHeading", "_check": "replaceTick", "_explain": "replaceExplain",
+        "_uncommitted": "uncommittedNote", "_kicad_line": "kicadOpenLine", "_blocks": "replaceBlocks",
+        "_diff_box": "differsBlock", "_diff_title": "differsTitle", "_table": "differsTable",
+        "_removed_box": "removedBlock", "_removed_title": "removedTitle", "_removed_toggle": "removedToggle",
+        "_removed_list": "removedList", "_kept_box": "keptBlock", "_kept_title": "keptTitle",
+        "_kept_toggle": "keptToggle"
+    },
+)
 class ReplaceBox(QFrame):
     """The heading, the tick, the muted lines of the replace offer and, ticked, the three blocks; hidden until the window shows it."""
 

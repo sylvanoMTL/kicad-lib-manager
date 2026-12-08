@@ -23,6 +23,7 @@ from ..importer.delete_part import DeletePlan
 from . import theme
 from .catalog_pages import destructive_button_qss
 from .import_result import ElidedLabel, WrappedLabel
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 WINDOW_TITLE = "Delete Part?"
@@ -50,6 +51,13 @@ class _Wrapped(WrappedLabel):
         self.setText(text)
 
 
+@named_widgets(
+    "deletePartDialog",
+    {
+        "_lead": "questionLead", "_deleted_heading": "deletedHeading", "_table": "deletedTable",
+        "_kept_heading": "keptHeading", "_buttons": "answerButtons", "_delete": "deleteButton", "_keep": "keepButton"
+    },
+)
 class DeletePartDialog(QDialog):
     """The question: what goes, what stays, and two buttons whose safe one is the default."""
 

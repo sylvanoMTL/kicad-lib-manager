@@ -73,11 +73,11 @@ def base_of_text(part: str, names: tuple[str, ...], action: str = "deleted") -> 
 
 
 def not_own_text(file: str) -> str:
-    return f"{sanitize_line(file)} is not one of your own libraries in Custom, so a part cannot be deleted from it here."
+    return f"{sanitize_line(file)} is not one of your own libraries in Custom, so a part cannot be deleted from it here. Select a part of one of your own libraries in Custom instead."
 
 
 def link_text(file: str) -> str:
-    return f"{sanitize_line(file)} is reached through a link, so it cannot be deleted from here. Nothing was changed."
+    return f"{sanitize_line(file)} is reached through a link, so it cannot be deleted from here. Nothing was changed. Replace the link with the real file, then try again."
 
 
 def unreadable_text(part: str, library: str) -> str:

@@ -34,6 +34,7 @@ from . import theme
 from .background import BackgroundTask, run_in_background
 from .catalog_pages import LinkLabel
 from .import_result import ElidedLabel, _heading
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 WINDOW_TITLE = "Remote"
@@ -188,6 +189,19 @@ def _coloured(colour: str) -> QLabel:
     return label
 
 
+@named_widgets(
+    "remoteDialog",
+    {
+        "_stack": "pages", "_help_button": "helpButton", "_current": "currentRemote", "_next_step": "nextStepLine",
+        "_address": "webAddress", "_link": "repositoryLink", "_check_row": "addressCheckRow", "_net_busy": "networkBusy",
+        "_net_busy_label": "networkBusyLabel", "_net_progress": "networkProgress", "_net_cancel": "cancelCheckButton",
+        "_net_row": "networkResultRow", "_net_note": "networkNote", "_result": "resultRow",
+        "_remove_button": "removeRemoteButton", "_check_button": "checkAddressButton",
+        "_save_button": "saveRemoteButton", "_close_button": "closeButton", "_form": "formPage",
+        "_remove_body": "removeBody", "_confirm_button": "confirmRemoveButton", "_keep_button": "keepRemoteButton",
+        "_confirm_page": "removePage"
+    },
+)
 class RemoteDialog(QDialog):
     """Window-modal Remote window (over the window that opened it).
 

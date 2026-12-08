@@ -134,7 +134,7 @@ def repeated_text(part: str, library: str) -> str:
 
 
 def link_text(file: str) -> str:
-    return f"{sanitize_line(file)} is reached through a link, so it cannot be replaced from here. Nothing was changed."
+    return f"{sanitize_line(file)} is reached through a link, so it cannot be replaced from here. Nothing was changed. Replace the link with the real file, then try again."
 
 
 _KIND_WORDS = {"footprint": "footprint", "model": "3D model"}

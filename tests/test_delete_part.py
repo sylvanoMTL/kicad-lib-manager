@@ -260,7 +260,10 @@ def test_a_library_outside_custom_symbols_is_refused(layout, rel):
     refusal = plan_delete(layout, rel, "LM358N", git=no_git())
 
     assert isinstance(refusal, Issue) and refusal.code == "delete.not_own"
-    assert refusal.text.endswith("is not one of your own libraries in Custom, so a part cannot be deleted from it here.")
+    assert refusal.text.endswith(
+        "is not one of your own libraries in Custom, so a part cannot be deleted from it here. "
+        "Select a part of one of your own libraries in Custom instead."
+    )
     assert _snapshot(layout) == before
 
 
@@ -728,7 +731,7 @@ def test_a_library_reached_through_a_junction_is_refused_and_the_target_is_untou
     refusal = plan_delete(layout, f"Symbols/linked/{LIB}.kicad_sym", "LM324N", git=no_git())
 
     assert isinstance(refusal, Issue) and refusal.code == "delete.link"
-    assert refusal.text == f"{LIB}.kicad_sym is reached through a link, so it cannot be deleted from here. Nothing was changed."
+    assert refusal.text == f"{LIB}.kicad_sym is reached through a link, so it cannot be deleted from here. Nothing was changed. Replace the link with the real file, then try again."
     assert (outside / f"{LIB}.kicad_sym").read_bytes() == original
 
 

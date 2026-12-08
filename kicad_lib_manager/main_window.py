@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import threading
 from collections.abc import Sequence
@@ -790,6 +791,7 @@ class MainWindow(QMainWindow):
         self._saved_tips: dict = {}  # control -> (tooltip, status tip) while the catalog replaces them
         self.setAcceptDrops(True)
         self._build_menu()
+        self._name_actions()
         self._build_ui()
         self.statusBar()  # Enable status bar for menu hints
 
@@ -831,6 +833,26 @@ class MainWindow(QMainWindow):
                 "Long paths can break KiCad and git on Windows.",
                 "warning",
             )
+
+    def _name_actions(self):
+        """Give every menu item its object name (`_act_commit_changes` is `actCommitChanges`): a picture of a menu finds it by that."""
+        for attribute, value in vars(self).items():
+            if isinstance(value, QAction) and attribute.startswith("_act_") and not value.objectName():
+                value.setObjectName("act" + "".join(word.capitalize() for word in attribute[5:].split("_")))
+
+        def walk(menu):
+            for action in menu.actions():
+                if action.isSeparator():
+                    continue
+                if not action.objectName():  # Exit, User Guide, About and the submenus have no attribute: named from their text
+                    words = re.sub(r"[^A-Za-z0-9]+", " ", action.text().replace("&", "")).split()
+                    action.setObjectName("act" + "".join(word[:1].upper() + word[1:] for word in words))
+                submenu = action.menu()
+                if submenu is not None and submenu.objectName() != "menuRecentCollections":
+                    walk(submenu)
+
+        for bar_action in self.menuBar().actions():
+            walk(bar_action.menu())
 
     def _build_menu(self):
         """The menu bar: File / Libraries / Git / KiCad / Settings / Help (Phase 19, D-01 to D-08; Git is Phase 22).

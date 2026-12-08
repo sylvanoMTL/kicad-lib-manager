@@ -34,6 +34,7 @@ from ..models import Issue, Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel, _heading
+from .object_names import named_widgets
 from .path_text import elide_path
 
 WINDOW_TITLE = "History"
@@ -299,6 +300,16 @@ class _CommitList(QTreeWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
 
+@named_widgets(
+    "historyDialog",
+    {
+        "_branch_line": "branchLine", "_help_button": "helpButton", "_stack": "pages", "_loading": "loadingLine",
+        "_splitter": "mainSplitter", "_tree": "commitList", "_cap_note": "capNote", "_detail": "detailFrame",
+        "_d_title": "commitTitle", "_d_meta": "commitMeta", "_d_body": "commitMessage",
+        "_d_files_heading": "filesHeading", "_files_note": "filesNote", "_files": "filesTree",
+        "_unreadable": "unreadableRow", "_close_button": "closeButton"
+    },
+)
 class HistoryDialog(QDialog):
     """Window-modal History window (over the window that opened it).
 

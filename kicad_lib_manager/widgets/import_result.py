@@ -18,6 +18,7 @@ from ..importer.delete_part import DeleteResult
 from ..importer.plan import InstallPlan, InstallResult
 from ..models import Severity
 from . import theme
+from .object_names import named_widgets
 from .path_text import plain_tip
 
 _FILES_ROWS = 8  # Files written rows shown before the list scrolls
@@ -266,6 +267,17 @@ class _BannerLabel(QLabel):
         painter.drawText(rect, int(self.alignment()), metrics.elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width()))
 
 
+@named_widgets(
+    "resultView",
+    {
+        "_banner": "resultBanner", "_warnings_summary": "warningsSummary", "help_button": "helpButton",
+        "_warnings_heading": "warningsHeading", "_kicad_notice": "kicadOpenNotice", "_files_heading": "filesHeading",
+        "_files_list": "filesList", "_files_toggle": "filesToggle", "_removed_heading": "removedHeading",
+        "_removed_list": "removedList", "_removed_toggle": "removedToggle", "_kept_heading": "keptHeading",
+        "_kept_list": "keptList", "_kept_toggle": "keptToggle", "_backup_label": "backupFolder",
+        "open_folder_button": "openFolderButton", "close_button": "closeButton", "_commit_button": "commitButton",
+    },
+)
 class ImportResultView(QWidget):
     """What the dialog shows after a successful install (D-15, D-16, D-18).
 
@@ -519,7 +531,7 @@ class ImportResultView(QWidget):
             self._banner.setText(f"✓ {replace.replaced_text(plan.symbol_name, result.library)}")
         else:
             self._banner.setText(f"✓ Installed {plan.symbol_name} into {result.library}")
-        self._banner.setToolTip(self._banner.text())
+        self._banner.setToolTip(plain_tip(self._banner.text()))
         self._kicad_notice.hide()
         self._set_warnings(result.issues)
         self._reset_status()
@@ -549,7 +561,7 @@ class ImportResultView(QWidget):
         repo_root = Path(plan.layout.repo_root)
         self.clear_commit_panel()
         self._banner.setText(f"✓ {delete_part.deleted_banner(plan.part, plan.library)}")
-        self._banner.setToolTip(self._banner.text())
+        self._banner.setToolTip(plain_tip(self._banner.text()))
         self._kicad_notice.hide()
         self._set_warnings([issue for issue in result.issues if issue.severity in (Severity.WARNING, Severity.ERROR)])
         self._reset_status()
