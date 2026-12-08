@@ -14,7 +14,7 @@ state_head: b2e50036cbf11d4fc512364211e85576612a5da7
 progress:
   total_phases: 9
   completed_phases: 7
-  total_plans: 169
+  total_plans: 170
   completed_plans: 168
   percent: 78
 ---
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
 Current Plan: 22-23 again (22-29 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
-Total Plans in Phase: 29
+Total Plans in Phase: 30
 Status: Ready to execute
 Last activity: 2026-12-08 — Completed plan 22-29
 
