@@ -463,7 +463,7 @@ def test_when_another_program_moves_custom_before_the_update_nothing_is_written(
 
     outcome = world.pull(on_apply=move)
     assert outcome.kind == gitsync.UPDATE_FAILED
-    assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a moment), then try again."
+    assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a few minutes), then try again."
     assert world.files_of_the_update() == world.old_files
 
 

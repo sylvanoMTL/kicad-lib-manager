@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .models import Issue, Severity
-from .procs import run_process, run_to_end
+from .procs import nobody_has_open, run_process, run_to_end, runs_since_before
 
 ALLOWED_SUBCOMMANDS = frozenset({
     "--version", "rev-parse", "symbolic-ref", "status", "merge-base", "rev-list", "log", "ls-tree",
@@ -272,6 +272,91 @@ def drop_own_locks(ctx: GitContext, repo: Path, started: float) -> None:
                 path.unlink()
             except OSError:
                 pass
+
+
+# -- locks a cut-off git left behind (plan 22-30, 22-REVIEW-2 WR-06) ----------------------------------
+
+LEFT_OVER_AGE = 180.0  # seconds: no step of git holds a lock longer without a git process that tells of it
+_SECOND_LOOK = 0.5
+FREE = "free"  # no lock
+IN_USE = "in use"  # a lock that is young or still changes: another program works, or a step was cut off a moment ago
+HELD = "held"  # an old lock that a running program may still own: it is never removed
+LEFT_OVER = "left over"  # an old lock nobody owns: git was ended and could not remove it
+
+
+@dataclass(frozen=True)
+class Locks:
+    """The lock files of a repository that git would stumble over, and what is known about them."""
+
+    state: str = FREE
+    stamps: tuple[tuple[Path, int], ...] = ()
+
+
+def look_at_locks(ctx: GitContext, repo: Path, *, refs_only: bool = False) -> Locks:
+    """Who holds the locks of git's list of files, of HEAD and of the current branch and its tracking branch; reads only.
+
+    A lock is LEFT_OVER only when all of this holds: it is older than LEFT_OVER_AGE, it did not change between two looks,
+    Windows opens it for this app alone, and no git of this user that started before the lock was made still runs (git
+    closes a lock and keeps it while it waits for a script or an editor). Costs one git process, and half a second only
+    when there is a lock.
+    """
+    names = [] if refs_only else ["index.lock"]
+    names += ["HEAD.lock", "ORIG_HEAD.lock", "packed-refs.lock"]
+    branch = current_branch(ctx, repo)
+    if branch is not None:
+        names += [f"refs/heads/{branch}.lock", f"refs/remotes/origin/{branch}.lock"]
+    found = run_git(ctx, repo, "rev-parse", *(word for name in names for word in ("--git-path", name)))
+    lines = found.stdout.splitlines() if _ok(found) else []
+    if len(lines) != len(names):
+        return Locks()
+
+    def look() -> dict[Path, int]:
+        stamps = {}
+        for line in lines:
+            path = Path(repo) / line  # an absolute answer stays as it is
+            try:
+                stamps[path] = path.stat().st_mtime_ns
+            except OSError:
+                continue
+        return stamps
+
+    first = look()
+    if not first:
+        return Locks()
+    time.sleep(_SECOND_LOOK)
+    stamps = look()
+    if not stamps:
+        return Locks()
+    listed = tuple(stamps.items())
+    if stamps != first or any(time.time() - stamp / 1e9 < LEFT_OVER_AGE for stamp in stamps.values()):
+        return Locks(IN_USE, listed)
+    free = all(nobody_has_open(path) and not runs_since_before("git.exe", stamp / 1e9) for path, stamp in listed)
+    return Locks(LEFT_OVER if free else HELD, listed)
+
+
+def drop_left_over(locks: Locks) -> bool:
+    """Remove the locks look_at_locks called LEFT_OVER; True when none of them is there any more.
+
+    Each is looked at once more directly before: one that changed, or that somebody opened, stays.
+    """
+    for path, stamp in locks.stamps:
+        try:
+            if locks.state != LEFT_OVER or path.stat().st_mtime_ns != stamp or not nobody_has_open(path):
+                return False
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+    return True
+
+
+def clear_left_over(ctx: GitContext, repo: Path, *, refs_only: bool = False) -> str:
+    """look_at_locks and drop_left_over in one: FREE when nothing is in the way (any more), else IN_USE or HELD."""
+    locks = look_at_locks(ctx, repo, refs_only=refs_only)
+    if locks.state != LEFT_OVER:
+        return locks.state
+    return FREE if drop_left_over(locks) else IN_USE
 
 
 # -- read-only primitives: each returns None (or an Issue) on failure and never raises ---------------
@@ -621,6 +706,52 @@ def status_changes(ctx: GitContext, repo: Path) -> list[StatusEntry] | Issue:
         if len(field) >= 4:  # two code characters, a space and the path; the empty field after the last NUL is skipped
             entries.append(StatusEntry(field[:2], field[3:]))
     return entries
+
+
+def without_empty_entries(ctx: GitContext, repo: Path, entries: list[StatusEntry]) -> list[StatusEntry]:
+    """The entries of status_changes that hold something of the user: an entry of git's list alone is none (22-REVIEW-2 WR-02).
+
+    Left out: a file that was marked for a commit and then deleted (`AD`: neither the last commit nor the folder has it),
+    and a file that holds exactly what the last commit holds while only git's list says otherwise: it was taken out of the
+    list (`D ` and `??`), or a change was marked for a commit and then undone in the folder (`MM`).
+    Commit Changes does not list them, so no other step may ask for a commit of them.
+    """
+    by_path: dict[str, list[StatusEntry]] = {}
+    for entry in entries:
+        by_path.setdefault(entry.path.casefold(), []).append(entry)
+    empty: set[str] = set()
+    for folded, found in by_path.items():
+        if all(entry.code == "AD" for entry in found):
+            empty.add(folded)
+            continue
+        known = next((entry.path for entry in found if "D" in entry.code and "A" not in entry.code), None)
+        if found[0].code == "MM":
+            known = found[0].path
+        elif known is None or not any(entry.code == "??" for entry in found):
+            continue
+        try:
+            data = (Path(repo) / known).read_bytes()
+        except OSError:
+            continue
+        if head_matches(ctx, repo, known, data):
+            empty.add(folded)
+    return [entry for entry in entries if entry.path.casefold() not in empty] if empty else entries
+
+
+def drop_empty_entries(ctx: GitContext, repo: Path, rels) -> None:
+    """Give the files of rels whose entry holds nothing (without_empty_entries) the one of the last commit; best effort.
+
+    For a step of the app that deletes or changes files another program had marked for a commit. No file is written.
+    """
+    folded = {rel.casefold() for rel in rels}
+    entries = status_changes(ctx, repo)
+    if isinstance(entries, Issue):
+        return
+    entries = [entry for entry in entries if entry.path.casefold() in folded]
+    kept = {entry.path for entry in without_empty_entries(ctx, repo, entries)}
+    empty = sorted({entry.path for entry in entries} - kept)
+    if empty:
+        unstage(ctx, repo, empty)
 
 
 def log_range(ctx: GitContext, repo: Path, old: str, new: str) -> list[tuple[str, str]] | None:

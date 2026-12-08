@@ -680,6 +680,8 @@ def test_a_file_still_held_while_the_update_is_undone_is_named_and_nothing_claim
     assert (repos.custom / "3DModels/old.step").read_text(encoding="utf-8") == "old\n"
     assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
     assert (repos.custom / "Symbols/Atomic_Connector_Audio.kicad_sym").read_bytes().endswith(b"; my edit\n")
+    outcome, _runner = pull_with(repos)  # the sentence is true: with the programs closed, Pull goes on (22-REVIEW-2 WR-01)
+    assert outcome.kind == gitsync.PULLED and added in outcome.files, outcome.text
 
 
 def a_second_update(repos, other, *, both):
@@ -802,7 +804,7 @@ def test_another_git_program_holding_custom_is_reported_and_nothing_changes(worl
         before = state_of(repos)
         outcome, _runner = pull_with(repos)
         assert outcome.kind == gitsync.UPDATE_FAILED
-        assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a moment), then try again."
+        assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a few minutes), then try again."
         assert state_of(repos) == before
     finally:
         lock.unlink()

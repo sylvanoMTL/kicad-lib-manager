@@ -522,3 +522,73 @@ def start_process(
         options["start_new_session"] = True
     start = popen if popen is not None else subprocess.Popen
     return StreamedProcess(start(list(argv), **options), capture_stdout=capture_stdout)
+
+
+# -- is a file or a folder still in the hands of a running program? (plan 22-30) ---------------------------------------------
+
+
+def nobody_has_open(path) -> bool:
+    """True when no program has this file open: Windows opens it for this app alone. False where that cannot be asked."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0xC0000000, 0, None, 3, 0x80, None)  # read and write, shared with nobody, existing
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return False
+    kernel.CloseHandle(handle)
+    return True
+
+
+def runs_since_before(image: str, moment: float) -> bool:
+    """True when a program of this user with this file name (`git.exe`) started before `moment` (time.time()) and still runs.
+
+    True also when Windows cannot list the programs, and on other systems: a caller that wants to clear something away then
+    leaves it alone. A program of another user cannot be asked and is left out.
+    """
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.K32EnumProcesses.argtypes = [wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    times = [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, *times]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    pids, used = (wintypes.DWORD * 65536)(), wintypes.DWORD()
+    if not kernel.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(used)) or not used.value:
+        return True
+    for pid in pids[: used.value // ctypes.sizeof(wintypes.DWORD)]:
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            name, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+            if not kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)):
+                continue
+            if name.value.rpartition("\\")[2].lower() != image.lower():
+                continue
+            made, ended, system, user = (wintypes.FILETIME() for _ in range(4))
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(item) for item in (made, ended, system, user))):
+                return True
+            if ended.dwHighDateTime or ended.dwLowDateTime:
+                continue  # it has ended; somebody only still holds a handle of it
+            started = ((made.dwHighDateTime << 32) + made.dwLowDateTime) / 10_000_000 - 11_644_473_600  # since 1601 -> 1970
+            if started < moment:
+                return True
+        finally:
+            kernel.CloseHandle(handle)
+    return False

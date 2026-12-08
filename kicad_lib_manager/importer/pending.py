@@ -379,22 +379,6 @@ def _work_reader(custom_dir: Path) -> Reader:
     return read
 
 
-def _without_unchanged(ctx: GitContext, custom_dir: Path, entries: list[StatusEntry]) -> list[StatusEntry]:
-    """The entries without a file that was only taken out of Git's list: it holds what the last commit holds, so nothing differs."""
-    codes: dict[str, list[StatusEntry]] = {}
-    for entry in entries:
-        codes.setdefault(entry.path.casefold(), []).append(entry)
-    same: set[str] = set()
-    for folded, found in codes.items():
-        known = next((entry.path for entry in found if _file_status(entry.code) == REMOVED), None)
-        if known is None or not any(entry.code == "??" for entry in found):
-            continue
-        digest = file_sha256(custom_dir / known)
-        if digest is not None and gitops.head_matches_digest(ctx, custom_dir, known, digest):
-            same.add(folded)
-    return [entry for entry in entries if entry.path.casefold() not in same] if same else entries
-
-
 def read_pending(
     repo_root: Path,
     *,
@@ -427,7 +411,7 @@ def read_pending(
         return entries
     if any("U" in entry.code or entry.code in _UNMERGED for entry in entries):
         return Issue(Severity.ERROR, "pending.unfinished_step", gittexts.UNFINISHED_STEP)
-    entries = _without_unchanged(ctx, custom_dir, entries)
+    entries = gitops.without_empty_entries(ctx, custom_dir, entries)
     if cancelled is not None and cancelled():
         return Issue(Severity.INFO, "pending.cancelled", CANCELLED)
 

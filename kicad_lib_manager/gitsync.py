@@ -34,11 +34,12 @@ from .models import Issue, Severity
 SYNC_SUBCOMMANDS = frozenset({"ls-remote", "fetch", "push"})
 # The only subcommands this module starts in Custom that change something there (never the network). `merge` moves Custom
 # forward to one commit, `reset` gives paths of Git's list of files their old entry again (the undo; it never writes a
-# file), `update-ref` keeps the app's note of what the remote's branch holds (refs/remotes/origin/<branch>, never a branch
+# file), `update-index` gives single paths the entry of one of the two versions (_take_over: files that are already there),
+# `update-ref` keeps the app's note of what the remote's branch holds (refs/remotes/origin/<branch>, never a branch
 # of the user), `read-tree` writes the files the update adds before the others (_add_new_files) and `worktree` makes and
 # removes the folder outside Custom where a combining commit is made. The exact forms are _check_apply_args; anything else
 # raises before a start.
-APPLY_SUBCOMMANDS = frozenset({"merge", "reset", "update-ref", "read-tree", "worktree"})
+APPLY_SUBCOMMANDS = frozenset({"merge", "reset", "update-index", "update-ref", "read-tree", "worktree"})
 # What is started in that folder outside Custom, and never in Custom: Git's own combine undoes a failure with a reset of
 # every file (plan 22-28), which would take the saves of the user with it.
 ASIDE_SUBCOMMANDS = frozenset({"read-tree", "checkout-index", "merge"})
@@ -499,6 +500,7 @@ def _fetch_tip(
         _note_tracking(git, prepared, tip)
         return None
     step("Receiving changes...")
+    gitops.clear_left_over(ctx, custom, refs_only=True)  # a lock of the tracking branch would stop the fetch for good
     refspec = f"+refs/heads/{branch}:refs/remotes/{_REMOTE}/{branch}"
     fetched = _exec(
         git, "fetch", ["--no-tags", "--no-recurse-submodules", "--progress", "--", _REMOTE, refspec],
@@ -757,11 +759,14 @@ def _push_result(
 # -- Pull (plans 22-16, 22-17 and 22-28, D-07, GIT-03) ----------------------------------------------------------------------
 
 _PATHS_FROM_STDIN = ["--pathspec-from-file=-", "--pathspec-file-nul"]
+_ENTRIES_FROM_STDIN = ["-z", "--index-info"]  # `<mode> <id>\t<path>`, NUL-separated
 _TRACKING_PREFIX = f"refs/remotes/{_REMOTE}/"
 _UNLINK_RE = re.compile(r"unable to unlink old '(.+?)'")
 # Git checked the files first and wrote nothing: what it says then (its texts are English, LC_ALL=C)
 _REFUSED = ("would be overwritten by", "would be removed by", "would lose untracked files")
 _NOT_WRITTEN = ("unable to write", "unable to create file", "no space left", "write error")
+_ASIDE_PREFIX = "kicad-library-manager-pull-"  # the app's own temporary folders
+_ASIDE_MAX_AGE = 24 * 3600.0  # seconds: a combine that began longer ago does not run any more
 _COMMIT_SCRIPTS = ("pre-merge-commit", "prepare-commit-msg", "commit-msg")
 
 
@@ -778,7 +783,8 @@ def _check_apply_args(sub: str, args, paths) -> None:
     """Raise ValueError, before anything starts, unless sub and args are one of the forms started in Custom (and nothing else).
 
     merge: the move forward to one full id, which never overwrites a file the ignore rules hide. reset: one full id and a
-    non-empty list of paths from stdin (never a hard or a merge reset, never without paths). update-ref: the remote's
+    non-empty list of paths from stdin (never a hard or a merge reset, never without paths). update-index: single entries from
+    stdin, which writes no file. update-ref: the remote's
     tracking branch only, set to a full id or removed. read-tree: from one full id to another, with Git's own check that no
     file is overwritten. worktree: the folder of a combine, made without any file at one
     full id, and removed.
@@ -789,6 +795,8 @@ def _check_apply_args(sub: str, args, paths) -> None:
         ok = len(args) == 3 and args[:2] == ["--ff-only", "--no-overwrite-ignore"] and _full_id(args[2])
     elif sub == "reset":
         ok = len(args) == 4 and args[0] == "-q" and _full_id(args[1]) and args[2:] == _PATHS_FROM_STDIN and bool(paths)
+    elif sub == "update-index":
+        ok = args == _ENTRIES_FROM_STDIN and bool(paths)
     elif sub == "update-ref":
         ok = (len(args) == 2 and _tracking_ref(args[0]) and _full_id(args[1])) or (
             len(args) == 2 and args[0] == "-d" and _tracking_ref(args[1])
@@ -839,8 +847,8 @@ def _apply(git: SyncGit, sub: str, args, *, repo: Path, timeout: float | None = 
     """Run one APPLY_SUBCOMMANDS call to its end; any exit code comes back as a GitRun, a timeout or OS error as an Issue.
 
     Local only (no network policy, no sign-in) and never cancellable: the user's own scripts run as for a commit. paths
-    (reset) go to Git on stdin, NUL-separated and literal. The time limit ends the whole process tree, and this returns
-    only when the tree has ended (WR-07).
+    (reset; the entries of update-index) go to Git on stdin, NUL-separated and literal. The time limit ends the whole process
+    tree, and this returns only when the tree has ended (WR-07).
     """
     if sub in APPLY_SUBCOMMANDS:
         _check_apply_args(sub, args, paths)  # a reset without paths raises too
@@ -927,7 +935,21 @@ def overlap(ours, theirs) -> list[str]:
     return sorted(found.values(), key=str.casefold)
 
 
-def uncommitted_in_the_way(custom: Path, status, changes) -> list[str]:
+def _not_the_same_on_both(mine, theirs) -> tuple[list, list]:
+    """Both lists (gitops.FileChange) without the files both sides changed to the same content and mode, or both deleted.
+
+    Nothing is mixed there: Custom already holds what the remote brings, for example because files of an update that was cut
+    off were committed (22-REVIEW-2 CR-01).
+    """
+
+    def result(change):
+        return change.path, change.new_mode, change.new_id
+
+    same = {result(change) for change in mine} & {result(change) for change in theirs}
+    return tuple([change for change in side if result(change) not in same] for side in (mine, theirs))
+
+
+def uncommitted_in_the_way(custom: Path, status, changes, free=frozenset()) -> list[str]:
     """The paths of Custom the update would overwrite or that stand where it writes, with work that is not committed.
 
     `status` is gitops.status_changes (every changed, staged, deleted or untracked path, whatever its code) and `changes`
@@ -936,7 +958,8 @@ def uncommitted_in_the_way(custom: Path, status, changes) -> list[str]:
     folder, always compared without regard to letter case (two paths that differ only by case are one file on Windows).
     A path the update adds that exists on the disk although Git does not list it (a file the ignore rules hide) counts
     too. What the same update deletes never stands in its own way: a file that only gets another letter case, a file that
-    becomes a folder and a folder whose files all go and that becomes a file (WR-04). Sorted, each path once.
+    becomes a folder and a folder whose files all go and that becomes a file (WR-04). Nor do the paths in `free`
+    (casefolded): what is there is the update's own (pullfiles.UpdateFiles.arrived). Sorted, each path once.
     """
     touched = {path.casefold() for _letter, path in changes}
     folders = {folder for path in touched for folder in _ancestors(path)}
@@ -944,10 +967,13 @@ def uncommitted_in_the_way(custom: Path, status, changes) -> list[str]:
     found: dict[str, str] = {}
     for entry in status:
         folded = entry.path.casefold()
+        if folded in free:
+            continue
         if folded in touched or folded in folders or any(folder in touched for folder in _ancestors(folded)):
             found.setdefault(folded, entry.path)
     for letter, path in changes:
-        if letter != "A" or path.casefold() in found or any(folder in found for folder in map(str.casefold, _ancestors(path))):
+        folded = path.casefold()
+        if letter != "A" or folded in free or folded in found or any(folder in found for folder in _ancestors(folded)):
             continue  # already named, or named through the file that stands where its folder should be
         for name in _stands_in_the_way(custom, path, deleted):
             found.setdefault(name.casefold(), name)
@@ -1102,13 +1128,13 @@ def _update(
     before = gitops.head_commit(ctx, custom)
     if isinstance(changes, Issue) or isinstance(status, Issue) or before is None:
         return _other(host, gittexts.STEP_PULL)
-    theirs = _pairs(changes)
     kept = (ahead, behind, tip)  # the counts every answer from here on carries
     if ahead:
-        mine = gitops.changed_between(ctx, custom, base, before)
+        mine = gitops.changed_files(ctx, custom, base, before)
         if isinstance(mine, Issue):
             return _other(host, gittexts.STEP_PULL)
-        same = overlap(mine, theirs)
+        mine, changes = _not_the_same_on_both(mine, changes)
+        same = overlap(_pairs(mine), _pairs(changes))
         if same:  # both sides changed the same file: nothing is written, no library file ever holds two versions
             return SyncOutcome(SAME_FILE, Severity.ERROR, gittexts.pull_same_file(host, same), host, branch, *kept,
                                files=tuple(same))
@@ -1119,11 +1145,19 @@ def _update(
         return SyncOutcome(LFS_FILES, Severity.ERROR, gittexts.pull_lfs(elsewhere), host, branch, *kept, files=tuple(elsewhere))
     if ahead and not gitops.identity_known(ctx, custom):  # the combining commit needs a name and email
         return SyncOutcome(NO_IDENTITY, Severity.ERROR, gittexts.PULL_NO_IDENTITY, host, branch, *kept)
-    in_the_way = uncommitted_in_the_way(custom, status, theirs)
+    theirs = _pairs(changes)
+    locks = gitops.look_at_locks(ctx, custom)
+    if locks.state in (gitops.IN_USE, gitops.HELD):
+        return _locked(prepared, kept, locks.state)
+    cut_off = locks.state == gitops.LEFT_OVER  # Git was ended here: what it had begun to write is told by content
+    arrived = pullfiles.UpdateFiles(ctx, custom, before, tip, changes).arrived(status, cut_off=cut_off)
+    in_the_way = uncommitted_in_the_way(custom, status, theirs, arrived.free)
     if in_the_way:
         return _uncommitted(prepared, kept, in_the_way)
     if ahead:
-        waiting = staged_paths(status)  # the combining commit must not stand between a file marked for a commit and its commit
+        waiting = [  # the combining commit must not stand between a file marked for a commit and its commit
+            path for path in staged_paths(gitops.without_empty_entries(ctx, custom, status)) if path.casefold() not in arrived.free
+        ]
         if waiting:
             return SyncOutcome(UNCOMMITTED, Severity.ERROR, gittexts.pull_waiting_for_a_commit(waiting), host, branch,
                                *kept, files=tuple(waiting))
@@ -1153,14 +1187,14 @@ def _update(
     step(gittexts.PULL_UPDATING)
     if on_apply is not None:
         on_apply()  # Cancel ends here: the files are written now
-    refused = _last_look(prepared, record, kept)
+    refused = _take_over(git, prepared, record, kept, locks)
     if refused is not None:
         return refused
     started = time.time()
     placed, run = _add_new_files(git, prepared, record)
     if run is None:
         run = _apply(git, "merge", ["--ff-only", "--no-overwrite-ignore", target], repo=custom)
-    if isinstance(run, Issue) and run.code == "git.timeout":
+    if _was_ended(run):
         gitops.drop_own_locks(ctx, custom, started)
     return _after_update(git, prepared, tip, record, run, ahead, behind, placed)
 
@@ -1202,7 +1236,7 @@ def _add_new_files(git: SyncGit, prepared: Prepared, rec: _Record) -> "tuple[fro
 def _tree_with(git: SyncGit, prepared: Prepared, before: str, added) -> str | None:
     """The id of the tree of `before` with the added files of the update; made with a list of files of its own. None: not made."""
     try:
-        holder = tempfile.mkdtemp(prefix="kicad-library-manager-pull-")
+        holder = tempfile.mkdtemp(prefix=_ASIDE_PREFIX)
     except OSError:
         return None
     index = Path(holder) / "index"
@@ -1235,21 +1269,53 @@ def _uncommitted(prepared: Prepared, kept, names) -> SyncOutcome:
                        files=tuple(names))
 
 
-def _last_look(prepared: Prepared, rec: _Record, kept) -> SyncOutcome | None:
-    """Directly before the write: is Custom still where the decisions were made, and are its files still free? None when so.
+def _locked(prepared: Prepared, kept, state: str) -> SyncOutcome:
+    """Custom is locked and the lock stays: another program works in it, or an earlier step was cut off and cannot be cleared."""
+    text = gittexts.network_failure(gittexts.IN_USE, gittexts.STEP_PULL, prepared.host)
+    if state == gitops.HELD:
+        text = gittexts.lock_left_behind("Nothing was changed.")
+    return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, prepared.host, prepared.branch, *kept)
+
+
+def _take_over(git: SyncGit, prepared: Prepared, rec: _Record, kept, locks: gitops.Locks) -> SyncOutcome | None:
+    """Directly before the write: look at Custom a last time, and make what an earlier try left there fit. None: go on.
 
     The checks before took a moment (and a combine can run scripts of the user), so somebody may have saved a file or
     moved Custom since. From here on Git's own check stands: it refuses a file that changed after this look.
+
+    Three small steps follow when an earlier Pull was cut off (22-REVIEW-2 CR-01, WR-01, WR-06), and the app can be ended
+    after each of them too. First the files that step left unfinished or missing get their old version again: the lock is
+    still there, so the next Pull sees the same and does the same. Then the lock goes: every file holds one whole version
+    now, which the next Pull tells by its content. Then Git's list gets the entries of the files that are already there:
+    the next Pull finds them listed as they should be.
     """
     ctx, custom = prepared.ctx, prepared.custom
     if gitops.current_branch(ctx, custom) != rec.branch or gitops.head_commit(ctx, custom) != rec.before:
-        text = gittexts.network_failure(gittexts.IN_USE, gittexts.STEP_PULL, prepared.host)
-        return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, prepared.host, prepared.branch)
+        return _locked(prepared, (), gitops.IN_USE)
     status = gitops.status_changes(ctx, custom)
     if isinstance(status, Issue):
         return _other(prepared.host, gittexts.STEP_PULL)
-    in_the_way = uncommitted_in_the_way(custom, status, rec.pairs)
-    return _uncommitted(prepared, kept, in_the_way) if in_the_way else None
+    arrived = rec.files.arrived(status, cut_off=locks.state == gitops.LEFT_OVER)
+    in_the_way = uncommitted_in_the_way(custom, status, rec.pairs, arrived.free)
+    if in_the_way:
+        return _uncommitted(prepared, kept, in_the_way)
+    if arrived.redo:
+        back = rec.files.put_back(unfinished=True, only=arrived.redo)
+        if back.kept:
+            return _uncommitted(prepared, kept, back.kept)
+        if back.left:
+            return SyncOutcome(FILES_IN_USE, Severity.ERROR, gittexts.pull_in_use(back.left), prepared.host, prepared.branch, *kept,
+                               files=back.left)
+    if not gitops.drop_left_over(locks):
+        return _locked(prepared, kept, gitops.IN_USE)
+    rec.files.taken = arrived.taken
+    if arrived.entries:
+        entries = [f"{mode} {blob}\t{path}" for mode, blob, path in arrived.entries]
+        run = _apply(git, "update-index", _ENTRIES_FROM_STDIN, repo=custom, paths=entries)
+        if not _good(run):
+            return SyncOutcome(UPDATE_FAILED, Severity.ERROR, gittexts.PULL_FAILED_UNCHANGED, prepared.host, prepared.branch, *kept,
+                               output=_output_lines(run))
+    return None
 
 
 def _parents(ctx: GitContext, repo: Path, commit: str) -> list[str] | None:
@@ -1274,8 +1340,9 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
     there only when the user has a script that could look at them. Cancel works until the commit is made.
     """
     ctx, custom = prepared.ctx, prepared.custom
+    _drop_old_asides(ctx, custom)
     try:
-        holder = Path(tempfile.mkdtemp(prefix="kicad-library-manager-pull-")).resolve()
+        holder = Path(tempfile.mkdtemp(prefix=_ASIDE_PREFIX)).resolve()
     except OSError as e:
         return Issue(Severity.ERROR, "git.not_run", f"Could not make a temporary folder: {e.strerror or e}")
     folder = holder / OWN_DIR
@@ -1321,22 +1388,49 @@ def _has_commit_scripts(ctx: GitContext, custom: Path) -> bool:
     return not isinstance(named, gitops.GitRun) or bool(named.stdout.strip())
 
 
+def _writable(func, path, _exc) -> None:
+    try:
+        os.chmod(path, 0o700)
+        func(path)
+    except OSError:
+        pass
+
+
+def _drop_old_asides(ctx: GitContext, custom: Path) -> None:
+    """Remove what a combine left that was cut off more than a day ago: its folder and the repository's note of it (IN-02).
+
+    Only folders with the app's own prefix in the folder for temporary files; best effort, nothing of Custom is in them.
+    """
+
+    def old(path: Path) -> bool:
+        try:
+            return time.time() - path.stat().st_mtime > _ASIDE_MAX_AGE
+        except OSError:
+            return False
+
+    for holder in Path(tempfile.gettempdir()).glob(f"{_ASIDE_PREFIX}*"):
+        if old(holder):
+            shutil.rmtree(holder, onexc=_writable)
+    found = gitops.run_git(ctx, custom, "rev-parse", "--git-path", "worktrees")
+    if not _good(found) or not found.stdout.strip():
+        return
+    for note in (custom / found.stdout.strip()).glob("*/gitdir"):  # it names `<holder>/Custom/.git`
+        try:
+            holder = Path(note.read_text(encoding="utf-8").strip()).parent.parent
+        except (OSError, UnicodeDecodeError):
+            continue
+        if holder.name.startswith(_ASIDE_PREFIX) and old(note) and not holder.exists():
+            shutil.rmtree(note.parent, onexc=_writable)
+
+
 def _drop_aside(git: SyncGit, prepared: Prepared, holder: Path, folder: Path) -> None:
     """Remove the folder of a combine and the repository's note of it; best effort, nothing of Custom is in it."""
     note = gitops.run_git(prepared.ctx, folder, "rev-parse", "--absolute-git-dir") if folder.is_dir() else None
     _apply(git, "worktree", ["remove", "--force", str(folder)], repo=prepared.custom)
-
-    def writable(func, path, _exc):
-        try:
-            os.chmod(path, 0o700)
-            func(path)
-        except OSError:
-            pass
-
-    shutil.rmtree(holder, onexc=writable)
+    shutil.rmtree(holder, onexc=_writable)
     entry = Path(note.stdout.strip()) if _good(note) and note.stdout.strip() else None
     if entry is not None and entry.parent.name == "worktrees" and entry.is_dir():
-        shutil.rmtree(entry, onexc=writable)  # git could not remove it (a file was held): its own note of the folder goes too
+        shutil.rmtree(entry, onexc=_writable)  # git could not remove it (a file was held): its own note of the folder goes too
 
 
 # -- after the write: what is there now, and whose it is --------------------------------------------------------------------
@@ -1372,6 +1466,13 @@ def _output_lines(run) -> tuple[str, ...]:
     return _clean_lines([run.text], OUTPUT_LINES)
 
 
+def _was_ended(run) -> bool:
+    """True when Git did not come to its own end: the time limit, or somebody ended it (Git gives a reason for any failure)."""
+    if isinstance(run, gitops.GitRun):
+        return run.returncode != 0 and not run.stderr.strip()
+    return run.code == "git.timeout"
+
+
 def _after_update(
     git: SyncGit, prepared: Prepared, tip: str, rec: _Record, run, ahead: int, behind: int, placed: frozenset[str] = frozenset()
 ) -> SyncOutcome:
@@ -1394,8 +1495,9 @@ def _after_update(
     if head != rec.before:
         return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.UPDATE_MOVED_ELSEWHERE, host, branch, *kept, output=output)
     said = run.output.lower() if isinstance(run, gitops.GitRun) else ""
-    unfinished = not isinstance(run, gitops.GitRun) or any(word in said for word in _NOT_WRITTEN)
-    states = [(item, rec.files.look(item, unfinished=unfinished)) for item in rec.files.files]
+    unfinished = not isinstance(run, gitops.GitRun) or _was_ended(run) or any(word in said for word in _NOT_WRITTEN)
+    states = [(item, rec.files.look(item, unfinished=unfinished)) for item in rec.files.files
+              if item.path not in rec.files.taken]
     theirs = sorted(((item.old or item.new).path for item, state in states if state is pullfiles.State.OTHER), key=str.casefold)
     written = any(state in (pullfiles.State.NEW, pullfiles.State.GONE) for _item, state in states)
     refused = any(word in said for word in _REFUSED)

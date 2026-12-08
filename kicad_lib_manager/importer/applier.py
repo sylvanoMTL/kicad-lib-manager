@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from .. import fsutil
+from .. import fsutil, gitops
 from ..models import Issue, Severity
 from . import kicad_cli, usage, verify
 from .layout import RepoLayout
@@ -533,7 +533,7 @@ def run_ops(
     """
     txn = txn if txn is not None else _Transaction()
     try:
-        return _run_ops(layout, tuple(ops), library, backup_root, progress, before_first_write, load_check, check, txn, failed_text)
+        done = _run_ops(layout, tuple(ops), library, backup_root, progress, before_first_write, load_check, check, txn, failed_text)
     except BaseException as error:
         leftovers = _rollback_once(txn)
         if not isinstance(error, Exception):
@@ -546,6 +546,20 @@ def run_ops(
         issues.extend(leftovers)
         issues.extend(txn.notes)
         return OpsResult(False, tuple(issues), backup_dir=txn.backup_dir, kept=tuple(txn.kept))
+    if done.ok and done.removed:
+        _forget_in_git(layout, [*done.removed, *done.touched])
+    return done
+
+
+def _forget_in_git(layout: RepoLayout, files: Iterable[Path]) -> None:
+    """Another program may have marked a file for a commit that is gone or undone now: the mark goes too (22-REVIEW-2 WR-02).
+
+    Best effort and after the transaction: without it the files are as they should be, and Pull passes over such a mark.
+    """
+    custom = layout.custom_dir
+    git = gitops.find_git(layout.repo_root) if os.path.lexists(custom / ".git") else None
+    if git is not None and not isinstance(git, Issue):
+        gitops.drop_empty_entries(gitops.GitContext(git), custom, [path.relative_to(custom).as_posix() for path in files])
 
 
 def _run_ops(

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import gitconfig, gitops, gittexts
+from .. import gitconfig, gitops, gittexts, pullfiles
 from ..gitops import GitContext, GitRun
 from ..models import Issue, Severity
 from . import commit_gate
@@ -701,6 +701,19 @@ def _precheck(
     return None
 
 
+def _lock_refusal(cplan: CommitPlan, locks: gitops.Locks, cut_off) -> Issue | None:
+    """Why a lock in Custom stops this commit, or None: there is none, or it is left over and goes before the first write.
+
+    A left-over lock says Git was ended while it wrote. The files a Pull had only begun are not the user's work (cut_off,
+    pullfiles.cut_off_files): they are never committed, and a commit without them puts them back (22-REVIEW-2 WR-06).
+    """
+    if locks.state in (gitops.IN_USE, gitops.HELD):
+        return Issue(Severity.ERROR, "commit.locked", gittexts.commit_locked(locks.state == gitops.HELD))
+    unfinished = {path.casefold() for path in cut_off[1]} if cut_off is not None else set()
+    named = [f.display for f in cplan.files if f.rel.casefold() in unfinished]
+    return Issue(Severity.ERROR, "commit.cut_off", gittexts.commit_cut_off(named)) if named else None
+
+
 def _custom_failure(run: GitRun | Issue, *, committing: bool) -> CommitOutcome:
     """The ERROR outcome of a rejected Custom write; hook output arrives on stderr and is kept whole (Pitfall 6)."""
     output = run.text if isinstance(run, Issue) else run.output
@@ -754,6 +767,7 @@ def commit_parent_ref(
         text = f"The parent repo already points at Custom {new[:7]}; no parent commit was needed"
         return None, "", None, (Issue(Severity.INFO, "commit.parent_skipped", text),)
     message = _parent_text(ctx, cplan, subject, old, new, parent_only=parent_only)
+    gitops.clear_left_over(ctx, parent)  # a lock that stays gives Git's own message, with the command to finish by hand
     run = gitops.commit_gitlink(ctx, parent, message, cplan.custom_rel)
     if _run_failed(run):
         return None, message, run, ()
@@ -1036,7 +1050,9 @@ def run_commit(
     listed = not isinstance(found, Issue)
     if listed:
         cplan = found
-    refusal = _precheck(ctx, cplan, expected_branch, bump_parent, kicad_fp_dir)
+    locks = gitops.look_at_locks(ctx, custom)
+    cut_off = pullfiles.cut_off_files(ctx, custom) if locks.state == gitops.LEFT_OVER else None
+    refusal = _lock_refusal(cplan, locks, cut_off) or _precheck(ctx, cplan, expected_branch, bump_parent, kicad_fp_dir)
     if refusal is not None:
         return CommitOutcome(issues=(refusal,))
     if not listed:  # after the precheck: a Custom that is no repository has its own sentence there
@@ -1050,6 +1066,10 @@ def run_commit(
         held = Issue(Severity.INFO, "commit.already_in_head", "Nothing to commit in Custom: it already holds these files")
         return _parent_step(ctx, cplan, message, [held], {}, step=step, short="", parent_only=True)
     step("Committing in Custom...", 0, 2)
+    # in this order: while the lock is there, an app that ends right here leaves what the next commit or Pull can put right
+    unfinished = cut_off[0].put_back(unfinished=True, only=cut_off[1]).left if cut_off is not None else ()
+    if unfinished or not gitops.drop_left_over(locks):
+        return _failed("commit.locked", gittexts.commit_locked(False))
     rels = [f.git_rel for f in cplan.files]
     # only a file Git does not have needs the mark: `commit --only` finds a path of its list or of the last commit itself
     new = [f.rel for f in cplan.files if not f.tracked_as]

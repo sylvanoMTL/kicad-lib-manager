@@ -257,7 +257,7 @@ def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
     if key in (TIMED_OUT, STALLED):
         return f"{host} did not answer in time, so the step was stopped.{spaced} Check your internet connection, then try again."
     if key == IN_USE:
-        return f"Another program is using Custom right now. {nothing or 'Nothing was changed.'} Close it (or wait a moment), then try again."
+        return f"Another program is using Custom right now. {nothing or 'Nothing was changed.'} Close it (or wait a few minutes), then try again."
     if key == UNSUPPORTED:
         # the address itself is an https one (it was checked before anything started): a setting rewrites it (22-REVIEW WR-10)
         return (
@@ -374,6 +374,29 @@ def pull_lfs(files) -> str:
         "Nothing was changed. The update holds files that Git LFS (Git's storage for large files) keeps elsewhere, and this "
         f"app cannot download them: {names(list(files), FILES_SHOWN)}. "
         "Pull with a Git tool outside this app (for example GitHub Desktop), then press Git > Check Remote."
+    )
+
+
+def lock_left_behind(nothing: str) -> str:
+    """An earlier Git step was cut off and left its lock, and a Git program that may own it still runs (22-REVIEW-2 WR-06)."""
+    return (
+        f"An earlier Git step in Custom was cut off. {nothing} The app cannot clear it up while another Git program is "
+        "still running. Close your other Git programs or restart Windows, then try again."
+    )
+
+
+def commit_locked(left_behind: bool) -> str:
+    """The same for a commit; left_behind False: another program works in Custom right now."""
+    if left_behind:
+        return lock_left_behind("Nothing was committed.")
+    return "Another program is using Custom right now. Nothing was committed. Close it (or wait a few minutes), then try again."
+
+
+def commit_cut_off(files) -> str:
+    """A Pull was cut off while it wrote files of this commit: they are not the user's work and not whole."""
+    return (
+        f"Not committed: a Pull was cut off while it wrote {names(list(files), FILES_SHOWN)}. "
+        "Press Git > Pull to finish it first, or commit without these files."
     )
 
 

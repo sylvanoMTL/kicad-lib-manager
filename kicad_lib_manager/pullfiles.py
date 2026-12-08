@@ -63,6 +63,21 @@ class UpdateFile:
 
 
 @dataclass(frozen=True)
+class Arrived:
+    """What UpdateFiles.arrived found: files an earlier try (or the user) already brought, which need no protection.
+
+    free: the paths (casefolded) that are not in the way. entries: (mode, id, path) that Git's list needs first; the mode "0"
+    takes a path out. redo: files a cut-off step left unfinished or missing; put_back gives them their old version again
+    before anything else, so Git writes them anew. taken: files that hold the new version already (the undo leaves them).
+    """
+
+    free: frozenset[str] = frozenset()
+    entries: tuple[tuple[str, str, str], ...] = ()
+    redo: frozenset[str] = frozenset()
+    taken: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class PutBack:
     """What the undo did: left names files that are still not as they were, kept the files with content of the user."""
 
@@ -102,6 +117,7 @@ class UpdateFiles:
         self._ctx, self._custom = ctx, custom
         self._before, self._target = before, target
         self.changes = tuple(changes)
+        self.taken: frozenset[str] = frozenset()  # files that held the new version before this update began
         fold = one_file_for_both_cases(custom)
         by_key: dict[str, UpdateFile] = {}
         for change in self.changes:
@@ -204,6 +220,61 @@ class UpdateFiles:
             key=sort_key,
         )
 
+    def arrived(self, status, *, cut_off: bool) -> Arrived:
+        """Which files of the update are already here, told by their content alone (22-REVIEW-2 CR-01, WR-01, WR-02).
+
+        `git merge --ff-only` leaves a file as it is when Git's list holds the new version for it, whatever is on the disk,
+        and refuses a file that is only on the disk. So a file that holds the new version gets the new entry and is kept as
+        it is; one that holds the old version (or that nobody has) gets the old entry and is written as usual. Content that
+        is neither version stays in the way, unless Git's list already holds the new version: then the update has nothing
+        to write there and the content stays as a change on top of it. An entry that is neither version is somebody's own
+        mark for a commit and is left alone, unless the file itself is as it was before the update (the mark was undone).
+        cut_off says a step of Git was ended while it wrote (it left its lock): only then a file that is missing or holds
+        only the beginning of the new version is that step's own unfinished write.
+        """
+        listed = {entry.path.casefold() for entry in status}
+        found = [
+            item for item in self.files
+            if self._keys(item) & listed or (item.old is None and os.path.lexists(self._custom / item.path))
+        ]
+        ids = gitops.index_ids(self._ctx, self._custom) if found else {}
+        if isinstance(ids, Issue):
+            return Arrived()  # nothing is known: every file is in the way, as it is
+        free, redo, taken, entries = set(), set(), set(), []
+        for item in found:
+            before = {} if item.old is None else {item.old.path: (item.old.old_mode, item.old.old_id)}
+            after = {} if item.new is None else {item.new.path: (item.new.new_mode, item.new.new_id)}
+            paths = sorted({*before, *after})
+            here = {path: ids[path] for path in paths if path in ids}
+            has_old, has_new = ({path: side[path][1] for path in side} == here for side in (before, after))
+            state = self.look(item)
+            if state is not State.OLD and not set(here.values()) <= {side[1] for side in (*before.values(), *after.values())}:
+                continue
+            if state is State.OTHER and cut_off and not has_new and self.look(item, unfinished=True) is State.NEW:
+                redo.add(item.path)
+                wanted = before
+            elif state is State.OTHER and has_new and after:
+                free |= self._keys(item)
+                continue
+            elif state is State.GONE and (cut_off or (has_new and not has_old)):
+                redo.add(item.path)
+                wanted = before
+            elif state is State.NEW:
+                taken.add(item.path)
+                wanted = after
+            elif state is State.OLD and not has_old:
+                wanted = before
+            else:
+                continue
+            free |= self._keys(item)
+            for path in paths:
+                if path in wanted and ids.get(path) != wanted[path][1]:
+                    entries.append((*wanted[path], path))
+                elif path not in wanted and path in ids:
+                    entries.append(("0", "0" * len(ids[path]), path))
+        entries.sort(key=lambda entry: entry[0] != "0")  # first what goes: a file can become a folder
+        return Arrived(frozenset(free), tuple(entries), frozenset(redo), frozenset(taken))
+
     @staticmethod
     def _keys(item: UpdateFile) -> set[str]:
         return {side.path.casefold() for side in (item.old, item.new) if side is not None}
@@ -215,12 +286,13 @@ class UpdateFiles:
 
         Added files go first (and the folders made for them), then the .gitattributes files (they say with which line
         ends the others are written), then the rest. One file that cannot be written never stops the others. only limits
-        the undo to these paths. The index is the caller's.
+        the undo to these paths; a file that held the new version before this update began (taken) stays as it is. The
+        index is the caller's.
         """
         kept: list[str] = []
         todo: list[UpdateFile] = []
         for item in self.files:
-            if only is not None and item.path not in only:
+            if item.path in self.taken or (only is not None and item.path not in only):
                 continue
             state = self.look(item, unfinished=unfinished)
             if state is State.OTHER:
@@ -301,6 +373,25 @@ class UpdateFiles:
                 target.chmod(target.stat().st_mode | 0o111)
         except OSError:
             pass  # the look after the undo names the file
+
+
+def cut_off_files(ctx: GitContext, custom: Path) -> tuple[UpdateFiles, frozenset[str]] | None:
+    """The files a Pull that was cut off left unfinished or missing, for a commit that comes before the next Pull.
+
+    Call it only when Git left its lock behind (gitops.LEFT_OVER). The update is the one to the newest commit of the remote
+    that is known here (the tracking branch). None when there is no such update.
+    """
+    branch, head = gitops.current_branch(ctx, custom), gitops.head_commit(ctx, custom)
+    tip = f"refs/remotes/origin/{branch}"
+    if branch is None or head is None or not gitops.has_ref(ctx, custom, tip):
+        return None
+    base = gitops.merge_base(ctx, custom, head, tip)
+    changes = gitops.changed_files(ctx, custom, base, tip) if isinstance(base, str) else []
+    status = gitops.status_changes(ctx, custom)
+    if not changes or isinstance(changes, Issue) or isinstance(status, Issue):
+        return None
+    files = UpdateFiles(ctx, custom, head, tip, changes)
+    return files, files.arrived(status, cut_off=True).redo
 
 
 def ancestors(path: str) -> list[str]:

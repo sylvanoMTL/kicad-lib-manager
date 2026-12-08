@@ -944,7 +944,6 @@ PULL_HEAD_LINE = f"{OTHER_SHA}\trefs/heads/main\n"
 MINE_SHA = "d" * 40  # the commit Custom is on when it has commits of its own
 COMBINED_SHA = "c" * 40  # the commit that combines both sides
 THIRD_SHA = "e" * 40  # a commit a Pull never makes
-MINE_KEY = f"diff-tree -r --no-renames --name-status -z {SHA} {MINE_SHA} --"
 STATUS_KEY = "status --porcelain=v1 -z --untracked-files=all --no-renames"
 MERGE_KEY = f"merge --ff-only --no-overwrite-ignore {OTHER_SHA}"
 COMBINE_KEY = f"merge --no-ff --no-edit -X no-renames -m Combine changes from {HOST} {OTHER_SHA}"
@@ -1002,7 +1001,11 @@ class Pulling(Local):
         self.set("rev-parse -q --verify refs/remotes/origin/main", 0, OTHER_SHA + "\n")
         self.set(f"merge-base HEAD {OTHER_SHA}", 0, SHA + "\n")
         self.set(f"rev-list --left-right --count HEAD...{OTHER_SHA} --", 0, f"{ahead}\t{behind}\n")
-        self.set(MINE_KEY, 0, mine)
+        own = mine.split("\0")[:-1]
+        self.set(files_key(SHA, MINE_SHA), 0, "".join(
+            f":100644 100644 {blob_id(b'x')} {blob_id(b'my ' + path.encode())} {letter}\0{path}\0"
+            for letter, path in zip(own[::2], own[1::2], strict=True)
+        ))
         self.set(STATUS_KEY, 0, status)
         self.set(MERGE_KEY, *merge)
         self.set(MOVE_TO_COMBINED_KEY, *merge)
@@ -1076,7 +1079,7 @@ def written_calls(local):
 
 
 def test_the_apply_lists_are_exact_and_anything_else_raises_before_a_start():
-    assert gitsync.APPLY_SUBCOMMANDS == {"merge", "reset", "update-ref", "read-tree", "worktree"}
+    assert gitsync.APPLY_SUBCOMMANDS == {"merge", "reset", "update-index", "update-ref", "read-tree", "worktree"}
     assert gitsync.ASIDE_SUBCOMMANDS == {"read-tree", "checkout-index", "merge"}
     assert gitsync.OWN_INDEX_SUBCOMMANDS == {"read-tree", "update-index", "write-tree"}
     local = Local()
@@ -1094,6 +1097,8 @@ def test_the_apply_lists_are_exact_and_anything_else_raises_before_a_start():
     ("reset", ["--hard", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),  # never throws other changes away
     ("reset", ["--merge", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),
     ("reset", ["-q", "HEAD", *gitsync._PATHS_FROM_STDIN], ["a"]),  # a full id only, never HEAD
+    ("update-index", ["-z", "--index-info"], []),  # nothing named
+    ("update-index", ["--refresh"], ["a"]),  # single entries only
     ("checkout", [OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),  # writes over whatever a file holds: no form at all
     ("update-ref", ["refs/heads/main", OTHER_SHA, SHA], []),  # never a branch of the user
     ("update-ref", ["refs/heads/main", OTHER_SHA], []),
@@ -1430,7 +1435,7 @@ def test_another_program_using_custom_is_reported_when_nothing_was_written():
     local.errors[MERGE_KEY] = b"fatal: Unable to create '/x/index.lock': File exists.\n"
     outcome, _starter, _local = run_pull(local)
     assert outcome.kind == gitsync.UPDATE_FAILED
-    assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a moment), then try again."
+    assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a few minutes), then try again."
 
 
 @pytest.mark.parametrize("ahead", [0, 1], ids=["move forward", "combine"])

@@ -1491,10 +1491,10 @@ def test_index_lock_reported(tmp_path):
 
     outcome = commit_step.run_commit(plan, MESSAGE, False, git=ctx)
 
-    issue = _single_error(outcome, "commit.custom_failed")
-    assert "index.lock" in issue.text
-    assert _head(repos) == before
-    assert [name for name in _subcommands(calls) if name in ("add", "commit")] == ["add"]
+    issue = _single_error(outcome, "commit.locked")  # since 22-30 a plain sentence before any write, not Git's own message
+    assert issue.text.startswith("Another program is using Custom right now. Nothing was committed.")
+    assert _head(repos) == before and lock.exists()
+    assert [name for name in _subcommands(calls) if name in ("add", "commit")] == []
 
     lock.unlink()
     assert commit_step.run_commit(plan, MESSAGE, False, git=_ctx()).committed

@@ -111,7 +111,7 @@ def test_replacing_a_part_that_was_never_committed_can_be_committed(tmp_path, st
     assert [f.rel for f in shown.files] == ["3DModels/LM324N.step", f"{PRETTY}/SOIC-14.kicad_mod", AMPLIFIER]
     assert "Removed:" not in repos.git(repos.custom, "log", "-1", "--format=%B")
     assert _committed(repos) == ["A 3DModels/LM324N.step", f"A {PRETTY}/SOIC-14.kicad_mod", f"M {AMPLIFIER}"]
-    assert not {path for path in _left(repos) if "LM324N" in path or "SOIC" in path} - ({f"{PRETTY}/LM324N.kicad_mod"} if staged else set())
+    assert not {path for path in _left(repos) if "LM324N" in path or "SOIC" in path}  # no `AD` entry either (22-30)
 
 
 def test_a_replace_with_one_committed_and_one_uncommitted_old_file_names_only_the_committed_one(tmp_path):
@@ -136,6 +136,7 @@ def test_a_replace_with_one_committed_and_one_uncommitted_old_file_names_only_th
 def test_deleting_a_part_that_was_never_committed_leaves_nothing_to_commit(tmp_path, rel, part, commit_first):
     repos, root = make_new_collection(tmp_path / "scene", commit_first=commit_first)
     head = _head(repos) if commit_first else ""
+    repos.git(repos.custom, "add", "-A")  # another Git tool marked everything for a commit: the marks go with the part (22-30)
     cplan = _delete(root, rel, part, tmp_path)
 
     probe = commit_step.probe_commit(cplan, git=_ctx())
@@ -147,7 +148,7 @@ def test_deleting_a_part_that_was_never_committed_leaves_nothing_to_commit(tmp_p
     assert not outcome.committed and [i.code for i in outcome.issues] == ["commit.nothing_to_commit"]
     assert outcome.issues[0].text == f"Not committed. {probe.nothing_text}."
     assert (_head(repos) if commit_first else "") == head
-    assert not [path for path in _left(repos) if part in path]
+    assert not [path for path in _left(repos) if part in path or path == rel]
 
 
 def test_another_uncommitted_part_of_the_library_is_not_committed_as_the_removal_of_this_one(tmp_path):
