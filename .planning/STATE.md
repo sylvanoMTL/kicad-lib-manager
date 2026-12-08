@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 22
+current_plan: 23
 status: executing
-stopped_at: Completed 22-21-PLAN.md
-last_updated: "2026-12-08T02:03:07.669Z"
+stopped_at: Completed 22-22-PLAN.md
+last_updated: "2026-12-08T03:09:33.062Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: a4eea90947191de09bc6e52c70e606b1485855d9
+state_head: df71aa511fbd9be84800816f671f17056ba45df2
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 160
+  completed_plans: 161
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 22
+Current Plan: 23
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -204,6 +204,7 @@ Progress: [████████░░] 78%
 | Phase 22 P19 | 1h 45m | 2 tasks | 16 files |
 | Phase 22 P20 | 90 min | 2 tasks | 10 files |
 | Phase 22 P21 | about 3h | 2 tasks | 16 files |
+| Phase 22 P22 | 65 min | 2 tasks | 44 files |
 
 ## Accumulated Context
 
@@ -396,6 +397,10 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-19: Delete Part has its own wrong-checkout sentence (the part stays visible in KiCad until it is deleted there too) and a committed part has one backup-and-history sentence; Part Deleted Help opens library_tree#deleting-a-part
 - [Phase 22]: Replace in the import window (22-20): the tick is part of what a build is matched to and is cleared with the part and the library; only the rendered plan of the current inputs is applied; a failed replace is one Replace Part dialog with the same sentence in the log
 - [Phase 22]: 22-21: unticked, a part's own symbol, footprint and 3D model are one strip sentence that leads to the tick; Overwrite on them is the tick; Files rows draw the file name whole (Item column half the tree, follows its width)
+- [Phase 22]: The What differs table wraps each value to three lines and the row grows; Item is 92 px at most and Keep mine 76 px; the table keeps six ordinary rows of height and scrolls on its own
+- [Phase 22]: plain_tip asks Qt (mightBeRichText): a tag or a written &lt; anywhere in a tooltip's first line is markup, so such a text is escaped
+- [Phase 22]: The Commit Changes window never says install: changed since this window read it; a sentence never ends with a menu item that ends in three dots
+- [Phase 22]: Every control of the phase windows and every menu item has a unique object name, applied by a class decorator (widgets/object_names.py)
 
 ### Pending Todos
 
@@ -458,8 +463,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T02:03:05.250Z
-Stopped at: Completed 22-21-PLAN.md
+Last session: 2026-12-08T03:09:31.151Z
+Stopped at: Completed 22-22-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
