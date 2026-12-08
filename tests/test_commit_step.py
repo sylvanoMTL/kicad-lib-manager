@@ -1858,11 +1858,18 @@ def test_ahead_counts_and_not_pushed_lines(tmp_path):
     other = make_superproject(tmp_path / "git_b")
     other.git(other.custom, "switch", "-c", "feature/z")
     alone = commit_step.run_commit(_plan(other), MESSAGE, False, git=_ctx())
-    # a remote is set but nothing was pushed from this branch yet (no tracking branch): every commit waits (plan 22-13)
+    # a remote is set but nothing here tells what it holds of this branch (no tracking branch): no number is made up
+    # (changed in plan 22-28: a remote that was set again may hold every commit but this one, 22-REVIEW WR-06)
     assert alone.custom_upstream is None
     assert [i.text for i in alone.issues if i.severity is Severity.INFO] == [
-        "Not pushed: 2 commits wait. Use Git > Push to send them."
+        "Not pushed: Custom has commits that wait. Use Git > Push to send them."
     ]
+    # the branch is not linked, but the last Check Remote noted what the remote holds: that is counted
+    other.git(other.custom, "update-ref", "refs/remotes/origin/feature/z", "HEAD~1")
+    ctx = _ctx()
+    assert commit_step._custom_not_pushed(ctx, other.custom, gitops.upstream_ahead(ctx, other.custom)).text == (
+        "Not pushed: 1 commit waits. Use Git > Push to send it."
+    )
 
     third = make_superproject(tmp_path / "git_c")
     third.git(third.custom, "switch", "-c", "feature/y")

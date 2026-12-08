@@ -297,10 +297,18 @@ def read_remote(ctx: GitContext, repo: Path) -> Remote | Issue | None:
     return Remote(urls[0], pushes[-1] if pushes else "", len(urls) > 1)
 
 
+def _same_place(stored: str, url: str) -> bool:
+    """True when the stored address names the repository of url (a user part, a trailing slash and `.git` do not matter)."""
+    return gitaddress.display(stored) == gitaddress.display(url)
+
+
 def set_remote(ctx: GitContext, repo: Path, address: str) -> Issue | None:
     """Make address the remote of Custom: add it, or change the one that is set, and drop a second address for sending.
 
-    None when it is saved, or an Issue (the first refusal is the form sentence of an address that fails
+    Another address is another repository: what Git noted about the branches of the old one (the tracking branches, the link
+    of a branch to it) goes with it, or every count made without the network would be one against the old repository
+    (22-REVIEW WR-06). Only a Custom that is on no branch keeps the notes: the remote's main can be the only main it has, and
+    Check Remote corrects them. None when it is saved, or an Issue (the first refusal is the form sentence of an address that fails
     gitaddress.check_address, before any process starts). Local and instant: nothing contacts the remote (D-08). The
     address goes after the option end, so Git can never read it as an option.
     """
@@ -311,16 +319,25 @@ def set_remote(ctx: GitContext, repo: Path, address: str) -> Issue | None:
     current = read_remote(ctx, repo)
     if isinstance(current, Issue):
         return current
-    if current is not None and current.more_urls:
-        # several addresses for reading: set-url refuses that, so every value is replaced by the one that was asked for
-        args = ["config", _LOCAL, "--replace-all", _URL_KEY, url]
+    if current is not None and not _same_place(current.url, url) and gitops.current_branch(ctx, repo) is not None:
+        removed = remove_remote(ctx, repo)
+        if removed is not None:
+            return removed
+        run = run_config(ctx, repo, "remote", "add", "--", REMOTE_NAME, url)
+        if isinstance(run, Issue) or run.returncode != 0:
+            run_config(ctx, repo, "remote", "add", "--", REMOTE_NAME, current.url)  # the old address again: nothing was saved
+            return run if isinstance(run, Issue) else Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
     else:
-        args = ["remote", "add" if current is None else "set-url", "--", REMOTE_NAME, url]
-    run = run_config(ctx, repo, *args)
-    if isinstance(run, Issue):
-        return run
-    if run.returncode != 0:
-        return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
+        if current is not None and current.more_urls:
+            # several addresses for reading: set-url refuses that, so every value is replaced by the one that was asked for
+            args = ["config", _LOCAL, "--replace-all", _URL_KEY, url]
+        else:
+            args = ["remote", "add" if current is None else "set-url", "--", REMOTE_NAME, url]
+        run = run_config(ctx, repo, *args)
+        if isinstance(run, Issue):
+            return run
+        if run.returncode != 0:
+            return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
     # the second address for sending would send somewhere else than Custom reads from: it goes with every save (D-05)
     run = run_config(ctx, repo, "config", _LOCAL, "--unset-all", _PUSH_URL_KEY)
     if isinstance(run, Issue):
@@ -347,7 +364,23 @@ def remove_remote(ctx: GitContext, repo: Path) -> Issue | None:
     return None
 
 
-def sign_in_helper(ctx: GitContext, repo: Path) -> bool:
-    """True when Git on this computer has a sign-in helper (credential.helper) for the network steps; a failed read is False."""
-    run = run_config(ctx, repo, "config", "--get", _HELPER_KEY)
+def link_branch(ctx: GitContext, repo: Path, branch: str) -> Issue | None:
+    """Let the branch of Custom follow the branch of the same name on the remote, as `push -u` does; None when it is set."""
+    for key, value in (("remote", REMOTE_NAME), ("merge", f"refs/heads/{branch}")):
+        run = run_config(ctx, repo, "config", _LOCAL, f"branch.{branch}.{key}", value)
+        if isinstance(run, Issue):
+            return run
+        if run.returncode != 0:
+            return Issue(Severity.ERROR, "gitconfig.write_failed", _reason(run))
+    return None
+
+
+def sign_in_helper(ctx: GitContext, repo: Path, address: str) -> bool:
+    """True when Git on this computer has a sign-in helper for this address; a failed read is False.
+
+    `--get-urlmatch` is the question Git asks itself: a helper set for the host only (the GitHub command-line tool writes
+    `credential.https://github.com.helper`) counts as well as the general credential.helper (22-REVIEW WR-11). address is
+    one that passed gitaddress.check_address, so it holds no secret.
+    """
+    run = run_config(ctx, repo, "config", "--get-urlmatch", _HELPER_KEY, address)
     return not isinstance(run, Issue) and run.returncode == 0 and bool(run.stdout.strip())

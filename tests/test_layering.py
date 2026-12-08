@@ -36,7 +36,9 @@ ALLOWED = {
     "gitaddress": set(),
     # the only module that lets Git talk to the user's own remote (Phase 22-14): a network module, Qt-free; the commit
     # path never imports it (tests/test_catalog_layering.py NETWORK_MODULES), and gitstate keeps no import of it
-    "gitsync": {"collection", "counts", "gitaddress", "gitconfig", "gitops", "gittexts", "models", "procs"},
+    "gitsync": {"collection", "counts", "gitaddress", "gitconfig", "gitops", "gittexts", "models", "procs", "pullfiles"},
+    # Phase 22-28: whose content a file holds during a Pull, and the undo; reads Git and the disk, no network
+    "pullfiles": {"fsutil", "gitops", "models"},
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},

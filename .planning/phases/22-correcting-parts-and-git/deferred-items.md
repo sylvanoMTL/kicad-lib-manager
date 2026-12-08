@@ -41,7 +41,21 @@ All four are fixed in plan 22-25.
 - **A file saved by another program while a failed delete or install is being undone is overwritten by the undo.** The window
   is the time of the write itself plus about one second of retries for a locked file. It is the pattern of 22-REVIEW CR-01,
   in `importer/applier._rollback`; the original is in the backup folder, the save made in that second is not.
-  status: open
+  status: resolved
+  **Fixed in 22-28:** `fsutil.put_back` is the one rule of every undo (import, replace, delete, migration, atomic fixes): a file
+  goes back only while it holds exactly what the app wrote, or is missing; the writes and deletes themselves look at the
+  file again after each wait for a program that holds it.
 - **Only Custom is asked who uses a file.** A part of another hand-made folder of the collection (not `Custom`, `ThirdParty` or
   `WurthElektronik`) that links `Atomic_Footprints:...` is not seen by Delete Part and Replace Part.
+  status: open
+
+## Found in plan 22-28 (not fixed there)
+
+- **The undo of Pin Atomic Libraries in KiCad writes KiCad's settings file back without a look at it.**
+  `kicad_setup._restore_common` puts `kicad_common.json` back when the second file cannot be written. KiCad is asked to be closed
+  before the step, the window is the time of one file write, and a backup is made first. It could use `fsutil.put_back`.
+  status: open
+- **The library lists are replaced after one read.** `table_generator` writes `sym-lib-table` and `fp-lib-table` from what it read a
+  moment before, and waits up to one second for a list that is held, without reading it again. A project open in KiCad is
+  refused before, and a numbered backup is made first. `fsutil.atomic_write_text(guard=...)` would close it.
   status: open

@@ -10,14 +10,16 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from gitfixtures import GIT, commit_file, make_remote_for, make_superproject, requires_git, sync_git, write_hook
+from gitfixtures import GIT, REMOTE_ADDRESS, commit_file, make_remote_for, make_superproject, requires_git, sync_git, write_hook
 
-from kicad_lib_manager import gitsync, gittexts
+from kicad_lib_manager import gitconfig, gitops, gitsync, gittexts
 from kicad_lib_manager.counts import plural
+from kicad_lib_manager.importer import commit_step
 
 pytestmark = [pytest.mark.slow, requires_git]
 
 HOST = "example.invalid"
+OTHER_ADDRESS = "https://example.invalid/owner/another"
 
 
 def snapshot(repos):
@@ -165,7 +167,8 @@ def head_of(repos):
 
 def test_push_creates_the_branch_on_an_empty_remote_and_links_it(repos):
     bare = make_remote_for(repos)
-    total = int(repos.git(repos.custom, "rev-list", "--count", "HEAD", "--not", "--remotes=origin").strip())
+    # changed in 22-28: the notes of the remote Custom had before say 0, but the empty one gets every commit (WR-06)
+    total = total_of(repos)
     before = snapshot(repos)
 
     outcome = run_push(repos)
@@ -333,3 +336,172 @@ def test_a_push_never_changes_the_remote_of_a_check_that_follows_and_the_two_agr
     assert first.kind == gitsync.PUSHED
     assert asked.kind == gitsync.UP_TO_DATE and (asked.ahead, asked.behind) == (0, 0) and asked.tip == first.tip
     assert remote_heads(repos, bare) == {"refs/heads/main": first.tip}
+
+
+# -- the counts stay true when the remote changes (plan 22-28, 22-REVIEW WR-06) -----------------------------------------------
+
+
+def total_of(repos):
+    return int(repos.git(repos.custom, "rev-list", "--count", "HEAD").strip())
+
+
+def link_to(repos, address, name):
+    """Save another address in Git > Remote... (the app's own function); Git reads a new empty local repository behind it."""
+    bare = repos.root / f"{name}.git"
+    repos.git(repos.root, "init", "--bare", "-b", "main", str(bare))
+    repos.git(repos.custom, "config", f"url.{bare.as_posix()}.insteadOf", address)
+    assert gitconfig.set_remote(gitops.GitContext(Path(GIT)), repos.custom, address) is None
+    return bare
+
+
+def not_pushed_line(repos):
+    """What the Commit step says after a commit: read without the network."""
+    ctx = gitops.GitContext(Path(GIT))
+    return commit_step._custom_not_pushed(ctx, repos.custom, gitops.upstream_ahead(ctx, repos.custom)).text
+
+
+def tracking_branches(repos):
+    found = repos.git(repos.custom, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split()
+    return [name for name in found if not name.endswith("/HEAD")]
+
+
+def test_after_the_address_changed_to_an_empty_repository_push_counts_every_commit(repos):
+    make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED  # everything is on the first remote
+    bare = link_to(repos, OTHER_ADDRESS, "another")
+    assert tracking_branches(repos) == []  # nothing tells of the old repository any more
+    assert not_pushed_line(repos) == "Not pushed: Custom has commits that wait. Use Git > Push to send them."
+    counted = []
+
+    outcome = run_push(repos, on_count=counted.append)
+
+    total = total_of(repos)
+    assert counted == [total]
+    assert outcome.text == f"Pushed {plural(total, 'commit')} to {HOST} (branch main)."
+    assert remote_heads(repos, bare) == {"refs/heads/main": head_of(repos)}
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    assert not_pushed_line(repos) == "Not pushed: 1 commit waits. Use Git > Push to send it."
+
+
+def test_after_the_address_changed_check_remote_tells_of_the_new_repository(repos):
+    make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED
+    link_to(repos, OTHER_ADDRESS, "another")
+    outcome = run_check(repos)
+    assert outcome.kind == gitsync.EMPTY and outcome.ahead == total_of(repos)
+
+
+def test_after_the_remote_was_removed_and_set_again_only_the_new_commit_waits(repos):
+    make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED
+    ctx = gitops.GitContext(Path(GIT))
+    assert gitconfig.remove_remote(ctx, repos.custom) is None
+    assert not_pushed_line(repos) == "Not pushed: Custom has no remote yet. Use Git > Remote... to set one."
+    assert gitconfig.set_remote(ctx, repos.custom, REMOTE_ADDRESS) is None
+    # before anybody asked the remote no number is known, and none is made up
+    assert not_pushed_line(repos) == "Not pushed: Custom has commits that wait. Use Git > Push to send them."
+
+    assert run_check(repos).kind == gitsync.UP_TO_DATE  # its commit is known here, so nothing is fetched
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+
+    assert not_pushed_line(repos) == "Not pushed: 1 commit waits. Use Git > Push to send it."
+    counted = []
+    outcome = run_push(repos, on_count=counted.append)
+    assert counted == [1] and outcome.text == f"Pushed 1 commit to {HOST} (branch main)."
+
+
+def test_a_repository_made_anew_under_the_same_address_is_counted_from_nothing(repos):
+    bare = make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED
+    repos.git(bare, "update-ref", "-d", "refs/heads/main")  # somebody deleted the repository and made an empty one
+    counted = []
+    outcome = run_push(repos, on_count=counted.append)
+    assert counted == []  # what is noted here says 0: the window shows no number instead of a wrong one
+    assert outcome.text == f"Pushed {plural(total_of(repos), 'commit')} to {HOST} (branch main)."
+
+
+def test_a_check_that_finds_no_such_branch_drops_the_note_of_it(repos):
+    bare = make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED
+    repos.git(bare, "update-ref", "-d", "refs/heads/main")
+    outcome = run_check(repos)
+    assert outcome.kind == gitsync.EMPTY and tracking_branches(repos) == []
+    total, counted = total_of(repos), []
+    assert run_push(repos, on_count=counted.append).kind == gitsync.PUSHED and counted == [total]
+
+
+def test_saving_the_same_repository_again_keeps_what_is_known(repos):
+    make_remote_for(repos)
+    assert run_push(repos).kind == gitsync.PUSHED
+    repos.git(repos.custom, "config", "remote.origin.pushurl", OTHER_ADDRESS)
+    assert gitconfig.set_remote(gitops.GitContext(Path(GIT)), repos.custom, REMOTE_ADDRESS) is None
+    assert tracking_branches(repos) == ["refs/remotes/origin/main"]
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    assert not_pushed_line(repos) == "Not pushed: 1 commit waits. Use Git > Push to send it."
+
+
+def test_a_custom_on_no_branch_keeps_the_only_main_it_has(repos):
+    """The remote's main is what Commit Changes offers to switch to; another address must not take it away."""
+    make_remote_for(repos, shared=True)
+    repos.git(repos.custom, "fetch", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    repos.git(repos.custom, "switch", "--detach")
+    ctx = gitops.GitContext(Path(GIT))
+    assert gitconfig.set_remote(ctx, repos.custom, OTHER_ADDRESS) is None
+    assert tracking_branches(repos) == ["refs/remotes/origin/main"]
+
+
+def test_a_save_that_fails_halfway_gives_the_old_address_back(repos):
+    make_remote_for(repos)
+
+    def runner(argv, **kwargs):
+        if list(argv[-5:]) == ["remote", "add", "--", "origin", OTHER_ADDRESS]:
+            return subprocess.CompletedProcess(argv, 255, b"", b"error: could not lock config file\n")
+        return subprocess.run(argv, **kwargs)
+
+    issue = gitconfig.set_remote(gitops.GitContext(Path(GIT), runner), repos.custom, OTHER_ADDRESS)
+    assert issue is not None and "could not lock" in issue.text
+    assert gitconfig.read_remote(gitops.GitContext(Path(GIT)), repos.custom).url == REMOTE_ADDRESS
+
+
+# -- Push sends and reports the commit it wrote down (plan 22-28, 22-REVIEW IN-01) ----------------------------------------------
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first push", "later push"])
+def test_a_commit_made_while_the_push_runs_is_neither_sent_nor_counted_as_sent(repos, first):
+    bare = make_remote_for(repos, shared=not first)
+    commit_file(repos, repos.custom, "mine_1.txt", b"1\n", "Mine 1")
+    recorded = head_of(repos)
+    other_program = (
+        '#!/bin/sh\ncat >/dev/null\ngit -c user.name=x -c user.email=x@example.invalid commit -q --allow-empty -m "Another program"\n'
+    )
+    write_hook(repos, repos.custom, "pre-push", other_program)  # it runs after the push has begun
+
+    outcome = run_push(repos)
+
+    newer = head_of(repos)
+    assert newer != recorded
+    assert remote_heads(repos, bare) == {"refs/heads/main": recorded}
+    assert outcome.kind == gitsync.PUSHED and outcome.tip == recorded
+    assert (outcome.ahead, outcome.behind) == (1, 0)  # the new commit waits: Push stays usable
+    assert repos.git(repos.custom, "rev-parse", "origin/main").strip() == recorded
+    assert not_pushed_line(repos) == "Not pushed: 1 commit waits. Use Git > Push to send it."
+    assert repos.git(repos.custom, "config", "--get", "branch.main.merge").strip() == "refs/heads/main"
+
+
+# -- a setting that sends the address another way (plan 22-28, 22-REVIEW WR-10) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("setting", ["insteadOf", "pushInsteadOf"])
+def test_an_https_address_that_a_setting_rewrites_to_ssh_is_named_as_that(repos, setting, _no_network_git, monkeypatch):
+    """Git itself stops before any connection (the policy allows https only), so no test permission is needed for ssh."""
+    make_remote_for(repos)
+    bare = repos.root / "linked_remote.git"
+    if setting == "insteadOf":
+        repos.git(repos.custom, "config", "--unset-all", f"url.{bare.as_posix()}.insteadOf")
+    repos.git(repos.custom, "config", f"url.ssh://example.invalid/.{setting}", "https://example.invalid/")
+    steps = [run_push] if setting == "pushInsteadOf" else [run_check, run_push]
+    for step in steps:
+        outcome = step(repos)
+        assert outcome.kind == gittexts.UNSUPPORTED, outcome.output
+        assert outcome.text.startswith(f"A Git setting on this computer sends the address of {HOST} another way than https")
+        assert "not an https web address" not in outcome.text and "insteadOf" in outcome.text

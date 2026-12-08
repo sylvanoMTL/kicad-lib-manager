@@ -275,7 +275,7 @@ def test_a_combine_that_fails_never_takes_back_a_file_that_has_nothing_to_do_wit
     """Git's own combine takes every tracked file back when it fails: a save of another file made meanwhile went with it."""
     world = combine
     other = "notes/kept.txt"  # no file of the update, and it holds an edit of the user already
-    world.filter(other, "save", fails=False)
+    world.filter(other, "save", fails=False, on=NEW_TRIGGER)  # a new file: taking it back runs no program a second time
     # another program looks at a file the update replaces, so Git cannot replace it and the update fails
     with open(world.custom / CHANGED, "rb"):
         outcome = world.pull()

@@ -448,7 +448,7 @@ def preflight(root: Path, git: SyncGit, *, step: str = gittexts.STEP_CHECK) -> P
         return _refuse(NOT_ON_A_BRANCH, gittexts.NOT_ON_A_BRANCH_SYNC, host)
     if gitops.busy_operation(ctx, custom) is not None:
         return _refuse(UNFINISHED, gittexts.UNFINISHED_STEP, host, branch)
-    if not git.allow_file and not gitconfig.sign_in_helper(ctx, custom):
+    if not git.allow_file and not gitconfig.sign_in_helper(ctx, custom, url):
         return _refuse(NO_HELPER, gittexts.no_sign_in_helper(host), host, branch)
     if gitops.head_commit(ctx, custom) is None:
         return _refuse(NO_COMMITS, gittexts.NO_COMMITS, host, branch)
@@ -496,6 +496,7 @@ def _fetch_tip(
     """
     host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
     if gitops.has_ref(ctx, custom, tip):
+        _note_tracking(git, prepared, tip)
         return None
     step("Receiving changes...")
     refspec = f"+refs/heads/{branch}:refs/remotes/{_REMOTE}/{branch}"
@@ -542,6 +543,7 @@ def check_remote(
     heads = parse_heads(listed.stdout)
     tip = heads.get(branch, "")
     if not tip:
+        _note_tracking(git, prepared, "")
         total = gitops.count_commits(ctx, custom, "HEAD")
         if total is None:
             return _other(host, gittexts.STEP_CHECK)
@@ -583,9 +585,9 @@ _ANSWERED = frozenset({gittexts.REJECTED_NEWS, gittexts.REJECTED_OTHER, gittexts
 _SHORT_SHA_RE = re.compile(r"[0-9a-f]{4,64}")
 
 
-def _commits_to_send(ctx: GitContext, custom: Path) -> int | None:
-    """How many commits of HEAD no remote-tracking branch of the remote holds (from what is known here; no network)."""
-    run = gitops.run_git(ctx, custom, "rev-list", "--count", "HEAD", "--not", f"--remotes={_REMOTE}")
+def _commits_to_send(ctx: GitContext, custom: Path, commit: str) -> int | None:
+    """How many commits up to `commit` no remote-tracking branch of the remote holds (from what is known here; no network)."""
+    run = gitops.run_git(ctx, custom, "rev-list", "--count", commit, "--not", f"--remotes={_REMOTE}")
     if not isinstance(run, gitops.GitRun) or run.returncode != 0:
         return None
     try:
@@ -605,19 +607,19 @@ def _branch_linked(ctx: GitContext, custom: Path, branch: str) -> bool:
 
 
 def _ref_status(stdout: str, branch: str) -> tuple[str, str] | None:
-    """(flag, reason) of the one branch's status line of `push --porcelain`, or None when Git printed none (research A3).
+    """(flag, reason) of the status line of the remote's branch from `push --porcelain`, or None when Git printed none (research A3).
 
     A line is `<flag>\\t<from>:<to>\\t<summary>`: flag " " a fast-forward (summary old..new), "*" a new branch, "=" up to date,
     "!" refused (summary `[rejected] (fetch first)` ...). The result is read from these lines, never from Git's prose.
     """
-    ref = f"refs/heads/{branch}:refs/heads/{branch}"
+    ref = f":refs/heads/{branch}"  # one branch is pushed, so one line names it
     for raw in stdout.splitlines():
         line = raw.rstrip("\r")
         if len(line) < 2 or line[1] != "\t":
             continue
         _flag, _, rest = line.partition("\t")
         summary, _, reason = rest.partition("\t")
-        if summary == ref:
+        if summary.endswith(ref):
             return line[0], reason
     return None
 
@@ -643,13 +645,14 @@ def push(
 ) -> SyncOutcome:
     """Send the commits of the current branch of Custom to the branch of the same name on the remote (D-06, D-08).
 
-    Only called by a press on Git > Push. One push of `refs/heads/<branch>:refs/heads/<branch>` with machine-readable
-    output: all the missing commits of that one branch in one step, or nothing. No option that forces, deletes or adds
-    tags exists here (the exact argument list is pinned by a test) and the user's own settings that could widen it are
-    switched off (PUSH_POLICY). A remote that has news is never overwritten: the push is refused and the answer says
-    to pull first. `-u` links the branch on the first push, so later counts are known. on_count gets the number of
-    commits about to be sent (counted here, without the network). After a Cancel or a lost connection the outcome says
-    only what is certain (uncertain=True when the commits had begun to be sent).
+    Only called by a press on Git > Push. The newest commit of the branch is written down first, and the one push is
+    `<that commit>:refs/heads/<branch>` with machine-readable output: all the missing commits of that one branch in one
+    step, or nothing, and a commit another program makes meanwhile is neither sent nor counted as sent. No option that
+    forces, deletes or adds tags exists here (the exact argument list is pinned by a test) and the user's own settings
+    that could widen it are switched off (PUSH_POLICY). A remote that has news is never overwritten: the push is refused
+    and the answer says to pull first. After the first push the branch is linked to the remote's, so later counts are
+    known. on_count gets the number of commits about to be sent (counted here, without the network). After a Cancel or a
+    lost connection the outcome says only what is certain (uncertain=True when the commits had begun to be sent).
     """
     resolved = _resolve_git(root, git)
     if isinstance(resolved, SyncOutcome):
@@ -660,15 +663,16 @@ def push(
         return prepared
     host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
     step = _stepper(on_step)
-    expected = _commits_to_send(ctx, custom)
-    if expected is not None and on_count is not None:
+    tip = gitops.run_git(ctx, custom, "rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}")
+    if not _good(tip) or not _full_id(tip.stdout.strip()):
+        return _other(host, gittexts.STEP_PUSH)
+    commit = tip.stdout.strip()
+    expected = _commits_to_send(ctx, custom, commit)
+    if expected and on_count is not None:  # 0 says only that nothing is known here: the remote may have been made anew
         on_count(expected)
     if stop is not None and stop():
         return SyncOutcome(CANCELLED, Severity.INFO, gittexts.PUSH_CANCELLED, host, branch)
-    args = ["--porcelain", "--progress"]
-    if not _branch_linked(ctx, custom, branch):
-        args.append("-u")
-    args += [_REMOTE, f"refs/heads/{branch}:refs/heads/{branch}"]
+    args = ["--porcelain", "--progress", _REMOTE, f"{commit}:refs/heads/{branch}"]
     step(gittexts.contacting(host))
     sending = [False]
     progress = _progress(step)
@@ -679,7 +683,7 @@ def push(
         progress(line)
 
     run = _exec(git, "push", args, repo=custom, stop=stop, on_line=watch, timeout=PUSH_TIMEOUT)
-    return _push_result(root, git, prepared, run, expected, sending[0], stop, on_step)
+    return _push_result(root, git, prepared, run, commit, expected, sending[0], stop, on_step)
 
 
 def _pushed_count(ctx: GitContext, custom: Path, reason: str, expected: int | None) -> int | None:
@@ -698,6 +702,7 @@ def _push_result(
     git: SyncGit,
     prepared: Prepared,
     run: SyncRun,
+    commit: str,
     expected: int | None,
     sending: bool,
     stop: Callable[[], bool] | None,
@@ -708,12 +713,17 @@ def _push_result(
     status = _ref_status(run.stdout, branch)
     flag = status[0] if status is not None else ""
     if status is not None and flag in (" ", "*", "="):  # Git said so itself, even when Cancel was pressed a moment later
-        tip = gitops.head_commit(ctx, custom) or ""
-        known = 0 if tip else None  # the remote's branch now is this commit: nothing to send, nothing to pull
+        _note_tracking(git, prepared, commit)  # the remote's branch is this commit now
+        if not _branch_linked(ctx, custom, branch):
+            gitconfig.link_branch(ctx, custom, branch)
+        # nothing to pull; what another program committed while the push ran is still to be sent
+        since = gitops.count_commits(ctx, custom, f"{commit}..HEAD")
+        kept = (since, 0 if since is not None else None, commit)
         if flag == "=":
-            return SyncOutcome(NOTHING_TO_PUSH, Severity.INFO, gittexts.nothing_to_push(host), host, branch, known, known, tip)
-        count = expected if flag == "*" else _pushed_count(ctx, custom, status[1], expected)
-        return SyncOutcome(PUSHED, Severity.SUCCESS, gittexts.pushed(host, branch, count), host, branch, known, known, tip)
+            return SyncOutcome(NOTHING_TO_PUSH, Severity.INFO, gittexts.nothing_to_push(host), host, branch, *kept)
+        # a branch that was not there before got every commit of it, whatever was noted about the remote (WR-06)
+        count = gitops.count_commits(ctx, custom, commit) if flag == "*" else _pushed_count(ctx, custom, status[1], expected)
+        return SyncOutcome(PUSHED, Severity.SUCCESS, gittexts.pushed(host, branch, count), host, branch, *kept)
     if not run.started:
         return SyncOutcome(GIT_NOT_STARTED, Severity.ERROR, gittexts.GIT_NOT_STARTED, host, branch)
     output = _show_lines(run)
@@ -834,7 +844,8 @@ def _apply(git: SyncGit, sub: str, args, *, repo: Path, timeout: float | None = 
     """
     if sub in APPLY_SUBCOMMANDS:
         _check_apply_args(sub, args, paths)  # a reset without paths raises too
-    return _run_local(git, _apply_argv(git, sub, args, repo), sub, timeout, b"".join(p.encode("utf-8") + b"\0" for p in paths) or None)
+    data = b"".join(path.encode("utf-8") + b"\0" for path in paths) or None
+    return _run_local(git, _apply_argv(git, sub, args, repo), sub, timeout, data)
 
 
 def _run_local(
@@ -1280,7 +1291,8 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
             if not _good(run):
                 return run
         message = gittexts.COMBINE_MESSAGE.format(host=prepared.host)
-        run = _aside(git, "merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", message, tip], folder=folder, custom=custom, stop=stop)
+        args = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", message, tip]
+        run = _aside(git, "merge", args, folder=folder, custom=custom, stop=stop)
         if isinstance(run, Issue) and run.code == "git.stopped":
             return run
         made = gitops.head_commit(ctx, folder)  # judged from what is there, not from the exit code
@@ -1496,7 +1508,7 @@ def check_address_online(
         return resolved
     git = resolved
     custom = (Path(root) / OWN_DIR) if root is not None else None
-    if not git.allow_file and not gitconfig.sign_in_helper(git.local(), custom or Path(".")):
+    if not git.allow_file and not gitconfig.sign_in_helper(git.local(), custom or Path("."), url):
         return _refuse(NO_HELPER, gittexts.no_sign_in_helper(host), host)
     step = _stepper(on_step)
     step(f"Contacting {host}...")

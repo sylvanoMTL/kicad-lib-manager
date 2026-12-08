@@ -461,11 +461,12 @@ def test_a_reason_that_names_an_address_never_carries_its_secret():
 
 def test_the_sign_in_helper_is_read_from_the_settings():
     runner, calls = recorder(stdout=b"manager\n")
-    assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path(".")) is True
-    assert calls[0][0][calls[0][0].index("config"):] == ["config", "--get", "credential.helper"]
+    assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path("."), GOOD) is True
+    # changed in 22-28 (WR-11): Git is asked for this address, so a helper set for its host only is found
+    assert calls[0][0][calls[0][0].index("config"):] == ["config", "--get-urlmatch", "credential.helper", GOOD]
     for returncode, stdout in ((1, b""), (0, b"\n"), (128, b"manager\n")):
         runner, _calls = recorder(returncode=returncode, stdout=stdout)
-        assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path(".")) is False
+        assert gitconfig.sign_in_helper(GitContext(Path("git"), runner), Path("."), GOOD) is False
 
 
 class Recording:
@@ -500,7 +501,8 @@ def test_the_remote_is_added_changed_and_removed_without_a_network_process(scrat
     assert scratch.git("remote") == ""
     assert gitconfig.remove_remote(seen.ctx, scratch.repo) is None  # none set: already what was asked
     # only the local settings were read and written: no fetch, push, pull, ls-remote or clone ever started
-    assert set(seen.subcommands) <= {"config", "remote"}
+    # (symbolic-ref, since 22-28: another address drops the notes of the old repository, unless Custom is on no branch)
+    assert set(seen.subcommands) <= {"config", "remote", "symbolic-ref"}
 
 
 @pytest.mark.slow
@@ -565,6 +567,19 @@ def test_a_settings_file_that_cannot_be_written_keeps_the_remote_as_it_was(scrat
 @pytest.mark.slow
 @requires_git
 def test_the_sign_in_helper_follows_the_computers_settings(scratch):
-    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo) is False
+    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo, GOOD) is False
     scratch.system.write_text("[credential]\n\thelper = manager\n", encoding="utf-8")
-    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo) is True
+    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo, GOOD) is True
+
+
+@pytest.mark.slow
+@requires_git
+@pytest.mark.parametrize(("lines", "found"), [
+    ('[credential "https://example.com"]\n\thelper = \n\thelper = !gh auth git-credential\n', True),  # as the GitHub tool writes it
+    ('[credential "https://*.com"]\n\thelper = manager\n', True),
+    ('[credential "https://other.example"]\n\thelper = manager\n', False),
+    ('[credential]\n\thelper = manager\n[credential "https://example.com"]\n\thelper = \n', False),  # switched off for this host
+])
+def test_a_sign_in_helper_set_for_the_host_only_is_found(scratch, lines, found):
+    scratch.system.write_text(lines, encoding="utf-8")
+    assert gitconfig.sign_in_helper(scratch.ctx, scratch.repo, GOOD) is found

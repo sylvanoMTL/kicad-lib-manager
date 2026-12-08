@@ -259,7 +259,12 @@ def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
     if key == IN_USE:
         return f"Another program is using Custom right now. {nothing or 'Nothing was changed.'} Close it (or wait a moment), then try again."
     if key == UNSUPPORTED:
-        return REMOTE_NOT_HTTPS
+        # the address itself is an https one (it was checked before anything started): a setting rewrites it (22-REVIEW WR-10)
+        return (
+            f"A Git setting on this computer sends the address of {host} another way than https, and this app uses only "
+            f"https.{spaced} Remove the line that rewrites {host} (insteadOf or pushInsteadOf) from your Git settings, "
+            "then try again."
+        )
     if step == STEP_ADDRESS:
         return f"Git could not check {host}. Check the address, then press Check Address again."
     closing = nothing or "Nothing was changed."

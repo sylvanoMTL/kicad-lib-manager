@@ -608,7 +608,7 @@ def _not_pushed(
 ) -> Issue:
     """The Not pushed line after a commit: the commits that wait (upstream's count, else `waiting`) or no remote yet.
 
-    waiting is the number of commits when Custom has a remote but nothing was pushed to it yet (no tracking branch);
+    waiting is the number of commits when Custom's branch is not linked to the remote's but what the remote holds is noted;
     remote says a remote is set, so an unknown count never reads as "no remote".
     """
     if parent:
@@ -618,15 +618,21 @@ def _not_pushed(
 
 
 def _custom_not_pushed(ctx: GitContext, custom: Path, upstream: tuple[str, int] | None) -> Issue:
-    """Custom's Not pushed line: with a tracking branch its count; else, with a remote set, all commits wait; else no remote.
+    """Custom's Not pushed line: the count against what the remote is known to hold; a remote without that: no number; else no remote.
 
-    The remote is read from Custom's own local settings (gitconfig): the commit path never touches the network.
+    The remote is read from Custom's own local settings (gitconfig): the commit path never touches the network. A branch
+    that is not linked to the remote's (the remote was set again) is counted against the tracking branch the last Check
+    Remote noted. Without one nobody here knows what the remote holds, so the sentence gives no number: after a remote was
+    changed or set again it may have every commit but this one (22-REVIEW WR-06).
     """
     if upstream is not None:
         return _not_pushed(upstream)
     found = gitconfig.read_remote(ctx, custom)
     if isinstance(found, gitconfig.Remote):
-        return _not_pushed(None, waiting=gitops.count_commits(ctx, custom, "HEAD"), remote=True)
+        branch = gitops.current_branch(ctx, custom)
+        noted = f"refs/remotes/{gitconfig.REMOTE_NAME}/{branch}"
+        known = branch is not None and gitops.has_ref(ctx, custom, noted)
+        return _not_pushed(None, waiting=gitops.count_commits(ctx, custom, f"{noted}..HEAD") if known else None, remote=True)
     return _not_pushed(None)  # no remote (or the settings could not be read: the sentence that names Git > Remote...)
 
 

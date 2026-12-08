@@ -224,7 +224,7 @@ REFUSALS = [
      gitsync.TWO_ADDRESSES),
     ("detached", lambda local: local.set("symbolic-ref -q --short HEAD", 1), gitsync.NOT_ON_A_BRANCH),
     ("unfinished_step", lambda local: local.set("rev-parse --git-path MERGE_HEAD", 0, str(Path(__file__).resolve())), gitsync.UNFINISHED),
-    ("no_sign_in_helper", lambda local: local.set("config --get credential.helper", 1), gitsync.NO_HELPER),
+    ("no_sign_in_helper", lambda local: local.set(f"config --get-urlmatch credential.helper {URL}", 1), gitsync.NO_HELPER),
     ("no_commit_yet", lambda local: local.set("rev-parse -q --verify HEAD", 1), gitsync.NO_COMMITS),
     ("no_remote", lambda local: local.set(REMOTE_KEY, 1), gitsync.NO_REMOTE),
     ("unreadable_settings", lambda local: local.set(REMOTE_KEY, 128, ""), gitsync.REMOTE_UNREADABLE),
@@ -289,7 +289,7 @@ def test_the_test_permission_skips_only_the_https_and_the_sign_in_helper_checks(
     # a local address and no sign-in helper: allowed only with the test permission
     def local_address(local):
         local.set(REMOTE_KEY, 0, "C:/some/folder/r.git\n")
-        local.set("config --get credential.helper", 1)
+        local.set(f"config --get-urlmatch credential.helper {URL}", 1)
 
     starter = Recorder(out(0, ""))
     local = Local()
@@ -397,9 +397,17 @@ def test_a_remote_without_common_history_is_refused_and_nothing_is_joined():
 def test_a_failed_listing_says_its_failure_and_keeps_the_git_lines_for_show(answer, key):
     outcome, _, _ = check(answer)
     assert outcome.kind == key and outcome.level == Severity.ERROR and not outcome.ok
-    expected = gittexts.REMOTE_NOT_HTTPS if key == gittexts.UNSUPPORTED else gittexts.network_failure(key, "check", HOST)
-    assert outcome.text == expected
+    assert outcome.text == gittexts.network_failure(key, "check", HOST)
     assert outcome.output == answer.lines[-8:]
+
+
+@pytest.mark.parametrize(("step", "nothing"), [("check", ""), ("push", " Nothing was sent."), ("pull", " Nothing was changed."), ("address", "")])
+def test_a_transport_that_is_blocked_after_the_address_was_checked_is_a_setting_that_rewrites_it(step, nothing):
+    """Changed in 22-28 (WR-10): the stored address is an https one, so the old advice to save it again led nowhere."""
+    assert gittexts.network_failure(gittexts.UNSUPPORTED, step, HOST) == (
+        f"A Git setting on this computer sends the address of {HOST} another way than https, and this app uses only https.{nothing} "
+        f"Remove the line that rewrites {HOST} (insteadOf or pushInsteadOf) from your Git settings, then try again."
+    )
 
 
 def test_a_timeout_a_cancel_and_a_start_failure_each_say_one_sentence():
@@ -531,7 +539,7 @@ def test_an_address_that_fails_the_form_check_starts_nothing_and_never_shows_the
 
 def test_check_address_needs_the_sign_in_helper_and_saves_nothing():
     local = Local()
-    local.set("config --get credential.helper", 1)
+    local.set(f"config --get-urlmatch credential.helper {URL}", 1)
     outcome, starter = address(out(0, ""), local=local)
     assert outcome.kind == gitsync.NO_HELPER and starter.calls == []
     # nothing was written: only reads reached Git's settings
@@ -553,9 +561,9 @@ def test_preflight_is_what_push_and_pull_will_reuse():
 
 # -- Push (plan 22-15): the argument list, the result lines, what is certain ----------------------------------------------
 
-NEW_BRANCH = "To https://github.com/example-owner/example-parts.git\n*\trefs/heads/main:refs/heads/main\t[new branch]\nDone\n"
-FAST_FORWARD = " \trefs/heads/main:refs/heads/main\t1111111..2222222\nDone\n"
-UP_TO_DATE_LINE = "=\trefs/heads/main:refs/heads/main\t[up to date]\nDone\n"
+NEW_BRANCH = f"To https://github.com/example-owner/example-parts.git\n*\t{SHA}:refs/heads/main\t[new branch]\nDone\n"
+FAST_FORWARD = f" \t{SHA}:refs/heads/main\t1111111..2222222\nDone\n"
+UP_TO_DATE_LINE = f"=\t{SHA}:refs/heads/main\t[up to date]\nDone\n"
 SENDING_LINES = ["Enumerating objects: 9, done.", "Counting objects: 100% (9/9), done.", "Writing objects:  40% (2/5)"]
 
 
@@ -583,16 +591,48 @@ def test_push_argv_is_exact(branch, linked):
     (call,) = starter.calls
     policy = [word for item in gitsync._NET_CONFIG for word in ("-c", item)]
     push_only = [word for item in gitsync._PUSH_CONFIG for word in ("-c", item)]
-    ref = f"refs/heads/{branch}:refs/heads/{branch}"
+    ref = f"{SHA}:refs/heads/{branch}"  # the commit written down before the push, never a name that can move (22-28, IN-01)
     expected = [
         "git-under-test", "--literal-pathspecs", *policy, *push_only, "-C", str(ROOT / OWN_DIR),
-        "push", "--porcelain", "--progress", *([] if linked else ["-u"]), "origin", ref,
+        "push", "--porcelain", "--progress", "origin", ref,
     ]
     assert call["argv"] == expected
     assert not [word for word in call["argv"] if word in ("--force", "-f", "--force-with-lease", "--delete", "-d", "--tags",
                                                           "--mirror", "--all", "--prune", "--follow-tags", "--no-verify")]
     assert not [word for word in call["argv"] if word.startswith("+") or word.endswith(":")]  # no forcing refspec, no delete
     assert call["timeout"] == 1800.0 and call["capture"]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_first_push_links_the_branch_and_notes_what_the_remote_holds(linked):
+    """A commit id cannot be linked with `-u`, so the app writes the two settings itself, and only when they are missing."""
+    git, _starter, local = pushing(out(0, NEW_BRANCH), linked=linked)
+    local.set("rev-parse -q --verify refs/remotes/origin/main", 1, "")
+    local.set(f"update-ref refs/remotes/origin/main {SHA}", 0, "")
+    assert push(ROOT, git=git).kind == gitsync.PUSHED
+    written = [call for call in local.calls if call.startswith("config --local branch.")]
+    assert written == ([] if linked else ["config --local branch.main.remote origin"])  # the fake refuses the first, so it stops
+    assert f"update-ref refs/remotes/origin/main {SHA}" in local.calls
+
+
+def test_a_push_that_failed_links_and_notes_nothing():
+    git, _starter, local = pushing(out(128, "", ["fatal: what is this"]))
+    assert not push(ROOT, git=git).ok
+    assert not [call for call in local.calls if call.startswith(("config --local branch.", "update-ref"))]
+
+
+def test_what_another_program_committed_meanwhile_still_waits():
+    git, _starter, local = pushing(out(0, NEW_BRANCH))
+    local.set(f"rev-list --count {SHA}..HEAD", 0, "2\n")
+    outcome = push(ROOT, git=git)
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (2, 0, SHA)
+
+
+def test_a_branch_that_cannot_be_read_starts_no_push():
+    git, starter, local = pushing(out(0, NEW_BRANCH))
+    local.set("rev-parse -q --verify refs/heads/main^{commit}", 1, "")
+    outcome = push(ROOT, git=git)
+    assert outcome.kind == gittexts.OTHER_FAILURE and starter.calls == []
 
 
 def test_what_a_push_adds_to_the_policy_switches_off_the_settings_that_could_widen_it():
@@ -652,7 +692,7 @@ def test_push_counts_before_it_starts_and_tells_the_window_without_the_network()
     git, starter, local = pushing(out(0, NEW_BRANCH))
     push(ROOT, git=git, on_count=counted.append, on_step=steps.append)
     assert counted == [3]
-    assert "rev-list --count HEAD --not --remotes=origin" in local.calls
+    assert f"rev-list --count {SHA} --not --remotes=origin" in local.calls
     assert steps[0] == f"Contacting {HOST}..."
 
 
