@@ -131,13 +131,28 @@ def library_status_text(plan: "DeletePlan") -> str:
     return f"{library} now holds {counts.plural(plan.remaining, 'part')}."
 
 
-def not_restored_text(part: str, library: str, folder: Path | str = "") -> str:
-    """A delete that failed and could not put every file back: it must not say nothing was changed (22-REVIEW WR-02)."""
-    text = (
-        f"{sanitize_line(part)} could not be deleted, and some files could not be put back. "
+def left_changed(kept: tuple[str, ...], *, failed: bool) -> str:
+    """The end of `{part} could not be ...` when files are not as they were: what could not be put back, what was kept."""
+    text = ", and some files could not be put back." if failed or not kept else "."
+    if kept:
+        text += f" Another program changed {counts.names(list(kept), _NAMES_SHOWN)} meanwhile, so that version was kept"
+        text += "." if failed else "; every other file is back as it was."
+    return text
+
+
+def not_restored_text(
+    part: str, library: str, folder: Path | str = "", kept: tuple[str, ...] = (), *, failed: bool = True
+) -> str:
+    """A delete that failed and left a file other than it was: it must not say nothing was changed (22-REVIEW WR-02).
+
+    kept names the files another program changed while the delete ran (their version stays); failed says that some
+    file could not be put back at all.
+    """
+    return (
+        f"{sanitize_line(part)} could not be deleted{left_changed(kept, failed=failed)} "
         f"Check {sanitize_line(library)} before you go on."
+        + (f" The original files are in {sanitize_line(str(folder))}." if folder else "")
     )
-    return f"{text} The original files are in {sanitize_line(str(folder))}." if folder else text
 
 
 def delete_failed_text(plan: "DeletePlan", reason: str) -> str:
@@ -596,9 +611,11 @@ def apply_delete(plan: DeletePlan, *, backup_root: Path | None = None, progress=
         first = done.issues[0] if done.issues else Issue(Severity.ERROR, "delete.failed", "no reason was given")
         if first.code == "delete.in_use_now":
             return DeleteResult(False, plan, issues=done.issues, backup_dir=done.backup_dir)
-        if any(issue.code == "install.rollback_failed" for issue in done.issues):
+        if applier.not_all_back(done.issues):
             # whatever the first problem was, the files are not as they were
-            text = not_restored_text(plan.part, plan.library, done.backup_dir or "")
+            failed = any(issue.code == applier.ROLLBACK_FAILED for issue in done.issues)
+            kept = tuple(sanitize_line(path.name) for path in done.kept)
+            text = not_restored_text(plan.part, plan.library, done.backup_dir or "", kept, failed=failed)
             lead = Issue(Severity.ERROR, "delete.not_restored", text)
         elif first.code == "install.stale_plan":
             # the applier's sentence starts with the name of the file that changed

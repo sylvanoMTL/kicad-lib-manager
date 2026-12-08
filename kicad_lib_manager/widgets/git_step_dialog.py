@@ -408,7 +408,7 @@ class GitStepDialog(QDialog):
             self._show_toggle.hide()
             self._output.hide()
         self._fit_height()
-        if outcome.note and self._action == gittexts.STEP_PULL:  # an update that is complete but did not end normally
+        if outcome.note and self._action == gittexts.STEP_PULL:  # a file somebody saved meanwhile, or Git did not end normally
             self.add_result_line(outcome.note, Severity.WARNING)
 
     def add_result_line(self, text: str, level: Severity = Severity.WARNING):

@@ -179,6 +179,9 @@ def test_shared_sentences_use_plain_words():
         gittexts.running_heading("pull", "github.com"), gittexts.contacting("github.com"),
         gittexts.STILL_WAITING.format(host="github.com"), gittexts.STEP_STOPPED.format(reason="x"),
         gittexts.REMOTE_UNREADABLE.format(reason="x"),
+        # plan 22-28: what a Pull says about a file somebody saved meanwhile, and about files Git LFS keeps elsewhere
+        gittexts.pull_lfs(["3DModels/big.step"]), gittexts.update_undone_kept(["a.kicad_sym"]),
+        gittexts.changed_since_the_update("github.com", ["a.kicad_sym"]), gittexts.kept_meanwhile(["a.kicad_sym"]),
     ]
     assert len(shown) >= 20
     assert [text for text in shown if banned_in(text)] == []

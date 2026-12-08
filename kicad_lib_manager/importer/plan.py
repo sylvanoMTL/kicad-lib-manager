@@ -265,7 +265,10 @@ class InstallPlan:
 
 @dataclass(frozen=True)
 class InstallResult:
-    """What an install did. removed holds the files a `delete` operation took away; they are never in touched."""
+    """What an install did. removed holds the files a `delete` operation took away; they are never in touched.
+
+    kept holds, after a failed install, the files the undo left alone because another program changed them meanwhile.
+    """
 
     ok: bool
     library: str
@@ -276,6 +279,7 @@ class InstallResult:
     vendor: str = ""
     source: Path | None = None
     removed: tuple[Path, ...] = ()
+    kept: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)

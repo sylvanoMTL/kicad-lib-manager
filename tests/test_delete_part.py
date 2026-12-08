@@ -696,26 +696,38 @@ def test_a_locked_file_is_reported_in_plain_words_and_everything_is_put_back(lay
     assert _snapshot(layout) == before
 
 
-def test_the_written_library_is_parsed_again_and_a_wrong_result_is_undone(layout, tmp_path, monkeypatch):
+def test_the_written_library_is_parsed_again_and_content_of_another_program_is_kept(layout, tmp_path, monkeypatch):
+    """Changed in 22-28: a library that does not hold what was written was saved by another program, so the undo leaves it."""
     library = _library(layout, LIB, _part("LM324N"), _part("LM358N"))
     _with_files(layout, "LM324N")
     plan = _plan(layout, library, "LM324N")
     before = _snapshot(layout)
+    original = library.read_bytes()
     real = fsutil.atomic_write_bytes
-    calls = []
+    saved = original[:-3]
 
-    def damaging(path, data, **kwargs):
-        # the first (forward) write stores damaged bytes: the check after the write must notice; the undo is real
-        calls.append(path)
-        return real(path, data[:-3] if len(calls) == 1 else data, **kwargs)
+    def then_saved(path, data, **kwargs):
+        problem = real(path, data, **kwargs)
+        if Path(path) == library and library.read_bytes() != saved:
+            library.write_bytes(saved)  # KiCad saves the library right after the app wrote it
+        return problem
 
-    monkeypatch.setattr(fsutil, "atomic_write_bytes", damaging)
+    monkeypatch.setattr(fsutil, "atomic_write_bytes", then_saved)
 
     result = apply_delete(plan, backup_root=tmp_path / "bk")
 
-    assert not result.ok and result.issues[0].code == "delete.failed"
-    assert "does not hold what was planned" in result.issues[0].text
-    assert _snapshot(layout) == before
+    assert not result.ok and result.issues[0].code == "delete.not_restored"
+    assert any("does not hold what was planned" in issue.text for issue in result.issues)
+    assert result.issues[0].text == (
+        f"LM324N could not be deleted. Another program changed {LIB}.kicad_sym meanwhile, so that version was kept; "
+        f"every other file is back as it was. Check {LIB} before you go on. The original files are in {result.backup_dir}."
+    )
+    after = _snapshot(layout)
+    assert library.read_bytes() == saved
+    assert {key for key in {*before, *after} if before.get(key) != after.get(key)} == {
+        key for key in before if str(key).endswith(f"{LIB}.kicad_sym")
+    }
+    assert (result.backup_dir / f"{LIB}.kicad_sym_backup_1").read_bytes() == original
 
 
 # -- links and junctions ------------------------------------------------------------------------------------------

@@ -606,28 +606,52 @@ def _name_appeared(change: FileChange) -> bool:
 
 
 def _write(change: FileChange) -> Issue | None:
-    """Write one change; an exception becomes an Issue like a failed write does."""
+    """Write one change; an exception becomes an Issue like a failed write does.
+
+    The file is looked at again directly before it is replaced: a save another program made after the check of the
+    whole batch refuses the write instead of being overwritten.
+    """
+
+    def still_the_previewed_file() -> Issue | None:
+        if change.base_sha256 is None:
+            return _stale(change) if _name_appeared(change) else None
+        return None if fsutil.file_state(change.path) == change.base_sha256 else _stale(change)
+
     try:
         if change.new_bytes is not None:
             change.path.parent.mkdir(parents=True, exist_ok=True)
-            return fsutil.atomic_write_bytes(change.path, change.new_bytes)
-        return fsutil.atomic_write_text(change.path, change.new_text or "", bom=change.bom)
+            return fsutil.atomic_write_bytes(change.path, change.new_bytes, guard=still_the_previewed_file)
+        return fsutil.atomic_write_text(change.path, change.new_text or "", bom=change.bom, guard=still_the_previewed_file)
     except Exception as e:
         return _err("atomic.write_failed", f"Could not write {change.path.name}: {type(e).__name__}: {e}")
 
 
+def _written_digest(change: FileChange) -> str:
+    """The SHA-256 of the bytes _write gave the file."""
+    data = change.new_bytes if change.new_bytes is not None else fsutil.encode_source(change.new_text or "", change.bom)
+    return hashlib.sha256(data).hexdigest()
+
+
 def _roll_back(written: list[FileChange], originals: dict[Path, bytes], backup_dir: Path) -> list[Issue]:
-    """Undo the writes in reverse order, going on past a step that fails."""
+    """Undo the writes in reverse order, going on past a step that fails.
+
+    Only a file that still holds what the fix wrote is put back (fsutil.put_back); a save another program made since
+    stays and is named.
+    """
     leftovers: list[Issue] = []
     for change in reversed(written):
+        original = None if change.new_bytes is not None else originals[change.path]
         try:
-            if change.new_bytes is not None:
-                change.path.unlink(missing_ok=True)
-                continue
-            problem = fsutil.atomic_write_bytes(change.path, originals[change.path])
+            problem = fsutil.put_back(change.path, original, _written_digest(change))
         except Exception as e:
             problem = _err("atomic.write_failed", f"{type(e).__name__}: {e}")
-        if problem is not None:
+        if problem is not None and problem.code == fsutil.CHANGED_MEANWHILE:
+            where = f"; the original is in {backup_dir}" if original is not None else ""
+            leftovers.append(_err(
+                "atomic.rollback_failed",
+                f"{change.rel_path} was changed by another program meanwhile, so that version was kept{where}",
+            ))
+        elif problem is not None:
             leftovers.append(_err(
                 "atomic.rollback_failed",
                 f"{change.rel_path} could not be restored; the original is in {backup_dir}",

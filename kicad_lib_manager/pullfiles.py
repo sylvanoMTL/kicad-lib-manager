@@ -1,0 +1,316 @@
+"""Whose content is in a file of Custom while a Pull works: the update's, the one from before, or the user's (22-REVIEW CR-01).
+
+KiCad, an editor or a script can save a file at any moment, also while an update writes. Such a save exists nowhere
+else, so one rule covers everything a Pull does to a file after Git has run:
+
+    a file is changed or deleted only while it holds exactly what this update put there;
+    content that is neither the old nor the new version belongs to the user and is never touched.
+
+UpdateFiles knows both versions of every file of one update (by their Git ids, from `gitops.changed_files`) and reads the
+disk to tell them apart. A file counts as a version in its stored form and with Windows line ends (git checks out either),
+or in the form git's filters give it. put_back is the undo: each file is read again directly before it is replaced or
+deleted, so what is left to chance is the one system call after that read (a fraction of a millisecond).
+
+Two names that differ only by letter case are one file where the disk says so: a rename of that kind is one file with an
+old and a new spelling (WR-04). Qt-free; imports only models, fsutil, gitops.
+"""
+
+import hashlib
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+
+from . import fsutil, gitops
+from .gitops import FileChange, GitContext
+from .models import Issue, Severity
+
+_LINK = "120000"
+_SUBMODULE = "160000"  # git writes no content for one, so there is nothing to tell apart
+_ATTRIBUTES = ".gitattributes"
+_ALREADY_BACK = "pull.already_back"
+_DELAYS = fsutil._RETRY_DELAYS
+
+
+class State(Enum):
+    OLD = "old"  # as it was before the update (also: not there, for a file the update adds)
+    NEW = "new"  # what the update put there (also: not there, for a file the update deletes)
+    GONE = "gone"  # both versions have the file and it is not there: no content is at risk
+    OTHER = "other"  # neither version: somebody saved it
+    UNREADABLE = "unreadable"  # another program holds it
+
+
+@dataclass(eq=False)
+class UpdateFile:
+    """One file on disk and its version on either side of the update (None: that side has no such file)."""
+
+    old: FileChange | None
+    new: FileChange | None
+    known_old: set[str] = field(default_factory=set)  # SHA-256 of further forms found to be a version (git's filters)
+    known_new: set[str] = field(default_factory=set)
+    size: int | None = None  # how long the file was before the update: it goes back with the line ends it had
+
+    @property
+    def path(self) -> str:
+        """The path to name and to read: the new spelling, or the old one for a deleted file."""
+        return (self.new or self.old).path
+
+    @property
+    def respelled(self) -> bool:
+        return self.old is not None and self.new is not None and _name(self.old.path) != _name(self.new.path)
+
+
+@dataclass(frozen=True)
+class PutBack:
+    """What the undo did: left names files that are still not as they were, kept the files with content of the user."""
+
+    left: tuple[str, ...]
+    kept: tuple[str, ...]
+
+
+def _name(path: str) -> str:
+    return path.rpartition("/")[2]
+
+
+def _blob_id(data: bytes, like: str) -> str:
+    """The id git gives these bytes, in the kind of id (SHA-1 or SHA-256) `like` is."""
+    kind = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return kind(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _stored_form(data: bytes) -> bytes | None:
+    """data with Unix line ends when every line end in it is a Windows one, else None (it has no other form)."""
+    stored = data.replace(b"\r\n", b"\n")
+    return stored if len(stored) != len(data) and stored.count(b"\n") == data.count(b"\r\n") else None
+
+
+def one_file_for_both_cases(folder: Path) -> bool:
+    """True when the disk takes two names that differ only by letter case as one file (Windows, usually macOS)."""
+    return os.path.lexists(folder / ".git") and os.path.lexists(folder / ".GIT")
+
+
+def sort_key(text: str) -> str:
+    return text.casefold()
+
+
+class UpdateFiles:
+    """The files one update changes in Custom, from the commit `before` to the commit `target`."""
+
+    def __init__(self, ctx: GitContext, custom: Path, before: str, target: str, changes):
+        self._ctx, self._custom = ctx, custom
+        self._before, self._target = before, target
+        self.changes = tuple(changes)
+        fold = one_file_for_both_cases(custom)
+        by_key: dict[str, UpdateFile] = {}
+        for change in self.changes:
+            if _SUBMODULE in (change.old_mode, change.new_mode):
+                continue
+            key = change.path.casefold() if fold else change.path
+            item = by_key.setdefault(key, UpdateFile(None, None))
+            if change.letter != "A":
+                item.old = change
+            if change.letter != "D":
+                item.new = change
+        self.files = list(by_key.values())
+        for item in self.files:
+            if item.old is not None:
+                try:
+                    item.size = os.stat(custom / item.old.path).st_size
+                except OSError:
+                    pass
+        added = [item.new.path for item in self.files if item.new is not None and item.old is not item.new]
+        # folders the update has to make: empty ones go again with the undo
+        self._new_folders = sorted(
+            {folder for path in added for folder in ancestors(path) if not self._has_folder(folder)}, key=len, reverse=True
+        )
+
+    def _has_folder(self, folder: str) -> bool:
+        target = self._custom / folder
+        return target.is_dir() and _name(folder) in _listed(target.parent)
+
+    # -- telling the versions apart ------------------------------------------------------------------------------
+
+    def _read(self, item: UpdateFile) -> bytes | None:
+        """What is on the disk now: the bytes, the target of a link, None for no file (a folder is no file); OSError passes."""
+        target = self._custom / item.path
+        if os.path.islink(target):
+            return os.fsencode(os.readlink(target))
+        try:
+            if target.is_dir():
+                return None
+            return fsutil.read_now(target)
+        except NotADirectoryError:
+            return None  # a file stands where its folder would be
+
+    def _judge(self, item: UpdateFile, data: bytes | None) -> State:
+        if data is None:
+            if item.new is None:
+                return State.NEW
+            return State.OLD if item.old is None else State.GONE
+        stored = _stored_form(data)
+        digest = hashlib.sha256(data).hexdigest() if item.known_old or item.known_new else ""
+        old_id = item.old.old_id if item.old is not None else ""
+        new_id = item.new.new_id if item.new is not None else ""
+        raw = _blob_id(data, old_id or new_id)
+        exact = (raw == old_id, raw == new_id)
+        if any(exact):
+            is_old, is_new = exact
+        else:
+            unix = _blob_id(stored, old_id or new_id) if stored is not None else ""
+            is_old = bool(unix) and unix == old_id or digest in item.known_old
+            is_new = bool(unix) and unix == new_id or digest in item.known_new
+        if item.respelled and (is_old or is_new):
+            spelled_new = _name(item.new.path) in _listed((self._custom / item.new.path).parent)
+            if spelled_new:
+                return State.NEW  # the content is known either way, and the name is the update's
+            return State.OLD if is_old else State.NEW
+        if is_old:
+            return State.OLD
+        return State.NEW if is_new else State.OTHER
+
+    def look(self, item: UpdateFile, *, unfinished: bool = False) -> State:
+        """What the file holds now. Content that is neither version is compared with git's own forms before it counts as OTHER.
+
+        unfinished says the update was ended, or could not write, in the middle: a file that holds only the beginning
+        of the new version is then the update's own unfinished write.
+        """
+        try:
+            data = self._read(item)
+            state = self._judge(item, data)
+            if state is not State.OTHER:
+                return state
+            digest = hashlib.sha256(data).hexdigest()
+            if item.new is not None:
+                for form in gitops.committed_forms(self._ctx, self._custom, item.new.path, self._target):
+                    if form == data or (unfinished and form.startswith(data)):
+                        item.known_new.add(digest)
+            if item.old is not None and digest not in item.known_new:
+                if any(form == data for form in gitops.committed_forms(self._ctx, self._custom, item.old.path, self._before)):
+                    item.known_old.add(digest)
+            return self._judge(item, data)
+        except OSError:
+            return State.UNREADABLE
+
+    def not_the_update(self, touched: set[str] | None = None) -> list[str]:
+        """After a finished update: the files that do not hold its version, so somebody changed or deleted them since.
+
+        touched limits the question to these paths (casefolded), for example the ones `git status` lists.
+        """
+        return sorted(
+            (item.path for item in self.files
+             if (touched is None or self._keys(item) & touched) and self.look(item) is not State.NEW),
+            key=sort_key,
+        )
+
+    @staticmethod
+    def _keys(item: UpdateFile) -> set[str]:
+        return {side.path.casefold() for side in (item.old, item.new) if side is not None}
+
+    # -- the undo ------------------------------------------------------------------------------------------------
+
+    def put_back(self, *, unfinished: bool = False, only: frozenset[str] | None = None) -> PutBack:
+        """Give every file its old version again, but only a file that holds what the update put there (or none at all).
+
+        Added files go first (and the folders made for them), then the .gitattributes files (they say with which line
+        ends the others are written), then the rest. One file that cannot be written never stops the others. only limits
+        the undo to these paths. The index is the caller's.
+        """
+        kept: list[str] = []
+        todo: list[UpdateFile] = []
+        for item in self.files:
+            if only is not None and item.path not in only:
+                continue
+            state = self.look(item, unfinished=unfinished)
+            if state is State.OTHER:
+                kept.append(item.path)
+            elif state is not State.OLD:
+                todo.append(item)
+        for item in todo:
+            if item.old is None:
+                self._remove(item)
+        for folder in self._new_folders:
+            try:
+                os.rmdir(self._custom / folder)  # only an empty folder the update itself made
+            except OSError:
+                pass
+        rest = [item for item in todo if item.old is not None]
+        rest.sort(key=lambda item: (_name(item.old.path) != _ATTRIBUTES, item.old.path.count("/"), item.old.path))
+        for item in rest:
+            self._restore(item)
+        left = []
+        for item in todo:
+            state = self.look(item)
+            if state is State.OTHER:
+                kept.append(item.path)  # saved while the undo ran: it was left alone
+            elif state is not State.OLD:
+                left.append(item.path)
+        return PutBack(tuple(sorted(left, key=sort_key)), tuple(sorted(kept, key=sort_key)))
+
+    def _remove(self, item: UpdateFile) -> None:
+        """Delete a file the update added, read again directly before; a held file is tried again for about a second."""
+        target = self._custom / item.path
+        for delay in (*_DELAYS, None):
+            try:
+                if self._judge(item, self._read(item)) is not State.NEW:
+                    return
+                os.unlink(target)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if delay is None:
+                    return
+                time.sleep(delay)
+
+    def _old_form(self, item: UpdateFile) -> bytes | None:
+        """The old version with the line ends the file had: git checks out either form, and takes another length for a change."""
+        forms = list(gitops.committed_forms(self._ctx, self._custom, item.old.path, self._before))
+        if not any(len(form) == item.size for form in forms):
+            stored = gitops.stored_blob(self._ctx, self._custom, item.old.path, self._before)
+            if stored is not None:
+                forms += [stored, stored.replace(b"\n", b"\r\n")]
+        same = next((form for form in forms if len(form) == item.size), None)
+        return same if same is not None else (forms[0] if forms else None)
+
+    def _restore(self, item: UpdateFile) -> None:
+        """Write the old version of one file through a temp file; the disk is read again directly before each attempt."""
+        target = self._custom / item.old.path
+        data = self._old_form(item)
+        if data is None:
+            return  # git cannot give it: the file is named as not put back
+        item.known_old.add(hashlib.sha256(data).hexdigest())
+
+        def still_the_update() -> Issue | None:
+            state = self._judge(item, self._read(item))
+            if state in (State.NEW, State.GONE):
+                return None
+            code = _ALREADY_BACK if state is State.OLD else fsutil.CHANGED_MEANWHILE
+            return Issue(Severity.ERROR, code, f"{item.path} changed meanwhile")
+
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if item.old.old_mode == _LINK and sys.platform != "win32":
+                if still_the_update() is None:
+                    target.unlink(missing_ok=True)
+                    os.symlink(os.fsdecode(data), target)
+                return
+            problem = fsutil.atomic_write_bytes(target, data, guard=still_the_update)
+            if problem is None and item.old.old_mode == "100755" and sys.platform != "win32":
+                target.chmod(target.stat().st_mode | 0o111)
+        except OSError:
+            pass  # the look after the undo names the file
+
+
+def ancestors(path: str) -> list[str]:
+    """The folders a path lies in, shortest first: `a/b/c.txt` gives `a` and `a/b`."""
+    parts = path.split("/")
+    return ["/".join(parts[:end]) for end in range(1, len(parts))]
+
+
+def _listed(folder: Path) -> list[str]:
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []

@@ -326,6 +326,7 @@ def push_cancelled_unknown(host: str) -> str:
 # Pull (plan 22-16, UI-SPEC sections 4 and 4b): an update changes files of Custom, so every refusal says what was not
 # changed and what to do next
 PULL_CANCELLED = "Cancelled. Nothing was changed."
+PULL_COMBINING = "Combining the changes of both sides..."  # in a folder outside Custom: Cancel still works
 PULL_UPDATING = "Updating the files of Custom..."
 UPDATE_NOT_STOPPABLE = "The update cannot be stopped halfway."  # the tip of the disabled Cancel
 FILES_SHOWN = 5  # a sentence names at most this many files, then `and {k} more`
@@ -362,20 +363,25 @@ def pull_in_use(files) -> str:
     )
 
 
+def pull_lfs(files) -> str:
+    """The update holds files Git LFS keeps elsewhere (checked before anything is written; 22-REVIEW WR-05)."""
+    return (
+        "Nothing was changed. The update holds files that Git LFS (Git's storage for large files) keeps elsewhere, and this "
+        f"app cannot download them: {names(list(files), FILES_SHOWN)}. "
+        "Pull with a Git tool outside this app (for example GitHub Desktop), then press Git > Check Remote."
+    )
+
+
 PULL_FAILED_UNCHANGED = "Git could not finish the update. Nothing was changed. Press Show to see what Git said, then try again."
 PULL_UNDONE = (
     "Git could not finish the update, so it was undone and nothing was changed. "
     "Press Show to see what Git said, then try again."
 )
 UPDATE_WARNING = "The update is complete, but Git did not end normally afterwards. Press Show to see what it said."
-UPDATE_HALFWAY_BRANCH = (
-    "The update stopped halfway, and the app could not move Custom back to where it was, so it stays on the newer commit "
-    "and some files may differ from it. Your own files were not touched. Close any other Git program that uses Custom, "
+UPDATE_MOVED_ELSEWHERE = (
+    "The update did not finish, and another program moved Custom to another commit or branch meanwhile, so the app left all "
+    "files as they are. Close any other Git program that uses Custom, "
     "then look at Git > Commit Changes... and Git > History... before you go on."
-)
-UPDATE_HALFWAY_OPEN = (
-    "The update stopped halfway, and Git still has an unfinished step open in Custom. Your own files were not touched. "
-    "Finish or cancel that step with a Git tool outside this app (GitHub Desktop, for example), then try again."
 )
 
 
@@ -429,6 +435,32 @@ def update_halfway(files) -> str:
         f"The update stopped halfway and these files could not be put back: {names(list(files), FILES_SHOWN)}. "
         "Close the programs that use them, then press Git > Pull again."
     )
+
+
+def _changed_meanwhile(files) -> str:
+    files = list(files)
+    return f"{names(files, FILES_SHOWN)} changed on this computer while the update ran"
+
+
+def changed_since_the_update(host: str, files) -> str:
+    """The second line of a complete update when somebody saved or deleted a file of it since (22-REVIEW CR-01)."""
+    return (
+        f"{_changed_meanwhile(files)}. Your version stays and is not committed yet. It may miss what came from {host}. "
+        "Check it before you commit it (Git > Commit Changes...)."
+    )
+
+
+def update_undone_kept(files) -> str:
+    """The update was undone, but a file somebody saved meanwhile stays as it was saved (22-REVIEW CR-01)."""
+    return (
+        f"Git could not finish the update, so it was undone. {_changed_meanwhile(files)}, so your version stays. "
+        "Commit it first (Git > Commit Changes...), then pull."
+    )
+
+
+def kept_meanwhile(files) -> str:
+    """The second line of an update that stopped halfway when somebody also saved a file meanwhile."""
+    return f"{_changed_meanwhile(files)}. Your version stays and is not committed yet. Open Git > Commit Changes... to see it."
 
 
 def parts_no_longer_pass(count: int, parts) -> str:

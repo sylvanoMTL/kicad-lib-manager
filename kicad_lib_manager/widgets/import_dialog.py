@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 from .. import counts as counting
 from ..importer.adapters.base import attach_models
-from ..importer.applier import apply_plan
+from ..importer.applier import ROLLBACK_FAILED, apply_plan, not_all_back
 from ..importer.candidate import ImportCandidate
 from ..importer.commit_gate import scan_result_for
 from ..importer.commit_plan import CommitPlan, build_commit_plan
@@ -1169,9 +1169,10 @@ class ImportDialog(QDialog):
     def _show_failure(self, issues, backup_dir: Path | None, *, title: str | None = None):
         """Show why an install failed: every ERROR text on its own line, then the closing line (D-15).
 
-        A rollback that could not restore a file changes the title and points at the backup folder.
+        A rollback that could not restore a file, or left one that another program changed, changes the title and
+        points at the backup folder.
         """
-        restore_failed = any(issue.code == "install.rollback_failed" for issue in issues)
+        restore_failed = not_all_back(issues)
         if title is None:
             title = _FAILED_NOT_RESTORED if restore_failed else _FAILED_RESTORED
         closing = _FAILED_RETRY
@@ -3497,7 +3498,7 @@ class ImportDialog(QDialog):
             self.installed.emit(result, plan)
             self._pump_builds()  # nothing is held now, so this starts nothing
             return
-        if any(issue.code == "install.rollback_failed" for issue in result.issues):
+        if not_all_back(result.issues):
             self._files_unsure = True
         if replacing:
             self._show_replace_failure(plan, result)
@@ -3566,8 +3567,10 @@ class ImportDialog(QDialog):
         refused = next((issue for issue in result.issues if issue.code == "replace.in_use_now"), None)
         if refused is not None:
             sentence, level = refused.text, "warning"
-        elif any(issue.code == "install.rollback_failed" for issue in errors):
-            sentence, level = not_restored_text(part, library, folder), "error"
+        elif not_all_back(errors):
+            failed = any(issue.code == ROLLBACK_FAILED for issue in errors)
+            kept = tuple(path.name for path in result.kept)
+            sentence, level = not_restored_text(part, library, folder, kept, failed=failed), "error"
         else:
             reason = errors[0].text if errors else "the replace did not finish"
             sentence, level = failed_text(part, library, reason, folder), "error"

@@ -340,16 +340,21 @@ def test_verify_after_ops(tmp_path, monkeypatch):
 
     real_write = fsutil.atomic_write_bytes
 
-    def corrupting(path, data, **kwargs):
-        return real_write(path, b"corrupted-instead", **kwargs)
+    def then_saved(path, data, **kwargs):
+        problem = real_write(path, data, **kwargs)
+        path.write_bytes(b"saved by another program")
+        return problem
 
-    monkeypatch.setattr(applier_module.fsutil, "atomic_write_bytes", corrupting)
+    monkeypatch.setattr(applier_module.fsutil, "atomic_write_bytes", then_saved)
 
     result = apply_migration(plan, backup_root=tmp_path / "backups")
 
     assert result.ok is False
     assert any(i.code == "migration.verify_failed" for i in result.issues)
-    assert not target.exists()  # rolled back: it did not exist before this transaction
+    # changed in 22-28: content the migration did not write belongs to another program, so the undo leaves and names it
+    assert target.read_bytes() == b"saved by another program"
+    leftover = next(i for i in result.issues if i.code == "migration.rollback_incomplete")
+    assert str(target) in leftover.text and "so that version was kept" in leftover.text
 
 
 # -- Task 3: rollback of every op kind, interrupts, locked files, kept folders --------------------

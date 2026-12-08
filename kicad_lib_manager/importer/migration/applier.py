@@ -50,6 +50,7 @@ class _Undo(NamedTuple):
     kind: str  # "mkdir" | "write" | "delete" | "rmdir"
     path: Path
     pre_image: bytes | None
+    digest: str | None = None  # the SHA-256 of what a write wrote; None for a delete: the state the undo must still find
 
 
 def _err(code: str, text: str) -> Issue:
@@ -70,6 +71,9 @@ def _rollback(undo: list[_Undo], backup_dir: Path | None) -> list[Issue]:
 
     A leftover names backup_dir so the owner can restore the file by hand from the app-data copy
     (every replaced/deleted file was backed up there before the first write, see _backup_all).
+    The rule of every undo of the importer applies (fsutil.put_back): a file goes back only while it
+    holds exactly what this migration wrote, or is missing because it deleted it. Anything else was saved by
+    another program meanwhile and stays, named with the backup folder.
     """
     leftovers: list[Issue] = []
     where = f"; see the backup folder at {backup_dir}" if backup_dir is not None else ""
@@ -79,16 +83,12 @@ def _rollback(undo: list[_Undo], backup_dir: Path | None) -> list[Issue]:
                 step.path.rmdir()
             elif step.kind == "rmdir":
                 step.path.mkdir()
-            elif step.kind == "write":
-                if step.pre_image is None:
-                    step.path.unlink(missing_ok=True)
-                else:
-                    problem = fsutil.atomic_write_bytes(step.path, step.pre_image)
-                    if problem is not None:
-                        leftovers.append(_err("migration.rollback_incomplete", f"{step.path} could not be restored ({problem.text}){where}"))
-            elif step.kind == "delete":
-                problem = fsutil.atomic_write_bytes(step.path, step.pre_image or b"")
-                if problem is not None:
+            elif step.kind in ("write", "delete"):
+                pre_image = (step.pre_image or b"") if step.kind == "delete" else step.pre_image
+                problem = fsutil.put_back(step.path, pre_image, step.digest)
+                if problem is not None and problem.code == fsutil.CHANGED_MEANWHILE:
+                    leftovers.append(_err("migration.rollback_incomplete", f"{problem.text}{where if pre_image is not None else ''}"))
+                elif problem is not None:
                     leftovers.append(_err("migration.rollback_incomplete", f"{step.path} could not be restored ({problem.text}){where}"))
         except FileNotFoundError:
             continue
@@ -392,15 +392,33 @@ def _still_fresh(op: MigrationOp, expected: dict[str, str | None]) -> Issue | No
     else:
         current = _current_hash(op)
     if current is None or current != want:
-        return _err("migration.stale", f"{op.rel} changed on disk while the migration was running. Close and open the migration again to plan with the current files.")
+        return _changed_meanwhile(op.rel)
     return None
+
+
+def _still_holds(op: MigrationOp, pre_image: bytes | None) -> Issue | None:
+    """None while op.path is what was read right before its write; asked before each attempt to replace it.
+
+    A program that held the file may have saved it during the wait. A file that cannot be read raises
+    PermissionError, so the write waits for it.
+    """
+    now = fsutil.read_now(op.path)
+    return None if now == pre_image else _changed_meanwhile(op.rel)
 
 
 # -- deleting a locked file: a short retry window before giving up (P-13, D-05) -------------------
 
 
+def _changed_meanwhile(name: str) -> Issue:
+    return _err("migration.stale", f"{name} changed on disk while the migration was running. Close and open the migration again to plan with the current files.")
+
+
 def _delete_with_retry(path: Path) -> Issue | None:
-    """Unlink path; a PermissionError (another process holds the file) retries for about 1s."""
+    """Unlink path; a PermissionError (another process holds the file) retries for about 1s.
+
+    The process that held it may have saved it: a file that changed during the wait is not deleted.
+    """
+    seen = fsutil.file_stamp(path)
     for delay in _DELETE_RETRY_DELAYS:
         try:
             path.unlink()
@@ -409,6 +427,8 @@ def _delete_with_retry(path: Path) -> Issue | None:
             return None
         except PermissionError:
             time.sleep(delay)
+        if fsutil.file_stamp(path) != seen:
+            return _changed_meanwhile(path.name)
     try:
         path.unlink()
         return None
@@ -523,6 +543,8 @@ def apply_migration(
         for index, op in enumerate(plan.ops):
             _notify(progress, f"{op.kind} {op.rel}", index, total)
             if op.kind in ("write", "delete"):
+                # What is put back later is what was judged: read first, then asked whether the file is still the planned one
+                pre_image = op.path.read_bytes() if op.path.exists() else None
                 stale = _still_fresh(op, expected)
                 if stale is not None:
                     return _failed(plan, [stale], undo, backup_dir)
@@ -530,19 +552,17 @@ def apply_migration(
                 op.path.mkdir(parents=True, exist_ok=True)
                 undo.append(_Undo("mkdir", op.path, None))
             elif op.kind == "write":
-                pre_image = op.path.read_bytes() if op.path.exists() else None
                 data = op.data if op.data is not None else b""
-                problem = fsutil.atomic_write_bytes(op.path, data)
+                problem = fsutil.atomic_write_bytes(op.path, data, guard=lambda op=op, old=pre_image: _still_holds(op, old))
                 if problem is not None:
                     return _failed(plan, [problem], undo, backup_dir)
-                undo.append(_Undo("write", op.path, pre_image))
-                written.append(op.rel)
                 digest = hashlib.sha256(data).hexdigest()
+                undo.append(_Undo("write", op.path, pre_image, digest))
+                written.append(op.rel)
                 sha[op.rel] = digest
                 expected[str(op.path).casefold()] = digest
             elif op.kind == "delete":
                 # Already backed up above (_backup_all), before the first write of this transaction.
-                pre_image = op.path.read_bytes()
                 problem = _delete_with_retry(op.path)
                 if problem is not None:
                     return _failed(plan, [problem], undo, backup_dir)

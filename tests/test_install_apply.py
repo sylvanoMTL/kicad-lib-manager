@@ -889,9 +889,9 @@ def test_rollback_fail_with_locked_target(shape, request, tmp_path, snapshot, mo
             raise PermissionError(13, "in use")
         return real_replace(src, dst)
 
-    def quick_write(path, data, *, retry_delays=(), sleep=None):
+    def quick_write(path, data, *, retry_delays=(), sleep=None, guard=None):
         # the real function with the one-second lock wait removed
-        return real_write(path, data, retry_delays=(0.0,), sleep=lambda seconds: None)
+        return real_write(path, data, retry_delays=(0.0,), sleep=lambda seconds: None, guard=guard)
 
     monkeypatch.setattr(fsutil.os, "replace", replace)
     monkeypatch.setattr(fsutil, "atomic_write_bytes", quick_write)
@@ -1438,7 +1438,8 @@ def test_a_delete_whose_file_changes_right_before_it_is_stale_and_everything_is_
     assert not (hand_layout.models_dir / "X.stp").exists()
 
 
-def test_a_deleted_path_that_is_back_after_the_check_is_an_error_and_is_undone(hand_layout, tmp_path, monkeypatch):
+def test_a_deleted_path_that_is_back_after_the_check_is_an_error_and_what_came_back_stays(hand_layout, tmp_path, monkeypatch):
+    """Changed in 22-28: the file that came back was saved by another program, so the undo leaves it and names it."""
     plan, old_footprint, old_model = _delete_plan(hand_layout)
     real = applier.verify.verify_install
 
@@ -1451,8 +1452,13 @@ def test_a_deleted_path_that_is_back_after_the_check_is_an_error_and_is_undone(h
     result = apply_plan(plan, backup_root=tmp_path / "bk")
 
     assert not result.ok
-    assert _codes(_errors(result.issues)) == ["install.still_there", "install.rolled_back"]
-    assert old_footprint.read_bytes() == OLD_FOOTPRINT and old_model.read_bytes() == OLD_MODEL
+    assert _codes(_errors(result.issues)) == ["install.still_there", "install.rolled_back", "install.kept_change"]
+    assert old_footprint.read_bytes() == OLD_FOOTPRINT and old_model.read_bytes() == b"came back"
+    assert result.kept == (old_model,)
+    assert result.issues[-1].text == (
+        f"{old_model} was changed by another program meanwhile, so that version was kept; the original is in {result.backup_dir}"
+    )
+    assert (result.backup_dir / f"{old_model.name}_backup_1").read_bytes() == OLD_MODEL
 
 
 def test_run_ops_asks_the_last_question_before_the_backup_folder_is_made(hand_layout, tmp_path, snapshot):

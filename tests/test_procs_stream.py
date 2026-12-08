@@ -11,7 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from kicad_lib_manager.procs import kill_tree, run_process, start_process
+import pytest
+
+from kicad_lib_manager.procs import Stopped, kill_tree, run_process, run_to_end, start_process
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -166,3 +168,72 @@ def test_kill_never_ends_a_tree_by_the_id_of_a_child_that_has_exited(monkeypatch
     process.kill()  # once only
     assert trees == [4242]
     assert running.killed == 1
+
+
+# -- run_to_end: the time limit ends the whole tree (plan 22-28, 22-REVIEW WR-07) -----------------------------------------
+
+
+def _family(late: Path, *, orphan: bool) -> list[str]:
+    """A child that starts a grandchild which holds the output open and writes `late` after 6 s.
+
+    orphan: the process between them ends at once, so the grandchild has no living parent (the shell of Git for Windows
+    leaves such processes behind, and a kill that follows the parent ids does not find them).
+    """
+    grandchild = f"import time, pathlib; time.sleep(6); pathlib.Path({str(late)!r}).write_text('late')"
+    start = f"import subprocess, sys; subprocess.Popen([sys.executable, '-I', '-c', {grandchild!r}])"
+    if orphan:
+        start = f"import subprocess, sys; subprocess.run([sys.executable, '-I', '-c', {start!r}])"
+    return _python(f"{start}; import time; print('began', flush=True); time.sleep(60)")
+
+
+@pytest.mark.parametrize("orphan", [False, True], ids=["child of the child", "without a living parent"])
+def test_the_time_limit_of_run_to_end_ends_everything_the_child_started(tmp_path, orphan):
+    late = tmp_path / "late.txt"
+    began = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        run_to_end(_family(late, orphan=orphan), timeout=3)
+    assert time.monotonic() - began < 5.5  # run_process waits here until the grandchild closes the output
+    assert caught.value.stdout.strip() == b"began"
+    time.sleep(max(0.0, 7.5 - (time.monotonic() - began)))
+    assert not late.exists()  # nobody is left who could still write
+
+
+def test_run_to_end_gives_the_whole_output_the_exit_code_and_takes_input():
+    script = "import sys; data = sys.stdin.buffer.read(); sys.stdout.buffer.write(data * 2); sys.stderr.write('e' * 200000); sys.exit(3)"
+    done = run_to_end(_python(script), input=b"x" * 300000, timeout=60)
+    assert done.returncode == 3 and done.stdout == b"x" * 600000 and done.stderr == b"e" * 200000
+    nothing = run_to_end(_python("import sys; sys.exit(len(sys.stdin.buffer.read()))"), timeout=60)
+    assert nothing.returncode == 0 and nothing.stdout == b""  # no input: the child reads an empty stdin, never ours
+
+
+def test_run_to_end_stops_when_it_is_asked_to():
+    began = time.monotonic()
+    with pytest.raises(Stopped):
+        run_to_end(_python("import time; time.sleep(60)"), timeout=50, stop=lambda: time.monotonic() - began > 0.5)
+    assert time.monotonic() - began < 10
+
+
+def test_a_program_left_running_on_purpose_is_neither_waited_for_nor_ended(tmp_path):
+    late = tmp_path / "late.txt"
+    grandchild = f"import time, pathlib; time.sleep(4); pathlib.Path({str(late)!r}).write_text('still here')"
+    began = time.monotonic()
+    done = run_to_end(_python(f"import subprocess, sys; subprocess.Popen([sys.executable, '-I', '-c', {grandchild!r}]); print('done')"), timeout=60)
+    assert done.returncode == 0 and done.stdout.strip() == b"done" and time.monotonic() - began < 3.9
+    time.sleep(max(0.0, 6.0 - (time.monotonic() - began)))
+    assert late.read_text() == "still here"
+
+
+def test_run_to_end_passes_a_start_that_fails_on_and_shows_no_console_window(monkeypatch):
+    with pytest.raises(OSError):
+        run_to_end(["no-such-program-for-this-test"])
+    seen = []
+    real = subprocess.Popen
+
+    def popen(argv, **kwargs):
+        seen.append(kwargs)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    run_to_end(_python("pass"), timeout=60)
+    suspended = 0x4 if sys.platform == "win32" else 0  # until the child is in its job object: nothing it starts escapes
+    assert seen[0].get("creationflags", 0) == NO_WINDOW | suspended and "shell" not in seen[0]

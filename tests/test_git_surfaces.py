@@ -297,7 +297,7 @@ def error_sentences() -> list[tuple[str, str]]:
         "IDENTITY_UNKNOWN", "GIT_NOT_FOUND", "NOT_A_REPOSITORY", "UNFINISHED_STEP", "VERSION_UNKNOWN", "NO_MAIN_BRANCH",
         "NOT_ON_A_BRANCH_COMMIT", "MIGRATION_NOT_ON_A_BRANCH", "SWITCH_FAILED", "NO_REMOTE", "NO_COMMITS", "REMOTE_NOT_HTTPS",
         "REMOTE_HAS_SECRET", "REMOTE_TWO_ADDRESSES", "NOT_ON_A_BRANCH_SYNC", "GIT_NOT_STARTED", "PULL_FAILED_UNCHANGED",
-        "PULL_UNDONE", "UPDATE_HALFWAY_BRANCH", "UPDATE_HALFWAY_OPEN", "PULL_NO_IDENTITY",
+        "PULL_UNDONE", "UPDATE_MOVED_ELSEWHERE", "PULL_NO_IDENTITY",
     ):
         add(f"gittexts.{name}", getattr(gittexts, name))
     add("gittexts.STEP_CRASHED", gittexts.STEP_CRASHED.format(reason="x"))
@@ -320,6 +320,10 @@ def error_sentences() -> list[tuple[str, str]]:
     add("gittexts.update_undone_in_use.one", gittexts.update_undone_in_use(["a.kicad_sym"]))
     add("gittexts.update_undone_in_use.many", gittexts.update_undone_in_use(["a.kicad_sym", "b.kicad_mod"]))
     add("gittexts.update_halfway", gittexts.update_halfway(["a.kicad_sym"]))
+    add("gittexts.update_undone_kept", gittexts.update_undone_kept(["a.kicad_sym"]))
+    add("gittexts.changed_since_the_update", gittexts.changed_since_the_update("github.com", ["a.kicad_sym"]))
+    add("gittexts.kept_meanwhile", gittexts.kept_meanwhile(["a.kicad_sym"]))
+    add("gittexts.pull_lfs", gittexts.pull_lfs(["3DModels/big.step"]))
     add("gittexts.parts_no_longer_pass", gittexts.parts_no_longer_pass(2, ["LM324N", "LM358N"]))
     failures = (
         gittexts.NOT_REACHABLE, gittexts.STALLED, gittexts.SIGN_IN, gittexts.NOT_FOUND, gittexts.REJECTED_NEWS,
@@ -343,6 +347,10 @@ def error_sentences() -> list[tuple[str, str]]:
     add("delete_part.delete_failed_text", delete_part.delete_failed_text(plan, "a file is in use"))
     add("replace.failed_text", replace.failed_text("LM324N", "Atomic_Amplifier_Operational", "a file is in use", "backups/1"))
     add("replace.not_restored_text", replace.not_restored_text("LM324N", "Atomic_Amplifier_Operational", "backups/1"))
+    for module, label in ((delete_part, "delete_part"), (replace, "replace")):
+        for failed in (False, True):
+            text = module.not_restored_text("LM324N", "Atomic_Amplifier_Operational", "backups/1", ("A.kicad_sym",), failed=failed)
+            add(f"{label}.not_restored_text(kept, failed={failed})", text)
     add("replace.kept_unwritable_text", replace.kept_unwritable_text("LM324N", "Atomic_Amplifier_Operational"))
     add("replace.spelling_text", replace.spelling_text("LM324N", "TI"))
     add("replace.MPN_DIFFERS_TEXT", replace.MPN_DIFFERS_TEXT)

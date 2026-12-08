@@ -2026,9 +2026,13 @@ def test_the_git_page_explains_pull_the_combine_the_same_file_refusal_the_undo_a
         "nothing is changed: the app never mixes two versions of a KiCad library file",
         "no library file ever holds conflict marks", "for example GitHub Desktop", "then press Check Remote",
         "differ only by capital letters", "a file and a folder of the same name",
-        "puts Custom back exactly as it was before the pull, the branch included",
+        # changed in plan 22-28: a save made while the pull works is kept, and Git LFS files are refused
+        "What you save is kept, also when you save a file in KiCad while the pull works",
+        "the update stays and so does your version, as a change that is not committed yet",
+        "puts back every file that still holds what the update wrote", "a file you saved meanwhile stays as you saved it",
+        "kept in Git LFS", "stopped after five minutes",
         "your own files that are not committed or not tracked are never touched", "names it and says what to do",
-        "Cancel works while the app contacts GitHub", "cannot be stopped halfway",
+        "Cancel works until the files are written", "cannot be stopped halfway",
         "Custom is read again and your ticks stay", "no longer passes the atomic rule", "nothing is undone for them",
         "naming both folders", "another program has open (KiCad, for example)",
     ):

@@ -5,6 +5,7 @@ read again quietly when files changed (no Loading Libraries window, the ticks ke
 committed is read again after every Pull, whatever its outcome (D-08: nothing pulls by itself).
 """
 
+import dataclasses
 import threading
 from types import SimpleNamespace
 
@@ -288,6 +289,17 @@ def test_an_update_that_stopped_halfway_reads_custom_again_because_files_are_not
     settled(qtbot, window)
     assert (make_window.world.own_scans, make_window.world.scans, make_window.world.progress_windows) == (1, 0, 0)
     assert HALFWAY.text in log_lines(window)
+
+
+@pytest.mark.parametrize("answer", [PULLED, HALFWAY], ids=["complete", "halfway"])
+def test_the_line_about_a_file_saved_meanwhile_is_in_the_window_and_in_the_log(qtbot, make_window, monkeypatch, answer):
+    """22-28: a complete update keeps the save of another program; an update that stopped halfway can have one too."""
+    note = gittexts.changed_since_the_update(HOST, ["Symbols/A.kicad_sym"])
+    window = make_window()
+    dialog = pressed(qtbot, window, FakePull(dataclasses.replace(answer, note=note), applies=True), monkeypatch)
+    settled(qtbot, window)
+    assert log_lines(window).count(note) == 1
+    assert dialog.extra_lines()[0] == f"⚠ {note}"
 
 
 def test_an_update_that_was_undone_reads_the_count_again_but_not_custom(qtbot, make_window, monkeypatch, _no_git_state_read):

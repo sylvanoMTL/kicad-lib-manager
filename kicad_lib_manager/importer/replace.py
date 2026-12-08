@@ -111,13 +111,17 @@ def failed_text(part: str, library: str, reason: str, folder: str = "") -> str:
     return f"{text} The backup is in {sanitize_line(folder)}." if folder else text
 
 
-def not_restored_text(part: str, library: str, folder: str = "") -> str:
-    """The sentence of a replace that failed and could not put every file back: it must not say nothing was changed."""
-    text = (
-        f"{sanitize_line(part)} could not be replaced, and some files could not be put back. "
+def not_restored_text(part: str, library: str, folder: str = "", kept: tuple[str, ...] = (), *, failed: bool = True) -> str:
+    """The sentence of a replace that failed and left a file other than it was: it must not say nothing was changed.
+
+    kept names the files another program changed while the replace ran (their version stays); failed says that some
+    file could not be put back at all.
+    """
+    return (
+        f"{sanitize_line(part)} could not be replaced{delete_part.left_changed(kept, failed=failed)} "
         f"Check {sanitize_line(library)} before you go on."
+        + (f" The original files are in {sanitize_line(folder)}." if folder else "")
     )
-    return f"{text} The original files are in {sanitize_line(folder)}." if folder else text
 
 
 def stopped_text(part: str, library: str, reason: str) -> str:

@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import shutil
@@ -83,14 +84,37 @@ def encode_source(text: str, bom: bool) -> bytes:
     return _BOM + data if bom else data
 
 
+def read_now(path: Path) -> bytes | None:
+    """The bytes of path as it is at this moment; None when there is no file. OSError passes through.
+
+    A file another program saves while it is read is read again, so what comes back is what the file held at the
+    end of the read: a caller that acts right afterwards leaves only that instant to a save of another program.
+    """
+    for _ in range(5):
+        try:
+            before = os.stat(path)
+            data = path.read_bytes()
+            after = os.stat(path)
+        except FileNotFoundError:
+            return None
+        if (before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size):
+            break
+    return data
+
+
 def atomic_write_bytes(
     path: Path,
     data: bytes,
     *,
     retry_delays: tuple[float, ...] = _RETRY_DELAYS,
     sleep: Callable[[float], None] = time.sleep,
+    guard: Callable[[], Issue | None] | None = None,
 ) -> Issue | None:
-    """Replace path with data via a same-directory temp file; return an Issue on failure."""
+    """Replace path with data via a same-directory temp file; return an Issue on failure.
+
+    guard, when given, is asked directly before every attempt to replace the file, also after each wait for a program
+    that holds it (that program may just have saved it): an Issue it returns is returned and path stays as it is.
+    """
     # A folder can never be replaced by a file; say so before any temp file or retry
     if path.is_dir():
         return Issue(
@@ -117,11 +141,17 @@ def atomic_write_bytes(
         # A PermissionError here is a lock held by another process (antivirus, KiCad); retry briefly
         for delay in retry_delays:
             try:
+                refused = guard() if guard is not None else None  # a file it cannot read is held: wait like for the replace
+                if refused is not None:
+                    return refused
                 os.replace(tmp, path)
                 return None
             except PermissionError:
                 sleep(delay)
         try:
+            refused = guard() if guard is not None else None
+            if refused is not None:
+                return refused
             os.replace(tmp, path)
             return None
         except PermissionError:
@@ -151,6 +181,56 @@ def atomic_write_bytes(
                 pass  # already replaced, or unremovable
 
 
+CHANGED_MEANWHILE = "fs.changed_meanwhile"  # put_back left the file alone: another program saved it
+
+
+def file_state(path: Path) -> str | None:
+    """The SHA-256 of the file as it is at this moment, None when there is none; OSError passes through."""
+    data = read_now(path)
+    return None if data is None else hashlib.sha256(data).hexdigest()
+
+
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    """(time of the last change, size) of path, None when it cannot be asked: a save of another program changes it."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def put_back(path: Path, pre_image: bytes | None, digest: str | None) -> Issue | None:
+    """Undo one file: give path its pre_image again (None: delete it), but only while it holds what the app put there.
+
+    digest is the SHA-256 of what the app wrote, None when the app deleted the file. The file is looked at directly before
+    each attempt to replace or delete it. It is put back when it still holds exactly that content, or when there is no
+    file (the app deleted it, or it is gone for another reason: no content is at risk). It is left alone when it
+    already is the pre-image. Any other content was saved by another program after the app's own step: it stays, and the
+    Issue has the code CHANGED_MEANWHILE. Every other Issue is a failure to write; an OSError of the delete passes through.
+    """
+    old = None if pre_image is None else hashlib.sha256(pre_image).hexdigest()
+
+    def state_problem() -> Issue | None:
+        now = file_state(path)
+        if now is None or now == digest or now == old:
+            return None
+        text = f"{path} was changed by another program meanwhile, so that version was kept"
+        return Issue(Severity.ERROR, CHANGED_MEANWHILE, text)
+
+    try:
+        now = file_state(path)
+    except OSError:
+        now = ""  # cannot be read now (another program holds it): the attempts below ask again
+    if now == old and old != digest:  # already as it was (the same bytes written under another spelling go back too)
+        return None
+    if pre_image is not None:
+        return atomic_write_bytes(path, pre_image, guard=state_problem)
+    problem = state_problem()
+    if problem is None:
+        path.unlink(missing_ok=True)
+    return problem
+
+
 def atomic_write_text(
     path: Path,
     text: str,
@@ -158,8 +238,9 @@ def atomic_write_text(
     bom: bool = False,
     retry_delays: tuple[float, ...] = _RETRY_DELAYS,
     sleep: Callable[[float], None] = time.sleep,
+    guard: Callable[[], Issue | None] | None = None,
 ) -> Issue | None:
-    """Encode text with encode_source and write it atomically."""
+    """Encode text with encode_source and write it atomically (guard as in atomic_write_bytes)."""
     try:
         data = encode_source(text, bom)
     except UnicodeEncodeError as e:
@@ -168,7 +249,8 @@ def atomic_write_text(
             "fs.bad_encoding",
             f"Could not write {path.name}: text is not encodable as UTF-8 ({e.reason})",
         )
-    return atomic_write_bytes(path, data, retry_delays=retry_delays, sleep=sleep)
+    options = {} if guard is None else {"guard": guard}
+    return atomic_write_bytes(path, data, retry_delays=retry_delays, sleep=sleep, **options)
 
 
 def backup_file(

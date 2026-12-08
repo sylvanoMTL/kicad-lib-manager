@@ -3502,7 +3502,8 @@ class MainWindow(QMainWindow):
         else:
             level = "info"
         self._log.log(outcome.text, level)
-        if outcome.note and outcome.kind == gitsync.PULLED:  # a complete update that Git did not end well (the window shows it)
+        # the second line of a Pull (the window shows it too): a file somebody saved meanwhile, an update Git did not end well
+        if outcome.note and outcome.kind in gitsync.PULL_KINDS:
             self._log.log(outcome.note, "warning")
         sync = self._sync_dialog
         is_pull = outcome.kind in gitsync.PULL_KINDS or (sync is not None and sync.action == gittexts.STEP_PULL)

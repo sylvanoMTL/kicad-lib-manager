@@ -334,7 +334,7 @@ def test_the_update_never_starts_a_command_outside_the_apply_list(world, monkeyp
     monkeypatch.setattr(gitsync, "_apply_argv", watching)
     tip = other.tip()
     run_pull(repos)
-    assert seen == [("merge", ["--ff-only", tip])]
+    assert seen == [("merge", ["--ff-only", "--no-overwrite-ignore", tip])]
 
 
 # -- both sides changed something: one combining commit, or nothing at all (D-07, plan 22-17) --------------------------------
@@ -592,11 +592,11 @@ def failed(run, code=1, text=b"error: injected\n"):
 
 
 def after_merge(action, *, code=1):
-    """A handler: the real update runs and finishes, then `action()` damages something and the app is told it failed."""
+    """A handler: the real update runs and finishes, then `action()` changes something and the app is told Git ended badly."""
 
     def handler(tail, run):
         done = run()
-        if tail[0] == "merge" and "--abort" not in tail:
+        if tail[:2] == ["merge", "--ff-only"]:  # the one write into Custom (a combining commit is made outside it before)
             action()
             return failed(done, code)
         return done
@@ -654,13 +654,15 @@ def test_a_file_still_held_while_the_update_is_undone_is_named_and_nothing_claim
     an_update_with_every_kind_of_change(repos, other)
     unrelated_work(repos)
     before_head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    added = "3DModels/added.step"
     lock = contextlib.ExitStack()
 
     def handler(tail, run):
-        done = run()
-        if tail[0] == "merge":  # the update finished; another program opens a file before the undo can put it back
-            lock.enter_context(locked_file(repos.custom / LIBRARY))
-            return failed(done)
+        if tail[0] != "merge":
+            return run()
+        with open(repos.custom / LIBRARY, "rb"):  # another program looks at the library: Git cannot replace it and stops
+            done = run()
+        lock.enter_context(locked_file(repos.custom / added))  # and one holds a file Git has written
         return done
 
     try:
@@ -668,99 +670,91 @@ def test_a_file_still_held_while_the_update_is_undone_is_named_and_nothing_claim
     finally:
         lock.close()
     assert outcome.kind == gitsync.UPDATE_HALFWAY and not outcome.ok and outcome.level == Severity.ERROR
-    assert outcome.files == (LIBRARY,)
+    assert outcome.files == (added,)
     assert outcome.text == (
-        f"The update stopped halfway and these files could not be put back: {LIBRARY}. "
+        f"The update stopped halfway and these files could not be put back: {added}. "
         "Close the programs that use them, then press Git > Pull again."
     )
-    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == before_head  # the branch is back
-    assert not (repos.custom / "3DModels/new_folder").exists() and not (repos.custom / "3DModels/added.step").exists()
+    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == before_head  # the branch never moved
+    assert not (repos.custom / "3DModels/new_folder").exists()
+    assert (repos.custom / "3DModels/old.step").read_text(encoding="utf-8") == "old\n"
     assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
     assert (repos.custom / "Symbols/Atomic_Connector_Audio.kicad_sym").read_bytes().endswith(b"; my edit\n")
 
 
-@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
-def test_failure_after_the_branch_moved(world, both):
-    repos, other = world
+def a_second_update(repos, other, *, both):
+    """News on the remote (a changed library, an added model), with a commit of this computer when both sides changed something."""
+    an_update_with_every_kind_of_change(repos, other)
     if both:
-        an_update_with_every_kind_of_change(repos, other)
-        mine = commit_file(repos, repos.custom, "3DModels/mine.step", b"m\n", "Mine")
-        other.change({"3DModels/their_second.step": "second\n", LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; again\n"},
-                     message="More")
-        before_commit = mine
-    else:
-        an_update_with_every_kind_of_change(repos, other)
-        before_commit = repos.git(repos.custom, "rev-parse", "HEAD").strip()
-        # the update above was pulled; a second one is what fails
-        other.change({LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; again\n", "3DModels/added_two.step": "two\n"},
-                     delete=["3DModels/added.step"], message="Again")
+        commit_file(repos, repos.custom, "3DModels/mine.step", b"m\n", "Mine")
+    return other.change({LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; again\n", "3DModels/added_two.step": "two\n"},
+                        message="Again")
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
+def test_a_finished_update_is_never_taken_back_and_what_changed_since_stays_and_is_named(world, both):
+    """Changed in 22-28: the branch moves only when everything is written, so a difference after it is somebody's own work."""
+    repos, other = world
+    tip = a_second_update(repos, other, both=both)
+    before = repos.git(repos.custom, "rev-parse", "HEAD").strip()
     unrelated_work(repos)
     if not both:  # a staged file is the user's own work too (a combine refuses while one exists)
         repos.git(repos.custom, "add", "--", "Symbols/Atomic_Connector_Audio.kicad_sym")
+
+    def somebody_works():
+        (repos.custom / LIBRARY).write_bytes(b"saved by somebody\n")
+        (repos.custom / "3DModels/added_two.step").unlink()
+
+    outcome, runner = pull_with(repos, after_merge(somebody_works, code=1))
+    assert outcome.kind == gitsync.PULLED and outcome.ok and outcome.level == Severity.SUCCESS
+    assert outcome.note == gittexts.UPDATE_WARNING + " " + (
+        f"3DModels/added_two.step, {LIBRARY} changed on this computer while the update ran. Your version stays and is not "
+        f"committed yet. It may miss what came from {HOST}. Check it before you commit it (Git > Commit Changes...)."
+    )
+    head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    assert (parents_of(repos) == [before, tip]) if both else (head == tip)
+    assert (repos.custom / LIBRARY).read_bytes() == b"saved by somebody\n"
+    assert not (repos.custom / "3DModels/added_two.step").exists()
+    status = repos.git(repos.custom, "status", "--porcelain=v1", "--untracked-files=no").splitlines()
+    assert f" M {LIBRARY}" in status and " D 3DModels/added_two.step" in status  # changes that are not committed
+    assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
+    assert (repos.custom / "my_folder" / "draft.step").read_text(encoding="utf-8") == "draft\n"
+    assert not any(call[0] in ("update-ref", "reset", "checkout") for call in runner.calls)
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["undone", "Git's list cannot be put back"])
+@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
+def test_an_update_that_stopped_right_before_the_branch_moved_is_undone(world, both, broken):
+    """Every file and Git's list of files hold the update, but the branch does not: Git was ended in that instant."""
+    repos, other = world
+    a_second_update(repos, other, both=both)
+    unrelated_work(repos)
     before = state_of(repos)
 
-    def damage():
-        (repos.custom / LIBRARY).write_bytes(b"damaged by something else\n")
-        (repos.custom / "3DModels/added_two.step" if not both else repos.custom / "3DModels/their_second.step").unlink()
-
-    outcome, runner = pull_with(repos, after_merge(damage))
-    assert outcome.kind == gitsync.UPDATE_FAILED and not outcome.ok
-    assert outcome.text == gittexts.PULL_UNDONE
-    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == before_commit  # the user's commits keep their ids
-    assert state_of(repos) == before
-    assert repos.git(repos.custom, "symbolic-ref", "HEAD").strip() == "refs/heads/main"
-    assert repos.git(repos.custom, "ls-files", "-u").strip() == ""
-    assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
-    assert (repos.custom / "my_folder" / "draft.step").read_text(encoding="utf-8") == "draft\n"
-    assert any(call[0] == "update-ref" for call in runner.calls)  # the branch had moved and was moved back
-    assert not any(call[0] in ("reset", "checkout") and "--hard" in call for call in runner.calls)
-
-
-@pytest.mark.parametrize("step", ["update-ref", "reset", "checkout"])
-@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
-def test_a_failure_of_each_undo_step_is_told_and_never_claims_all_is_well(world, both, step):
-    repos, other = world
-    if both:
-        an_update_with_every_kind_of_change(repos, other)
-        commit_file(repos, repos.custom, "3DModels/mine.step", b"m\n", "Mine")
-        other.change({"3DModels/their_second.step": "second\n", LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; again\n"},
-                     message="More")
-    else:
-        an_update_with_every_kind_of_change(repos, other)
-        other.change({LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; again\n", "3DModels/added_two.step": "two\n"},
-                     message="Again")
-    unrelated_work(repos)
-    mine_text = (repos.custom / "Symbols/Atomic_Connector_Audio.kicad_sym").read_bytes()
-    before_head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
-    broken = {"update-ref": 0, "reset": 0, "checkout": 0}
-
-    def damage():
-        (repos.custom / LIBRARY).write_bytes(b"damaged by something else\n")
-
     def handler(tail, run):
-        if tail[0] == step:  # the step does not run and Git says it failed
-            broken[step] += 1
+        if tail[0] == "reset" and broken:
             return subprocess.CompletedProcess(tail, 1, b"", b"error: injected\n")
-        return after_merge(damage)(tail, run)
+        done = run()
+        if tail[:2] == ["merge", "--ff-only"]:
+            repos.git(repos.custom, "update-ref", "refs/heads/main", before[0])
+            return failed(done)
+        return done
 
-    outcome, _runner = pull_with(repos, handler)
-    assert broken[step] >= 1 or step == "reset"  # a move forward that adds nothing has no reset
-    if broken[step] == 0:
-        assert outcome.kind == gitsync.UPDATE_FAILED
-    else:
-        assert outcome.kind == gitsync.UPDATE_HALFWAY and not outcome.ok and outcome.level == Severity.ERROR
-        text = outcome.text.lower()
-        assert "halfway" in text and "nothing was changed" not in text and "was undone" not in text
-        if step == "update-ref":
-            assert outcome.text == gittexts.UPDATE_HALFWAY_BRANCH and outcome.files == ()
-            assert repos.git(repos.custom, "rev-parse", "HEAD").strip() != before_head  # still on the newer commit, files as it holds them
-            assert (repos.custom / ("3DModels/their_second.step" if both else "3DModels/added_two.step")).is_file()
-        else:
-            assert outcome.files and all(name in outcome.text for name in outcome.files[:5])
-    # the user's own work is never touched, whatever the undo could not do
-    assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
-    assert (repos.custom / "my_folder" / "draft.step").read_text(encoding="utf-8") == "draft\n"
-    assert (repos.custom / "Symbols/Atomic_Connector_Audio.kicad_sym").read_bytes() == mine_text
+    outcome, runner = pull_with(repos, handler)
+    resets = [call for call in runner.calls if call[0] == "reset"]
+    reset = resets[0]
+    assert len(resets) == (4 if broken else 1)  # tried again for a moment: another Git program may hold the list
+    assert reset[:3] == ["reset", "-q", before[0]]  # the recorded commit, never HEAD, and never a hard reset
+    assert not any(call[0] in ("update-ref", "checkout") for call in runner.calls)
+    if not broken:
+        assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_UNDONE
+        assert state_of(repos) == before
+        return
+    assert outcome.kind == gitsync.UPDATE_HALFWAY and not outcome.ok and outcome.level == Severity.ERROR
+    assert outcome.files and all(name in outcome.text for name in outcome.files)
+    text = outcome.text.lower()
+    assert "halfway" in text and "nothing was changed" not in text and "was undone" not in text
+    assert state_of(repos)[1] == before[1]  # the files themselves are back, and the user's own work was never touched
 
 
 @pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
@@ -778,21 +772,23 @@ def test_the_same_runner_without_the_damage_gives_the_success_and_the_warning(wo
     assert (repos.custom / "3DModels/theirs.step").is_file()
 
 
-def test_a_commit_another_program_made_meanwhile_is_never_moved_by_the_undo(world):
+def test_a_commit_another_program_made_meanwhile_is_never_moved_and_the_update_under_it_stays(world):
     repos, other = world
-    other.change({"3DModels/theirs.step": "t\n"})
+    tip = other.change({"3DModels/theirs.step": "t\n"})
     unrelated_work(repos)
     state = {}
 
-    def damage():
-        (repos.custom / "3DModels/theirs.step").write_text("damaged\n", encoding="utf-8")
+    def somebody_works():
+        (repos.custom / "3DModels/theirs.step").write_text("saved by somebody\n", encoding="utf-8")
         repos.git(repos.custom, "commit", "--allow-empty", "-m", "Made by another program")
         state["head"] = repos.git(repos.custom, "rev-parse", "HEAD").strip()
 
-    outcome, runner = pull_with(repos, after_merge(damage))
-    assert outcome.kind == gitsync.UPDATE_HALFWAY and outcome.text == gittexts.UPDATE_HALFWAY_BRANCH
+    outcome, runner = pull_with(repos, after_merge(somebody_works))
+    assert outcome.kind == gitsync.PULLED and "3DModels/theirs.step changed on this computer" in outcome.note
+    assert (outcome.ahead, outcome.behind, outcome.tip) == (1, 0, tip)  # that commit waits to be pushed
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == state["head"]  # that commit is where its owner left it
     assert not any(call[0] == "update-ref" for call in runner.calls)
+    assert (repos.custom / "3DModels/theirs.step").read_text(encoding="utf-8") == "saved by somebody\n"
     assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
 
 
@@ -826,19 +822,35 @@ def test_a_post_merge_script_that_fails_does_not_change_a_combine_either(world):
 
 
 @pytest.mark.parametrize("hook", ["pre-merge-commit", "commit-msg"])
-def test_a_script_that_refuses_the_combining_commit_is_undone_and_the_merge_is_aborted(world, hook):
+def test_a_script_that_refuses_the_combining_commit_is_asked_before_custom_is_touched(world, hook):
+    """Changed in 22-28: the commit is made in a folder outside Custom, so a refusal leaves nothing to undo or to abort."""
     repos, other = world
     mine, _theirs = mine_and_theirs(repos, other)
-    write_hook(repos, repos.custom, hook, "#!/bin/sh\necho 'not now' >&2\nexit 1\n")
+    write_hook(
+        repos, repos.custom, hook,
+        f"#!/bin/sh\n[ -f '{LIBRARY}' ] && [ -f 3DModels/theirs.step ] && echo 'all files are here' >&2\necho 'not now' >&2\nexit 1\n",
+    )
     unrelated_work(repos)
-    before = state_of(repos)
-    outcome, runner = pull_with(repos)
-    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_UNDONE
+    before = snapshot(repos)
+    told = []
+    outcome, runner = pull_with(repos, on_apply=lambda: told.append(1))
+    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_FAILED_UNCHANGED
     assert any("not now" in line for line in outcome.output)
-    assert state_of(repos) == before and repos.git(repos.custom, "rev-parse", "HEAD").strip() == mine
-    assert repos.git(repos.custom, "ls-files", "-u").strip() == ""
-    # Git leaves the combine open when a script stops its commit ("Not committing merge"): the abort runs, once
-    assert [call[:2] for call in runner.calls if call[:2] == ["merge", "--abort"]] == [["merge", "--abort"]]
+    assert any("all files are here" in line for line in outcome.output)  # the script can look at the combined files
+    assert told == []  # not even the writing stage was reached
+    assert snapshot(repos) == before and repos.git(repos.custom, "rev-parse", "HEAD").strip() == mine
+    assert not any(call[:2] in (["merge", "--abort"], ["merge", "--ff-only"]) for call in runner.calls)
+    assert len(repos.git(repos.custom, "worktree", "list").splitlines()) == 1  # the folder is gone again
+
+
+def test_the_scripts_for_the_combining_commit_run_and_can_change_its_message(world):
+    repos, other = world
+    mine, theirs = mine_and_theirs(repos, other)
+    write_hook(repos, repos.custom, "commit-msg", "#!/bin/sh\necho 'Added by a script' >> \"$1\"\n")
+    outcome, _runner = pull_with(repos)
+    assert outcome.kind == gitsync.PULLED and parents_of(repos) == [mine, theirs]
+    body = repos.git(repos.custom, "log", "-1", "--format=%B")
+    assert body.startswith(f"Combine changes from {HOST}") and "Added by a script" in body
 
 
 def test_a_failed_move_forward_never_aborts_a_merge_that_is_not_there(world):
@@ -859,22 +871,177 @@ def test_a_failed_move_forward_never_aborts_a_merge_that_is_not_there(world):
     assert [call for call in runner.calls if call[:2] == ["merge", "--abort"]] == []
 
 
-def test_an_abort_that_fails_leaves_a_step_open_and_the_pull_says_so_instead_of_claiming_all_is_well(world):
+# -- only the spelling of a name changes, and a file becomes a folder or the reverse (WR-04) ---------------------------------
+
+
+def respelled(repos, other, *, content=None):
+    """Another computer gives a model another letter case; returns (old path, new path, new content)."""
+    old, new = "3DModels/lm324n.step", "3DModels/LM324N.step"
+    other.change({old: "model\n"}, message="A model")
+    assert run_pull(repos).kind == gitsync.PULLED
+    repos.git(other.folder, "mv", old, new)
+    if content is not None:
+        other.write(new, content)
+    other.commit("Another spelling")
+    other.push()
+    return old, new, (content or "model\n").encode("utf-8")
+
+
+def names_in(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
+@pytest.mark.parametrize("content", [None, "another model\n"], ids=["same content", "new content"])
+def test_a_rename_by_letter_case_only_is_taken_over_with_the_new_spelling(world, both, content):
     repos, other = world
-    mine, _theirs = mine_and_theirs(repos, other)
-    write_hook(repos, repos.custom, "pre-merge-commit", "#!/bin/sh\necho 'not now' >&2\nexit 1\n")
+    old, new, data = respelled(repos, other, content=content)
+    if both:
+        commit_file(repos, repos.custom, "3DModels/mine.step", b"m\n", "Mine")
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.PULLED and outcome.note == ""
+    assert "LM324N.step" in names_in(repos.custom / "3DModels") and "lm324n.step" not in names_in(repos.custom / "3DModels")
+    assert (repos.custom / new).read_bytes() == data
+    assert repos.git(repos.custom, "status", "--porcelain=v1", "--untracked-files=all").strip() == ""
+    assert run_pull(repos).kind == gitsync.NOTHING_TO_PULL
+
+
+@pytest.mark.parametrize("content", [None, "another model\n"], ids=["same content", "new content"])
+def test_the_undo_of_a_rename_by_letter_case_gives_the_old_spelling_back(world, content):
+    repos, other = world
+    old, _new, _data = respelled(repos, other, content=content)
+    other.change({LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; theirs\n"}, message="Library")
     unrelated_work(repos)
+    before = state_of(repos)
+    with open(repos.custom / LIBRARY, "rb"):  # Git cannot replace the library: it stops after it wrote the model
+        outcome = run_pull(repos)
+    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.files == (LIBRARY,)
+    assert state_of(repos) == before
+    assert "lm324n.step" in names_in(repos.custom / "3DModels")
+
+
+@pytest.mark.parametrize("moment", ["before the update", "after Git wrote it"])
+def test_a_save_of_the_respelled_file_is_kept(world, moment):
+    repos, other = world
+    old, new, _data = respelled(repos, other)
+    other.change({LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; theirs\n", "3DModels/extra.step": "e\n"},
+                 message="Library")
 
     def handler(tail, run):
-        if tail[:2] == ["merge", "--abort"]:
-            return subprocess.CompletedProcess(tail, 1, b"", b"error: injected\n")
-        return run()
+        if tail[0] != "merge":
+            return run()
+        if moment == "before the update":
+            (repos.custom / old).write_bytes(b"saved\n")
+            return run()
+        with open(repos.custom / LIBRARY, "rb"):
+            done = run()
+        (repos.custom / new).write_bytes(b"saved\n")
+        return done
 
     outcome, _runner = pull_with(repos, handler)
-    assert outcome.kind == gitsync.UPDATE_HALFWAY and outcome.text == gittexts.UPDATE_HALFWAY_OPEN
-    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == mine  # the user's commit is where it was
-    assert (repos.custom / "my_notes.txt").read_text(encoding="utf-8") == "untracked\n"
-    # the way out, with the user's own tool: finish the step Git left open; nothing of the user's is lost
-    repos.git(repos.custom, "merge", "--abort")
-    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == mine
-    assert (repos.custom / "Symbols/Atomic_Connector_Audio.kicad_sym").read_bytes().endswith(b"; my edit\n")
+    assert (repos.custom / new).read_bytes() == b"saved\n"
+    assert not outcome.ok and [name.casefold() for name in outcome.files] == [old.casefold()]
+    assert outcome.kind == (gitsync.UNCOMMITTED if moment == "before the update" else gitsync.UPDATE_FAILED)
+
+
+def test_an_edit_that_is_not_committed_still_stops_a_rename_by_letter_case(world):
+    repos, other = world
+    old, _new, _data = respelled(repos, other)
+    (repos.custom / old).write_bytes(b"my edit\n")
+    before = snapshot(repos)
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.UNCOMMITTED and outcome.files == (old,)
+    assert snapshot(repos) == before
+
+
+def test_a_folder_renamed_by_letter_case_only_is_taken_over(world):
+    repos, other = world
+    other.change({"3DModels/set/a.step": "a\n", "3DModels/set/b.step": "b\n"}, message="A set")
+    assert run_pull(repos).kind == gitsync.PULLED
+    repos.git(other.folder, "mv", "3DModels/set", "3DModels/between")
+    repos.git(other.folder, "mv", "3DModels/between", "3DModels/Set")
+    other.commit("Another spelling")
+    other.push()
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.PULLED and outcome.note == ""
+    assert "Set" in names_in(repos.custom / "3DModels") and names_in(repos.custom / "3DModels/Set") == ["a.step", "b.step"]
+    assert repos.git(repos.custom, "status", "--porcelain=v1", "--untracked-files=all").strip() == ""
+
+
+@pytest.mark.parametrize("stops", [False, True], ids=["finished", "undone"])
+@pytest.mark.parametrize("to_folder", [False, True], ids=["folder to file", "file to folder"])
+def test_a_file_that_becomes_a_folder_and_the_reverse(world, to_folder, stops):
+    repos, other = world
+    other.change({"3DModels/one": "a file\n", "3DModels/two/x.step": "x\n", "3DModels/two/y.step": "y\n"}, message="Both")
+    assert run_pull(repos).kind == gitsync.PULLED
+    files = {LIBRARY: (repos.custom / LIBRARY).read_bytes() + b"\n; theirs\n"}
+    if to_folder:
+        repos.git(other.folder, "rm", "-q", "3DModels/one")
+        files["3DModels/one/z.step"] = "z\n"
+    else:
+        repos.git(other.folder, "rm", "-q", "-r", "3DModels/two")
+        files["3DModels/two"] = "now a file\n"
+    other.change(files, message="Swap")
+    before = state_of(repos)
+    if stops:
+        with open(repos.custom / LIBRARY, "rb"):
+            outcome = run_pull(repos)
+        assert outcome.kind == gitsync.UPDATE_FAILED and outcome.files == (LIBRARY,), outcome.text
+        assert state_of(repos) == before
+        return
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.PULLED and outcome.note == ""
+    assert (repos.custom / "3DModels/one/z.step").is_file() if to_folder else (repos.custom / "3DModels/two").is_file()
+    assert repos.git(repos.custom, "status", "--porcelain=v1", "--untracked-files=all").strip() == ""
+
+
+def test_a_file_the_ignore_rules_hide_in_a_folder_that_becomes_a_file_stops_the_pull(world):
+    repos, other = world
+    other.change({"3DModels/two/x.step": "x\n"}, message="A folder")
+    assert run_pull(repos).kind == gitsync.PULLED
+    (repos.custom / "3DModels/two/mine.bak").write_bytes(b"mine\n")
+    repos.git(other.folder, "rm", "-q", "-r", "3DModels/two")
+    other.change({"3DModels/two": "now a file\n"}, message="A file")
+    before = snapshot(repos)
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.UNCOMMITTED and outcome.files == ("3DModels/two/mine.bak",)
+    assert snapshot(repos) == before
+
+
+# -- files Git LFS keeps elsewhere (WR-05) ------------------------------------------------------------------------------------
+
+POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 123456\n"
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["move forward", "combine"])
+@pytest.mark.parametrize("way", ["added", "changed", "deleted", "setting only"])
+def test_an_update_with_files_git_lfs_keeps_elsewhere_is_refused_before_the_first_write(world, way, both):
+    """No git-lfs program is needed here: Git would write the short text in place of the model either way."""
+    repos, other = world
+    model = "3DModels/big.step"
+    if way in ("changed", "deleted"):  # the model came before this computer used the app: its real content is on the disk
+        other.change({model: POINTER}, message="A model in LFS")
+        repos.git(repos.custom, "fetch", "origin")
+        repos.git(repos.custom, "merge", "--ff-only", "origin/main")
+    if way == "setting only":
+        git_attributes = Path(repos.git(repos.custom, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes").strip())
+        git_attributes.parent.mkdir(parents=True, exist_ok=True)
+        git_attributes.write_text("*.step filter=lfs\n", encoding="utf-8", newline="\n")
+        files, delete = {model: "not a pointer\n"}, []
+    else:
+        files = {} if way == "deleted" else {model: POINTER.replace("123456", "654321")}
+        delete = [model] if way == "deleted" else []
+    other.change({**files, "3DModels/plain.step": "plain\n"}, delete=delete, message="News")
+    if both:
+        commit_file(repos, repos.custom, "notes_of_mine.txt", b"m\n", "Mine")
+    before = snapshot(repos)
+    told = []
+    outcome = run_pull(repos, on_apply=lambda: told.append(1))
+    named = (model, "3DModels/plain.step") if way == "setting only" else (model,)
+    assert outcome.kind == gitsync.LFS_FILES and not outcome.ok and outcome.level == Severity.ERROR and outcome.files == named
+    assert outcome.text == (
+        "Nothing was changed. The update holds files that Git LFS (Git's storage for large files) keeps elsewhere, and this "
+        f"app cannot download them: {', '.join(named)}. "
+        "Pull with a Git tool outside this app (for example GitHub Desktop), then press Git > Check Remote."
+    )
+    assert told == [] and snapshot(repos) == before

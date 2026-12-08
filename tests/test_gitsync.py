@@ -5,8 +5,11 @@ a fake starter, and every refusal proves the starter was never called. The real 
 repositories is proven in tests/test_gitsync_git.py (slow).
 """
 
+import hashlib
+import os
 import stat
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -901,64 +904,116 @@ PULL_HEAD_LINE = f"{OTHER_SHA}\trefs/heads/main\n"
 MINE_SHA = "d" * 40  # the commit Custom is on when it has commits of its own
 COMBINED_SHA = "c" * 40  # the commit that combines both sides
 THIRD_SHA = "e" * 40  # a commit a Pull never makes
-DIFF_KEY = f"diff-tree -r --no-renames --name-status -z {SHA} {OTHER_SHA} --"
 MINE_KEY = f"diff-tree -r --no-renames --name-status -z {SHA} {MINE_SHA} --"
 STATUS_KEY = "status --porcelain=v1 -z --untracked-files=all --no-renames"
-MERGE_KEY = f"merge --ff-only {OTHER_SHA}"
+MERGE_KEY = f"merge --ff-only --no-overwrite-ignore {OTHER_SHA}"
 COMBINE_KEY = f"merge --no-ff --no-edit -X no-renames -m Combine changes from {HOST} {OTHER_SHA}"
+MOVE_TO_COMBINED_KEY = f"merge --ff-only --no-overwrite-ignore {COMBINED_SHA}"
 PATHS = "--pathspec-from-file=- --pathspec-file-nul"
-RESET_KEY = f"reset -q {SHA} {PATHS}"
-CHECKOUT_KEY = f"checkout {SHA} {PATHS}"
+
+
+def files_key(old, new):
+    return f"diff-tree -r --no-renames --raw --no-abbrev -z {old} {new} --"
+
+
+def blob_id(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d" % len(data) + bytes(1) + data).hexdigest()
 
 
 class Pulling(Local):
-    """The local reads of a healthy Custom that is behind the remote by `behind` commits; `merge` moves HEAD (or fails).
+    """The local reads of a healthy Custom that is behind the remote by `behind` commits, with real files in a scratch folder.
 
-    With ahead > 0 Custom is on MINE_SHA and the merge makes COMBINED_SHA. The first status answer is `status`; the ones
-    after the merge ran are `status_after` when it is given, and the ones after the checkout of the undo are `status`
-    again (the files are back). `update-ref` moves HEAD back to the commit it names.
+    changes is `letter, path, letter, path` (NUL-separated): each file holds `old <path>` before and `new <path>` in the update.
+    The one write into Custom is the move forward: it writes the files (unless writes is False) and then moves HEAD (unless
+    moves is False), and answers `merge`. With ahead > 0 Custom is on MINE_SHA and the combining commit COMBINED_SHA is made in
+    a folder outside Custom first. The first status answer is `status`, the ones after the write are `status_after`.
     """
 
     def __init__(self, *, ahead=0, behind=2, changes="M\0Symbols/A.kicad_sym\0A\0Symbols/B.kicad_sym\0", status="",
-                 merge=(0, ""), moves=True, status_after=None, mine="", identity=True, result=None, undo_status=None):
+                 merge=(0, ""), moves=True, writes=True, status_after=None, mine="", identity=True, result=None):
         super().__init__()
-        self.moves = moves
-        self.merged = False
-        self.status = status
-        self.status_after = status_after
-        self.undo_status = status if undo_status is None else undo_status
+        self.root = Path(tempfile.mkdtemp(prefix="pulling_", dir=os.environ.get("PYTEST_PULLING_DIR")))
+        self.custom = self.root / OWN_DIR
+        self.custom.mkdir()
+        self.moves, self.writes, self.merged = moves, writes, False
+        self.status_after = status if status_after is None else status_after
         self.before = MINE_SHA if ahead else SHA
-        self.result = result or (COMBINED_SHA if ahead else OTHER_SHA)
+        self.target = COMBINED_SHA if ahead else OTHER_SHA
+        self.result = result or self.target
+        fields = changes.split("\0")[:-1]
+        self.changed = list(zip(fields[::2], fields[1::2], strict=True))
+        raw = ""
+        for letter, path in self.changed:
+            old, new = b"old " + path.encode(), b"new " + path.encode()
+            sides = ["0" * 40 if letter == "A" else blob_id(old), "0" * 40 if letter == "D" else blob_id(new)]
+            raw += f":100644 100644 {sides[0]} {sides[1]} {letter}\0{path}\0"
+            self.set(f"cat-file --filters {self.before}:{path}", 0 if letter != "A" else 128, old.decode())
+            if letter != "A":
+                self.put(path, old)
+        for base in {SHA, self.before}:
+            for tip in {OTHER_SHA, self.target}:
+                self.set(files_key(base, tip), 0, raw)
+        self.set("check-attr -z --stdin filter", 0, "")
+        self.set("cat-file --batch-check=%(objectname) %(objectsize) --buffer", 0, "")
+        listed = [(path, blob_id(b"old " + path.encode())) for letter, path in self.changed if letter != "A"]
+        self.set("ls-files -s -z", 0, "".join(f"100644 {sha} 0\t{path}\0" for path, sha in listed))
         self.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 0, OTHER_SHA + "\n")
         self.set("rev-parse -q --verify HEAD", 0, self.before + "\n")
+        self.set("rev-parse -q --verify refs/remotes/origin/main", 0, OTHER_SHA + "\n")
         self.set(f"merge-base HEAD {OTHER_SHA}", 0, SHA + "\n")
         self.set(f"rev-list --left-right --count HEAD...{OTHER_SHA} --", 0, f"{ahead}\t{behind}\n")
-        self.set(DIFF_KEY, 0, changes)
         self.set(MINE_KEY, 0, mine)
         self.set(STATUS_KEY, 0, status)
-        self.set("ls-files -u -z", 0, "")
-        self.set(COMBINE_KEY if ahead else MERGE_KEY, *merge)
-        self.set(f"rev-list --parents -n 1 {COMBINED_SHA}", 0, f"{COMBINED_SHA} {MINE_SHA} {OTHER_SHA}\n")
-        for key in (f"update-ref refs/heads/main {self.before} {self.result}", f"reset -q {self.before} {PATHS}",
-                    f"checkout {self.before} {PATHS}"):
-            self.set(key, 0, "")  # the steps of the undo work, unless a test says otherwise
+        self.set(MERGE_KEY, *merge)
+        self.set(MOVE_TO_COMBINED_KEY, *merge)
         if identity:
             self.set("var GIT_AUTHOR_IDENT", 0, "A <a@example.invalid> 1 +0000\n")
             self.set("var GIT_COMMITTER_IDENT", 0, "A <a@example.invalid> 1 +0000\n")
+        # the folder outside Custom where the combining commit is made
+        self.aside_calls: list[str] = []
+        self.aside = {
+            f"read-tree {MINE_SHA}": (0, ""), "checkout-index --all --quiet": (0, ""), COMBINE_KEY: (0, ""),
+            "rev-parse -q --verify HEAD": (0, COMBINED_SHA + "\n"),
+            f"rev-list --parents -n 1 {COMBINED_SHA}": (0, f"{COMBINED_SHA} {MINE_SHA} {OTHER_SHA}\n"),
+        }
+
+    def put(self, path: str, data: bytes) -> None:
+        (self.custom / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.custom / path).write_bytes(data)
+
+    def content(self, path: str) -> bytes | None:
+        target = self.custom / path
+        return target.read_bytes() if target.is_file() else None
 
     def __call__(self, argv, **kwargs):
-        key = " ".join(argv[argv.index("-C") + 2:])
-        if key in (MERGE_KEY, COMBINE_KEY):
+        position = argv.index("-C")
+        key = " ".join(argv[position + 2:])
+        if Path(argv[position + 1]) != self.custom:
+            self.aside_calls.append(key)
+            code, text = self.aside.get(key, (1, ""))
+            return SimpleNamespace(returncode=code, stdout=text.encode("utf-8"), stderr=b"a script said no\n" if code else b"")
+        if key.startswith("worktree "):
+            self.set(key, 0, "")
+        if key in (MERGE_KEY, MOVE_TO_COMBINED_KEY):
             self.merged = True
+            if self.writes:
+                for letter, path in self.changed:  # as Git does: first what goes, then what comes
+                    if letter == "D":
+                        (self.custom / path).unlink()
+                for letter, path in self.changed:
+                    if letter != "D":
+                        self.put(path, b"new " + path.encode())
             if self.moves:
                 self.set("rev-parse -q --verify HEAD", 0, self.result + "\n")
-        elif key == STATUS_KEY and self.merged and self.status_after is not None:
             self.set(STATUS_KEY, 0, self.status_after)
-        elif key.startswith("update-ref refs/heads/main "):
-            self.set("rev-parse -q --verify HEAD", 0, key.split()[2] + "\n")
-        elif key == CHECKOUT_KEY or key.startswith("checkout "):
-            self.status_after = self.undo_status
+            if self.moves and self.before == MINE_SHA:
+                self.set(f"rev-list --left-right --count HEAD...{OTHER_SHA} --", 0, "2\t0\n")
         return super().__call__(argv, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _scratch_for_pulling(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_PULLING_DIR", str(tmp_path))
 
 
 def pulling(local=None, *, listing=None, **kwargs):
@@ -972,13 +1027,21 @@ def run_pull(local=None, **kwargs):
     on_apply = kwargs.pop("on_apply", None)
     on_step = kwargs.pop("on_step", None)
     git, starter, local = pulling(local, **kwargs)
-    return gitsync.pull(ROOT, git=git, stop=stop, on_apply=on_apply, on_step=on_step), starter, local
+    return gitsync.pull(local.root, git=git, stop=stop, on_apply=on_apply, on_step=on_step), starter, local
 
 
-def test_the_apply_list_is_exactly_merge_checkout_update_ref_and_reset_and_anything_else_raises_before_a_start():
-    assert gitsync.APPLY_SUBCOMMANDS == {"merge", "checkout", "update-ref", "reset"}
+def written_calls(local):
+    """Every call that changed something in Custom, in order."""
+    return [call for call in local.calls if call.startswith(("merge --", "update-ref", "reset", "checkout", "worktree"))]
+
+
+def test_the_apply_lists_are_exact_and_anything_else_raises_before_a_start():
+    assert gitsync.APPLY_SUBCOMMANDS == {"merge", "reset", "update-ref", "read-tree", "worktree"}
+    assert gitsync.ASIDE_SUBCOMMANDS == {"read-tree", "checkout-index", "merge"}
+    assert gitsync.OWN_INDEX_SUBCOMMANDS == {"read-tree", "update-index", "write-tree"}
     local = Local()
-    for sub in ("pull", "clean", "stash", "rebase", "commit", "fetch", "push", "add", "branch", "restore", "rm", ""):
+    for sub in ("pull", "clean", "stash", "rebase", "commit", "fetch", "push", "add", "branch", "restore", "rm", "checkout",
+                "checkout-index", "update-index", "write-tree", ""):
         with pytest.raises(ValueError):
             gitsync._apply(sync_git(Recorder(), local), sub, [], repo=ROOT)
     assert local.calls == []
@@ -991,25 +1054,89 @@ def test_the_apply_list_is_exactly_merge_checkout_update_ref_and_reset_and_anyth
     ("reset", ["--hard", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),  # never throws other changes away
     ("reset", ["--merge", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),
     ("reset", ["-q", "HEAD", *gitsync._PATHS_FROM_STDIN], ["a"]),  # a full id only, never HEAD
-    ("checkout", [OTHER_SHA, "--", "a"], ["a"]),
-    ("checkout", ["HEAD", *gitsync._PATHS_FROM_STDIN], ["a"]),
-    ("checkout", [OTHER_SHA, *gitsync._PATHS_FROM_STDIN], []),
-    ("checkout", ["-f", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),
+    ("checkout", [OTHER_SHA, *gitsync._PATHS_FROM_STDIN], ["a"]),  # writes over whatever a file holds: no form at all
+    ("update-ref", ["refs/heads/main", OTHER_SHA, SHA], []),  # never a branch of the user
+    ("update-ref", ["refs/heads/main", OTHER_SHA], []),
     ("update-ref", ["-d", "refs/heads/main"], []),
-    ("update-ref", ["refs/heads/main", OTHER_SHA], []),  # without the commit it must still be at
-    ("update-ref", ["HEAD", OTHER_SHA, SHA], []),  # a branch only
-    ("update-ref", ["refs/tags/x", OTHER_SHA, SHA], []),
+    ("update-ref", ["HEAD", OTHER_SHA], []),
+    ("update-ref", ["refs/tags/x", OTHER_SHA], []),
+    ("update-ref", ["refs/remotes/other/main", OTHER_SHA], []),  # another remote is not the app's
+    ("update-ref", ["refs/remotes/origin/../../heads/main", OTHER_SHA], []),
+    ("update-ref", ["refs/remotes/origin/main", "main"], []),
     ("merge", ["--squash", OTHER_SHA], []),
-    ("merge", ["--ff-only", "main"], []),  # a full id only
-    ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "-bad", OTHER_SHA], []),
-    ("merge", ["--no-ff", "-m", "x", OTHER_SHA], []),
-    ("merge", ["--abort", "--force"], []),
+    ("merge", ["--ff-only", OTHER_SHA], []),  # it would overwrite a file the ignore rules hide
+    ("merge", ["--ff-only", "--no-overwrite-ignore", "main"], []),  # a full id only
+    ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "x", OTHER_SHA], []),  # never a combine in Custom itself
+    ("merge", ["--abort"], []),  # nor the step that would take one back
+    ("worktree", ["add", "--detach", str(ROOT.resolve()), OTHER_SHA], []),  # it would write every file
+    ("worktree", ["add", "--detach", "--no-checkout", "folder", OTHER_SHA], []),
+    ("worktree", ["add", "--detach", "--no-checkout", str(ROOT.resolve()), "main"], []),
+    ("worktree", ["prune"], []),
+    ("read-tree", [OTHER_SHA], []),  # Git's list without the files
+    ("read-tree", ["--reset", "-u", OTHER_SHA], []),  # writes over whatever a file holds
+    ("read-tree", ["-m", "-u", "HEAD", OTHER_SHA], []),
+    ("read-tree", ["-m", "-u", OTHER_SHA], []),
 ])
 def test_only_the_forms_a_pull_uses_are_started(sub, args, paths):
     local = Local()
     with pytest.raises(ValueError):
         gitsync._apply(sync_git(Recorder(), local), sub, args, repo=ROOT, paths=paths)
     assert local.calls == []
+
+
+@pytest.mark.parametrize("sub, args, folder", [
+    ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "-bad", OTHER_SHA], "aside"),
+    ("merge", ["--no-ff", "-m", "x", OTHER_SHA], "aside"),
+    ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "x", OTHER_SHA], OWN_DIR),  # in Custom itself
+    ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "x", OTHER_SHA], f"{OWN_DIR}/inside"),
+    ("read-tree", ["-u", OTHER_SHA], "aside"),
+    ("read-tree", ["--reset", OTHER_SHA], "aside"),
+    ("checkout-index", ["--all", "--force"], "aside"),
+    ("reset", ["-q", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], "aside"),
+])
+def test_only_the_forms_a_combine_uses_are_started_and_never_in_custom(sub, args, folder):
+    local = Local()
+    with pytest.raises(ValueError):
+        gitsync._aside(sync_git(Recorder(), local), sub, args, folder=ROOT / folder, custom=ROOT / OWN_DIR)
+    assert local.calls == []
+
+
+@pytest.mark.parametrize("sub, args, data, index", [
+    ("read-tree", ["-u", OTHER_SHA], None, "own/index"),
+    ("update-index", ["-z", "--index-info"], None, "own/index"),  # nothing to add
+    ("update-index", ["--refresh"], b"x", "own/index"),
+    ("write-tree", ["--missing-ok"], None, "own/index"),
+    ("commit", [], None, "own/index"),
+    ("write-tree", [], None, f"{OWN_DIR}/.git/index"),  # the list of Custom itself
+])
+def test_a_list_of_files_of_its_own_is_never_the_one_of_custom(sub, args, data, index):
+    local = Local()
+    with pytest.raises(ValueError):
+        gitsync._own_index(sync_git(Recorder(), local), sub, args, ROOT / OWN_DIR, ROOT / index, data)
+    assert local.calls == []
+
+
+def test_the_new_files_are_written_in_a_step_of_their_own_before_a_file_is_replaced():
+    words = ["M", "Symbols/A.kicad_sym", "A", "3DModels/new.step", "A", "3DModels/hidden.bak", "D", "3DModels/x", "A", "3DModels/x/y.step"]
+    changes = "".join(word + chr(0) for word in words)
+    local = Pulling(changes=changes)
+    tree = "f" * 40
+    local.set("check-ignore --no-index -z --stdin", 0, "3DModels/hidden.bak" + chr(0))
+    for key, text in ((f"read-tree {SHA}", ""), ("update-index -z --index-info", ""), ("write-tree", tree + "\n"),
+                      (f"read-tree -m -u {SHA} {tree}", "")):
+        local.set(key, 0, text)
+    outcome, _starter, local = run_pull(local)
+    assert outcome.kind == gitsync.PULLED
+    # the ignored file and the one whose folder name is still a file are left to the move forward
+    new = blob_id(b"new 3DModels/new.step")
+    assert local.stdin["update-index -z --index-info"] == [f"100644 {new}\t3DModels/new.step".encode() + bytes(1)]
+    assert local.calls.index(f"read-tree -m -u {SHA} {tree}") + 1 == local.calls.index(MERGE_KEY)
+
+
+@pytest.mark.parametrize("changes", ["A\0a.step\0A\0b.step\0", "M\0a.step\0D\0b.step\0"], ids=["only new", "none new"])
+def test_there_is_no_such_step_when_there_is_nothing_to_protect_or_nothing_to_add(changes):
+    outcome, _starter, local = run_pull(changes=changes)
+    assert outcome.kind == gitsync.PULLED and not [call for call in local.calls if "read-tree" in call or "check-ignore" in call]
 
 
 def test_the_forms_a_pull_uses_are_accepted_and_paths_go_to_git_on_stdin_nul_separated():
@@ -1020,25 +1147,30 @@ def test_the_forms_a_pull_uses_are_accepted_and_paths_go_to_git_on_stdin_nul_sep
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     git = sync_git(Recorder(), runner)
-    combine = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "Combine changes from github.com", OTHER_SHA]
+    folder = str(ROOT.resolve())
     for sub, args, paths in (
-        ("merge", ["--ff-only", OTHER_SHA], ()), ("merge", combine, ()), ("merge", ["--abort"], ()),
-        ("update-ref", ["refs/heads/main", SHA, OTHER_SHA], ()),
-        ("reset", ["-q", SHA, *gitsync._PATHS_FROM_STDIN], ["Symbols/a b.kicad_sym", "x/\u00e9.step"]),
-        ("checkout", [SHA, *gitsync._PATHS_FROM_STDIN], ["3DModels/one.step"]),
+        ("merge", ["--ff-only", "--no-overwrite-ignore", OTHER_SHA], ()),
+        ("update-ref", ["refs/remotes/origin/main", SHA], ()), ("update-ref", ["-d", "refs/remotes/origin/a/b"], ()),
+        ("worktree", ["add", "--detach", "--no-checkout", folder, SHA], ()), ("worktree", ["remove", "--force", folder], ()),
+        ("read-tree", ["-m", "-u", SHA, OTHER_SHA], ()),
+        ("reset", ["-q", SHA, *gitsync._PATHS_FROM_STDIN], ["Symbols/a b.kicad_sym", "x/é.step"]),
     ):
         assert isinstance(gitsync._apply(git, sub, args, repo=ROOT, paths=paths), gitsync.gitops.GitRun)
-    assert seen[4][1] == "Symbols/a b.kicad_sym\0x/\u00e9.step\0".encode("utf-8")
-    assert seen[5][1] == b"3DModels/one.step\0"
-    assert all(kwargs_input is None for _argv, kwargs_input in seen[:4])
+    assert seen[6][1] == b"Symbols/a b.kicad_sym" + bytes(1) + "x/é.step".encode("utf-8") + bytes(1)
+    assert all(kwargs_input is None for _argv, kwargs_input in seen[:6])
+    combine = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", "Combine changes from github.com", OTHER_SHA]
+    for sub, args in (("read-tree", [SHA]), ("checkout-index", ["--all", "--quiet"]), ("merge", combine)):
+        assert isinstance(
+            gitsync._aside(git, sub, args, folder=ROOT / "aside", custom=ROOT / OWN_DIR), gitsync.gitops.GitRun
+        )
 
 
 def test_the_move_forward_is_one_merge_of_the_full_id_with_the_apply_policy():
-    argv = gitsync._apply_argv(sync_git(), "merge", ["--ff-only", OTHER_SHA], ROOT)
+    argv = gitsync._apply_argv(sync_git(), "merge", ["--ff-only", "--no-overwrite-ignore", OTHER_SHA], ROOT)
     assert argv == [
         "git-under-test", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
         "-c", "core.quotepath=false", "-c", "merge.autoStash=false", "-c", "merge.directoryRenames=false", "-C", str(ROOT),
-        "merge", "--ff-only", OTHER_SHA,
+        "merge", "--ff-only", "--no-overwrite-ignore", OTHER_SHA,
     ]
     assert not [word for word in argv if "network" in word or word.startswith(("protocol.", "credential."))]
 
@@ -1052,8 +1184,12 @@ def test_a_pull_moves_forward_with_one_merge_call_and_tells_the_window_right_bef
     assert outcome.files == ("Symbols/A.kicad_sym", "Symbols/B.kicad_sym")
     assert (outcome.ahead, outcome.behind, outcome.tip, outcome.host, outcome.branch) == (0, 0, OTHER_SHA, HOST, "main")
     assert outcome.note == "" and outcome.output == ()
-    assert local.calls.count(MERGE_KEY) == 1
+    assert written_calls(local) == [MERGE_KEY]
     assert len(told) == 1 and MERGE_KEY not in told[0]  # told before the first write
+    # the files are looked at once more after that, directly before the write
+    between = local.calls[len(told[0]):local.calls.index(MERGE_KEY)]
+    assert between[:3] == ["symbolic-ref -q --short HEAD", "rev-parse -q --verify HEAD", STATUS_KEY]
+    assert between[3:] == ["check-ignore --no-index -z --stdin", f"read-tree {SHA}"]  # the new files first (this fake has no tree)
     subs = [call["argv"][call["argv"].index("-C") + 2] for call in starter.calls]
     assert subs == ["ls-remote"]  # the remote's newest commit was known: no fetch, and no network call for the update
 
@@ -1063,7 +1199,7 @@ def test_the_remotes_newest_commit_is_fetched_when_it_is_not_known_here():
     local.set(f"rev-parse -q --verify {OTHER_SHA}^{{commit}}", 1, "")  # not known here, and still not after the fetch
     git, starter, local = pulling(local)
     starter.answers = [out(0, PULL_HEAD_LINE), out(0)]
-    outcome = gitsync.pull(ROOT, git=git)
+    outcome = gitsync.pull(local.root, git=git)
     subs = [call["argv"][call["argv"].index("-C") + 2] for call in starter.calls]
     assert subs == ["ls-remote", "fetch"]
     assert outcome.kind == gittexts.OTHER_FAILURE and not outcome.ok  # the commit never arrived
@@ -1087,15 +1223,41 @@ def test_a_remote_without_this_branch_or_an_empty_remote_has_nothing_to_pull():
     assert MERGE_KEY not in local.calls
 
 
-def test_both_sides_with_news_in_different_files_are_combined_with_one_call_and_the_counts_follow():
-    outcome, _starter, local = run_pull(ahead=1, behind=2, mine="M\0Symbols/Mine.kicad_sym\0")
+def test_both_sides_with_news_in_different_files_are_combined_outside_custom_and_the_counts_follow():
+    steps = []
+    outcome, _starter, local = run_pull(ahead=1, behind=2, mine="M\0Symbols/Mine.kicad_sym\0", on_step=steps.append)
     assert outcome.kind == gitsync.PULLED and outcome.level == Severity.SUCCESS
     assert outcome.text == (
         f"Pulled 2 commits from {HOST} and combined them with your 1 commit (one new commit). "
         "2 files changed in Custom. Use Git > Push to send yours."
     )
-    assert local.calls.count(COMBINE_KEY) == 1 and MERGE_KEY not in local.calls
+    assert [call for call in local.aside_calls if call.startswith("merge ")] == [COMBINE_KEY]
+    added, removed, moved = [call for call in written_calls(local)]
+    assert added.startswith("worktree add --detach --no-checkout ") and added.endswith(f" {MINE_SHA}")
+    assert removed.startswith("worktree remove --force ")  # before the write into Custom, which is the same as for a plain move
+    assert moved == MOVE_TO_COMBINED_KEY
     assert (outcome.ahead, outcome.behind, outcome.tip) == (2, 0, OTHER_SHA)  # the combining commit is ahead of the remote
+    assert steps == [f"Contacting {HOST}...", "Combining the changes of both sides...", "Updating the files of Custom..."]
+
+
+@pytest.mark.parametrize("way", ["refused", "other parents", "no folder"])
+def test_a_combining_commit_that_could_not_be_made_writes_nothing_into_custom(way):
+    local = Pulling(ahead=1, behind=2, mine="M\0Symbols/Mine.kicad_sym\0")
+    if way == "refused":
+        local.aside[COMBINE_KEY] = (1, "")
+        local.aside["rev-parse -q --verify HEAD"] = (0, MINE_SHA + "\n")
+        local.aside[f"rev-list --parents -n 1 {MINE_SHA}"] = (0, f"{MINE_SHA} {SHA}\n")
+    elif way == "other parents":
+        local.aside[f"rev-list --parents -n 1 {COMBINED_SHA}"] = (0, f"{COMBINED_SHA} {SHA} {OTHER_SHA}\n")
+    else:
+        local.aside[f"read-tree {MINE_SHA}"] = (128, "")
+    told = []
+    outcome, _starter, local = run_pull(local, on_apply=lambda: told.append(1))
+    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_FAILED_UNCHANGED
+    assert told == [] and not [call for call in local.calls if call.startswith("merge --")]
+    assert local.content("Symbols/A.kicad_sym") == b"old Symbols/A.kicad_sym"
+    if way == "refused":
+        assert "a script said no" in outcome.output
 
 
 def test_the_same_file_changed_on_both_sides_is_refused_with_its_name_and_starts_no_merge():
@@ -1107,7 +1269,7 @@ def test_the_same_file_changed_on_both_sides_is_refused_with_its_name_and_starts
     assert outcome.files == ("Symbols/A.kicad_sym",)
     assert outcome.text == gittexts.pull_same_file(HOST, ["Symbols/A.kicad_sym"])
     assert (outcome.ahead, outcome.behind, outcome.tip) == (1, 2, OTHER_SHA)
-    assert told == [] and COMBINE_KEY not in local.calls and MERGE_KEY not in local.calls
+    assert told == [] and written_calls(local) == [] and local.aside_calls == []
 
 
 def test_a_combine_without_a_name_and_email_is_refused_before_anything_is_written():
@@ -1118,7 +1280,7 @@ def test_a_combine_without_a_name_and_email_is_refused_before_anything_is_writte
     assert outcome.kind == gitsync.NO_IDENTITY and not outcome.ok
     assert outcome.text.startswith("Nothing was changed. Git does not know your name and email")
     assert "Git > Git Name and Email..." in outcome.text
-    assert told == [] and COMBINE_KEY not in local.calls
+    assert told == [] and written_calls(local) == [] and local.aside_calls == []
 
 
 def test_a_move_forward_does_not_ask_for_a_name_and_email():
@@ -1132,7 +1294,7 @@ def test_a_file_marked_for_a_commit_stops_a_combine_but_not_a_move_forward():
     outcome, _starter, local = run_pull(ahead=1, behind=2, mine="M\0Symbols/Mine.kicad_sym\0", status=status)
     assert outcome.kind == gitsync.UNCOMMITTED and outcome.files == ("Symbols/Other.kicad_sym",)
     assert outcome.text.startswith("Nothing was changed. These files are waiting for a commit")
-    assert COMBINE_KEY not in local.calls
+    assert written_calls(local) == [] and local.aside_calls == []
     outcome, _starter, _local = run_pull(status=status)
     assert outcome.kind == gitsync.PULLED
 
@@ -1213,77 +1375,68 @@ def test_a_move_that_ended_at_the_wanted_commit_is_a_success_with_a_warning_when
         "The update is complete, but Git did not end normally afterwards. Press Show to see what it said."
     )
     assert outcome.text == "Pulled 2 commits from github.com. 2 files changed in Custom."
-    assert not [call for call in local.calls if call.startswith(("update-ref", "reset", "checkout"))]  # nothing is undone
+    assert written_calls(local) == [MERGE_KEY]  # nothing is undone
 
 
 def test_a_failed_update_that_changed_nothing_says_so_and_undoes_nothing():
-    local = Pulling(merge=(1, ""), moves=False)
-    outcome, _starter, local = run_pull(local)
+    outcome, _starter, local = run_pull(Pulling(merge=(1, ""), moves=False, writes=False))
     assert outcome.kind == gitsync.UPDATE_FAILED and not outcome.ok and outcome.level == Severity.ERROR
     assert outcome.text == gittexts.PULL_FAILED_UNCHANGED
-    assert not [call for call in local.calls if call.startswith(("update-ref", "reset", "checkout"))]
+    assert written_calls(local) == [MERGE_KEY]
 
 
 def test_another_program_using_custom_is_reported_when_nothing_was_written():
-    local = Pulling(merge=(128, ""), moves=False)
+    local = Pulling(merge=(128, ""), moves=False, writes=False)
     local.errors[MERGE_KEY] = b"fatal: Unable to create '/x/index.lock': File exists.\n"
     outcome, _starter, _local = run_pull(local)
     assert outcome.kind == gitsync.UPDATE_FAILED
     assert outcome.text == "Another program is using Custom right now. Nothing was changed. Close it (or wait a moment), then try again."
 
 
-def test_a_failed_update_after_the_branch_moved_is_undone_to_the_recorded_commit_in_this_order():
-    local = Pulling(merge=(1, "error"), status_after=" M Symbols/A.kicad_sym\0", status="")
+@pytest.mark.parametrize("ahead", [0, 1], ids=["move forward", "combine"])
+def test_an_update_that_stopped_halfway_is_undone_file_by_file_to_the_recorded_commit(ahead):
+    """Changed in 22-28: the app writes each file back itself, after a look at it; no checkout, no moved branch, no abort."""
+    changes = "M\0Symbols/A.kicad_sym\0A\0Symbols/B.kicad_sym\0D\0Symbols/C.kicad_sym\0"
+    local = Pulling(ahead=ahead, behind=2, changes=changes, mine="M\0Symbols/Mine.kicad_sym\0" if ahead else "", merge=(1, "x"), moves=False)
     outcome, _starter, local = run_pull(local)
     assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_UNDONE
-    undo = [call for call in local.calls if call.startswith(("update-ref", "reset", "checkout", "merge --abort"))]
-    assert undo == [f"update-ref refs/heads/main {SHA} {OTHER_SHA}", RESET_KEY, CHECKOUT_KEY]
-    assert local.stdin[RESET_KEY] == [b"Symbols/B.kicad_sym\0"]  # the path the update added
-    assert local.stdin[CHECKOUT_KEY] == [b"Symbols/A.kicad_sym\0"]  # the path the commit recorded before holds
-    assert not any("--hard" in call or "clean" in call or "stash" in call for call in local.calls)
+    assert local.content("Symbols/A.kicad_sym") == b"old Symbols/A.kicad_sym"
+    assert local.content("Symbols/B.kicad_sym") is None
+    assert local.content("Symbols/C.kicad_sym") == b"old Symbols/C.kicad_sym"
+    assert f"cat-file --filters {local.before}:Symbols/A.kicad_sym" in local.calls  # the recorded commit, never HEAD
+    assert [call for call in written_calls(local) if not call.startswith("worktree")] == [MOVE_TO_COMBINED_KEY if ahead else MERGE_KEY]
+    assert (outcome.ahead, outcome.behind) == (ahead, 2)  # what Custom and the remote hold is still as the check found it
 
 
-def test_the_undo_of_a_combine_goes_back_to_the_commit_recorded_before_not_to_head():
-    changes = "M\0Symbols/A.kicad_sym\0"
-    local = Pulling(ahead=1, behind=2, changes=changes, mine="M\0Symbols/Mine.kicad_sym\0", merge=(1, "x"),
-                    status_after=" M Symbols/A.kicad_sym\0")
+def test_git_s_list_of_files_goes_back_only_where_it_holds_the_update(monkeypatch):
+    monkeypatch.setattr(gitsync.time, "sleep", lambda seconds: None)
+    local = Pulling(merge=(1, "x"), moves=False)
+    reset = f"reset -q {SHA} {PATHS}"
+    new = {path: blob_id(b"new " + path.encode()) for _letter, path in local.changed}
+    local.set("ls-files -s -z", 0, "".join(f"100644 {sha} 0\t{path}\0" for path, sha in new.items()))
+    local.set(reset, 0, "")
     outcome, _starter, local = run_pull(local)
-    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.text == gittexts.PULL_UNDONE
-    assert f"update-ref refs/heads/main {MINE_SHA} {COMBINED_SHA}" in local.calls
-    assert f"checkout {MINE_SHA} {PATHS}" in local.calls
-    assert not [call for call in local.calls if call.startswith("reset")]  # nothing was added
-    assert (outcome.ahead, outcome.behind) == (1, 2)  # what Custom and the remote hold is still as the check found it
+    assert set(local.stdin[reset]) == {b"Symbols/A.kicad_sym" + bytes(1) + b"Symbols/B.kicad_sym" + bytes(1)}
+    assert len(local.stdin[reset]) == 4  # another Git program may hold the list for a moment
+    # the stand-in never changes the list, so the answer must not claim that all is as it was
+    assert outcome.kind == gitsync.UPDATE_HALFWAY and outcome.files == ("Symbols/A.kicad_sym", "Symbols/B.kicad_sym")
 
 
-def test_the_branch_is_moved_back_only_from_a_commit_this_pull_made():
-    # another program moved the branch to a commit of its own while the update ran: the app never moves it
-    local = Pulling(merge=(1, "x"), result=THIRD_SHA, status_after=" M Symbols/A.kicad_sym\0")
+def test_no_file_is_touched_when_another_program_moved_custom_while_the_update_ran():
+    local = Pulling(merge=(1, "x"), result=THIRD_SHA)
     outcome, _starter, local = run_pull(local)
-    assert outcome.kind == gitsync.UPDATE_HALFWAY and outcome.text == gittexts.UPDATE_HALFWAY_BRANCH
-    assert not [call for call in local.calls if call.startswith("update-ref")]
-
-
-def test_the_merge_is_aborted_only_when_one_is_in_progress(monkeypatch):
-    local = Pulling(ahead=1, behind=2, mine="M\0Symbols/Mine.kicad_sym\0", merge=(1, "hook said no"), moves=False,
-                    status_after=" M Symbols/A.kicad_sym\0")
-    local.set("merge --abort", 0, "")
-    state = {"busy": False}
-    real = gitsync.gitops.busy_operation
-
-    def busy(ctx, repo):
-        return "a merge" if state["busy"] and local.merged and "merge --abort" not in local.calls else real(ctx, repo)
-
-    monkeypatch.setattr(gitsync.gitops, "busy_operation", busy)
-    state["busy"] = True
-    outcome, _starter, local = run_pull(local)
-    assert local.calls.count("merge --abort") == 1
-    assert outcome.kind == gitsync.UPDATE_FAILED
-    outcome, _starter, local = run_pull(merge=(1, "x"), moves=False, status_after=" M Symbols/A.kicad_sym\0")
-    assert "merge --abort" not in local.calls  # no merge was in progress
+    assert outcome.kind == gitsync.UPDATE_HALFWAY and outcome.text == (
+        "The update did not finish, and another program moved Custom to another commit or branch meanwhile, so the app left all "
+        "files as they are. Close any other Git program that uses Custom, "
+        "then look at Git > Commit Changes... and Git > History... before you go on."
+    )
+    assert written_calls(local) == [MERGE_KEY]
+    assert local.content("Symbols/A.kicad_sym") == b"new Symbols/A.kicad_sym"
 
 
 def test_a_file_that_cannot_be_put_back_is_named_and_nothing_claims_all_is_well():
-    local = Pulling(merge=(1, "x"), status_after=" M Symbols/A.kicad_sym\0", undo_status=" M Symbols/A.kicad_sym\0")
+    local = Pulling(merge=(1, "x"), moves=False)
+    local.set(f"cat-file --filters {SHA}:Symbols/A.kicad_sym", 128, "")  # Git cannot give the old version
     outcome, _starter, local = run_pull(local)
     assert outcome.kind == gitsync.UPDATE_HALFWAY and not outcome.ok and outcome.level == Severity.ERROR
     assert outcome.files == ("Symbols/A.kicad_sym",)
@@ -1295,7 +1448,7 @@ def test_a_file_that_cannot_be_put_back_is_named_and_nothing_claims_all_is_well(
 
 
 def test_a_file_that_could_not_be_replaced_is_named_in_the_undone_sentence():
-    local = Pulling(merge=(1, ""), status_after="?? Symbols/B.kicad_sym\0", moves=False)
+    local = Pulling(merge=(1, ""), moves=False)
     local.errors[MERGE_KEY] = b"error: unable to unlink old 'Symbols/A.kicad_sym': Invalid argument\n"
     outcome, _starter, _local = run_pull(local)
     assert outcome.kind == gitsync.UPDATE_FAILED
@@ -1326,7 +1479,7 @@ def test_the_pull_sentences_name_the_host_what_changed_and_what_to_do_next():
 
 
 def test_the_gittexts_of_the_interim_versions_are_gone():
-    for name in ("pull_both_sides", "PULL_FAILED_CHANGED"):
+    for name in ("pull_both_sides", "PULL_FAILED_CHANGED", "UPDATE_HALFWAY_BRANCH", "UPDATE_HALFWAY_OPEN"):
         assert not hasattr(gittexts, name)
     assert not hasattr(gitsync, "BOTH")
 

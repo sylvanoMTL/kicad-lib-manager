@@ -28,7 +28,7 @@ def _err(code: str, text: str) -> Issue:
     return Issue(Severity.ERROR, code, text)
 
 
-def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None, removed=()) -> InstallResult:
+def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None, removed=(), kept=()) -> InstallResult:
     return InstallResult(
         ok=ok,
         library=plan.library,
@@ -39,6 +39,7 @@ def _result(plan: InstallPlan, ok: bool, issues, touched=(), backup_dir=None, re
         vendor=plan.vendor,
         source=plan.source,
         removed=tuple(removed),
+        kept=tuple(kept),
     )
 
 
@@ -72,19 +73,34 @@ class OpsResult:
     housekeeping: tuple[Issue, ...] = ()
     notes: tuple[Issue, ...] = ()
     warnings: tuple[Issue, ...] = ()
+    kept: tuple[Path, ...] = ()  # files another program changed meanwhile: the undo left them alone
 
 
 class _Undo(NamedTuple):
-    """How to reverse one step: restore is the on-disk spelling, written is what the install wrote."""
+    """How to reverse one step: restore is the on-disk spelling, written is what the install wrote.
+
+    digest is the SHA-256 of the bytes this step wrote, None when the step deleted the file: the undo touches the file
+    only while it is still in that state.
+    """
 
     kind: str  # "file" | "mkdir"
     restore: Path
     written: Path
     pre_image: bytes | None
+    digest: str | None = None
+
+
+ROLLBACK_FAILED = "install.rollback_failed"  # a file the undo could not put back
+KEPT_CHANGE = "install.kept_change"  # a file another program changed meanwhile: its content stays
 
 
 def _rollback_failed(text: str) -> Issue:
-    return _err("install.rollback_failed", text)
+    return _err(ROLLBACK_FAILED, text)
+
+
+def not_all_back(issues: Iterable[Issue]) -> bool:
+    """True when a failed change left a file other than it was before: one could not be put back, or another program changed it."""
+    return any(issue.code in (ROLLBACK_FAILED, KEPT_CHANGE) for issue in issues)
 
 
 @dataclass
@@ -97,30 +113,43 @@ class _Transaction:
     backup_dir: Path | None = None
     rolled_back: bool = False
     leftovers: list[Issue] = field(default_factory=list)
+    kept: list[Path] = field(default_factory=list)  # what the undo left alone: another program changed it meanwhile
     notes: list[Issue] = field(default_factory=list)
     progress: Callable | None = None
     # casefolded on-disk spelling -> sha256 the file must have right now, or None when it must not exist
     expected: dict[str, str | None] = field(default_factory=dict)
 
 
-def _drop_twin(step: _Undo) -> None:
-    """After a restore, remove the file written under another spelling when both spellings now coexist."""
+def _drop_twin(step: _Undo, digest: str | None = None) -> None:
+    """After a restore, remove the file written under another spelling when both spellings now coexist.
+
+    digest, when given, is what the install wrote there: a file with other content belongs to another program and stays.
+    """
     if step.written.name == step.restore.name:
         return
     names = os.listdir(step.written.parent)
     if step.written.name in names and step.restore.name in names:
+        if digest is not None and fsutil.file_state(step.written) != digest:
+            return
         step.written.unlink()
 
 
-def _rollback(undo: list[_Undo], backup_dir: Path | None) -> list[Issue]:
-    """Reverse the writes in reverse order; keep going past a failed step and report every leftover (INST-07)."""
+def _rollback(undo: list[_Undo], backup_dir: Path | None, kept: list[Path] | None = None) -> list[Issue]:
+    """Reverse the writes in reverse order; keep going past a failed step and report every leftover (INST-07).
+
+    A file is put back only while it holds exactly what this step wrote, or is missing because this step deleted it
+    (fsutil.put_back): another program may have saved it in between, and that save has no copy anywhere. Such a file stays, is
+    added to kept and is named with the backup folder that holds the old one.
+    """
     leftovers: list[Issue] = []
     where = f"; the original is in {backup_dir}" if backup_dir is not None else ""
-    # Several writes to one path restore once, from the earliest pre-image
+    # Several writes to one path restore once, from the earliest pre-image, when the file still is what the last one left
     first: dict[str, _Undo] = {}
+    last: dict[str, _Undo] = {}
     for step in undo:
         if step.kind == "file":
             first.setdefault(str(step.restore).casefold(), step)
+            last[str(step.restore).casefold()] = step
     for step in reversed(undo):
         if step.kind == "file" and first[str(step.restore).casefold()] is not step:
             continue
@@ -128,16 +157,25 @@ def _rollback(undo: list[_Undo], backup_dir: Path | None) -> list[Issue]:
         try:
             if step.kind == "mkdir":
                 step.written.rmdir()
-            elif step.pre_image is None:
-                step.written.unlink(missing_ok=True)
-            else:
-                problem = fsutil.atomic_write_bytes(step.restore, step.pre_image)
-                if problem is not None:
-                    leftovers.append(_rollback_failed(f"{step.restore} could not be restored ({problem.text}){where}"))
-                _drop_twin(step)
+                continue
+            digest = last[str(step.restore).casefold()].digest
+            target = step.written if step.pre_image is None else step.restore
+            problem = fsutil.put_back(target, step.pre_image, digest)
+            if problem is not None and problem.code == fsutil.CHANGED_MEANWHILE:
+                original = where if step.pre_image is not None else ""
+                leftovers.append(_err(KEPT_CHANGE, f"{problem.text}{original}"))
+                if kept is not None:
+                    kept.append(target)
+                continue
+            if problem is not None:
+                leftovers.append(_rollback_failed(f"{target} could not be {what} ({problem.text}){where}"))
+            if step.pre_image is not None:
+                _drop_twin(step, digest)
         except FileNotFoundError:
             continue
         except OSError as e:
+            if step.kind == "mkdir" and any(step.written in path.parents for path in kept or ()):
+                continue  # the new folder holds the version of another program, which is already named
             leftovers.append(_rollback_failed(f"{step.written} could not be {what} ({e.strerror or e}){where}"))
         except Exception as e:
             leftovers.append(_rollback_failed(f"{step.written} could not be {what} ({type(e).__name__}: {e}){where}"))
@@ -170,7 +208,7 @@ def _rollback_once(txn: _Transaction) -> list[Issue]:
     """Undo the transaction's writes at most once and return what could not be undone."""
     if not txn.rolled_back:
         txn.rolled_back = True
-        txn.leftovers = _rollback(txn.undo, txn.backup_dir)
+        txn.leftovers = _rollback(txn.undo, txn.backup_dir, txn.kept)
     return txn.leftovers
 
 
@@ -457,7 +495,7 @@ def _transaction(plan: InstallPlan, backup_root: Path | None, progress: Callable
         failed_text="The install failed",
     )
     if not done.ok:
-        return _result(plan, False, done.issues, backup_dir=done.backup_dir)
+        return _result(plan, False, done.issues, backup_dir=done.backup_dir, kept=done.kept)
     issues = [*plan.issues]
     known = {i.code for i in issues}
     issues.extend(i for i in done.gate if i.code not in known)
@@ -507,7 +545,7 @@ def run_ops(
             issues.append(_err("install.rolled_back", f"{failed_text} ({cause.text}); {summary}"))
         issues.extend(leftovers)
         issues.extend(txn.notes)
-        return OpsResult(False, tuple(issues), backup_dir=txn.backup_dir)
+        return OpsResult(False, tuple(issues), backup_dir=txn.backup_dir, kept=tuple(txn.kept))
 
 
 def _run_ops(
@@ -598,6 +636,7 @@ def _run_ops(
             False,
             (*failures, _err("install.rolled_back", f"{failed_text} ({cause}); {summary}"), *leftovers, *housekeeping, *txn.notes),
             backup_dir=txn.backup_dir,
+            kept=tuple(txn.kept),
         )
     return OpsResult(
         True,
@@ -646,19 +685,34 @@ def _still_fresh(op: FileOp, expected: dict[str, str | None]) -> Issue | None:
             return _err("install.stale_plan", f"{op.path.name} appeared on disk while the install was running; rebuild the plan")
         return None
     try:
-        current = (op.listed_path or op.path).read_bytes()
+        current = fsutil.read_now(op.listed_path or op.path)
     except OSError:
         current = None
     if current is None or hashlib.sha256(current).hexdigest() != want:
-        return _err("install.stale_plan", f"{op.path.name} changed on disk while the install was running; rebuild the plan")
+        return _changed_meanwhile(op.path)
     return None
+
+
+def _guard_fresh(op: FileOp, expected: dict[str, str | None]) -> Issue | None:
+    """_still_fresh for the moment before a replace: a file another program holds raises PermissionError, so the write waits."""
+    path = op.listed_path or op.path
+    want = expected.get(str(path).casefold(), op.base_sha256)
+    if want is None:
+        return _still_fresh(op, expected)
+    return None if fsutil.file_state(path) == want else _changed_meanwhile(op.path)
+
+
+def _changed_meanwhile(path: Path) -> Issue:
+    return _err("install.stale_plan", f"{path.name} changed on disk while the install was running; rebuild the plan")
 
 
 def _unlink_with_retry(path: Path) -> Issue | None:
     """Delete path; a file another program holds is retried for about a second before it is given up (D-05).
 
-    A file that is already gone is a failure here: the freshness check just saw it, so something else removed it.
+    A file that is already gone is a failure here: the freshness check just saw it, so something else removed it. The
+    program that held it may have saved it: a file that changed during the wait is not deleted.
     """
+    seen = fsutil.file_stamp(path)
     for delay in DELETE_RETRY_DELAYS:
         try:
             path.unlink()
@@ -667,6 +721,8 @@ def _unlink_with_retry(path: Path) -> Issue | None:
             time.sleep(delay)
         except OSError as e:
             return _err("install.delete_failed", f"{path.name} could not be deleted ({e.strerror or e})")
+        if fsutil.file_stamp(path) != seen:
+            return _changed_meanwhile(path)
     try:
         path.unlink()
         return None
@@ -720,16 +776,18 @@ def _write(
     if data is None:
         return _err("fs.write_failed", f"Could not write {op.path.name}: the plan carries no content for it")
     # A refused write adds no undo entry, so the rollback never touches the other process's file.
-    # The window left is the single os.replace inside fsutil.atomic_write_bytes.
     stale = _still_fresh(op, expected)
     if stale is not None:
         return stale
-    problem = fsutil.atomic_write_bytes(op.path, data)
+    # Asked again directly before each attempt: a program that held the file may have saved it during the wait.
+    # The window left is the single os.replace inside fsutil.atomic_write_bytes.
+    problem = fsutil.atomic_write_bytes(op.path, data, guard=lambda: _guard_fresh(op, expected))
     if problem is not None:
         return problem
     # What this install wrote is what a second write of the same path must find
-    expected[str(op.listed_path or op.path).casefold()] = hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(data).hexdigest()
+    expected[str(op.listed_path or op.path).casefold()] = digest
     # The pre-image goes back under the spelling the file had on disk
-    undo.append(_Undo("file", op.listed_path or op.path, op.path, pre_image))
+    undo.append(_Undo("file", op.listed_path or op.path, op.path, pre_image, digest))
     touched.append(op.path)
     return None

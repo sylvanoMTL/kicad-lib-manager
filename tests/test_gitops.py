@@ -8,10 +8,11 @@ import ast
 import inspect
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
-from gitfixtures import GIT, import_files, make_superproject, remote_refs, requires_git
+from gitfixtures import GIT, git_path, import_files, make_superproject, remote_refs, requires_git, write_hook
 
 from kicad_lib_manager import gitops
 from kicad_lib_manager.gitops import (
@@ -33,10 +34,11 @@ PACKAGE = Path(gitops.__file__).resolve().parent
 # name the code chooses, never typed text, never -f/--force, never pushed.
 # "init" added by plan 15-02 (ROOT-06): gitops.init_repository only, a new collection's Custom repo,
 # never a clone, never a remote.
+# "check-attr" added by plan 22-28 (WR-05): gitops.lfs_files only, it reads which files the LFS filter covers.
 EXPECTED_ALLOWED = {
     "--version", "rev-parse", "symbolic-ref", "status", "merge-base", "rev-list", "log", "ls-tree",
     "cat-file", "var", "add", "reset", "switch", "commit", "ls-files", "diff-tree", "check-ignore",
-    "tag", "init",
+    "tag", "init", "check-attr",
 }
 # Subcommands that talk to a remote, rewrite history, move refs or discard work
 FORBIDDEN_SUBCOMMANDS = (
@@ -741,3 +743,59 @@ def test_commit_file_changes_takes_only_a_full_commit_id_and_starts_nothing_else
 def test_commit_file_changes_unreadable_is_none():
     runner, _ = _recorder(returncode=128)
     assert gitops.commit_file_changes(GitContext(Path("git"), runner), REPO, SHA_A) is None
+
+
+# -- the time limit of a commit ends everything a script started (plan 22-28, 22-REVIEW WR-07) -------------------
+
+
+@pytest.mark.slow
+@requires_git
+def test_a_commit_whose_script_never_ends_stops_at_the_limit_and_leaves_no_lock(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    custom = repos.custom
+    rels = ["3DModels/new.step"]
+    (custom / rels[0]).write_bytes(b"step\n")
+    write_hook(repos, custom, "commit-msg", "#!/bin/sh\nsleep 40\necho late > late.txt\n")
+    ctx = GitContext(Path(GIT))  # the app's own runner
+    head = gitops.head_commit(ctx, custom)
+    assert gitops.add_intent(ctx, custom, rels).returncode == 0
+
+    began = time.monotonic()
+    run = gitops.commit_paths(ctx, custom, "Add a part", rels, timeout=4)
+
+    assert time.monotonic() - began < 15
+    assert isinstance(run, Issue) and run.code == "git.timeout"
+    assert gitops.head_commit(ctx, custom) == head and not (custom / "late.txt").exists()
+    lock = git_path(repos, custom, "index.lock")
+    assert not lock.exists() and not list(lock.parent.glob("next-index-*.lock"))
+    git_path(repos, custom, "hooks/commit-msg").unlink()
+    assert gitops.commit_paths(ctx, custom, "Add a part", rels).returncode == 0  # Custom is not blocked
+
+
+@pytest.mark.slow
+@requires_git
+def test_only_a_lock_the_ended_step_made_is_removed(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    ctx = GitContext(Path(GIT))
+    lock = git_path(repos, repos.custom, "index.lock")
+    lock.write_bytes(b"")
+    gitops.drop_own_locks(ctx, repos.custom, time.time() + 60)
+    assert lock.exists()  # older than the step: another program's
+    gitops.drop_own_locks(ctx, repos.custom, time.time() - 1)
+    assert not lock.exists()
+
+
+def test_the_calls_that_can_start_programs_of_the_user_have_the_limit_for_the_whole_tree(monkeypatch):
+    started = []
+    answer = subprocess.CompletedProcess([], 0, b"", b"")
+    plain, whole = GitContext(Path("git")), GitContext(Path("git"), whole_tree=True)
+    with monkeypatch.context() as patched:
+        patched.setattr(gitops, "run_to_end", lambda argv, **kwargs: started.append(("tree", argv[6])) or answer)
+        patched.setattr(gitops, "run_process", lambda argv, **kwargs: started.append(("one", argv[6])) or answer)
+        for sub in ("commit", "switch", "add", "reset", "status"):
+            gitops.run_git(plain, REPO, sub)
+        gitops.run_git(whole, REPO, "status")
+    assert started == [("tree", "commit"), ("tree", "switch"), ("tree", "add"), ("tree", "reset"), ("one", "status"), ("tree", "status")]
+    runner, calls = _recorder()
+    gitops.run_git(GitContext(Path("git"), runner, whole_tree=True), REPO, "commit")
+    assert len(calls) == 1  # a stand-in of a test is used as it is

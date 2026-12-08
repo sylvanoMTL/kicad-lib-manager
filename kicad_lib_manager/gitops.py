@@ -13,16 +13,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from .models import Issue, Severity
-from .procs import run_process
+from .procs import run_process, run_to_end
 
 ALLOWED_SUBCOMMANDS = frozenset({
     "--version", "rev-parse", "symbolic-ref", "status", "merge-base", "rev-list", "log", "ls-tree",
     "cat-file", "var", "add", "reset", "switch", "commit", "ls-files", "diff-tree", "check-ignore",
+    "check-attr",  # Phase 22-28: which files of an update Git LFS keeps; it reads only
     "tag",  # Phase 13 MIG-01: the pre-atomic recovery tag only, a lightweight tag the code names, never -f/--force
     "init",  # Phase 15 ROOT-06: a new collection's Custom repo only, never a clone, never a remote
 })
@@ -56,12 +58,22 @@ _IDENTITY_VARS = (
 )
 
 
+# These can start programs of the user (hooks, filters, a signing program) that may never end: their time limit always
+# ends the whole process tree (22-REVIEW WR-07)
+_STARTS_PROGRAMS = frozenset({"commit", "switch", "add", "reset"})
+
+
 @dataclass(frozen=True)
 class GitContext:
-    """The git executable to run and, for tests, a stand-in for subprocess.run."""
+    """The git executable to run and, for tests, a stand-in for subprocess.run.
+
+    whole_tree gives every call the time limit that ends the whole process tree; without it only the calls that can
+    start programs of the user have it (a Pull asks for it: it must always end).
+    """
 
     exe: Path
     runner: Callable | None = None
+    whole_tree: bool = False
 
 
 @dataclass(frozen=True)
@@ -195,14 +207,57 @@ def run_git(
     pathspecs = "--literal-pathspecs" if literal else "--no-literal-pathspecs"
     argv = [str(ctx.exe), pathspecs, "-c", "core.quotepath=false", "-C", str(repo), *args]
     options = {"input": stdin_data} if stdin_data is not None else {}
+    ends_tree = ctx.runner is None and (ctx.whole_tree or args[0] in _STARTS_PROGRAMS)
+    started = time.time()
     try:
-        done = run_process(argv, runner=ctx.runner, env=_env(), timeout=timeout, **options)
+        if ends_tree:
+            done = run_to_end(argv, env=_env(), timeout=timeout, **options)
+        else:
+            done = run_process(argv, runner=ctx.runner, env=_env(), timeout=timeout, **options)
     except subprocess.TimeoutExpired:
+        if ends_tree and args[0] in _STARTS_PROGRAMS:
+            drop_own_locks(ctx, repo, started)
         return Issue(Severity.ERROR, "git.timeout", f"git {args[0]} did not finish within {timeout:g} s")
     except OSError as e:
         return Issue(Severity.ERROR, "git.not_run", f"Could not run git: {e.strerror or e}")
     raw = done.stdout if isinstance(done.stdout, bytes) else _text(done.stdout).encode("utf-8")
     return GitRun(done.returncode, _text(done.stdout), _text(done.stderr), raw)
+
+
+def drop_own_locks(ctx: GitContext, repo: Path, started: float) -> None:
+    """Remove the lock files of a git step that the time limit ended: git had no chance to, and they would block repo for good.
+
+    Call it only once the whole process tree has ended. Only the locks of git's list of files that were made after the step
+    began (`started`, time.time()) and that do not change any more; on Windows a lock another program works with is open
+    and cannot be deleted, so it stays.
+    """
+    found = run_git(ctx, repo, "rev-parse", "--git-path", "index.lock")
+    if not _ok(found) or not found.stdout.strip():
+        return
+    lock = Path(repo) / found.stdout.strip()  # an absolute answer stays as it is
+
+    def ours() -> dict[Path, int]:
+        ages = {}
+        for path in (lock, *lock.parent.glob("next-index-*.lock")):
+            try:
+                age = path.stat()
+            except OSError:
+                continue
+            if age.st_mtime >= started - 2:  # some disks round the time
+                ages[path] = age.st_mtime_ns
+        return ages
+
+    before = ours()
+    if not before:
+        return
+    time.sleep(0.5)  # a lock of another program, working right now, is gone or newer by then
+    after = ours()
+    for path, stamp in before.items():
+        if after.get(path) == stamp:
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
 
 # -- read-only primitives: each returns None (or an Issue) on failure and never raises ---------------
@@ -357,24 +412,24 @@ def ignored_paths(ctx: GitContext, repo: Path, rels) -> list[str] | Issue:
     return [name for name in run.stdout.split("\0") if name]
 
 
-def head_blob(ctx: GitContext, repo: Path, rel: str) -> bytes | None:
-    """What HEAD holds for rel, as the work tree would have it (`cat-file --filters`); None when HEAD lacks the path.
+def head_blob(ctx: GitContext, repo: Path, rel: str, rev: str = "HEAD") -> bytes | None:
+    """What HEAD (or the commit rev) holds for rel, as the work tree would have it (`cat-file --filters`); None when it lacks the path.
 
     The smudge filter is applied, so a clean file under core.autocrlf=true hashes the same as its CRLF
     work-tree copy, which the raw blob would not.
     """
-    run = run_git(ctx, repo, "cat-file", "--filters", f"HEAD:{rel}")
+    run = run_git(ctx, repo, "cat-file", "--filters", f"{rev}:{rel}")
     return run.raw if _ok(run) else None
 
 
-def stored_blob(ctx: GitContext, repo: Path, rel: str) -> bytes | None:
-    """What HEAD stores for rel, exactly as the repository holds it (no filter); None when HEAD lacks the path."""
-    run = run_git(ctx, repo, "cat-file", "blob", f"HEAD:{rel}")
+def stored_blob(ctx: GitContext, repo: Path, rel: str, rev: str = "HEAD") -> bytes | None:
+    """What HEAD (or rev) stores for rel, exactly as the repository holds it (no filter); None when it lacks the path."""
+    run = run_git(ctx, repo, "cat-file", "blob", f"{rev}:{rel}")
     return run.raw if _ok(run) else None
 
 
-def committed_forms(ctx: GitContext, repo: Path, rel: str) -> Iterator[bytes]:
-    """Every form the committed file can have on disk, the likelier first; nothing when HEAD lacks the path.
+def committed_forms(ctx: GitContext, repo: Path, rel: str, rev: str = "HEAD") -> Iterator[bytes]:
+    """Every form the file of HEAD (or of the commit rev) can have on disk, the likelier first; nothing when it lacks the path.
 
     A file git left alone is the same in both forms. Under core.autocrlf=true the work tree copy of a clean file
     has CRLF line ends when git checked it out, and the LF line ends the repository stores when the app wrote
@@ -383,12 +438,12 @@ def committed_forms(ctx: GitContext, repo: Path, rel: str) -> Iterator[bytes]:
     therefore differ: a caller that finds its match in the first form, or stops early, never pays for it.
     Only these byte forms count, never "the same apart from line ends".
     """
-    filtered = head_blob(ctx, repo, rel)
+    filtered = head_blob(ctx, repo, rel, rev)
     if filtered is None:
         return
     yield filtered
     if b"\r" in filtered:
-        stored = stored_blob(ctx, repo, rel)
+        stored = stored_blob(ctx, repo, rel, rev)
         if stored is not None and stored != filtered:
             yield stored
 
@@ -615,6 +670,122 @@ def changed_between(ctx: GitContext, repo: Path, old: str, new: str) -> list[tup
         if letter and path:
             changes.append((letter[0], path))
     return changes
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """One path that differs between two commits: its letter (A, M, D, T) and, per side, the file mode and the full blob id.
+
+    A side that has no file there has the mode and the id "".
+    """
+
+    letter: str
+    path: str
+    old_mode: str = ""
+    new_mode: str = ""
+    old_id: str = ""
+    new_id: str = ""
+
+
+def changed_files(ctx: GitContext, repo: Path, old: str, new: str) -> list[FileChange] | Issue:
+    """changed_between with the file mode and the blob id of both sides, so a file on disk can be told to be one or the other."""
+    run = run_git(ctx, repo, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", old, new, "--")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git diff-tree failed (git exit {run.returncode})\n{run.output}")
+    fields = run.raw.decode("utf-8", errors="replace").split("\0")
+    changes = []
+    for index in range(0, len(fields) - 1, 2):  # `:<old mode> <new mode> <old id> <new id> <letter>`, then the path
+        parts = fields[index].removeprefix(":").split()
+        path = fields[index + 1]
+        if len(parts) != 5 or not path:
+            return Issue(Severity.ERROR, "git.failed", "git diff-tree gave an answer that cannot be read")
+        old_mode, new_mode, old_id, new_id, letter = parts
+        changes.append(FileChange(
+            letter[0], path,
+            "" if letter[0] == "A" else old_mode, "" if letter[0] == "D" else new_mode,
+            "" if letter[0] == "A" else old_id, "" if letter[0] == "D" else new_id,
+        ))
+    return changes
+
+
+_LFS_POINTER = b"version https://git-lfs"  # how every file begins that Git LFS stores in place of the real one
+_LFS_POINTER_MAX = 1024
+
+
+def lfs_files(ctx: GitContext, repo: Path, changes) -> list[str] | Issue:
+    """The paths of changes (FileChange) whose content Git LFS keeps elsewhere, sorted; an Issue when git cannot tell.
+
+    Two signs, each enough: the settings of the repository name the LFS filter for the path (`check-attr filter`), or one
+    of the two versions is the short text LFS stores in place of the file, which also finds files whose setting arrives
+    with the same update.
+    """
+    changes = list(changes)
+    if not changes:
+        return []
+    found = set()
+    run = run_git(
+        ctx, repo, "check-attr", "-z", "--stdin", "filter", stdin_data=_nul_paths(change.path for change in changes), literal=False
+    )
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git check-attr failed (git exit {run.returncode})\n{run.output}")
+    fields = run.raw.decode("utf-8", errors="replace").split("\0")
+    for index in range(0, len(fields) - 2, 3):  # the path, `filter`, the value
+        if fields[index + 2] == "lfs":
+            found.add(fields[index])
+    ids = {
+        blob: None for change in changes for blob, mode in ((change.old_id, change.old_mode), (change.new_id, change.new_mode))
+        if blob and mode != "160000"
+    }
+    run = run_git(ctx, repo, "cat-file", "--batch-check=%(objectname) %(objectsize)", "--buffer", stdin_data=_lines(ids))
+    if isinstance(run, Issue):
+        return run
+    small = []
+    for line in run.stdout.splitlines():
+        blob, _, size = line.partition(" ")
+        if size.isdigit() and len(_LFS_POINTER) <= int(size) <= _LFS_POINTER_MAX:
+            small.append(blob)
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git cat-file failed (git exit {run.returncode})\n{run.output}")
+    if small:
+        run = run_git(ctx, repo, "cat-file", "--batch", "--buffer", stdin_data=_lines(small))
+        if isinstance(run, Issue):
+            return run
+        pointers, rest = set(), run.raw
+        while rest:  # `<id> blob <size>\n<content>\n`
+            head, _, rest = rest.partition(b"\n")
+            parts = head.split()
+            if len(parts) != 3 or not parts[2].isdigit():
+                break
+            size = int(parts[2])
+            if rest.startswith(_LFS_POINTER):
+                pointers.add(parts[0].decode("ascii", errors="replace"))
+            rest = rest[size + 1:]
+        found |= {change.path for change in changes if pointers & {change.old_id, change.new_id}}
+    return sorted(found, key=str.casefold)
+
+
+def _lines(items) -> bytes:
+    return b"".join(item.encode("ascii") + b"\n" for item in items)
+
+
+def index_ids(ctx: GitContext, repo: Path) -> dict[str, str] | Issue:
+    """{path: blob id} of git's list of files (`ls-files -s`); a path in conflict has the id ""."""
+    run = run_git(ctx, repo, "ls-files", "-s", "-z")
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git ls-files failed (git exit {run.returncode})\n{run.output}")
+    ids: dict[str, str] = {}
+    for entry in run.raw.decode("utf-8", errors="replace").split("\0"):
+        meta, tab, path = entry.partition("\t")  # `<mode> <id> <stage>\t<path>`
+        parts = meta.split()
+        if tab and path and len(parts) == 3:
+            ids[path] = parts[1] if parts[2] == "0" else ""
+    return ids
 
 
 def unmerged_paths(ctx: GitContext, repo: Path) -> list[str] | Issue:
