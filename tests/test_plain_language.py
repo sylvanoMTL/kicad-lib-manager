@@ -37,6 +37,8 @@ SCANNED = (
     "importer/pending.py",
     "importer/usage.py",
     "importer/delete_part.py",
+    "widgets/delete_part_dialog.py",
+    "widgets/part_deleted_dialog.py",
     "importer/replace.py",
 )
 

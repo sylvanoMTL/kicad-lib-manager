@@ -651,3 +651,147 @@ def test_skipping_the_commit_leaves_the_deletion_for_commit_changes(qtbot, make_
     qtbot.waitUntil(lambda: window._deleted_dialog is None, timeout=5000)
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == head  # nothing was committed
     qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (1)", timeout=30000)
+
+
+# -- the crash paths: one error dialog, the same line in the log ----------------------------------------------------
+
+
+def test_a_plan_that_breaks_is_one_error_dialog_and_the_window_is_free_again(qtbot, make_window, monkeypatch, dialogs, tmp_path):
+    layout = build_scene(tmp_path / "scene")
+    window = make_window(layout)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main_window.delete_part, "plan_delete", broken)
+    select(window, part_row(window, LIB, "LM324N"))
+    window._act_delete_part.trigger()
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=20000)
+    wait_free(qtbot, window)
+    sentence = dialogs.calls[0].lines[0]
+    assert (dialogs.calls[0].title, dialogs.calls[0].level) == ("Delete Part", "error")
+    assert sentence.startswith("LM324N could not be deleted: the delete stopped unexpectedly (RuntimeError: boom).")
+    assert sentence in log_lines(window) and window._delete_dialog is None and window._act_delete_part.isEnabled()
+
+
+def test_a_delete_that_breaks_reads_custom_again_and_says_so_once(qtbot, make_window, monkeypatch, dialogs, tmp_path):
+    layout = build_scene(tmp_path / "scene")
+    window = make_window(layout)
+    dialog = open_question(qtbot, window, LIB, "LM324N")
+
+    def broken(plan, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(main_window.delete_part, "apply_delete", broken)
+    press_delete(qtbot, dialog)
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=20000)
+    wait_free(qtbot, window)
+    assert dialogs.calls[0].level == "error" and "stopped unexpectedly (RuntimeError: boom)" in dialogs.calls[0].lines[0]
+    assert dialogs.calls[0].lines[0] in log_lines(window)
+    assert QApplication.overrideCursor() is None and window.statusBar().currentMessage() == ""
+    assert window._deleted_dialog is None
+
+
+def test_a_second_trigger_while_the_question_is_open_is_refused_with_the_busy_sentence(qtbot, make_window, dialogs, tmp_path):
+    layout = build_scene(tmp_path / "scene")
+    window = make_window(layout)
+    dialog = open_question(qtbot, window, LIB, "LM324N")
+    window._open_delete_part()
+    window._tree.delete_part_requested.emit(*window._tree.selected_part())
+    assert [(c.title, c.lines) for c in dialogs.calls] == [("Delete Part", ("Wait for the delete to finish.",))] * 2
+    assert window._delete_dialog is dialog  # still the one question
+    dialog.keep_button().click()
+    wait_free(qtbot, window)
+
+
+# -- the Part Deleted window and its Commit step (fake core: no git) ----------------------------------------------------
+
+
+def make_result(tmp_path):
+    layout = build_scene(tmp_path / "scene")
+    plan = delete_part.plan_delete(layout, f"Symbols/{LIB}.kicad_sym", "LM324N", git=None)
+    return delete_part.apply_delete(plan, backup_root=tmp_path / "bk")
+
+
+def fake_core(gate: threading.Event, outcomes: list):
+    from kicad_lib_manager.importer.commit_step import CommitOutcome, CommitProbe
+    from kicad_lib_manager.widgets.part_deleted_dialog import DeleteCore
+
+    def run(cplan, message, bump_parent, **kwargs):
+        outcomes.append((cplan, message))
+        gate.wait(20)
+        return CommitOutcome(custom_commit="a" * 40, custom_branch="main")
+
+    return DeleteCore(
+        probe_commit=lambda cplan, **kw: CommitProbe(state="ready", branch="main", head="b" * 40, parent_mode="none"),
+        run_commit=run,
+    )
+
+
+def test_the_part_deleted_window_cannot_close_while_a_commit_runs(qtbot, tmp_path):
+    result = make_result(tmp_path)
+    gate, outcomes = threading.Event(), []
+    window = PartDeletedDialog(result, None, core=fake_core(gate, outcomes))
+    qtbot.addWidget(window)
+    window.show()
+    panel = window.commit_panel()
+    qtbot.waitUntil(lambda: panel.state() == "ready", timeout=20000)
+    assert window.windowTitle() == "Part Deleted - KiCad Library Manager"
+    assert panel.message().splitlines()[0] == f"Remove LM324N from {LIB}"
+    assert window.result_view()._banner.text() == f"✓ Deleted LM324N from {LIB}"
+    button = window.result_view()._commit_button
+    qtbot.waitUntil(button.isEnabled, timeout=10000)
+    # nothing is committed before a click on Commit
+    assert outcomes == []
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(window.is_committing, timeout=10000)
+    try:
+        assert not window.result_view().close_button.isEnabled()
+        window.close()
+        window.reject()
+        assert window.isVisible()
+    finally:
+        gate.set()
+    qtbot.waitUntil(panel.committed, timeout=20000)
+    qtbot.waitUntil(lambda: window.result_view().close_button.isEnabled(), timeout=10000)
+    cplan, message = outcomes[0]
+    assert [f.deleted for f in cplan.files if f.rel.endswith(".step")] == [True]
+    assert message.splitlines()[0] == f"Remove LM324N from {LIB}"
+    window.result_view().close_button.click()
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+
+
+def test_enter_on_the_part_deleted_window_closes_it_and_commits_nothing(qtbot, tmp_path):
+    result = make_result(tmp_path)
+    gate, outcomes = threading.Event(), []
+    gate.set()
+    window = PartDeletedDialog(result, None, core=fake_core(gate, outcomes))
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: window.commit_panel().state() == "ready", timeout=20000)
+    assert window.result_view().close_button.isDefault()
+    qtbot.keyClick(window, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+    assert outcomes == []
+
+
+def test_the_result_lists_what_went_what_stays_and_always_names_the_backup(qtbot, tmp_path):
+    result = make_result(tmp_path)
+    gate, outcomes = threading.Event(), []
+    window = PartDeletedDialog(result, None, core=fake_core(gate, outcomes), checkout_text="KiCad reads another folder.")
+    qtbot.addWidget(window)
+    window.show()
+    view = window.result_view()
+    assert view._files_heading.text() == "Files deleted (3)"
+    assert [view._files_list.item(i).text() for i in range(3)] == [
+        f"Custom/Symbols/{LIB}.kicad_sym: Deleted LM324N",
+        f"Custom/Footprints/{SHARED}.pretty/LM324N.kicad_mod: Deleted",
+        "Custom/3DModels/LM324N.step: Deleted",
+    ]
+    assert view._kept_box.isHidden()  # nothing stays: no `Files kept` heading
+    assert view.status_text("library_list") == f"Library list: {LIB} now holds 1 part."
+    assert view._status_labels["tables"].isHidden()  # an install row: not for a delete
+    assert view._backup_row.isVisible() and str(result.backup_dir) in view._backup_label.full_text()
+    assert view.status_text("checkout_hint") == "KiCad reads another folder."
+    assert view._warnings_summary.text() == "No warnings."
+    window.commit_panel()  # the panel exists whatever the probe says

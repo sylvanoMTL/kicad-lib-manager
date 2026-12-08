@@ -1328,3 +1328,63 @@ def test_the_git_menu_fits_a_push_of_1204_commits_and_the_longest_tips_without_c
         assert geometry.right() <= menu.width(), plain_text(action.text())
         assert metrics.horizontalAdvance(plain_text(action.text())) <= geometry.width(), plain_text(action.text())
     assert window._act_push.toolTip().startswith("a-very-long-host-name")  # the tip is a tool tip: never part of the item's width
+
+
+# -- Libraries > Delete Part... follows no Git rule (plan 22-18) ---------------------------------------------------------
+
+DELETE_TIP = "Delete the selected part from its library in Custom. You are asked first."
+SELECT_TIP = "Select one part of Custom in the Symbols list first."
+
+
+def select_part(window, name="LM324N"):
+    """Put one part of Custom in the Symbols tree (the scan of these windows is empty) and select its row."""
+    from kicad_lib_manager.models import SymbolEntry, SymbolLibrary
+
+    result = ScanResult(symbol_libs=[
+        SymbolLibrary("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "Custom", atomic=True, symbols=[SymbolEntry(name)]),
+    ])
+    window._populate_tree(result)
+    item = window._tree._sym_items["Custom/Symbols/Atomic_A.kicad_sym"].child(0)
+    window._tree._sym_tree.setCurrentItem(item)
+    return item
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        GitState(False, None, False, None, False, None, None),
+        GitState(True, (2, 1), True, "main", False, 0, 0),
+        GitState(True, (2, 49, 0), False, None, False, None, None),
+        READY,
+    ],
+    ids=["no git", "old git", "not a repository", "ready"],
+)
+def test_delete_part_needs_no_git_in_any_git_state(make_window, state):
+    window = make_window(state)
+    assert window._act_delete_part.toolTip() == SELECT_TIP and not window._act_delete_part.isEnabled()
+    select_part(window)
+    assert window._act_delete_part.isEnabled()
+    assert window._act_delete_part.toolTip() == window._act_delete_part.statusTip() == DELETE_TIP
+    # the other Git items still follow their own rules: Commit Changes is off without Git, Delete Part never is
+    assert window._act_commit_changes.isEnabled() is (state.git_found and state.is_repository and (state.version or (9,)) >= (2, 25))
+
+
+def test_delete_part_waits_for_a_scan_and_agrees_with_commit_changes_on_the_busy_rules(make_window):
+    window = make_window(hold_scan=True)
+    try:
+        select_part(window)
+        window._refresh_delete_part_action()
+        assert not window._act_delete_part.isEnabled()
+        assert window._act_delete_part.toolTip() == window._act_commit_changes.toolTip() == gitstate.BUSY_SCAN
+    finally:
+        make_window.release(window)
+    select_part(window)
+    assert window._act_delete_part.isEnabled()
+
+
+def test_the_libraries_menu_names_delete_part_between_migrate_and_the_catalog(make_window):
+    window = make_window()
+    titles = [action.text() for action in window.menuBar().actions()[1].menu().actions() if not action.isSeparator()]
+    assert titles.index("Delete &Part...") == titles.index(main_window.MIGRATE_TEXT) + 1
+    assert titles[titles.index("Delete &Part...") + 1] == main_window.CATALOG_TEXT
+    assert window._act_delete_part.shortcut().isEmpty()  # it deletes files: no shortcut
