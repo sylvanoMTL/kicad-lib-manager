@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..atomic_fixes import FixPreview, apply_preview, build_preview, complete_fill, preview_text
 from ..models import FixSpec, ScanResult, SymbolEntry, Violation
+from .object_names import named_widgets
 from .theme import AMBER, MONO_FAMILY, MONO_PT, PRIMARY_BUTTON_QSS, SP_MD, SP_SM
 
 _PAGE_PROBLEMS = 0
@@ -35,6 +36,13 @@ def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
 
+@named_widgets(
+    "atomicCheckDialog",
+    {
+        "_summary": "problemSummary", "_problems": "problemTree", "_select_all_btn": "selectAllButton",
+        "_deselect_all_btn": "deselectAllButton", "_preview_btn": "previewButton", "_apply_btn": "applyButton",
+    },
+)
 class AtomicCheckDialog(QDialog):
     applied = Signal(object)        # list[Issue], after a successful apply
     issues_logged = Signal(object)  # list[Issue], for a refused apply

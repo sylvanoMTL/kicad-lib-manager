@@ -38,6 +38,7 @@ from ..catalog.manifest import CatalogEntry
 from ..catalog.status import Check, State
 from ..models import Issue, Severity
 from . import catalog_pages, notify, theme
+from .object_names import named_widgets
 from .background import BackgroundTask, run_in_background
 from .catalog_pages import (
     AddByUrlPage, AddPreviewPage, LicencePage, PackagePreviewPage, RemovePage, ReviewPage, UpdatePreviewPage,
@@ -499,6 +500,13 @@ def _status_cell(
     return UNKNOWN_TEXT, theme.MUTED, UNKNOWN_TEXT
 
 
+@named_widgets(
+    "catalogDialog",
+    {
+        "_help_btn": "helpButton", "_search": "searchField", "_check_btn": "checkUpdatesButton",
+        "_add_url_btn": "addByUrlButton", "_close_btn": "closeButton", "_tree": "libraryList",
+    },
+)
 class CatalogDialog(QDialog):
     """The catalog window; shows one collection (the main window's library folder) at a time.
 

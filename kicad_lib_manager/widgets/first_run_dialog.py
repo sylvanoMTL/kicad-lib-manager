@@ -21,6 +21,7 @@ from . import theme
 from .choose_folder_dialog import ChooseLibraryFolderDialog
 from .background import BackgroundTask, run_in_background
 from .new_collection_dialog import NewCollectionDialog, child_is_creating
+from .object_names import named_widgets
 
 _BODY = (
     "This app works on one library folder: the folder that holds your Custom libraries. "
@@ -40,6 +41,13 @@ class FirstRunChoice:
     created: bool = False
 
 
+@named_widgets(
+    "firstRunDialog",
+    {
+        "_heading": "setupHeading", "_row1_btn": "useKiCadFolderButton", "_row2_btn": "openCollectionButton",
+        "_row3_btn": "newCollectionButton", "_quit_btn": "quitButton",
+    },
+)
 class FirstRunDialog(QDialog):
     def __init__(
         self,

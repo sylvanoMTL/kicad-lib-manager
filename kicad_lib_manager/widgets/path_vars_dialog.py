@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .import_result import ElidedLabel
+from .object_names import named_widgets
 
 QUESTION = "question"
 ALREADY_RIGHT = "already_right"
@@ -115,6 +116,14 @@ def path_vars_copy(
     return PathVarsCopy(QUESTION_TITLE, lead, shown_folder, tuple(consequences), True)
 
 
+@named_widgets(
+    "pathVarsDialog",
+    {
+        "_lead": "pathVarsLead", "_folder": "pathVarsFolder", "_table": "variablesTable",
+        "_settings_label": "settingsFile", "_buttons": "answerButtons", "_change": "changeButton",
+        "_keep": "keepButton", "_close": "closeButton",
+    },
+)
 class PathVarsDialog(QDialog):
     def __init__(
         self,

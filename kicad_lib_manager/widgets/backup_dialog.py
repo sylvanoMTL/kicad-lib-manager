@@ -9,11 +9,16 @@ from PySide6.QtWidgets import (
 
 from ..kicad_project import is_global_folder
 from ..table_generator import list_backup_pairs
+from .object_names import named_widgets
 from .theme import MUTED
 
 GLOBAL_FOLDER_NOTE = "This is KiCad's global settings folder. Restoring here undoes an earlier write by this app."
 
 
+@named_widgets(
+    "backupDialog",
+    {"_folder_edit": "backupFolder", "_global_note": "globalFolderNote", "_list": "backupList", "_buttons": "backupButtons"},
+)
 class BackupDialog(QDialog):
     def __init__(self, default_folder: str = "", parent=None, *, global_folders: Sequence[Path] = ()):
         super().__init__(parent)
@@ -27,12 +32,15 @@ class BackupDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        layout.addWidget(QLabel("Select folder to scan for backups:"))
+        folder_label = QLabel("Select folder to scan for backups:")
+        folder_label.setObjectName("backupFolderLabel")
+        layout.addWidget(folder_label)
 
         folder_row = QHBoxLayout()
         self._folder_edit = QLineEdit(default_folder)
         folder_row.addWidget(self._folder_edit)
         browse_btn = QPushButton("Browse...")
+        browse_btn.setObjectName("browseBackupFolderButton")
         browse_btn.clicked.connect(self._browse_folder)
         folder_row.addWidget(browse_btn)
         layout.addLayout(folder_row)
@@ -47,6 +55,7 @@ class BackupDialog(QDialog):
         layout.addWidget(self._global_note)
 
         scan_btn = QPushButton("Scan for backups")
+        scan_btn.setObjectName("scanBackupsButton")
         scan_btn.clicked.connect(self._scan)
         layout.addWidget(scan_btn)
 

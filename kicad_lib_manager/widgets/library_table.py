@@ -751,13 +751,14 @@ class LibraryTableWidget(QWidget):
     def _build_context_menu(self, tree: QTreeWidget, item: QTreeWidgetItem | None) -> QMenu:
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        menu.addAction("Expand All", tree.expandAll)
-        menu.addAction("Collapse All", tree.collapseAll)
+        menu.addAction("Expand All", tree.expandAll).setObjectName("actExpandAll")
+        menu.addAction("Collapse All", tree.collapseAll).setObjectName("actCollapseAll")
         lib = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
         part = self._custom_part(item) if tree is self._sym_tree else None
         if part is not None:
             menu.addSeparator()
             delete = menu.addAction("Delete Part...")
+            delete.setObjectName("actDeletePart")
             delete.setEnabled(self._delete_part_enabled)
             if self._delete_part_tip:
                 delete.setToolTip(self._delete_part_tip)
@@ -770,6 +771,7 @@ class LibraryTableWidget(QWidget):
             rel_path = lib.rel_path
             menu.addSeparator()
             action = menu.addAction("Rescan this library")
+            action.setObjectName("actRescanLibrary")
             action.setEnabled(self._library_rescan_enabled)
             action.triggered.connect(
                 lambda _checked=False: self.library_rescan_requested.emit(kind, rel_path)

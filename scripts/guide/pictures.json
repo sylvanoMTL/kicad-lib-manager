@@ -314,7 +314,227 @@
         "Commit",
         "Close"
       ]
+    },
+    {
+      "name": "first-run.pic",
+      "surface": "first-run",
+      "margin": 4,
+      "group": [
+        "setupHeading",
+        "useKiCadFolderButton",
+        "openCollectionButton",
+        "newCollectionButton",
+        "quitButton"
+      ],
+      "controls": [
+        "useKiCadFolderButton",
+        "openCollectionButton",
+        "newCollectionButton",
+        "quitButton"
+      ],
+      "labels": [
+        "Use KiCad's Folder",
+        "Open Library Collection...",
+        "New Library Collection...",
+        "Quit"
+      ]
+    },
+    {
+      "name": "new-collection.pic",
+      "surface": "new-collection",
+      "margin": 4,
+      "group": [
+        "newCollectionHeading",
+        "parentFolder",
+        "collectionName",
+        "createPreview",
+        "backButton",
+        "createCollectionButton"
+      ],
+      "controls": [
+        "parentFolder",
+        "browseFolderButton",
+        "collectionName",
+        "willCreateLine",
+        "backButton",
+        "createCollectionButton"
+      ],
+      "labels": [
+        "Parent folder",
+        "Browse...",
+        "Name",
+        "Will create",
+        "Back to Open",
+        "Create Collection"
+      ]
+    },
+    {
+      "name": "path-vars.pic",
+      "surface": "path-vars",
+      "margin": 4,
+      "group": [
+        "pathVarsLead",
+        "variablesTable",
+        "settingsFile",
+        "answerButtons"
+      ],
+      "controls": [
+        "variablesTable",
+        "settingsFile",
+        "changeButton",
+        "keepButton"
+      ],
+      "labels": [
+        "Variable",
+        "KiCad settings file",
+        "Change Variables",
+        "Keep Current Variables"
+      ]
+    },
+    {
+      "name": "restore-backup.pic",
+      "surface": "restore-backup",
+      "margin": 12,
+      "group": [
+        "backupFolderLabel",
+        "backupFolder",
+        "browseBackupFolderButton",
+        "scanBackupsButton",
+        "backupList",
+        "backupButtons"
+      ],
+      "controls": [
+        "backupFolder",
+        "browseBackupFolderButton",
+        "scanBackupsButton",
+        "backupList",
+        "backupButtons#Ok",
+        "backupButtons#Cancel"
+      ],
+      "labels": [
+        "Select folder to scan for backups",
+        "Browse...",
+        "Scan for backups",
+        "Backup #",
+        "Restore",
+        "Cancel"
+      ]
+    },
+    {
+      "name": "atomic-check.pic",
+      "surface": "atomic-check",
+      "margin": 12,
+      "group": [
+        "problemSummary",
+        "problemTree",
+        "selectAllButton",
+        "deselectAllButton",
+        "previewButton"
+      ],
+      "controls": [
+        "problemSummary",
+        "problemTree",
+        "selectAllButton",
+        "deselectAllButton",
+        "previewButton"
+      ],
+      "labels": [
+        "1 problem in 1 symbol",
+        "Problem",
+        "Select All",
+        "Deselect All",
+        "Preview"
+      ]
+    },
+    {
+      "name": "catalog.pic",
+      "surface": "catalog",
+      "margin": 12,
+      "group": [
+        "searchField",
+        "libraryList",
+        "detailPane",
+        "closeButton"
+      ],
+      "controls": [
+        "searchField",
+        "checkUpdatesButton",
+        "addByUrlButton",
+        "libraryList",
+        "addLibraryButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Search libraries",
+        "Check for Updates",
+        "Add by URL...",
+        "Name",
+        "Add This Library",
+        "Close"
+      ]
+    },
+    {
+      "name": "import-start.pic",
+      "surface": "import-start",
+      "margin": 0,
+      "group": [
+        "importDialog"
+      ],
+      "controls": [
+        "browseZipButton",
+        "browseFolderButton",
+        "cancelButton"
+      ],
+      "labels": [
+        "Browse zip...",
+        "Browse folder...",
+        "Cancel"
+      ]
+    },
+    {
+      "name": "tree-menu.pic",
+      "surface": "tree-menu",
+      "margin": 0,
+      "side": "text",
+      "group": [
+        "actExpandAll",
+        "actCollapseAll",
+        "actRescanLibrary"
+      ],
+      "controls": [
+        "actExpandAll",
+        "actCollapseAll",
+        "actRescanLibrary"
+      ],
+      "labels": [
+        "Expand All",
+        "Collapse All",
+        "Rescan this library"
+      ]
+    },
+    {
+      "name": "readme-main-window.pic",
+      "surface": "main-window-wide",
+      "margin": 0,
+      "guide": false,
+      "readme": "main-window.png",
+      "group": [
+        "mainWindow"
+      ],
+      "controls": [],
+      "labels": []
+    },
+    {
+      "name": "readme-commit-changes.pic",
+      "surface": "commit-changes",
+      "margin": 0,
+      "guide": false,
+      "readme": "commit-changes.png",
+      "group": [
+        "commitChangesDialog"
+      ],
+      "controls": [],
+      "labels": []
     }
-  ],
-  "readme": {}
+  ]
 }

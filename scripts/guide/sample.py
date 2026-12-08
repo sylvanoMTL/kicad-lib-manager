@@ -73,7 +73,7 @@ def footprint_text(name: str, model: str | None) -> str:
 
 
 def write_collection(folder: Path, *, with_broken_part: bool = True, only: tuple[str, ...] | None = None) -> Path:
-    """Write the collection ``folder/Custom`` of the sample parts (symbols, one footprint library, 3D models).
+    """Write the collection ``folder/Custom`` of the sample parts (with the line ends of a Windows checkout) (symbols, one footprint library, 3D models).
 
     ``only`` limits it to the parts of these names (a library file then holds just those); every call rewrites the files.
     """
@@ -89,11 +89,11 @@ def write_collection(folder: Path, *, with_broken_part: bool = True, only: tuple
     for library, parts in by_library.items():
         text = '(kicad_symbol_lib\n  (version 20231120)\n  (generator "kicad_symbol_editor")\n  (generator_version "8.0")\n'
         text += "".join(symbol_text(p[1], p[2], p[3], p[4], p[6]) for p in parts) + ")\n"
-        (symbols / f"{library}.kicad_sym").write_text(text, encoding="utf-8", newline="\n")
+        (symbols / f"{library}.kicad_sym").write_text(text, encoding="utf-8", newline="\r\n")
     for _library, symbol, _man, _desc, footprint, model, _ds in (p for p in PARTS if only is None or p[1] in only):
         broken = with_broken_part and symbol == BROKEN_PART
         (footprints / f"{footprint}.kicad_mod").write_text(
-            footprint_text(footprint, None if broken else model), encoding="utf-8", newline="\n"
+            footprint_text(footprint, None if broken else model), encoding="utf-8", newline="\r\n"
         )
         if not broken:
             (models / model).write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;\n")

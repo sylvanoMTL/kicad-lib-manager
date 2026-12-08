@@ -99,13 +99,9 @@ class PictureSpec:
     show: str | None = None  # a tab page (objectName) to make current first
     margin: int = GROUP_MARGIN  # logical px the picture shows around its group
     side: str = ""  # a menu entry's circle: "text" just after its label (a shortcut sits at the far end), "right" at the row's end
+    guide: bool = True  # False: a picture for the README only; its .pic is not kept in the guide folder
+    readme_png: str = ""  # the file name of its PNG in the README's folder (docs/images); empty: none
     labels: tuple[str, ...] = ()  # each numbered control's label as the guide's table names it; one for each control
-
-
-def load_readme(path: Path) -> dict[str, str]:
-    """The pictures that also go to the README as PNG: ``{"readme": {"<name>.pic": "<file>.png"}}``."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {str(k): str(v) for k, v in (data.get("readme") or {}).items()}
 
 
 def load_specs(path: Path) -> list[PictureSpec]:
@@ -133,6 +129,8 @@ def load_specs(path: Path) -> list[PictureSpec]:
                 margin=int(raw.get("margin", GROUP_MARGIN)),
                 labels=tuple(str(x) for x in raw.get("labels") or ()),
                 side=str(raw.get("side", "")),
+                guide=bool(raw.get("guide", True)),
+                readme_png=str(raw.get("readme", "")),
             )
         )
     if not specs:
@@ -934,7 +932,6 @@ def _last_json(text: str) -> dict[str, Any] | None:
 
 def run_capture(args: argparse.Namespace, spec_path: Path, surfaces_ref: str) -> tuple[int, str]:
     specs = load_specs(spec_path)
-    readme = {} if surfaces_ref == "@demo" else load_readme(spec_path)
     env = {**os.environ, "QT_SCALE_FACTOR": str(args.scale)}
     if args.platform:
         env["QT_QPA_PLATFORM"] = args.platform
@@ -964,28 +961,27 @@ def run_capture(args: argparse.Namespace, spec_path: Path, surfaces_ref: str) ->
         missing = [n for n in names if not (folder / n).is_file() or (folder / n).stat().st_size == 0]
         if missing:
             return 3, f"error: the capture is missing {', '.join(missing)}"
-        unknown = sorted(set(readme) - {s.name for s in specs})
-        if unknown:
-            return 3, f"error: the README picture(s) {', '.join(unknown)} are not pictures of the spec"
         out: Path = args.out
         out.mkdir(parents=True, exist_ok=True)
-        wanted = {s.name for s in specs}
+        guide_specs = [s for s in specs if s.guide]
+        wanted = {s.name for s in guide_specs}
         for stale in out.glob("*.pic"):  # a picture the spec no longer names does not stay behind
             if stale.name not in wanted and not getattr(args, "partial", False):
                 stale.unlink()
-        for spec in specs:
+        for spec in guide_specs:
             shutil.copyfile(folder / spec.name, out / spec.name)
         if args.png_out is not None:
             args.png_out.mkdir(parents=True, exist_ok=True)
             for spec in specs:
                 shutil.copyfile(folder / (spec.name[:-4] + ".png"), args.png_out / (spec.name[:-4] + ".png"))
-        if readme and args.readme_out is not None:
+        if args.readme_out is not None and any(s.readme_png for s in specs):
             args.readme_out.mkdir(parents=True, exist_ok=True)
-            for pic_name, png_name in readme.items():
-                shutil.copyfile(folder / (pic_name[:-4] + ".png"), args.readme_out / png_name)
-    total = sum((out / s.name).stat().st_size for s in specs)
+            for spec in specs:
+                if spec.readme_png:
+                    shutil.copyfile(folder / (spec.name[:-4] + ".png"), args.readme_out / spec.readme_png)
+    total = sum((out / s.name).stat().st_size for s in specs if s.guide)
     lines = [
-        f"pictures: {len(specs)} written into {out} ({total:,} bytes; style {report.get('style')}, "
+        f"pictures: {len([s for s in specs if s.guide])} written into {out} ({total:,} bytes; style {report.get('style')}, "
         f"platform {report.get('platform')})"
     ]
     for name, size in report.get("sizes", {}).items():

@@ -35,6 +35,12 @@ The quick run stays under 10 minutes, so it fits the GSD gate, and the full run 
 The measured times are in `.planning/phases/14-test-suite-speed-up/MEASUREMENTS.md`.
 Bare `pytest` already prints the reason for every skip (`-ra` is set in `pyproject.toml`).
 
+## Guide pictures
+
+`tests/test_guide_pictures.py` keeps the pictures of the User Guide (`kicad_lib_manager/resources/guide`) true to `scripts/guide/pictures.json`, to the pages of `help_dialog.py` and to the windows. It compares names, counts, labels and sizes, never pixels (fonts and styles differ between machines, also on the CI runner), reads the recordings with the same text rules as the capture, and runs the capture engine in a child process on the offscreen platform with empty user folders that must stay empty.
+
+After a change of a window the guide shows, make the pictures again with `env/Scripts/python.exe scripts/guide/capture_pictures.py` (about 6 minutes, hidden windows only) and commit the changed files of `kicad_lib_manager/resources/guide` and `docs/images`.
+
 ## Slow tests
 
 A test is slow when it creates a real git repository, reads the Wurth corpus, runs kicad-cli, or is among the 50 slowest tests measured in `.planning/phases/14-test-suite-speed-up/BASELINE.md`.

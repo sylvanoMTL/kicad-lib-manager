@@ -3,6 +3,8 @@
 A PySide6 app that manages a KiCad library collection: it imports vendor parts (Ultra Librarian, SnapEDA, SamacSys and loose files), generates the library tables, checks the atomic rule and pins your libraries in KiCad.
 It works on a collection folder you choose and ships no libraries.
 
+![The main window of KiCad Library Manager: the library collection and the KiCad project boxes, the buttons Import Part, Rescan and Commit Changes, and the symbol and footprint libraries of a sample collection with one part that breaks the atomic rule](docs/images/main-window.png)
+
 ## Install
 
 Windows 11 is the main platform. There are two ways in: the installer, which needs no Python, and the source route for other systems and for development.
@@ -73,6 +75,8 @@ At start the app takes the first of these that passes the folder check: `--libra
 ## Committing and saving your collection
 
 You commit and save a collection from the **Git** menu, without a terminal. It needs Git for Windows (see above) and works on `Custom`, the folder that holds your own libraries.
+
+![The Commit Changes window: three new parts ticked, one of them marked amber because its footprint has no 3D model, the proposed commit message and the Commit button switched off until that part is unticked or fixed](docs/images/commit-changes.png)
 
 - **Git > Commit Changes...** (`Ctrl+Shift+C`) lists what is waiting in `Custom` part by part, with every part ticked, and commits the parts you leave ticked. After an import the Result view has the same Commit step, and **Commit Changes (n)** in the action bar counts the parts that still wait. Nothing is committed until you press **Commit**: Enter and Esc never commit.
 - **Git > Remote...** links `Custom` to an empty repository that you created on GitHub, by its https address (**Save Remote**). Nothing is sent by it.

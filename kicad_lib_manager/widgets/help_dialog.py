@@ -254,6 +254,13 @@ HELP_PAGES["library_folder"] = _wrap(
     "Collection...</b> and <b>New Library Collection...</b>; <b>Quit</b>, the close box and "
     "<code>Esc</code> close the app without saving anything, and the window appears again "
     "at the next start.</p>"
+    + _figure("first-run.pic", "The setup window, with its buttons numbered", 536, [
+        ("Use KiCad's Folder", "Works on the folder KiCad's settings name as its library folder. It is off when KiCad "
+         "names none."),
+        ("Open Library Collection...", "Opens a folder that already holds a collection."),
+        ("New Library Collection...", "Creates a new, empty collection."),
+        ("Quit", "Closes the app and saves nothing."),
+    ]) +
     "<h3>New Library Collection</h3>"
     "<p><b>New Library Collection...</b> asks for a <b>Parent folder</b> and a <b>Name</b>, shows "
     "what it will create and creates nothing until you click <b>Create Collection</b>. It "
@@ -264,6 +271,14 @@ HELP_PAGES["library_folder"] = _wrap(
     "committed for you: after your first import and commit, the skeleton files show as "
     "other changes that stay uncommitted until you commit them yourself. Git must be "
     "installed.</p>"
+    + _figure("new-collection.pic", "The New Library Collection window, with its controls numbered", 536, [
+        ("Parent folder", "The folder the new collection is made in."),
+        ("Browse...", "Opens a window to pick the parent folder."),
+        ("Name", "The name of the collection, which is the name of its folder."),
+        ("Will create", "The folder that will be made. Nothing is created until you click <b>Create Collection</b>."),
+        ("Back to Open", "Goes back to the window that opened this one."),
+        ("Create Collection", "Creates the collection. It is off while a field has a problem; a line says which."),
+    ]) +
     "<h3>KiCad path variables after a switch</h3>"
     "<p>When KiCad's <code>KICAD_LIB_GITHUB</code> names another folder than the library "
     "folder, the Library collection box shows an amber <b>KiCad reads a different folder</b> line. After a "
@@ -280,6 +295,14 @@ HELP_PAGES["library_folder"] = _wrap(
     "an offer that comes by itself asks nothing and only the log says so. The question opens over "
     "the window you used. "
     "If you close that window before it shows, it opens over the main window.</p>"
+    + _figure("path-vars.pic", "The question about KiCad's path variables, with its controls numbered", 616, [
+        ("Variable", "A table of the variables that would change: what each holds <b>Now</b> and what it would hold "
+         "<b>After</b>. A variable that is not set reads <i>not set</i>."),
+        ("KiCad settings file", "The file the change would be written to."),
+        ("Change Variables", "Writes the change. It is never the default."),
+        ("Keep Current Variables", "The default: it has the first focus and is the answer of Esc, so nothing is "
+         "written without a click on Change Variables."),
+    ]) +
     "<p><b>Settings &rarr; KiCad Path Variables...</b> opens the same dialog whenever you want, also when "
     "nothing needs to change: it then shows the table with Now equal to After, the line "
     "<b>KiCad already uses these folders.</b> and a <b>Close</b> button. When KiCad's settings cannot be "
@@ -414,6 +437,14 @@ HELP_PAGES["library_tree"] = _wrap(
     "You can type in a missing datasheet or description, or pick a missing 3D model. "
     "You see the exact changes before anything is written, and the libraries are scanned "
     "again afterwards.</p>"
+    + _figure("atomic-check.pic", "The Check Atomic Parts window, with its controls numbered", 744, [
+        ("1 problem in 1 symbol", "How many problems the last scan found, in how many parts."),
+        ("Problem", "One row for each part with a problem, and a row under it for each rule it breaks. The Fix "
+         "column offers a safe fix or a button to choose a file."),
+        ("Select All", "Ticks every fix that can be applied."),
+        ("Deselect All", "Unticks every fix."),
+        ("Preview", "Shows the exact changes before anything is written. Its text counts the ticked fixes."),
+    ]) +
     "<h3>Deleting a part</h3>"
     "<p>To remove a part you do not want, right-click it in the <b>Symbols</b> list and choose "
     "<b>Delete Part...</b>, or select it and choose <b>Libraries &rarr; Delete Part...</b> instead. Only parts of "
@@ -487,7 +518,14 @@ HELP_PAGES["selecting"] = _wrap(
     "Meanwhile the tick boxes look greyed; the library names and their status stay as they are. "
     "Picking a project reads its ticks and makes them editable.</p>"
     "<h3>Right-click menu</h3>"
-    "<p>Right-click on either tree for <b>Expand All</b> / <b>Collapse All</b>.</p>"
+    "<p>Right-click on either tree for <b>Expand All</b> / <b>Collapse All</b>. On a library row there is also "
+    "<b>Rescan this library</b>:</p>"
+    + _figure("tree-menu.pic", "The right-click menu of a library row, with its entries numbered", 112, [
+        ("Expand All", "Opens every group and library of that tree."),
+        ("Collapse All", "Closes them again."),
+        ("Rescan this library", "Reads just that library again (and, for a footprint library, the symbol libraries that "
+         "link to it) and keeps your ticks."),
+    ]) +
     '<p class="hint"><b>Note:</b> Footprint checkboxes are managed automatically '
     "by the footprint filter (see <i>Footprint Filter</i> section). You can still "
     "override them manually after the filter runs.</p>"
@@ -635,6 +673,11 @@ HELP_PAGES["importing"] = _wrap(
     "loaded. The newest zip in your Downloads folder that holds a symbol and a footprint is offered, with "
     "what it holds; other zips are passed over, and the offered one is never opened by itself. "
     "<b>Browse zip...</b> takes any zip.</p>"
+    + _figure("import-start.pic", "The start page of the import window, with its controls numbered", 640, [
+        ("Browse zip...", "Takes any zip."),
+        ("Browse folder...", "Takes a folder of KiCad files."),
+        ("Cancel", "Closes the import window without importing anything."),
+    ]) +
     "<p><b>Cancel</b>, next to <b>Browse zip...</b> and <b>Browse folder...</b>, closes the import window "
     "without importing anything, and nothing is written. On the editing step <b>Cancel</b> sits at the "
     "bottom right, to the right of <b>Install Part</b>.</p>"
@@ -889,6 +932,16 @@ HELP_PAGES["catalog"] = _wrap(
     "without copying files by hand. Open the catalog with "
     "<b>Libraries &rarr; Library Catalog...</b> (<code>Ctrl+Shift+L</code>). When the last check found newer versions, "
     "the menu entry says how many, for example <b>Library Catalog... (2 updates)</b>.</p>"
+    + _figure("catalog.pic", "The Library Catalog window with a library selected, its controls numbered", 740, [
+        ("Search libraries", "Type to narrow the list."),
+        ("Check for Updates", "Asks GitHub and KiCad's add-on list whether newer versions exist."),
+        ("Add by URL...", "Adds a public GitHub repository by its web address."),
+        ("Name", "One row for each library, with its status, its licence and its size. Select a row to see its "
+         "details below."),
+        ("Add This Library", "The button of the selected row's status: here the library is not installed. Others "
+         "read Update This Library, Remove This Library or Reinstall This Library."),
+        ("Close", "Closes the window. It is not remembered between runs."),
+    ]) +
     "<h3>What the catalog is</h3>"
     "<p>The catalog lists two kinds of libraries together, each one once: the libraries of this app's own list "
     "(W&uuml;rth Elektronik) and the libraries of <b>KiCad's add-on list</b>, the list that KiCad's Plugin and "
@@ -1514,6 +1567,15 @@ HELP_PAGES["restoring"] = _wrap(
     "<li>The current tables are backed up first, then the selected backup is "
     "restored</li>"
     "</ol>"
+    + _figure("restore-backup.pic", "The Restore Backup window, with its controls numbered", 500, [
+        ("Select folder to scan for backups", "The folder that holds the tables. It starts in the folder of the "
+         "picked KiCad project; you can type or paste another."),
+        ("Browse...", "Opens a window to pick the folder."),
+        ("Scan for backups", "Looks for backups in that folder."),
+        ("Backup #", "One entry for each backup pair, newest first."),
+        ("Restore", "Restores the selected pair. It stays off until you select one."),
+        ("Cancel", "Closes the window and changes nothing."),
+    ]) +
     "<p>Restore Backup still works in KiCad's global settings folder, to undo an earlier write "
     "there. The dialog says so with a grey line when the folder you chose is that folder; "
     "nothing is refused.</p>"

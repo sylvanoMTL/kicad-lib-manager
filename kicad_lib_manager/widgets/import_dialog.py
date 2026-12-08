@@ -75,6 +75,7 @@ from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_result import ElidedLabel, ImportResultView
+from .object_names import named_widgets
 from .preview_tree import PreviewTree
 from .replace_box import ReplaceBox
 from .theme import (
@@ -486,6 +487,10 @@ def _is_replace(plan) -> bool:
     return bool(getattr(plan, "is_replace", False))
 
 
+@named_widgets(
+    "importDialog",
+    {"_browse_btn": "browseZipButton", "_browse_folder_btn": "browseFolderButton", "_start_cancel_btn": "cancelButton"},
+)
 class ImportDialog(QDialog):
     """Window-modal import dialog. Emits installed(InstallResult, InstallPlan) after a successful install."""
 

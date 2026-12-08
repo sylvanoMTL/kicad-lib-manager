@@ -36,8 +36,13 @@ def _load(name: str):
     return module
 
 
-def _spec() -> list[dict]:
+def _every_spec() -> list[dict]:
     return json.loads((GUIDE_SCRIPTS / "pictures.json").read_text(encoding="utf-8"))["pictures"]
+
+
+def _spec() -> list[dict]:
+    """The pictures of the guide (the README's own pictures are drawn by the same command but are not kept in the guide)."""
+    return [picture for picture in _every_spec() if picture.get("guide", True)]
 
 
 def _surface_ids() -> set[str]:
@@ -64,15 +69,15 @@ def _table_names(page: str, picture: str) -> list[str]:
 
 
 def test_every_picture_of_the_spec_has_a_surface_a_label_for_each_control_and_a_unique_name():
-    pictures = _spec()
-    assert len(pictures) >= 2
+    pictures = _every_spec()
+    assert len(pictures) >= 20
     names = [picture["name"] for picture in pictures]
     assert len(names) == len(set(names))
     surfaces = _surface_ids()
     for picture in pictures:
         assert re.fullmatch(pic_browser.PICTURE_NAME, picture["name"]), picture["name"]
         assert picture["surface"] in surfaces, picture["name"]
-        assert picture["controls"], picture["name"]
+        assert picture["controls"] or not picture.get("guide", True), picture["name"]  # a guide picture numbers something
         assert len(picture["labels"]) == len(picture["controls"]), picture["name"]
         assert len(set(picture["controls"])) == len(picture["controls"]), picture["name"]
 
@@ -306,3 +311,24 @@ def test_surfaces_isolate_the_process_before_the_app_is_imported():
     assert source.index("_isolate_environment()\n") < source.index("def prepare(")
     for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "KICAD_CONFIG_HOME", "APPDATA", "USERPROFILE"):
         assert name in source
+
+
+# ── the README's pictures ────────────────────────────────────────────────────────────────────
+
+
+def test_the_readme_shows_its_pictures_with_an_alt_text_and_docs_images_holds_no_other_file():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    made = {picture["readme"] for picture in _every_spec() if picture.get("readme")}
+    assert len(made) >= 2
+    assert {path.name for path in (ROOT / "docs" / "images").iterdir()} == made
+    for name in made:
+        found = re.search(r"!\[([^\]]{20,})\]\(docs/images/" + re.escape(name) + r"\)", readme)
+        assert found is not None, f"README.md shows no {name} with an alt text of at least 20 characters"
+        assert (ROOT / "docs" / "images" / name).stat().st_size > 10_000
+
+
+def test_the_readme_pictures_hold_no_numbered_circle_and_are_not_kept_in_the_guide_folder():
+    for picture in _every_spec():
+        if picture.get("readme"):
+            assert picture.get("guide") is False and picture["controls"] == [], picture["name"]
+            assert not (GUIDE_DIR / picture["name"]).exists()

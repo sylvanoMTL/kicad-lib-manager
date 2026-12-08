@@ -24,6 +24,7 @@ from ..models import Issue, Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel
+from .object_names import named_widgets
 
 DEBOUNCE_MS = 300
 DEFAULT_NAME = "KiCad_Libraries"
@@ -89,6 +90,14 @@ def child_is_creating(child) -> bool:
     return child is not None and bool(getattr(child, "is_creating", lambda: False)())
 
 
+@named_widgets(
+    "newCollectionDialog",
+    {
+        "_heading": "newCollectionHeading", "_parent_edit": "parentFolder", "_browse_btn": "browseFolderButton",
+        "_name_edit": "collectionName", "_will_create": "willCreateLine", "_preview": "createPreview",
+        "_back_btn": "backButton", "_create_btn": "createCollectionButton",
+    },
+)
 class NewCollectionDialog(QDialog):
     def __init__(
         self,

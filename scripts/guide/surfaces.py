@@ -327,13 +327,13 @@ def history_collection() -> Path:
     library = custom / "Symbols" / "Atomic_Amplifier_Operational.kicad_sym"
     library.write_text(
         library.read_text(encoding="utf-8").replace("Dual operational amplifier, DIP-8", "Dual operational amplifier, DIP-8, low power"),
-        encoding="utf-8", newline="\n",
+        encoding="utf-8", newline="\r\n",
     )
     sample.commit_all(custom, "Replace LM358N in Atomic_Amplifier_Operational", "2026-11-24T16:40:00")
     sample.write_collection(root, only=("LM324N", "TLV70033DDCR", "LM358N", "NE555P"))
     library.write_text(
         library.read_text(encoding="utf-8").replace("Dual operational amplifier, DIP-8", "Dual operational amplifier, DIP-8, low power"),
-        encoding="utf-8", newline="\n",
+        encoding="utf-8", newline="\r\n",
     )
     (custom / "Footprints" / "Atomic_Footprints.pretty" / "SOT-223-3_TabPin2.kicad_mod").unlink()
     (custom / "3DModels" / "LM1117-3.3.step").unlink()
@@ -346,13 +346,15 @@ def history_dialog():
     prepare()
     from kicad_lib_manager.widgets.history_dialog import HistoryDialog
 
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
+
     dialog = HistoryDialog(history_collection())
     dialog.resize(760, 440)
     dialog.show()
-    _wait_until(lambda: dialog._filesTree_loaded() if hasattr(dialog, "_filesTree_loaded") else True, "the History window")
-    from PySide6.QtTest import QTest
-
-    QTest.qWait(1500)
+    heading = dialog.findChild(QLabel, "filesHeading")
+    _wait_until(lambda: heading.isVisible() and "(3)" in heading.text(), "the History window reading the newest commit", 60.0)
+    QTest.qWait(500)
     _KEEP.append(dialog)
     return dialog
 
@@ -494,6 +496,211 @@ def part_deleted():
     return dialog
 
 
+def _mask(top) -> None:
+    """Show a neutral sample folder wherever a window of this run shows one of its own temporary folders."""
+    import sample
+    from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
+
+    prepare()
+    from kicad_lib_manager.widgets.import_result import ElidedLabel
+
+    BS = chr(92)
+    pairs = (
+        (WORLD / "collections" / "Example_Parts", sample.SHOWN_COLLECTION),
+        (WORLD / "projects" / "Example_Board", sample.SHOWN_PROJECT),
+        (WORLD / "collections", sample.SHOWN_COLLECTION.rsplit(BS, 1)[0]),
+        (WORLD / "projects", sample.SHOWN_PROJECT.rsplit(BS, 1)[0]),
+        (WORLD, "C:" + BS + "KiCad" + BS + "Sample"),
+    )
+
+    def masked(text: str) -> str:
+        for real, shown in pairs:
+            for form in (str(real), str(real).replace(BS, "/"), str(real).lower()):
+                text = text.replace(form, shown)
+        return text
+
+    for widget in [top, *top.findChildren(QWidget)]:
+        if isinstance(widget, ElidedLabel):
+            widget.set_full_text(masked(widget.full_text()))
+        elif isinstance(widget, QLabel) and widget.text():
+            widget.setText(masked(widget.text()))
+        elif isinstance(widget, QLineEdit) and widget.text():
+            widget.blockSignals(True)  # only what is drawn changes: the window's own checks keep the real folder
+            widget.setText(masked(widget.text()))
+            widget.blockSignals(False)
+
+
+def first_run():
+    """The Set Up Your Library Folder window that opens when no folder resolves."""
+    import sample
+
+    prepare()
+    from kicad_lib_manager.widgets.first_run_dialog import FirstRunDialog
+
+    root = WORLD / "collections" / "Example_Parts"
+    if not root.exists():
+        sample.write_collection(root)
+    dialog = FirstRunDialog(str(root))
+    dialog.show()
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def new_collection():
+    """The New Library Collection window with a parent folder and a name, and its check rows."""
+    import sample
+
+    prepare()
+    from kicad_lib_manager.widgets.new_collection_dialog import NewCollectionDialog
+
+    parent = WORLD / "collections"
+    parent.mkdir(parents=True, exist_ok=True)
+    from PySide6.QtWidgets import QLineEdit
+
+    dialog = NewCollectionDialog(parent_folder=parent, name="")
+    dialog.show()
+    from PySide6.QtTest import QTest
+
+    QTest.qWait(500)
+    _type(dialog.findChild(QLineEdit, "collectionName"), "My_Parts")
+    _wait_until(lambda: dialog._create_btn.isEnabled(), "the New Library Collection window checking the name", 40.0)
+    QTest.qWait(300)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def path_vars():
+    """The Change KiCad path variables? question: two variables that would change."""
+    import sample
+
+    prepare()
+    from kicad_lib_manager.widgets.path_vars_dialog import QUESTION, PathVarsDialog
+
+    BS = chr(92)
+    old = "C:" + BS + "KiCad" + BS + "Old_Parts"
+    new = sample.SHOWN_COLLECTION
+    rows = [
+        ("KICAD_LIB_GITHUB", old, new),
+        ("CUSTOM_3DMODEL_DIR", None, new + BS + "Custom" + BS + "3DModels"),
+    ]
+    settings = "C:" + BS + "KiCad" + BS + "Config" + BS + "10.0" + BS + "kicad_common.json"
+    dialog = PathVarsDialog(rows, variant=QUESTION, folder=new, settings_file=settings)
+    dialog.show()
+    _KEEP.append(dialog)
+    return dialog
+
+
+def restore_backup():
+    """The Restore Backup window on a project folder that holds two backups of its library lists."""
+    import sample
+
+    prepare()
+    from kicad_lib_manager.widgets.backup_dialog import BackupDialog
+
+    pro = sample.write_project(WORLD / "projects")
+    folder = pro.parent
+    for number in (1, 2):
+        for name in ("sym-lib-table", "fp-lib-table"):
+            (folder / f"{name}_backup_{number}").write_text("(" + name + ")", encoding="utf-8")
+    dialog = BackupDialog(str(folder))
+    dialog.show()
+    from PySide6.QtTest import QTest
+
+    QTest.qWait(600)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def atomic_check():
+    """The Check Atomic Parts window on the sample collection: LM393DR breaks the rule, its fix is offered."""
+    import sample
+
+    ctx = prepare()
+    from kicad_lib_manager import library_scanner
+    from kicad_lib_manager.widgets.atomic_check_dialog import AtomicCheckDialog
+
+    root = WORLD / "collections" / "Example_Parts"
+    if not root.exists():
+        sample.write_collection(root)
+    result = library_scanner.scan_all(root, None, ctx["scratch"] / "kicad-footprints")
+    dialog = AtomicCheckDialog(result, root, focus=("Custom/Symbols/Atomic_Comparator.kicad_sym", "LM393DR"))
+    dialog.resize(760, 300)
+    dialog.show()
+    from PySide6.QtTest import QTest
+
+    QTest.qWait(800)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def catalog():
+    """The Library Catalog window on the sample collection: the app's own curated entry, selected, with no network."""
+    import sample
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QTreeWidget
+
+    prepare()
+    from kicad_lib_manager.widgets.catalog_dialog import CatalogDialog
+
+    root = WORLD / "collections" / "Example_Parts"
+    if not root.exists():
+        sample.write_collection(root)
+    dialog = CatalogDialog(root)
+    dialog.resize(740, 560)
+    dialog.show()
+    QTest.qWait(3000)
+    tree = dialog.findChild(QTreeWidget)
+    if tree is not None and tree.topLevelItemCount():
+        tree.setCurrentItem(tree.topLevelItem(0))
+    QTest.qWait(1500)
+    from PySide6.QtWidgets import QPushButton
+
+    for button in dialog.findChildren(QPushButton):  # the buttons of the details page are built by the page, unnamed
+        if button.text() == "Add This Library":
+            button.setObjectName("addLibraryButton")
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def import_start():
+    """The import window at its start page: nothing chosen yet."""
+    import sample
+    from PySide6.QtTest import QTest
+
+    ctx = prepare()
+    from kicad_lib_manager.importer.layout import RepoLayout
+    from kicad_lib_manager.widgets.import_dialog import ImportDialog
+
+    root = WORLD / "collections" / "Example_Parts"
+    if not root.exists():
+        sample.write_collection(root)
+    dialog = ImportDialog(root, RepoLayout.for_repo(root), kicad_fp_dir=ctx["scratch"] / "kicad-footprints")
+    dialog.show()
+    QTest.qWait(1500)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def tree_menu():
+    """The right-click menu of a library row of the symbol tree."""
+    window = main_window()
+    tree = window._tree
+    item = next(i for rel, i in tree._sym_items.items() if rel.endswith("Atomic_Amplifier_Operational.kicad_sym"))
+    window.hide()  # the menu is the surface; the window behind it is no second picture
+    menu = tree._build_context_menu(tree._sym_tree, item)
+    menu.setToolTipsVisible(False)
+    menu.setMinimumWidth(menu.sizeHint().width() + 30)  # room after the longest label for its circle
+    _KEEP.append(menu)
+    return menu
+
+
 def main_window_wide():
     """The same window wide enough for every column of the trees, with every part opened."""
     window = main_window(size=(1100, 600))
@@ -525,4 +732,12 @@ SURFACES = {
     "replace-box": replace_box,
     "delete-question": delete_question,
     "part-deleted": part_deleted,
+    "first-run": first_run,
+    "new-collection": new_collection,
+    "path-vars": path_vars,
+    "restore-backup": restore_backup,
+    "atomic-check": atomic_check,
+    "catalog": catalog,
+    "import-start": import_start,
+    "tree-menu": tree_menu,
 }
