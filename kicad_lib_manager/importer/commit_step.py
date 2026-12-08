@@ -222,7 +222,8 @@ ALREADY_IN_HEAD = "Already committed as they are, so not in this commit: "
 def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bool] | None = None) -> frozenset[str]:
     """The planned files whose bytes on disk equal what HEAD would put in the work tree (D-13).
 
-    head_blob applies git's filters, so a clean CRLF file under autocrlf matches. Stops early and returns
+    A file matches when its hash is that of a form the last commit holds (gitops.committed_forms): the CRLF form git
+    would check out under autocrlf, or the LF form it stores, which is what the app writes. Stops early and returns
     what is known once cancelled() is True.
 
     A plan built from `git status` (cplan.pending) reads the status once instead: a planned path that
@@ -239,8 +240,7 @@ def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[
         if cancelled is not None and cancelled():
             break
         digest = file_sha256(file.path)
-        blob = gitops.head_blob(ctx, cplan.custom_dir, file.rel) if digest is not None else None
-        if blob is not None and hashlib.sha256(blob).hexdigest() == digest:
+        if digest is not None and gitops.head_matches_digest(ctx, cplan.custom_dir, file.rel, digest):
             found.add(file.rel)
     return frozenset(found)
 
@@ -265,8 +265,9 @@ def stale_text(stale: tuple[str, ...], *, pending: bool = False) -> str:
 def _dirty_before(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bool] | None = None) -> frozenset[str]:
     """Files the install changed that already differed from HEAD, or were not in HEAD, before it ran (D-09).
 
-    base_sha256 None means the install created the file: never dirty. Otherwise the hash of what HEAD
-    would put in the work tree is compared with the content the install replaced. Stops early and
+    base_sha256 None means the install created the file: never dirty. Otherwise the hash of the content the install
+    replaced is compared with every form the last commit holds (the CRLF one git would check out and the LF one it
+    stores), so a committed file the app wrote with LF is not dirty under autocrlf. Stops early and
     returns what is known once cancelled() is True. A plan built from `git status` has no install behind it: empty.
     """
     if cplan.pending:
@@ -277,8 +278,7 @@ def _dirty_before(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bo
             break
         if file.base_sha256 is None:
             continue
-        blob = gitops.head_blob(ctx, cplan.custom_dir, file.rel)
-        if blob is None or hashlib.sha256(blob).hexdigest() != file.base_sha256:
+        if not gitops.head_matches_digest(ctx, cplan.custom_dir, file.rel, file.base_sha256):
             dirty.add(file.rel)
     return frozenset(dirty)
 
@@ -466,11 +466,13 @@ def _with_linked_files(
             continue
         if kind != "footprint":
             continue
-        head = gitops.head_blob(ctx, cplan.custom_dir, rel)
-        now = file_sha256(cplan.custom_dir / rel)
-        base = hashlib.sha256(head).hexdigest() if head is not None else None
-        if now is not None and base != now:
-            added.append((rel, kind, base))
+        try:
+            current = (cplan.custom_dir / rel).read_bytes()
+        except OSError:
+            continue  # unreadable now: nothing is added for it
+        head = gitops.head_blob_like(ctx, cplan.custom_dir, rel, current)  # the form with the file's own line ends
+        if head is None or head != current:
+            added.append((rel, kind, hashlib.sha256(head).hexdigest() if head is not None else None))
     return (with_added_files(cplan, added) if added else cplan), None
 
 
@@ -818,7 +820,7 @@ def pre_import_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = Non
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
         return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
-    head = gitops.head_blob(ctx, cplan.custom_dir, rel)
+    head = gitops.head_blob_like(ctx, cplan.custom_dir, rel, pre)  # the form with the line ends the file had
     if head is not None and head == pre:
         return ContentText(title, shown, "The file matched the last commit before this import.", "unchanged")
     if cfile.kind == "model":
@@ -866,7 +868,7 @@ def changed_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
         ctx = _context(cplan, git)
         if isinstance(ctx, Issue):
             return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
-        head = gitops.head_blob(ctx, cplan.custom_dir, rel)
+        head = gitops.head_blob_like(ctx, cplan.custom_dir, rel, current)
         if cfile.kind == "model":
             now = binary_text(now_label, len(current), sha)
             if head is None:
@@ -898,9 +900,9 @@ def pending_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
     ctx = _context(cplan, git)
     if isinstance(ctx, Issue):
         return ContentText(title, shown, f"Could not read the last commit: {_git_problem(ctx).rstrip('.')}.", "error")
-    head = gitops.head_blob(ctx, cplan.custom_dir, rel)
     at_head = f"{shown} {_LAST_COMMIT}"
     if cfile.deleted:
+        head = gitops.head_blob(ctx, cplan.custom_dir, rel)
         if head is None:
             return ContentText(title, shown, DELETED_TEXT, "text")
         if cfile.kind == "model":
@@ -911,6 +913,7 @@ def pending_diff(cplan: CommitPlan, rel: str, *, git: GitContext | None = None) 
         current = _read_now(cfile.path)
     except OSError as e:
         return ContentText(title, shown, f"Could not read {shown}: {e.strerror or e}.", "error")
+    head = gitops.head_blob_like(ctx, cplan.custom_dir, rel, current)  # the form with the line ends of the file now
     now_label = f"{shown} (now)"
     if cfile.kind == "model":
         now = binary_text(now_label, len(current), hashlib.sha256(current).hexdigest())

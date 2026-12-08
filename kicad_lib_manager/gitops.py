@@ -6,13 +6,14 @@ Hooks always run and --no-verify is never passed (D-06). Decisions use exit code
 output, never stderr text. Qt-free; imports only models and procs (the one process starter).
 """
 
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -342,6 +343,58 @@ def head_blob(ctx: GitContext, repo: Path, rel: str) -> bytes | None:
     """
     run = run_git(ctx, repo, "cat-file", "--filters", f"HEAD:{rel}")
     return run.raw if _ok(run) else None
+
+
+def stored_blob(ctx: GitContext, repo: Path, rel: str) -> bytes | None:
+    """What HEAD stores for rel, exactly as the repository holds it (no filter); None when HEAD lacks the path."""
+    run = run_git(ctx, repo, "cat-file", "blob", f"HEAD:{rel}")
+    return run.raw if _ok(run) else None
+
+
+def committed_forms(ctx: GitContext, repo: Path, rel: str) -> Iterator[bytes]:
+    """Every form the committed file can have on disk, the likelier first; nothing when HEAD lacks the path.
+
+    A file git left alone is the same in both forms. Under core.autocrlf=true the work tree copy of a clean file
+    has CRLF line ends when git checked it out, and the LF line ends the repository stores when the app wrote
+    it; git calls both clean. So the first form is what git would check out (`head_blob`), and the second, the
+    stored one, is looked up (one more git process) only when the first holds a carriage return and can
+    therefore differ: a caller that finds its match in the first form, or stops early, never pays for it.
+    Only these byte forms count, never "the same apart from line ends".
+    """
+    filtered = head_blob(ctx, repo, rel)
+    if filtered is None:
+        return
+    yield filtered
+    if b"\r" in filtered:
+        stored = stored_blob(ctx, repo, rel)
+        if stored is not None and stored != filtered:
+            yield stored
+
+
+def head_matches(ctx: GitContext, repo: Path, rel: str, data: bytes) -> bool:
+    """True when data (the bytes of the file on disk) are exactly a form the last commit holds for rel."""
+    return any(form == data for form in committed_forms(ctx, repo, rel))
+
+
+def head_matches_digest(ctx: GitContext, repo: Path, rel: str, digest: str) -> bool:
+    """True when digest (SHA-256, hex) is the hash of a form the last commit holds for rel; for a file whose bytes are not at hand."""
+    return any(hashlib.sha256(form).hexdigest() == digest for form in committed_forms(ctx, repo, rel))
+
+
+def head_blob_like(ctx: GitContext, repo: Path, rel: str, current: bytes) -> bytes | None:
+    """The form of the committed file that has the line ends of `current`, for a diff that must show real changes only.
+
+    The form equal to current when there is one, else the one that agrees with it on CRLF or LF, else the first.
+    None when HEAD lacks the path.
+    """
+    forms = list(committed_forms(ctx, repo, rel))
+    if not forms:
+        return None
+    crlf = b"\r\n" in current
+    same = next((form for form in forms if form == current), None)
+    if same is not None:
+        return same
+    return next((form for form in forms if (b"\r\n" in form) == crlf), forms[0])
 
 
 def commit_files(ctx: GitContext, repo: Path, rev: str = "HEAD") -> list[str] | None:

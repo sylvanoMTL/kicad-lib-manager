@@ -338,14 +338,16 @@ def is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str
         same = False
     if not same:
         return False
-    old = gitops.head_blob(ctx, custom, rel)
-    if old is None:
-        return False
-    loaded = kicad_files.parse_bytes(old, rel, max_nodes=MAX_KICAD_TEXT_NODES)
-    if isinstance(loaded, Issue):
-        return False
-    ref = kicad_files.find_symbol(loaded.root, part)
-    return ref is not None and kicad_files.block_text(loaded.source.text, ref.node) == block
+    # every form the committed file can have on disk: the one git would check out (CRLF under autocrlf) and the one
+    # it stores (LF, which is what the app writes); the second costs a git process only when the first does not match
+    for old in gitops.committed_forms(ctx, custom, rel):
+        loaded = kicad_files.parse_bytes(old, rel, max_nodes=MAX_KICAD_TEXT_NODES)
+        if isinstance(loaded, Issue):
+            continue
+        ref = kicad_files.find_symbol(loaded.root, part)
+        if ref is not None and kicad_files.block_text(loaded.source.text, ref.node) == block:
+            return True
+    return False
 
 
 def git_context(layout: RepoLayout, git: GitContext | None) -> GitContext | None:
