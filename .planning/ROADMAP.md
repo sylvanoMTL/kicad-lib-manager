@@ -576,7 +576,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 19/23 plans executed
+**Plans:** 20/23 plans executed
 
 Plans:
 **Wave 1**
@@ -627,7 +627,7 @@ Plans:
 - [x] 22-19-PLAN.md — The Part Deleted window, the emptied library and Generate Tables, the docs of deleting
 
 **Wave 15** *(blocked on Wave 14 completion)*
-- [ ] 22-20-PLAN.md — Replace the installed part in the import window: the box, Replace Part, the result, one surface for a failure
+- [x] 22-20-PLAN.md — Replace the installed part in the import window: the box, Replace Part, the result, one surface for a failure
 
 **Wave 16** *(blocked on Wave 15 completion)*
 - [ ] 22-21-PLAN.md — The replace box complete: what differs with Keep mine, removed and kept files, the docs of replacing

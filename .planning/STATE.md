@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 20
+current_plan: 21
 status: executing
-stopped_at: Completed 22-19-PLAN.md
-last_updated: "2026-12-08T00:51:00.033Z"
+stopped_at: Completed 22-20-PLAN.md
+last_updated: "2026-12-08T01:23:08.073Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 0de6e156a6dc1e7206272611e9edd746f18c483a
+state_head: 37363989bf8c09d161d2d98ca76efa0ccb7b2c5b
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 163
-  completed_plans: 158
+  completed_plans: 159
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 20
+Current Plan: 21
 Total Plans in Phase: 23
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -202,6 +202,7 @@ Progress: [████████░░] 78%
 | Phase 22 P17 | 180 min | 2 tasks | 13 files |
 | Phase 22 P18 | about 2h | 2 tasks | 15 files |
 | Phase 22 P19 | 1h 45m | 2 tasks | 16 files |
+| Phase 22 P20 | 90 min | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -392,6 +393,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-17: Pull combines only when no file overlaps; the undo goes to the commit recorded before the first write and moves the branch back only from a commit the Pull made, leaving the files as the newer commit holds them when it cannot
 - [Phase 22]: 22-18: Delete Part locks the window like a scan in every phase (planning, question, running) with its own busy sentence; the close of the window waits for a running delete
 - [Phase 22]: 22-19: Delete Part has its own wrong-checkout sentence (the part stays visible in KiCad until it is deleted there too) and a committed part has one backup-and-history sentence; Part Deleted Help opens library_tree#deleting-a-part
+- [Phase 22]: Replace in the import window (22-20): the tick is part of what a build is matched to and is cleared with the part and the library; only the rendered plan of the current inputs is applied; a failed replace is one Replace Part dialog with the same sentence in the log
 
 ### Pending Todos
 
@@ -454,8 +456,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T00:50:57.644Z
-Stopped at: Completed 22-19-PLAN.md
+Last session: 2026-12-08T01:23:05.704Z
+Stopped at: Completed 22-20-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
