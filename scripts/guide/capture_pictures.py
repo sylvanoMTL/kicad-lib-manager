@@ -98,10 +98,12 @@ class PictureSpec:
     controls: tuple[str, ...] = ()  # numbered controls, in reading order
     show: str | None = None  # a tab page (objectName) to make current first
     margin: int = GROUP_MARGIN  # logical px the picture shows around its group
+    margins: dict[str, int] | None = None  # a side of that margin (left, top, right, bottom) that differs: a neighbour must not show
     side: str = ""  # a menu entry's circle: "text" just after its label (a shortcut sits at the far end), "right" at the row's end
     guide: bool = True  # False: a picture for the README only; its .pic is not kept in the guide folder
     readme_png: str = ""  # the file name of its PNG in the README's folder (docs/images); empty: none
     labels: tuple[str, ...] = ()  # each numbered control's label as the guide's table names it; one for each control
+    after: tuple[str, ...] = ()  # controls whose circle goes to their right first (a circle to the left would touch a text)
 
 
 def load_specs(path: Path) -> list[PictureSpec]:
@@ -119,6 +121,9 @@ def load_specs(path: Path) -> list[PictureSpec]:
             raise ValueError(f"{name}: needs a surface and a non-empty group")
         if raw.get("labels") is not None and len(raw["labels"]) != len(raw.get("controls") or ()):
             raise ValueError(f"{name}: {len(raw['labels'])} labels for {len(raw.get('controls') or ())} controls")
+        stray = set(raw.get("after") or ()) - set(raw.get("controls") or ())
+        if stray:
+            raise ValueError(f"{name}: 'after' names no numbered control: {', '.join(sorted(stray))}")
         specs.append(
             PictureSpec(
                 name=name,
@@ -127,7 +132,9 @@ def load_specs(path: Path) -> list[PictureSpec]:
                 controls=tuple(str(x) for x in raw.get("controls") or ()),
                 show=raw.get("show"),
                 margin=int(raw.get("margin", GROUP_MARGIN)),
+                margins={str(k): int(v) for k, v in (raw.get("margins") or {}).items()} or None,
                 labels=tuple(str(x) for x in raw.get("labels") or ()),
+                after=tuple(str(x) for x in raw.get("after") or ()),
                 side=str(raw.get("side", "")),
                 guide=bool(raw.get("guide", True)),
                 readme_png=str(raw.get("readme", "")),
@@ -327,8 +334,10 @@ def group_area(top: Any, spec: PictureSpec) -> Any:
         united = rect if united is None else united.united(rect)
     if united is None:
         raise LookupError(f"picture {spec.name}: nothing of its group is shown")
-    area = united.adjusted(-spec.margin, -spec.margin, spec.margin, spec.margin)
-    area = area.intersected(QRect(0, 0, top.width(), top.height()))
+    # The margin may reach beyond the window: the window's own colour fills it, so a circle beside a control that sits at the
+    # window's edge has room to stand
+    side = {"left": spec.margin, "top": spec.margin, "right": spec.margin, "bottom": spec.margin, **(spec.margins or {})}
+    area = united.adjusted(-side["left"], -side["top"], side["right"], side["bottom"])
     if area.isEmpty():
         raise LookupError(f"picture {spec.name} has an empty area")
     return area
@@ -393,13 +402,15 @@ def check_reading_order(name: str, rects: Sequence[Any], references: Sequence[st
 def drawn_rects(top: Any, area: Any) -> list[Any]:
     """Rects (picture pixels) of every shown leaf widget inside ``area``: what a circle must not cover."""
     from PySide6.QtCore import QPoint, QRect
-    from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QWidget
+    from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QAbstractSpinBox, QComboBox, QScrollArea, QWidget
 
     found: list[Any] = []
     for widget in top.findChildren(QWidget):
         if widget.isWindow() or not widget.isVisibleTo(top):
             continue
-        whole = isinstance(widget, (QComboBox, QAbstractSpinBox, QAbstractScrollArea, QAbstractButton))
+        # A plain scroll area only carries other widgets (they are the obstacles); a list, a tree or a text box draws itself whole
+        container = type(widget) is QScrollArea
+        whole = isinstance(widget, (QComboBox, QAbstractSpinBox, QAbstractScrollArea, QAbstractButton)) and not container
         if not whole and any(  # a widget that draws itself whole (a combo box) is one obstacle, whatever it holds
             isinstance(child, QWidget) and not child.isWindow() and child.isVisibleTo(top)
             for child in widget.children()
@@ -452,6 +463,7 @@ def place_callouts(
     picture: str = "",
     kinds: Sequence[str] = (),
     obstacles: Sequence[Any] = (),
+    after_first: Sequence[bool] = (),
 ) -> list[Any]:
     """The centre (QPointF, picture pixels) of each control's circle, level with its first line:
     a menu entry -> inside its empty icon column; a list row -> inside its right end; anything else ->
@@ -486,7 +498,10 @@ def place_callouts(
         kind = kinds[number - 1] if number <= len(kinds) else ""
         beside = rect.left() - CALLOUT_GAP - radius
         after = rect.left() + rect.width() + CALLOUT_GAP + radius
-        if kind == "list":
+        wants_after = number <= len(after_first) and after_first[number - 1]
+        if wants_after and clear_beside(after, line):
+            x, y = after, line
+        elif kind == "list":
             x, y = clamp(rect.right() - CALLOUT_GAP - radius, low_x, high_x), clamp(line, low_y, high_y)
         elif kind == "menu":
             x, y = clamp(rect.left() + CALLOUT_GAP + radius, low_x, high_x), clamp(line, low_y, high_y)
@@ -555,10 +570,10 @@ def record_picture(top: Any, area: Any = None, centres: Sequence[Any] = ()) -> A
     ``area`` only that part is recorded, moved to (0, 0); ``centres`` get their circles on top."""
     from PySide6.QtCore import QPoint, QRect
     from PySide6.QtGui import QPainter, QPicture, QRegion
-    from PySide6.QtWidgets import QApplication, QWidget
+    from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
     window = QRect(0, 0, top.width(), top.height())
-    part = window if area is None else area.intersected(window)
+    part = window if area is None else area
     picture = QPicture()
     painter = QPainter(picture)
 
@@ -568,10 +583,13 @@ def record_picture(top: Any, area: Any = None, centres: Sequence[Any] = ()) -> A
             return
         background = widget is top or widget.autoFillBackground()
         flags = QWidget.RenderFlag.DrawWindowBackground if background else QWidget.RenderFlag(0)
-        painter.save()
-        painter.setClipRect(rect)
-        widget.render(painter, origin, QRegion(rect.translated(-origin)), flags)  # no DrawChildren
-        painter.restore()
+        # A plain scroll area only frames the widgets it carries; rendered part by part it paints a white band over them
+        if type(widget) is not QScrollArea:
+            painter.save()
+            painter.setClipRect(rect)
+            # The class's own render, no DrawChildren (a widget may define a render of its own, as the preview tree does)
+            QWidget.render(widget, painter, origin, QRegion(rect.translated(-origin)), flags)
+            painter.restore()
         for child in widget.children():
             if isinstance(child, QWidget) and not child.isWindow() and child.isVisibleTo(top):
                 walk(child, origin + child.pos(), rect)
@@ -721,6 +739,36 @@ def check_no_second_window(shown: Any, known: set[int]) -> None:
         raise RuntimeError(f"a surface may be one window only: {type(widget).__name__} {widget.windowTitle()!r} is shown too")
 
 
+# --- text that scales -------------------------------------------------------------------------------
+
+
+def unhinted_app_font(app: Any) -> None:
+    """Make every font of the recording unhinted, before any window is built.
+
+    A recording is laid out at one scale (200 percent) and replayed at another (100, 150 or 200 percent, and every width a page
+    asks for). A hinted font rounds each glyph's advance to whole pixels of the size it is drawn at, so a text that just fits
+    when it is recorded is a few pixels wider when it is drawn smaller and runs into the next text. Unhinted text scales
+    linearly: the recording and every replay measure the same.
+    """
+    from PySide6.QtGui import QFont
+
+    font = QFont(app.font())
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    app.setFont(font)
+
+
+def unhint_widget_fonts(top: Any) -> None:
+    """Give the widgets of a built window the unhinted preference too (a style sets its own font for a menu or a header)."""
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QWidget
+
+    for widget in [top, *top.findChildren(QWidget)]:
+        font = QFont(widget.font())
+        if font.hintingPreference() != QFont.HintingPreference.PreferNoHinting:
+            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+            widget.setFont(font)
+
+
 # --- the child --------------------------------------------------------------------------------------
 
 
@@ -742,6 +790,7 @@ def capture_child(
         font = QFont(family)
         font.setPointSizeF(app.font().pointSizeF() if app.font().pointSizeF() > 0 else 9.0)
         app.setFont(font)
+    unhinted_app_font(app)
     forbid_second_windows()
     surfaces = _demo_surfaces() if surfaces_ref == "@demo" else load_surfaces(surfaces_ref)
     unknown = {spec.surface for spec in specs} - set(surfaces)
@@ -769,6 +818,7 @@ def capture_child(
         for surface_id in dict.fromkeys(spec.surface for spec in specs):
             known = {id(w) for w in QApplication.topLevelWidgets()}
             shown = hidden(surfaces[surface_id]())
+            unhint_widget_fonts(shown)
             settle()
             QTest.qWait(SETTLE_MS)
             grow_to_fit_scroll_areas(shown, settle)
@@ -798,6 +848,7 @@ def capture_child(
                     kinds=["list" if spec.side == "right" and kind == "menu" else kind
                            for kind in (control_kind(shown, r) for r in spec.controls)],
                     obstacles=drawn_rects(shown, area),
+                    after_first=[reference in spec.after for reference in spec.controls],
                 )
                 picture = record_picture(shown, area, centres)
                 if not picture.save(str(folder / spec.name)):
