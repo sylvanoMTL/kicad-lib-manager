@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 28
+current_plan: 29
 status: executing
-stopped_at: Completed 22-27-PLAN.md; next 22-28, 22-29, then 22-23 (owner check)
-last_updated: "2026-12-08T09:11:48.014Z"
+stopped_at: Completed 22-28-PLAN.md; next 22-29, then 22-23 (owner check)
+last_updated: "2026-12-08T12:33:40.638Z"
 last_activity: 2026-12-08
-last_activity_desc: Completed plan 22-27 (review findings in deleting, replacing and committing)
-state_head: cc4acfa41fb5d3f12e53dd9f9cb534b03c384bdc
+last_activity_desc: Completed plan 22-28 (review findings in Check Remote, Push and Pull, and the undo of the importer)
+state_head: d789c65df4b4cb446111e79fb6db67b6f4983e03
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 169
-  completed_plans: 166
+  completed_plans: 167
   percent: 78
 ---
 
@@ -31,10 +31,10 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 22-28 (22-27 is done; then 22-29, then 22-23 again, whose SUMMARY is halted)
+Current Plan: 22-29 (22-28 is done; then 22-23 again, whose SUMMARY is halted)
 Total Plans in Phase: 29
 Status: Ready to execute
-Last activity: 2026-12-08 — Completed plan 22-27
+Last activity: 2026-12-08 — Completed plan 22-28
 
 Progress: [████████░░] 78%
 
@@ -209,6 +209,7 @@ Progress: [████████░░] 78%
 | Phase 22 P25 | 40 min | 2 tasks | 25 files |
 | Phase 22 P26 | about 3h | 2 tasks | 62 files |
 | Phase 22 P27 | 64min | 2 tasks | 29 files |
+| Phase 22 P28 | 181min | 2 tasks | 41 files |
 
 ## Accumulated Context
 
@@ -412,6 +413,9 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: 22-26: the import pictures run the real window on a made-up package zip written by sample.py; the migration and catalog windows are filled through their seams
 - [Phase 22]: 22-27: a deletion is judged against the state it leaves with no part left out (the replaced part is a user too); a 3D model path in doubt keeps the file, decided from the text alone
 - [Phase 22]: 22-27: a removed file is part of a commit only when the last commit holds it; the probe, the list, the message and run_commit share one settled plan
+- [Phase 22]: Plan 22-28: a finished Pull is never taken back; an undo changes a file only while it holds exactly what the app put there (pullfiles.py, fsutil.put_back)
+- [Phase 22]: Plan 22-28: the combining commit of a Pull is made in a temporary folder outside Custom, because git merge in Custom resets every tracked file when it fails
+- [Phase 22]: Plan 22-28: without a note of what the remote holds, the Commit step gives no number of waiting commits
 
 ### Pending Todos
 
@@ -474,8 +478,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T09:11:45.605Z
-Stopped at: Completed 22-27-PLAN.md; next 22-28, 22-29, then 22-23 (owner check, dist/OWNER-CHECK.md)
+Last session: 2026-12-08T12:33:38.161Z
+Stopped at: Completed 22-28-PLAN.md; next 22-29, then 22-23 (owner check, dist/OWNER-CHECK.md)
 Resume file: None
 
 ## Operator Next Steps
