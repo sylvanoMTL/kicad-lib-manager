@@ -704,6 +704,9 @@ class StubDialog(QDialog):
     def is_installing(self):
         return False
 
+    def files_unsure(self):
+        return False  # the import window's answer when nothing failed: Custom need not be read again
+
     def is_committing(self):
         return False
 

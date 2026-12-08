@@ -469,7 +469,7 @@ HELP_PAGES["library_tree"] = _wrap(
     ]) +
     "<p>The files are copied to a backup folder first, and if anything goes wrong while they are deleted, every "
     "file is put back and one message says why. If a file cannot be put back, for example because another program "
-    "holds it, the message says so and names the backup folder with the original files.</p>"
+    "holds it, the message says so and names the backup folder that holds the files as they were.</p>"
     "<p>Parts you already placed from this library in your KiCad projects will show a missing symbol: the "
     "part is gone from the library they point at. If KiCad is open, close its Symbol Editor first, or it can "
     "write the old part back. If KiCad reads another folder than the one this app works on, the question and "
