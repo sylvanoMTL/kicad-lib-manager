@@ -6,16 +6,16 @@ current_phase: 22
 current_phase_name: Correcting Parts and Git
 current_plan: 23
 status: executing
-stopped_at: Completed 22-22-PLAN.md
-last_updated: "2026-12-08T03:09:33.062Z"
+stopped_at: Completed 22-24-PLAN.md
+last_updated: "2026-12-08T04:54:14.796Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: df71aa511fbd9be84800816f671f17056ba45df2
+state_head: 3e7e10b2123a5489244d4647c17a9b4ab01b12a7
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 164
-  completed_plans: 161
+  completed_plans: 162
   percent: 78
 ---
 
@@ -205,6 +205,7 @@ Progress: [████████░░] 78%
 | Phase 22 P20 | 90 min | 2 tasks | 10 files |
 | Phase 22 P21 | about 3h | 2 tasks | 16 files |
 | Phase 22 P22 | 65 min | 2 tasks | 44 files |
+| Phase 22 P24 | 135 min | 4 tasks | 49 files |
 
 ## Accumulated Context
 
@@ -401,6 +402,8 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: plain_tip asks Qt (mightBeRichText): a tag or a written &lt; anywhere in a tooltip's first line is markup, so such a text is escaped
 - [Phase 22]: The Commit Changes window never says install: changed since this window read it; a sentence never ends with a menu item that ends in three dots
 - [Phase 22]: Every control of the phase windows and every menu item has a unique object name, applied by a class decorator (widgets/object_names.py)
+- [Phase 22]: 22-24: the guide pictures are drawn by one command (scripts/guide/capture_pictures.py) from the real windows, hidden, in a process moved into a scratch folder; tests compare names, counts and labels, never pixels
+- [Phase 22]: 22-24: windows that need a real vendor package (import form, preview, result) and the migration window are not drawn; deferred-items.md lists four findings
 
 ### Pending Todos
 
@@ -463,8 +466,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T03:09:31.151Z
-Stopped at: Completed 22-22-PLAN.md
+Last session: 2026-12-08T04:53:50.623Z
+Stopped at: Completed 22-24-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
