@@ -785,9 +785,111 @@ def test_other_rows_and_empty_spots_have_no_rescan_entry(qtbot):
     child = _sym_item(w, SYM_C).child(0)
     assert child is not None
 
-    for item in (group, child, None):
+    # the part row of Custom is the one row that gains an entry (Delete Part..., plan 22-18); no row has Rescan this library
+    for item in (group, None):
         menu = w._build_context_menu(w._sym_tree, item)
         assert _menu_texts(menu) == ["Expand All", "Collapse All"]
+    assert _menu_texts(w._build_context_menu(w._sym_tree, child)) == ["Expand All", "Collapse All", "Delete Part..."]
+
+
+# ── Delete Part... (plan 22-18, D-13) ──────────────────────────────────────────────────────────────
+
+def _part_scan():
+    """Parts in Custom (a library directly in Symbols and one in a subfolder), Wurth, a third-party library and an add-on."""
+    from kicad_lib_manager.models import SymbolEntry, Violation
+
+    return ScanResult(
+        symbol_libs=[
+            SymbolLibrary("Atomic_A", "Custom/Symbols/Atomic_A.kicad_sym", "Custom", atomic=True,
+                          symbols=[SymbolEntry("LM324N"), SymbolEntry("BAD", violations=[Violation("footprint", "No footprint")])]),
+            SymbolLibrary("Atomic_B", "Custom/Symbols/Sub/Atomic_B.kicad_sym", "Custom", atomic=True,
+                          symbols=[SymbolEntry("LM324N")]),
+            SymbolLibrary("Sym_W", SYM_W, "WurthElektronik", symbols=[SymbolEntry("W1", status="new")]),
+            SymbolLibrary("Sym_T", "ThirdParty/x/Sym_T.kicad_sym", "ThirdParty", symbols=[SymbolEntry("T1", status="new")]),
+        ],
+        footprint_libs=[FootprintLibrary("FP_C", FP_C, "Custom")],
+    )
+
+
+def _row(widget, rel_path, index=0):
+    return widget._sym_items[rel_path].child(index)
+
+
+def test_delete_part_is_offered_on_a_part_row_of_custom_only(qtbot):
+    w = _make_widget(qtbot, _part_scan())
+    for rel_path in ("Custom/Symbols/Atomic_A.kicad_sym", "Custom/Symbols/Sub/Atomic_B.kicad_sym"):
+        menu = w._build_context_menu(w._sym_tree, _row(w, rel_path))
+        assert _menu_texts(menu) == ["Expand All", "Collapse All", "Delete Part..."]
+        assert [a.isSeparator() for a in menu.actions()] == [False, False, True, False]
+    # library rows, source groups, Wurth and ThirdParty parts, the problem rows of a failing part and a footprint row: no entry
+    bad_row = _row(w, "Custom/Symbols/Atomic_A.kicad_sym", 1)
+    assert bad_row.childCount() >= 1
+    others = [
+        w._sym_items["Custom/Symbols/Atomic_A.kicad_sym"], w._sym_tree.topLevelItem(0),
+        _row(w, SYM_W), _row(w, "ThirdParty/x/Sym_T.kicad_sym"), bad_row.child(0),
+    ]
+    for item in others:
+        assert "Delete Part..." not in _menu_texts(w._build_context_menu(w._sym_tree, item))
+    assert "Delete Part..." not in _menu_texts(w._build_context_menu(w._fp_tree, _fp_item(w, FP_C)))
+
+
+def test_delete_part_entry_emits_the_library_path_and_the_part_name(qtbot):
+    w = _make_widget(qtbot, _part_scan())
+    menu = w._build_context_menu(w._sym_tree, _row(w, "Custom/Symbols/Sub/Atomic_B.kicad_sym"))
+    with qtbot.waitSignal(w.delete_part_requested) as blocker:
+        menu.actions()[-1].trigger()
+    assert blocker.args == ["Custom/Symbols/Sub/Atomic_B.kicad_sym", "LM324N"]
+
+
+def test_delete_part_entry_follows_the_state_the_window_gives_it(qtbot):
+    w = _make_widget(qtbot, _part_scan())
+    item = _row(w, "Custom/Symbols/Atomic_A.kicad_sym")
+    assert w._build_context_menu(w._sym_tree, item).actions()[-1].isEnabled()
+    w.set_delete_part_state(False, "Wait for the scan to finish.")
+    action = w._build_context_menu(w._sym_tree, item).actions()[-1]
+    assert not action.isEnabled()
+    assert action.toolTip() == action.statusTip() == "Wait for the scan to finish."
+    w.set_delete_part_state(True, "")
+    assert w._build_context_menu(w._sym_tree, item).actions()[-1].isEnabled()
+
+
+def test_selected_part_is_the_one_selected_part_row_of_custom(qtbot):
+    w = _make_widget(qtbot, _part_scan())
+    changes = []
+    w.part_selection_changed.connect(lambda: changes.append(1))
+    assert w.selected_part() is None
+    for item, expected in (
+        (_row(w, "Custom/Symbols/Atomic_A.kicad_sym"), ("Custom/Symbols/Atomic_A.kicad_sym", "LM324N")),
+        (_row(w, "Custom/Symbols/Sub/Atomic_B.kicad_sym"), ("Custom/Symbols/Sub/Atomic_B.kicad_sym", "LM324N")),
+        (w._sym_items["Custom/Symbols/Atomic_A.kicad_sym"], None),
+        (_row(w, SYM_W), None),
+        (_row(w, "ThirdParty/x/Sym_T.kicad_sym"), None),
+        (_row(w, "Custom/Symbols/Atomic_A.kicad_sym", 1).child(0), None),
+    ):
+        w._sym_tree.clearSelection()
+        w._sym_tree.setCurrentItem(item)
+        assert w.selected_part() == expected
+    assert changes  # the window is told when the selection moves
+    # two part rows selected is not one part
+    w._sym_tree.setSelectionMode(w._sym_tree.SelectionMode.ExtendedSelection)
+    w._sym_tree.clearSelection()
+    _row(w, "Custom/Symbols/Atomic_A.kicad_sym").setSelected(True)
+    _row(w, "Custom/Symbols/Sub/Atomic_B.kicad_sym").setSelected(True)
+    assert w.selected_part() is None
+
+
+def test_an_addon_row_never_offers_delete_part(qtbot):
+    from kicad_lib_manager.models import SymbolEntry
+
+    w = _make_widget(qtbot, _part_scan())
+    scan = _addon_scan()
+    scan.packages[0].symbol_libs[0].source = "Custom"  # even a library that claims the own source stays read-only here
+    scan.packages[0].symbol_libs[0].symbols = [SymbolEntry("ADDON_PART")]
+    w.set_addons(scan)
+    group = _addon_group(w._sym_tree)
+    for item in _addon_items(group):
+        assert w.selected_part() is None
+        assert "Delete Part..." not in _menu_texts(w._build_context_menu(w._sym_tree, item))
 
 
 def test_rescan_entry_is_disabled_while_a_scan_runs(widget):

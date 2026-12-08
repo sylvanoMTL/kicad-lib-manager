@@ -22,7 +22,7 @@ from kicad_lib_manager.models import ScanResult
 SHOW_PLAIN = plain_text(main_window.SHOW_FOLDER_TEXT)
 
 # The UI-SPEC Layout block as menu_layout flattens it: items and separators, not the five menu titles; the Library
-# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (37 entries;
+# Folder submenu is one entry followed by its own, the Recent submenu one entry and not descended (38 entries;
 # every plan of Phase 22 that adds a Git or Libraries item extends this list and its count)
 LAYOUT = [
     "File > Import Part...",
@@ -34,6 +34,7 @@ LAYOUT = [
     "Libraries > ---",
     "Libraries > Check Atomic Parts...",
     "Libraries > Migrate to Atomic Libraries...",
+    "Libraries > Delete Part...",
     "Libraries > ---",
     "Libraries > Library Catalog...",
     "Git > Commit Changes...",
@@ -84,7 +85,7 @@ EXPECTED_SHORTCUTS = {
 MNEMONICS = {
     "": ["F", "L", "G", "K", "S", "H"],
     "File": ["I", "X"],
-    "Libraries": ["R", "S", "D", "A", "M", "C"],
+    "Libraries": ["R", "S", "D", "A", "M", "P", "C"],
     "Git": ["C", "K", "P", "L", "R", "H", "N"],
     "KiCad": ["G", "R"],
     "Settings": ["L", "F", "V", "P"],
@@ -98,6 +99,7 @@ SAME_OBJECTS = {
     "Libraries > Rescan Libraries": "_act_rescan",
     "Libraries > Check Atomic Parts...": "_act_check_atomic",
     "Libraries > Migrate to Atomic Libraries...": "_act_migrate",
+    "Libraries > Delete Part...": "_act_delete_part",
     "Libraries > Library Catalog...": "_act_catalog",
     "Git > Commit Changes...": "_act_commit_changes",
     "Git > Check Remote": "_act_check_remote",
@@ -198,7 +200,7 @@ def test_menu_bar_reads_file_libraries_git_kicad_settings_help(make_menu_window)
 
 def test_menu_layout_is_the_ui_spec_layout(make_menu_window):
     window = make_menu_window()
-    assert len(LAYOUT) == 37
+    assert len(LAYOUT) == 38
     assert menu_layout(window) == LAYOUT
     # No separator first or last in a menu, never two in a row
     for menu in (*top_menus(window), window._library_folder_menu):
@@ -266,6 +268,7 @@ DISABLED_DURING_SCAN = {
     "Libraries > Deselect All",
     "Libraries > Check Atomic Parts...",
     "Libraries > Migrate to Atomic Libraries...",
+    "Libraries > Delete Part...",  # writes files of Custom: the busy rules 4 to 7 (plan 22-18)
     "Git > Commit Changes...",
     "Git > Pull",  # writes files of Custom: the busy rules 4 to 7 as Commit Changes (plan 22-16)
     "KiCad > Generate Tables",

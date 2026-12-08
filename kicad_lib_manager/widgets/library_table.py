@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette, QRegion
 
+from ..collection import OWN_DIR
 from ..models import (
     STATUS_CHANGED, STATUS_NEW, AddonScan, ChangedFootprint, Finding, ScanResult, SymbolEntry,
     SymbolLibrary, FootprintLibrary, Violation,
@@ -93,10 +94,17 @@ class LibraryTableWidget(QWidget):
     symbol_activated = Signal(str, str)
     # (kind, library rel_path) of a library row the user asked to rescan; kind is "symbol" or "footprint"
     library_rescan_requested = Signal(str, str)
+    # (library rel_path, part name) of a part row of Custom the user asked to delete from the right-click menu (D-13)
+    delete_part_requested = Signal(str, str)
+    # The selection of the Symbols tree changed (the main window decides Libraries > Delete Part... from it)
+    part_selection_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._library_rescan_enabled = True
+        # The state of the Delete Part... entry of the right-click menu: the one of the menu item (rules 4 to 7)
+        self._delete_part_enabled = True
+        self._delete_part_tip = ""
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -169,6 +177,7 @@ class LibraryTableWidget(QWidget):
         self._fp_tree.setItemDelegateForColumn(0, self._fp_tick_delegate)
 
         self._sym_tree.itemChanged.connect(self._on_sym_item_changed)
+        self._sym_tree.itemSelectionChanged.connect(self.part_selection_changed)
         self._sym_tree.itemDoubleClicked.connect(self._on_sym_item_double_clicked)
         self._fp_tree.itemChanged.connect(self._on_fp_item_changed)
 
@@ -705,11 +714,51 @@ class LibraryTableWidget(QWidget):
         """Enable or disable "Rescan this library" (off while a scan runs)."""
         self._library_rescan_enabled = enabled
 
+    def set_delete_part_state(self, enabled: bool, tip: str = ""):
+        """Set the Delete Part... entry of the right-click menu to the state of Libraries > Delete Part... (rules 4 to 7)."""
+        self._delete_part_enabled = enabled
+        self._delete_part_tip = tip
+
+    @staticmethod
+    def _custom_part(item: QTreeWidgetItem | None) -> tuple[str, str] | None:
+        """(library rel_path, part name) when the item is a part row of a library of Custom, else None.
+
+        Only a part row qualifies (its data is a SymbolEntry under a symbol library of the own folder): source
+        groups, library rows, problem rows, Wurth, ThirdParty and the read-only KiCad add-ons never do (D-13).
+        """
+        if item is None or item.data(0, _ADDON_ROLE):
+            return None
+        entry = item.data(0, Qt.ItemDataRole.UserRole)
+        parent = item.parent()
+        lib = parent.data(0, Qt.ItemDataRole.UserRole) if parent is not None else None
+        if not isinstance(entry, SymbolEntry) or not isinstance(lib, SymbolLibrary):
+            return None
+        if parent.data(0, _ADDON_ROLE) or lib.source != OWN_DIR:
+            return None
+        return lib.rel_path, entry.name
+
+    def selected_part(self) -> tuple[str, str] | None:
+        """(library rel_path, part name) of the one selected part row of Custom in the Symbols tree; None for anything else."""
+        selected = self._sym_tree.selectedItems()
+        if len(selected) != 1:
+            return None
+        return self._custom_part(selected[0])
+
     def _build_context_menu(self, tree: QTreeWidget, item: QTreeWidgetItem | None) -> QMenu:
         menu = QMenu(self)
+        menu.setToolTipsVisible(True)
         menu.addAction("Expand All", tree.expandAll)
         menu.addAction("Collapse All", tree.collapseAll)
         lib = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+        part = self._custom_part(item) if tree is self._sym_tree else None
+        if part is not None:
+            menu.addSeparator()
+            delete = menu.addAction("Delete Part...")
+            delete.setEnabled(self._delete_part_enabled)
+            if self._delete_part_tip:
+                delete.setToolTip(self._delete_part_tip)
+                delete.setStatusTip(self._delete_part_tip)
+            delete.triggered.connect(lambda _checked=False, p=part: self.delete_part_requested.emit(*p))
         # Library rows only: source group rows, symbol rows and problem rows hold other data; the add-on
         # group is read-only, so its libraries are never rescanned from here
         if isinstance(lib, (SymbolLibrary, FootprintLibrary)) and not item.data(0, _ADDON_ROLE):

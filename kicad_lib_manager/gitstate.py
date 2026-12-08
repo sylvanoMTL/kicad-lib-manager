@@ -32,6 +32,7 @@ REMOTE = "remote"
 CHECK_REMOTE = "check_remote"
 PUSH = "push"
 PULL = "pull"
+DELETE_PART = "delete_part"
 
 # The four sentences of rules 4 to 7: the window is busy with something that writes in Custom
 BUSY_SCAN = "Wait for the scan to finish."
@@ -41,6 +42,8 @@ BUSY_CATALOG = "Wait for the library catalog to finish."
 # Two more that only Pull knows (it writes files of Custom): another pull is running, or the Commit Changes window is open
 BUSY_PULL = "Wait for the pull to finish."
 BUSY_COMMIT = "Close the Commit Changes window first."
+# And one that only Delete Part knows (plan 22-18): a delete is being planned, asked or done
+BUSY_DELETE = "Wait for the delete to finish."
 
 COMMIT_ITEM_TEXT = "&Commit Changes..."
 HISTORY_ITEM_TEXT = "&History..."
@@ -49,6 +52,7 @@ REMOTE_ITEM_TEXT = "&Remote..."
 CHECK_REMOTE_ITEM_TEXT = "Chec&k Remote"
 PUSH_ITEM_TEXT = "&Push"
 PULL_ITEM_TEXT = "Pu&ll"
+DELETE_PART_ITEM_TEXT = "Delete &Part..."
 BUTTON_TEXT = "Commit Changes"
 
 # Rules 1 to 3 (the same sentence for every Git item) and rule 8
@@ -92,6 +96,10 @@ NO_COMMITS_TIP = "Custom has no commits yet. Commit your parts first."
 PULL_TIP = "Bring changes from {host} into Custom. Only clean updates are applied."
 PULL_COUNT_TIP = "Bring {count} from {host} into Custom. Only clean updates are applied."  # {count}: `1 new commit`
 PULL_NOTHING_TIP = "Nothing to pull: Custom already has everything from {host}."
+
+# The tips of the Delete Part item (UI-SPEC section 1): enabled, and the one a selection that is not one part of Custom gets
+DELETE_PART_TIP = "Delete the selected part from its library in Custom. You are asked first."
+SELECT_PART_TIP = "Select one part of Custom in the Symbols list first."
 
 # The tips of an enabled Remote item: without a remote, and with one ({address} is host/owner/repository, never a secret)
 REMOTE_NONE_TIP = "Set up a copy of Custom on GitHub, so your parts are saved off this computer."
@@ -340,14 +348,28 @@ def pull_state(state: GitState | None, busy: str | None = None, counts: SyncCoun
     return ItemState(pull_text(counts.behind), True, PULL_COUNT_TIP.format(count=new, host=host))
 
 
+def delete_part_state(busy: str | None = None, part_selected: bool = False) -> ItemState:
+    """Libraries > Delete Part...: the busy rules 4 to 7, then the selection (exactly one part row of Custom).
+
+    It needs no Git (rules 1 to 3 never apply): the files are backed up first, and without Git or a repository only
+    the Commit step of the result says it is unavailable. busy is the first busy sentence the window gives.
+    """
+    if busy is not None:
+        return ItemState(DELETE_PART_ITEM_TEXT, False, busy)
+    if not part_selected:
+        return ItemState(DELETE_PART_ITEM_TEXT, False, SELECT_PART_TIP)
+    return ItemState(DELETE_PART_ITEM_TEXT, True, DELETE_PART_TIP)
+
+
 def menu_states(
-    state: GitState | None, *, busy: str | None = None, counts: SyncCounts | None = None
+    state: GitState | None, *, busy: str | None = None, counts: SyncCounts | None = None, part_selected: bool = False
 ) -> dict[str, ItemState]:
     """The text, enabled flag and tip of every Git item, from one rule list. state is None before the first answer.
 
     busy is one of the four sentences BUSY_SCAN, BUSY_IMPORT, BUSY_MIGRATION or BUSY_CATALOG (rules 4 to 7), the first
     that applies, given by the main window. Rules 1 to 3 win over it, as in the contract's table. counts is the last
-    Check Remote's answer the main window keeps (Push's count and rule 11).
+    Check Remote's answer the main window keeps (Push's count and rule 11). part_selected is True when the Symbols tree
+    holds exactly one part row of Custom (Delete Part...).
     """
     return {
         COMMIT_CHANGES: commit_changes_state(state, busy),
@@ -357,6 +379,7 @@ def menu_states(
         REMOTE: remote_state(state),
         HISTORY: history_state(state),
         GIT_IDENTITY: git_identity_state(state),
+        DELETE_PART: delete_part_state(busy, part_selected),
     }
 
 

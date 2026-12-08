@@ -124,7 +124,9 @@ def test_the_first_failing_rule_wins_in_order():
 
 
 def test_menu_states_has_one_key_per_item_so_a_later_plan_adds_its_own():
-    assert set(menu_states(state(1))) == {"commit_changes", "check_remote", "push", "pull", "remote", "history", "git_identity"}
+    assert set(menu_states(state(1))) == {
+        "commit_changes", "check_remote", "push", "pull", "remote", "history", "git_identity", "delete_part",
+    }
 
 
 # -- Git > History...: rules 1 to 3 only (plan 22-12) ---------------------------------------------------------------
@@ -640,3 +642,62 @@ def test_a_custom_without_a_commit_counts_nothing(tmp_path):
     root = make_collection(tmp_path / "lib")
     ctx, seen = with_rev_list(fake_git(root, head="")[0], {"rev-list --count HEAD": "0\n"})
     assert gitstate.read_git_state(root, git=ctx, tip="").ahead_of_tip is None and seen == []
+
+
+# -- Libraries > Delete Part...: rules 4 to 7 and the selection, never rules 1 to 3 (plan 22-18) ---------------------
+
+
+def delete_item(given, busy=None, selected=True):
+    return menu_states(given, busy=busy, part_selected=selected)[gitstate.DELETE_PART]
+
+
+NO_GIT = GitState(False, None, False, None, False, None, None)
+OLD_GIT = GitState(True, (2, 1), True, "main", False, 0, 0)
+NOT_A_REPOSITORY = GitState(True, CHECKED, False, None, False, None, None)
+
+
+def test_the_delete_item_is_enabled_for_one_selected_part_with_its_tip():
+    expected = gitstate.ItemState(
+        "Delete &Part...", True, "Delete the selected part from its library in Custom. You are asked first."
+    )
+    assert delete_item(state(1)) == expected
+    assert delete_item(None) == expected  # before the first Git answer it is the same: it needs no Git
+
+
+@pytest.mark.parametrize("given", [NO_GIT, OLD_GIT, NOT_A_REPOSITORY], ids=["no git", "old git", "not a repository"])
+def test_the_delete_item_needs_no_git_and_no_repository(given):
+    assert delete_item(given).enabled
+    assert delete_item(given, busy=gitstate.BUSY_SCAN).tip == gitstate.BUSY_SCAN
+
+
+@pytest.mark.parametrize(
+    "busy",
+    [
+        "Wait for the scan to finish.",
+        "Close the import window first.",
+        "Close the migration window first.",
+        "Wait for the library catalog to finish.",
+        "Wait for the pull to finish.",
+        "Wait for the delete to finish.",
+    ],
+)
+def test_the_delete_item_waits_with_the_busy_sentence_of_rules_4_to_7(busy):
+    found = delete_item(state(1), busy=busy)
+    assert (found.enabled, found.tip) == (False, busy)
+    # the busy sentence wins over the selection: the first failing reason is shown
+    assert delete_item(state(1), busy=busy, selected=False).tip == busy
+
+
+def test_the_delete_item_without_one_part_selected_says_what_to_select():
+    found = delete_item(state(1), selected=False)
+    assert (found.enabled, found.text) == (False, "Delete &Part...")
+    assert found.tip == "Select one part of Custom in the Symbols list first."
+    assert delete_item(NO_GIT, selected=False).tip == found.tip
+
+
+def test_the_delete_busy_sentence_is_the_one_of_the_contract_and_belongs_to_no_other_item():
+    assert gitstate.BUSY_DELETE == "Wait for the delete to finish."
+    states = menu_states(state(1), busy=gitstate.BUSY_DELETE, part_selected=True)
+    assert states[gitstate.COMMIT_CHANGES].tip == gitstate.BUSY_DELETE and states[gitstate.PULL].tip == gitstate.BUSY_DELETE
+    # reading and sending items have no busy rule
+    assert states[gitstate.HISTORY].enabled and states[gitstate.GIT_IDENTITY].enabled

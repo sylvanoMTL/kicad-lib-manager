@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (
     QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
+from .. import counts
+from ..importer import delete_part
+from ..importer.delete_part import DeleteResult
 from ..importer.plan import InstallPlan, InstallResult
 from ..models import Severity
 from . import theme
@@ -301,6 +304,29 @@ class ImportResultView(QWidget):
         files.addWidget(self._files_list)
         lay.addLayout(files)
 
+        # Files kept (Part Deleted window only, plan 22-18): the files other parts still use; hidden until show_deleted
+        self._kept_box = QWidget()
+        kept = QVBoxLayout(self._kept_box)
+        kept.setContentsMargins(0, 0, 0, 0)
+        kept.setSpacing(theme.SP_XS)
+        self._kept_heading = _heading("Files kept (0)")
+        self._kept_list = _FilesList()
+        self._kept_toggle = ListToggle(self._kept_list, "Files kept")
+        kept_row = QHBoxLayout()
+        kept_row.setSpacing(theme.SP_SM)
+        kept_row.addWidget(self._kept_heading)
+        kept_row.addWidget(self._kept_toggle)
+        kept_row.addStretch(1)
+        kept.addLayout(kept_row)
+        self._kept_list.setAccessibleName("Files kept")
+        self._kept_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._kept_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._kept_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._kept_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        kept.addWidget(self._kept_list)
+        self._kept_box.hide()
+        lay.addWidget(self._kept_box)
+
         status = QVBoxLayout()
         status.setSpacing(theme.SP_XS)
         self._status_labels: dict[str, QLabel] = {}
@@ -401,6 +427,7 @@ class ImportResultView(QWidget):
     def show_result(self, result: InstallResult, plan: InstallPlan, repo_root: Path):
         """Fill every block from a successful install. The status rows start without a state."""
         self.clear_commit_panel()
+        self._leave_deleted_mode()
         self._banner.setText(f"✓ Installed {plan.symbol_name} into {result.library}")
         self._banner.setToolTip(self._banner.text())
         self._kicad_notice.hide()
@@ -413,6 +440,81 @@ class ImportResultView(QWidget):
         else:
             self._backup_label.set_full_text(f"Backup folder: {result.backup_dir}")
             self._backup_row.show()
+
+    def show_deleted(self, result: DeleteResult):
+        """Fill every block from a delete that was done (plan 22-18, UI-SPEC section 8): the Part Deleted window.
+
+        The banner says what was deleted; the left column lists Files deleted (with Deleted), Files kept (each with the
+        parts that use it, hidden when none), the Library list row (the library is gone, or says how many parts it
+        holds) and the backup folder, which is always shown. Library tables and the hint rows are install rows and stay
+        hidden. The commit step is the right column, put in by the window as for an install.
+        """
+        plan = result.plan
+        repo_root = Path(plan.layout.repo_root)
+        self.clear_commit_panel()
+        self._banner.setText(f"✓ {delete_part.deleted_banner(plan.part, plan.library)}")
+        self._banner.setToolTip(self._banner.text())
+        self._kicad_notice.hide()
+        self._set_warnings([issue for issue in result.issues if issue.severity in (Severity.WARNING, Severity.ERROR)])
+        self._reset_status()
+        self._status_labels["tables"].hide()
+        self._files_heading.setText("Files deleted (0)")
+        self._files_list.setAccessibleName("Files deleted")
+        self._fill_rows(
+            self._files_list, self._files_toggle, self._files_heading, "Files deleted",
+            [(self._deleted_text(row, plan.part, repo_root), row.path) for row in plan.rows],
+        )
+        kept = [(self._kept_text(item, repo_root), item.path) for item in plan.kept]
+        self._kept_box.setVisible(bool(kept))
+        self._fill_rows(self._kept_list, self._kept_toggle, self._kept_heading, "Files kept", kept)
+        severity = Severity.WARNING if plan.last_part else Severity.INFO
+        self.set_status("library_list", delete_part.library_status_text(plan), severity)
+        self._backup_dir = result.backup_dir
+        # always shown (the files are copied first); a backup folder that is not known says so and offers no folder to open
+        self._backup_label.set_full_text(f"Backup folder: {result.backup_dir or 'not made'}")
+        self._backup_row.show()
+        self.open_folder_button.setEnabled(result.backup_dir is not None)
+
+    def _leave_deleted_mode(self):
+        """Put back what show_deleted changed, for a view that shows an install again."""
+        self._status_labels["tables"].show()
+        self._files_list.setAccessibleName("Files written")
+        self._kept_box.hide()
+        self.open_folder_button.setEnabled(True)
+
+    @staticmethod
+    def _shown_path(path: Path, repo_root: Path) -> str:
+        try:
+            return Path(path).relative_to(repo_root).as_posix()
+        except ValueError:
+            return Path(path).as_posix()
+
+    @classmethod
+    def _deleted_text(cls, row, part: str, repo_root: Path) -> str:
+        shown = cls._shown_path(row.path, repo_root)
+        return f"{shown}: Deleted {part}" if row.what == "Symbol" else f"{shown}: Deleted"
+
+    @classmethod
+    def _kept_text(cls, item, repo_root: Path) -> str:
+        shown = cls._shown_path(item.path, repo_root)
+        if item.users:
+            return f"{shown}: also used by {counts.names(list(item.users), 3)}"
+        return f"{shown}: {counts.names(list(item.unread), 3)} could not be read"
+
+    def _fill_rows(self, widget, toggle, heading, title: str, rows):
+        """Fill one of the lists of the left column with (text, path) rows; the heading keeps the count (Show rule)."""
+        widget.clear()
+        mono = QFont(theme.MONO_FAMILY, theme.MONO_PT)
+        for text, path in rows:
+            item = QListWidgetItem(text)
+            item.setToolTip(text)
+            item.setFont(mono)
+            item.setData(Qt.ItemDataRole.UserRole, Path(path))
+            widget.addItem(item)
+        heading.setText(f"{title} ({widget.count()})")
+        row = widget.sizeHintForRow(0) if widget.count() else widget.fontMetrics().height() + 8
+        widget.setFixedHeight(row * min(max(widget.count(), 1), _FILES_ROWS) + 2 * widget.frameWidth())
+        toggle.set_rows(widget.count())
 
     def set_help_action(self, action: QAction):
         """Show the dialog's Help action on the banner row; its F1 shortcut keeps working through the button."""

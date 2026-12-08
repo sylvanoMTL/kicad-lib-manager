@@ -33,6 +33,7 @@ from .collection import (
     OWN_DIR, PATH_LENGTH_WARNING, THIRD_PARTY_DIR, Source, absolute_folder, check_folder, same_spelling,
 )
 from .gitstate import GitState, SyncCounts, read_git_state
+from .importer import delete_part
 from .importer.layout import RepoLayout
 from .importer.migration.inventory import migration_reason
 from .kicad_process import kicad_running
@@ -74,6 +75,8 @@ from .widgets.licences_dialog import LicencesDialog
 from .widgets.background import BackgroundTask, run_in_background
 from .widgets.import_dialog import ImportCore, ImportDialog, TaskWorker, centre_window
 from .widgets.migration_dialog import MigrationCore, MigrationDialog
+from .widgets.delete_part_dialog import DeletePartDialog
+from .widgets.part_deleted_dialog import DeleteCore, PartDeletedDialog
 from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
@@ -136,6 +139,10 @@ REMOTE_CORE: RemoteCore | None = None
 SYNC_CORE: SyncCore | None = None
 # None means the real catalog functions; tests pass a CatalogServices of fakes to the catalog window
 CATALOG_SERVICES: CatalogServices | None = None
+# None means the real Part Deleted window functions (the commit step: git, the probe and the commit); tests pass fakes
+DELETE_CORE: DeleteCore | None = None
+# None means the app's own backup folder for Delete Part; tests point this at a scratch folder
+DELETE_BACKUP_ROOT: Path | None = None
 
 # Menu text and the Destination-blank warning for the pin action (D-17, D-18; renamed by
 # gap G-13-1-c, the name comes from kicad_setup.PIN_ACTION_TEXT)
@@ -233,6 +240,13 @@ _KICAD_PATH_TITLE = "Set KiCad Footprint Path"
 _COMMIT_TITLE = "Commit Changes"
 # Git > Pull (plan 22-16): the title of the dialog of a trigger that arrives while the item is disabled
 _PULL_TITLE = "Pull"
+# Libraries > Delete Part... (plan 22-18): the title of every refusal, failure and stale trigger dialog of the action
+_DELETE_TITLE = "Delete Part"
+# The Libraries menu item's own busy sentence for a library-folder switch and for the catalog window while a delete runs
+_BUSY_DELETE = (
+    "The library folder cannot change while a part is being deleted. Try again when it ends."
+)
+_CATALOG_WAIT_DELETE = "Wait for the delete to finish."
 # The log line of a scan request that arrives while a scan runs
 _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 # The log line of an action that needs a scan result before the first scan ended
@@ -642,6 +656,15 @@ class MainWindow(QMainWindow):
         self._own_rescan_started = False
         self._own_rescan_done: list = []
         self._own_worker: CatalogRescanWorker | None = None
+        # Delete Part (plan 22-18): None, "planning" (the plan is read), "question" (the question is open) or "running"
+        # (the delete runs; it cannot be stopped halfway and the window cannot close). While it is set the actions are
+        # locked as during a scan
+        self._delete_phase: str | None = None
+        self._delete_task: BackgroundTask | None = None
+        self._delete_dialog: DeletePartDialog | None = None
+        self._delete_kicad_check: BackgroundTask | None = None
+        self._deleted_dialog: PartDeletedDialog | None = None
+        self._close_after_delete = False
         # Set by _on_migrated; consumed by _on_scan_finished once the rescan it starts ends
         # (migration_scan_started distinguishes that rescan from one already running, same
         # two-flag shape as _PostInstall.scan_started above)
@@ -892,6 +915,15 @@ class MainWindow(QMainWindow):
         self._act_migrate.setStatusTip(_MIGRATE_TOOLTIP)
         self._act_migrate.triggered.connect(self._open_migration)
         libraries_menu.addAction(self._act_migrate)
+
+        # No shortcut (it deletes files, UI-SPEC section 1). Text, state and tip come from one rule list
+        # (_refresh_git_controls): the busy rules 4 to 7 and the selection in the Symbols tree; no Git is needed
+        self._act_delete_part = QAction(gitstate.DELETE_PART_ITEM_TEXT, self)
+        self._act_delete_part.setToolTip(gitstate.SELECT_PART_TIP)
+        self._act_delete_part.setStatusTip(gitstate.SELECT_PART_TIP)
+        self._act_delete_part.setEnabled(False)
+        self._act_delete_part.triggered.connect(lambda: self._open_delete_part())
+        libraries_menu.addAction(self._act_delete_part)
         libraries_menu.addSeparator()
 
         # Always enabled: the window can be opened to browse while a scan runs (its actions wait, D-17)
@@ -1357,6 +1389,8 @@ class MainWindow(QMainWindow):
         self._tree.add_symbols_heading_widget(self._deselect_all_btn)
         self._tree.symbol_activated.connect(self._on_symbol_activated)
         self._tree.library_rescan_requested.connect(self._on_library_rescan_requested)
+        self._tree.delete_part_requested.connect(self._on_delete_part_requested)
+        self._tree.part_selection_changed.connect(self._refresh_delete_part_action)
 
         # Page 0 holds the two trees; page 1 says what to do next in a collection without libraries
         self._empty_page = QWidget()
@@ -1429,6 +1463,8 @@ class MainWindow(QMainWindow):
 
     def _switch_refusal(self, ignore_scan: bool = False) -> str | None:
         """Why the library folder cannot change right now (UI-SPEC "Busy refusals"), or None."""
+        if self._delete_phase is not None:
+            return _BUSY_DELETE
         if self._worker is not None and not ignore_scan:
             return _BUSY_SCAN
         if self._import_dialog is not None or self._pending_post_install is not None:
@@ -2127,6 +2163,9 @@ class MainWindow(QMainWindow):
         the worker reference, not on the thread's running state: the custom
         finished signal fires while run() has not returned yet.
         """
+        if self._delete_phase is not None:
+            self._log.log(_CATALOG_WAIT_DELETE, "info")  # no scan starts while a part is being deleted
+            return
         if self._worker is not None or self._own_worker is not None:
             self._log.log(_SCAN_RUNNING_TEXT, "info")
             return
@@ -2892,6 +2931,7 @@ class MainWindow(QMainWindow):
             self._worker is not None
             or self._import_dialog is not None
             or self._migration_dialog is not None
+            or self._delete_phase is not None
         )
 
     def _refuse_busy_drag(self, event) -> bool:
@@ -3044,9 +3084,196 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
         self._refresh_library_actions()
 
+    # -- Delete Part (plan 22-18, D-13 to D-16) -------------------------------------------------------------------
+    #
+    # Phases of self._delete_phase: "planning" (plan_delete reads Custom off the GUI thread), "question" (the question is
+    # open, nothing is written), "running" (apply_delete runs off the GUI thread: it cannot be stopped halfway, the close
+    # of the window waits for it). In every phase the actions are locked as during a scan (_set_scan_running) and the
+    # busy sentence of the Git rules is BUSY_DELETE, so no scan, import, migration, commit, pull or catalog job can start.
+
+    def _open_delete_part(self):
+        """Libraries > Delete Part...: the one selected part row of Custom."""
+        self._request_delete_part(self._tree.selected_part())
+
+    def _on_delete_part_requested(self, rel_path: str, name: str):
+        """Delete Part... of the right-click menu on a part row of Custom."""
+        self._request_delete_part((rel_path, name))
+
+    def _delete_refusal(self, picked) -> str | None:
+        """The tip the item has when it is disabled for this pick (a stale trigger is refused with it), or None."""
+        item = gitstate.menu_states(self._git_state, busy=self._git_busy_reason(), part_selected=picked is not None)[
+            gitstate.DELETE_PART
+        ]
+        return None if item.enabled else item.tip
+
+    def _set_delete_phase(self, phase: str | None):
+        """Move to a phase of the delete: the actions are locked like during a scan while it is set, free again at None."""
+        self._delete_phase = phase
+        self._set_scan_running(phase is not None)
+
+    def _request_delete_part(self, picked: tuple[str, str] | None):
+        refusal = self._delete_refusal(picked)
+        if refusal is not None:
+            self._log.log(refusal, "info")
+            self._notify(_DELETE_TITLE, [refusal], "info")
+            return
+        rel_path, name = picked
+        # The tree holds paths relative to the library folder (Custom/Symbols/...); the delete takes them relative to Custom
+        custom_rel = rel_path.split("/", 1)[1] if "/" in rel_path else rel_path
+        layout = RepoLayout.for_repo(self._root)
+        root, config_base = self._root, CHECKOUT_CONFIG_BASE
+        self._set_delete_phase("planning")
+
+        def work():
+            plan = delete_part.plan_delete(layout, custom_rel, name)
+            checkout = None
+            if not isinstance(plan, Issue):
+                mismatch = checkout_mismatch(root, config_base=config_base)
+                checkout = wrong_checkout_warning(mismatch) if mismatch is not None else None
+            return plan, checkout
+
+        self._delete_task = run_in_background(
+            work, self._on_delete_planned, lambda text, n=name: self._on_delete_crashed(n, text, planning=True),
+            name="delete-plan",
+        )
+
+    def _on_delete_planned(self, value):
+        self._delete_task = None
+        if self._closing:
+            return
+        if self._close_after_delete:
+            self._finish_delete_step()  # the window was asked to close while the plan was read: no question, nothing written
+            return
+        plan, checkout = value
+        if isinstance(plan, Issue):
+            # A refusal in plain words with its next step: one dialog, the same sentence in the log, nothing written
+            self._log_issues([plan])
+            self._notify(_DELETE_TITLE, [plan.text], notify.level_for([plan]))
+            self._finish_delete_step()
+            return
+        self._set_delete_phase("question")
+        dialog = DeletePartDialog(plan, checkout_text=checkout, parent=self)
+        self._delete_dialog = dialog
+        dialog.finished.connect(lambda _result, d=dialog: self._on_delete_answered(d))
+        centre_window(dialog, self)
+        dialog.open()
+        # KiCad open is an amber line that arrives when the check answers; nothing is refused for it (research D4)
+        self._delete_kicad_check = run_in_background(
+            lambda: kicad_running(), lambda names, d=dialog: self._on_delete_kicad_checked(d, names), lambda text: None,
+            name="delete-kicad-check",
+        )
+
+    def _on_delete_kicad_checked(self, dialog: DeletePartDialog, names):
+        self._delete_kicad_check = None
+        if names and self._delete_dialog is dialog and shiboken6.isValid(dialog):
+            dialog.set_kicad_open()
+
+    def _on_delete_answered(self, dialog: DeletePartDialog):
+        """The question was answered: only a click on Delete Part deletes; every other answer writes nothing and logs nothing."""
+        if self._delete_dialog is dialog:
+            self._delete_dialog = None
+        if self._delete_kicad_check is not None:
+            self._delete_kicad_check.cancel()
+            self._delete_kicad_check = None
+        plan, deleted = dialog.plan(), dialog.deleted()
+        dialog.deleteLater()
+        if not deleted:
+            self._finish_delete_step()
+            return
+        self._set_delete_phase("running")
+        self.statusBar().showMessage(delete_part.STATUS_DELETING.format(part=plan.part))
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        backup_root = DELETE_BACKUP_ROOT
+        self._delete_task = run_in_background(
+            lambda: delete_part.apply_delete(plan, backup_root=backup_root),
+            lambda result: self._on_delete_done(result),
+            lambda text, n=plan.part: self._on_delete_crashed(n, text, planning=False),
+            name="delete-apply",
+        )
+
+    def _end_delete_run(self):
+        """The delete job ended: the busy cursor and the status-bar message go."""
+        self._delete_task = None
+        QApplication.restoreOverrideCursor()
+        self.statusBar().clearMessage()
+
+    def _finish_delete_step(self):
+        """The delete ended with nothing more to do here: the actions are free again, and a close that waited goes on."""
+        self._set_delete_phase(None)
+        self._close_if_asked_after_delete()
+
+    def _close_if_asked_after_delete(self):
+        if self._close_after_delete and self._delete_phase is None and self._deleted_dialog is None:
+            self._close_after_delete = False
+            QTimer.singleShot(0, self.close)
+
+    def _on_delete_crashed(self, part: str, text: str, *, planning: bool):
+        """The delete job itself broke (not a refusal): one error dialog and the same line in the log."""
+        if not planning:
+            self._end_delete_run()
+        self._delete_task = None
+        sentence = f"{part} could not be deleted: the delete stopped unexpectedly ({text}). Try Delete Part again after a Rescan."
+        issue = Issue(Severity.ERROR, "delete.step_crashed", sentence)
+        self._log_issues([issue])
+        self._notify(_DELETE_TITLE, [sentence], "error")
+        self._set_delete_phase(None)
+        if not planning:
+            self._rescan_own(on_done=self._close_if_asked_after_delete)  # what is on disk is not known: read Custom again
+        else:
+            self._close_if_asked_after_delete()
+
+    def _on_delete_done(self, result):
+        self._end_delete_run()
+        if not result.ok:
+            # Every file is back (or the lines say which are not): one dialog with the first sentence, the same in the log
+            first = result.issues[0]
+            self._log_issues(list(result.issues))
+            self._notify(_DELETE_TITLE, [first.text], notify.level_for([first]))
+            self._set_delete_phase(None)
+            self._refresh_git_state()
+            self._close_if_asked_after_delete()
+            return
+        plan = result.plan
+        issues = list(result.issues)
+        if plan.last_part:
+            issues.append(Issue(Severity.WARNING, "delete.library_gone", delete_part.library_status_text(plan)))
+        self._log_issues(issues)
+        self._set_delete_phase(None)
+        # Custom is read again quietly (no Loading Libraries window, the ticks kept); its end counts the commit again
+        self._rescan_own(on_done=lambda: self._after_delete_rescan(result))
+
+    def _after_delete_rescan(self, result):
+        """Custom was read again: the Part Deleted window opens, unless the window is closing."""
+        if self._closing:
+            return
+        if self._close_after_delete:
+            self._close_after_delete = False
+            QTimer.singleShot(0, self.close)
+            return
+        text = self._check_checkout("install")  # D-26: logs the sentence itself; the result shows it too
+        dialog = PartDeletedDialog(
+            result, self._kicad_fp_dir, core=DELETE_CORE, identity_core=IDENTITY_CORE, show_guide=self.show_guide,
+            checkout_text=text, parent=self,
+        )
+        dialog.issues_logged.connect(self._log_issues)
+        dialog.atomic_check_requested.connect(lambda rel, name: self._open_atomic_check((rel, name)))
+        dialog.finished.connect(lambda _result, d=dialog: self._on_part_deleted_closed(d))
+        self._deleted_dialog = dialog
+        centre_window(dialog, self)
+        dialog.open()
+
+    def _on_part_deleted_closed(self, dialog: PartDeletedDialog):
+        if self._deleted_dialog is dialog:
+            self._deleted_dialog = None
+        dialog.deleteLater()
+        self._refresh_git_state()  # a commit (or none) changed the count
+        self._close_if_asked_after_delete()
+
     def _git_busy_reason(self) -> str | None:
         """The first of the four busy sentences that applies (UI-SPEC section 1, rules 4 to 7): scan, import window,
-        migration window, catalog work; None when the window is idle."""
+        migration window, catalog work; None when the window is idle. A delete in any phase comes first (plan 22-18)."""
+        if self._delete_phase is not None:
+            return gitstate.BUSY_DELETE
         if self._scan_running or self._worker is not None:
             return gitstate.BUSY_SCAN
         if self._import_dialog is not None or self._pending_post_install is not None:
@@ -3303,6 +3530,10 @@ class MainWindow(QMainWindow):
 
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
+        if self._delete_phase is not None:
+            self._log.log(_CATALOG_WAIT_DELETE, "info")
+            self._notify(_MIGRATE_TITLE, [_CATALOG_WAIT_DELETE], "info")
+            return
         if self._worker is not None:
             self._log.log(_SCAN_RUNNING_TEXT, "info")
             self._notify(_MIGRATE_TITLE, [_SCAN_RUNNING_TEXT], "info")
@@ -4733,6 +4964,28 @@ class MainWindow(QMainWindow):
         self._act_history.setEnabled(history.enabled)
         self._act_history.setToolTip(history.tip)
         self._act_history.setStatusTip(history.tip)
+        self._refresh_delete_part_action()
+
+    def _refresh_delete_part_action(self, *_args):
+        """Libraries > Delete Part... and the entry of the right-click menu: the busy rules 4 to 7, then the selection.
+
+        It needs no Git (rules 1 to 3 never apply). The entry of the tree's menu is judged for the part that was
+        right-clicked, so it follows the busy rules only; the item also needs exactly one part of Custom selected.
+        """
+        action = getattr(self, "_act_delete_part", None)
+        tree = getattr(self, "_tree", None)
+        if action is None or tree is None:
+            return
+        busy = self._git_busy_reason()
+        item = gitstate.menu_states(self._git_state, busy=busy, part_selected=tree.selected_part() is not None)[
+            gitstate.DELETE_PART
+        ]
+        action.setText(item.text)
+        action.setEnabled(item.enabled)
+        action.setToolTip(item.tip)
+        action.setStatusTip(item.tip)
+        entry = gitstate.delete_part_state(busy, True)
+        tree.set_delete_part_state(entry.enabled, entry.tip)
 
     def _start_release_check(self):
         """D-03: once per start, ask GitHub off the GUI thread whether a newer stable release exists."""
@@ -4833,7 +5086,9 @@ class MainWindow(QMainWindow):
         dialog = self._catalog
         if dialog is None:
             return
-        if self._scan_running:
+        if self._delete_phase is not None:
+            reason = _CATALOG_WAIT_DELETE
+        elif self._scan_running:
             reason = _CATALOG_WAIT_SCAN
         elif self._import_dialog is not None or self._pending_post_install is not None:
             reason = _CATALOG_WAIT_IMPORT
@@ -5165,6 +5420,25 @@ class MainWindow(QMainWindow):
             catalog.close()
             if catalog.isVisible() or catalog.is_job_running() or catalog.is_finishing():
                 self._close_after_catalog = True
+                event.ignore()
+                return
+        # A delete that runs cannot be stopped halfway (T-22-47): the window stays until it ends, then closes by itself. An
+        # open question is answered Keep Part (the close box), a plan being read is waited for
+        if self._delete_phase == "question" and self._delete_dialog is not None:
+            self._delete_dialog.reject()
+        if self._delete_phase is not None:
+            self._close_after_delete = True
+            event.ignore()
+            return
+        # The Part Deleted window: its commit cannot be interrupted; a read in flight is waited for
+        deleted = self._deleted_dialog
+        if deleted is not None:
+            if deleted.is_committing():
+                event.ignore()
+                return
+            deleted.reject()
+            if deleted.is_busy():
+                self._close_after_delete = True
                 event.ignore()
                 return
         # An install or a git job cannot be interrupted: the window stays until it ends
