@@ -127,6 +127,7 @@ ALLOWED: dict[str, set[str]] = {
     "importer.applier": {
         "models",
         "fsutil",
+        "gitops",  # a mark for a commit goes with the file that is deleted (Phase 22-30); local git only
         "kicad_files",
         "importer.plan",
         "importer.kicad_cli",
@@ -162,6 +163,7 @@ ALLOWED: dict[str, set[str]] = {
         "collection",
         "gitops",
         "gitconfig",  # the not-pushed line reads Custom's remote from its local settings (Phase 22-13); no network module
+        "pullfiles",  # which files a Pull that was cut off had only begun (Phase 22-30); it reads local git only
         "gitaddress",
         "gittexts",
         "importer.plan",

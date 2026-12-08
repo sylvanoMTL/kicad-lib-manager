@@ -226,7 +226,7 @@ All plain language, set as both tooltip and status tip unless stated. `{host}` i
 | Push | disabled, both sides have news | `{host} has commits you do not have yet. Pull first, then push.` |
 | Pull | enabled, before any check | `Bring changes from {host} into Custom. Only clean updates are applied.` |
 | Pull | enabled, n known | `Bring {n} new commit(s) from {host} into Custom. Only clean updates are applied.` |
-| Pull | disabled, a check found nothing | `Nothing to pull: Custom already has everything from {host}.` |
+| Pull | enabled, the last check found nothing | `The last check found nothing to pull. Press to ask {host} again and bring what is new.` (**changed in 22-30**: the item was disabled with `Nothing to pull: Custom already has everything from {host}.`, which an hour later can be false) |
 | Remote... | no remote | `Set up a copy of Custom on GitHub, so your parts are saved off this computer.` |
 | Remote... | remote set | `Custom is linked to {host}/{owner}/{repository}. Change or remove the link.` |
 | History... | enabled | `Look at the commits of Custom. Nothing can be changed there.` |
@@ -247,7 +247,7 @@ All plain language, set as both tooltip and status tip unless stated. `{host}` i
 | 8 | Nothing to commit (known) | Commit Changes... | see table above |
 | 9 | No remote | Check Remote, Push, Pull | `No remote is set. Use Git > Remote... to add one.` |
 | 10 | No commits yet | Push, Pull | `Custom has no commits yet. Commit your parts first.` |
-| 11 | A check found 0 / both sides | Push, Pull | see table above |
+| 11 | A check found 0 / both sides | Push | see table above (**changed in 22-30**: an earlier answer never disables Pull, because the remote may have news since; a press asks it again) |
 
 - Check Remote, Push, Remote..., History..., Git Name and Email... read or send only; they follow rules 1 to 3 (and 9, 10 where named) and **no busy rule**. Commit Changes..., Pull and Delete Part... write files in `Custom` and follow rules 4 to 7 as `Import Part...` does (the same tips as the action bar).
 - **Wrong checkout never disables an item.** See "Wrong checkout" below for the sentence.
@@ -260,11 +260,11 @@ All plain language, set as both tooltip and status tip unless stated. `{host}` i
 |-------|------|------|
 | Remote set, nothing checked | `Push` | `Pull` |
 | Check Remote answered: you have 2, remote has 1 | `Push (2 commits)` (disabled, tip `{host} has commits you do not have yet. Pull first, then push.`) | `Pull (1 commit)` |
-| Check Remote answered: you have 2, remote has 0 | `Push (2 commits)` | `Pull` (disabled, `Nothing to pull: ...`) |
+| Check Remote answered: you have 2, remote has 0 | `Push (2 commits)` | `Pull` (enabled, `The last check found nothing to pull. ...`; **changed in 22-30**) |
 | Check Remote answered: 0 and 0 | `Push` (disabled) | `Pull` (disabled) |
 | A commit is made | the Push count is recomputed from the answer last read (no network) | unchanged |
 | Push ends fine | `Push` (disabled, `Nothing to push: ...`) | unchanged |
-| Pull ends fine | recomputed from the new state | `Pull` (disabled, `Nothing to pull: ...`) |
+| Pull ends fine | recomputed from the new state | `Pull` (enabled, `The last check found nothing to pull. ...`; **changed in 22-30**) |
 | Remote changed or removed | back to `Push` / `Pull` (no counts), or disabled by rule 9 | same |
 | Custom folder switched | same as a remote change | same |
 
@@ -552,6 +552,7 @@ After a Pull that changed files the main window rescans `Custom` quietly (the pe
 | every Commit step | the commit in Custom was made and the one in the parent repository failed (**changed in 22-29**) | the words `Finish it by hand. In PowerShell:` and under them the command alone in a read-only Mono box that wraps and is never shortened (up to 8 lines, then it scrolls): what is copied is what must be typed. Every other text that is shown cut (an outcome line, the backup folder, the project field of the migration's result) is copied whole too |
 | Commit Changes, Part Deleted, the migration window | the view of a file cannot be built (**the last two added in 22-29**) | the view opens with `The view of the file could not be built: {reason}. Close it and try again.` and the log keeps the same sentence |
 | Commit Changes | a file another tool took out of Git's list while it stays in the folder (**added in 22-27**) | the part or file is `Changed`, as the last commit and the folder differ, and can be committed; when they do not differ it is not listed |
+| the migration window, Result view | the scan after the migration failed (**added in 22-30**) | the line under the buttons and the log: `The scan after the migration failed ({reason}), so the new libraries are not listed yet. Press Generate Tables to scan again.` (error; the press scans again and writes the lists only after a good scan; closing the window frees every action) |
 | Git Name and Email... | a rehearsal (`--scratch-root`) | the all-repositories tick is disabled, tooltip `Not available in a rehearsal: your account-wide Git settings are not touched.` |
 
 - **Two busy sentences only Pull knows (added in 22-16, after rules 4 to 7):** while a pull runs every item that writes in Custom reads `Wait for the pull to finish.`; Pull also waits while the Commit Changes window is open: `Close the Commit Changes window first.`

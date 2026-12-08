@@ -71,12 +71,14 @@ class GitContext:
     start programs of the user have it (a Pull asks for it: it must always end).
     strict makes run_git raise GitNoAnswer for a call that did not end in time or could not start, for a caller whose
     questions read a failure as "no" (the state of the Git menu).
+    config holds `name=value` settings for every call of this context (the temporary folder of a combine).
     """
 
     exe: Path
     runner: Callable | None = None
     whole_tree: bool = False
     strict: bool = False
+    config: tuple[str, ...] = ()
 
 
 class GitNoAnswer(Exception):
@@ -219,7 +221,8 @@ def run_git(
     if not args or args[0] not in ALLOWED_SUBCOMMANDS:
         raise ValueError(f"git {args[0] if args else ''} is not allowed")
     pathspecs = "--literal-pathspecs" if literal else "--no-literal-pathspecs"
-    argv = [str(ctx.exe), pathspecs, "-c", "core.quotepath=false", "-C", str(repo), *args]
+    told = [word for item in ctx.config for word in ("-c", item)]
+    argv = [str(ctx.exe), pathspecs, "-c", "core.quotepath=false", *told, "-C", str(repo), *args]
     options = {"input": stdin_data} if stdin_data is not None else {}
     ends_tree = ctx.runner is None and (ctx.whole_tree or args[0] in _STARTS_PROGRAMS)
     started = time.time()

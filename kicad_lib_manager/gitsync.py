@@ -22,7 +22,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import gitaddress, gitconfig, gitops, gittexts, procs, pullfiles
@@ -828,9 +828,9 @@ def _check_aside_args(sub: str, args) -> None:
         raise ValueError(f"git {sub} {' '.join(args)} is not a form a combine uses")
 
 
-def _local_argv(git: SyncGit, sub: str, args, repo: Path) -> list[str]:
+def _local_argv(git: SyncGit, sub: str, args, repo: Path, config=()) -> list[str]:
     argv = [str(git.exe), "--literal-pathspecs"]
-    for item in _APPLY_CONFIG:
+    for item in (*_APPLY_CONFIG, *config):
         argv += ["-c", item]
     return [*argv, "-C", str(repo), sub, *args]
 
@@ -1222,6 +1222,8 @@ def _add_new_files(git: SyncGit, prepared: Prepared, rec: _Record) -> "tuple[fro
     ]
     if not added or all(change.letter == "A" for change in rec.changes):
         return frozenset(), None
+    if any(change.letter != "A" and change.path.rpartition("/")[2] == ".gitattributes" for change in rec.changes):
+        return frozenset(), None  # the new files must be written under the new rules for line ends (22-REVIEW-2 WR-04)
     hidden = gitops.ignored_paths(ctx, custom, [change.path for change in added])
     if isinstance(hidden, Issue):
         return frozenset(), None  # the move forward writes everything, as it can
@@ -1338,6 +1340,13 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
     joined to the same repository (`worktree add`), on no branch: the user's scripts for a commit run there as always and can
     still refuse, and a failure leaves nothing behind. The folder holds only the files the merge writes; all files are put
     there only when the user has a script that could look at them. Cancel works until the commit is made.
+
+    Every call in that folder is told two things on its command line, so no setting of the user changes. Git trusts the
+    folder: it belongs to a repository Git already let the app use, and where that is only so through safe.directory (a
+    network share) the new folder is not listed there (WR-03). And the scripts are those of Custom, also when the user keeps
+    them in a folder inside Custom that is not committed, so none that refuses a commit is passed over (IN-01). A post-merge
+    script of the user runs twice, here and after the move forward: Git has no switch for that one script, and a copy of the
+    scripts folder without it would break scripts that call each other.
     """
     ctx, custom = prepared.ctx, prepared.custom
     _drop_old_asides(ctx, custom)
@@ -1346,43 +1355,50 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
     except OSError as e:
         return Issue(Severity.ERROR, "git.not_run", f"Could not make a temporary folder: {e.strerror or e}")
     folder = holder / OWN_DIR
+    scripts = _scripts_folder(ctx, custom)
+    told = [f"safe.directory={folder.as_posix()}"] + ([f"core.hooksPath={scripts.as_posix()}"] if scripts is not None else [])
+    ctx = replace(ctx, config=tuple(told))
     try:
         run = _apply(git, "worktree", ["add", "--detach", "--no-checkout", str(folder), before], repo=custom)
         if not _good(run):
             return run
         calls = [("read-tree", [before])]
-        if _has_commit_scripts(ctx, custom):
+        if _has_commit_scripts(prepared.ctx, custom, scripts):
             calls.append(("checkout-index", ["--all", "--quiet"]))
         for sub, args in calls:
-            run = _aside(git, sub, args, folder=folder, custom=custom, stop=stop)
+            run = _aside(git, sub, args, folder=folder, custom=custom, stop=stop, config=told)
             if not _good(run):
                 return run
         message = gittexts.COMBINE_MESSAGE.format(host=prepared.host)
         args = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", message, tip]
-        run = _aside(git, "merge", args, folder=folder, custom=custom, stop=stop)
+        run = _aside(git, "merge", args, folder=folder, custom=custom, stop=stop, config=told)
         if isinstance(run, Issue) and run.code == "git.stopped":
             return run
         made = gitops.head_commit(ctx, folder)  # judged from what is there, not from the exit code
         return made if made is not None and _parents(ctx, folder, made) == [before, tip] else run
     finally:
-        _drop_aside(git, prepared, holder, folder)
+        _drop_aside(git, prepared, ctx, holder, folder)
 
 
-def _aside(git: SyncGit, sub: str, args, *, folder: Path, custom: Path, stop=None) -> gitops.GitRun | Issue:
+def _aside(git: SyncGit, sub: str, args, *, folder: Path, custom: Path, stop=None, config=()) -> gitops.GitRun | Issue:
     """Run one ASIDE_SUBCOMMANDS call in the folder of a combine; raises ValueError for Custom itself and for any other form."""
     if sub not in ASIDE_SUBCOMMANDS or Path(folder) == Path(custom) or Path(custom) in Path(folder).parents:
         raise ValueError(f"git {sub} is not allowed here")
     _check_aside_args(sub, args)
-    return _run_local(git, _local_argv(git, sub, args, folder), sub, None, stop=stop)
+    return _run_local(git, _local_argv(git, sub, args, folder, config), sub, None, stop=stop)
 
 
-def _has_commit_scripts(ctx: GitContext, custom: Path) -> bool:
-    """True when Git would start a script of the user for the combining commit (also when that cannot be told)."""
+def _scripts_folder(ctx: GitContext, custom: Path) -> Path | None:
+    """The folder Git takes the user's scripts for Custom from (core.hooksPath or Git's own); None when that cannot be told."""
     found = gitops.run_git(ctx, custom, "rev-parse", "--git-path", "hooks")
     if not _good(found) or not found.stdout.strip():
-        return True
-    folder = custom / found.stdout.strip()  # an absolute answer stays as it is
-    if any((folder / name).exists() for name in _COMMIT_SCRIPTS):
+        return None
+    return Path(os.path.abspath(custom / found.stdout.strip()))  # an absolute answer stays as it is
+
+
+def _has_commit_scripts(ctx: GitContext, custom: Path, folder: Path | None) -> bool:
+    """True when Git would start a script of the user for the combining commit (also when that cannot be told)."""
+    if folder is None or any((folder / name).exists() for name in _COMMIT_SCRIPTS):
         return True
     named = gitconfig.run_config(ctx, custom, "config", "--get-regexp", r"^hook\.")  # scripts named in the settings (newer Git)
     return not isinstance(named, gitops.GitRun) or bool(named.stdout.strip())
@@ -1423,9 +1439,12 @@ def _drop_old_asides(ctx: GitContext, custom: Path) -> None:
             shutil.rmtree(note.parent, onexc=_writable)
 
 
-def _drop_aside(git: SyncGit, prepared: Prepared, holder: Path, folder: Path) -> None:
-    """Remove the folder of a combine and the repository's note of it; best effort, nothing of Custom is in it."""
-    note = gitops.run_git(prepared.ctx, folder, "rev-parse", "--absolute-git-dir") if folder.is_dir() else None
+def _drop_aside(git: SyncGit, prepared: Prepared, ctx: GitContext, holder: Path, folder: Path) -> None:
+    """Remove the folder of a combine and the repository's note of it; best effort, nothing of Custom is in it.
+
+    ctx is the one for calls in that folder.
+    """
+    note = gitops.run_git(ctx, folder, "rev-parse", "--absolute-git-dir") if folder.is_dir() else None
     _apply(git, "worktree", ["remove", "--force", str(folder)], repo=prepared.custom)
     shutil.rmtree(holder, onexc=_writable)
     entry = Path(note.stdout.strip()) if _good(note) and note.stdout.strip() else None

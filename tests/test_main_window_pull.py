@@ -188,8 +188,8 @@ def test_a_check_that_found_news_shows_the_count_and_the_tip(make_window, monkey
     assert window._act_pull.toolTip() == "Bring 3 new commits from example.com into Custom. Only clean updates are applied."
     window._sync_counts = gitstate.SyncCounts(HOST, "main", TIP, 2, 0)
     window._refresh_git_controls()
-    assert window._act_pull.text() == "Pu&ll" and not window._act_pull.isEnabled()
-    assert window._act_pull.toolTip() == "Nothing to pull: Custom already has everything from example.com."
+    assert window._act_pull.text() == "Pu&ll" and window._act_pull.isEnabled()  # an old answer never disables it (22-30)
+    assert window._act_pull.toolTip() == "The last check found nothing to pull. Press to ask example.com again and bring what is new."
 
 
 @pytest.mark.parametrize("busy", ["scan", "import", "migration", "catalog", "commit"])
@@ -278,8 +278,8 @@ def test_after_a_pull_the_next_push_and_pull_read_the_new_counts(qtbot, make_win
     pressed(qtbot, window, FakePull(PULLED), monkeypatch)
     settled(qtbot, window)
     assert window._sync_counts == gitstate.SyncCounts(HOST, "main", TIP, 0, 0)
-    assert window._act_pull.text() == "Pu&ll" and not window._act_pull.isEnabled()
-    assert window._act_pull.toolTip() == "Nothing to pull: Custom already has everything from example.com."
+    assert window._act_pull.text() == "Pu&ll" and window._act_pull.isEnabled()  # an old answer never disables it (22-30)
+    assert window._act_pull.toolTip() == "The last check found nothing to pull. Press to ask example.com again and bring what is new."
     assert window._act_push.text() == "&Push" and not window._act_push.isEnabled()
 
 

@@ -364,8 +364,12 @@ def _own_repository(ctx: GitContext | None, layout: RepoLayout) -> bool:
         return False
 
 
-def is_never_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str) -> bool:
-    """True when Git says the last commit holds no part of this name in this library; False when it does or Git cannot say."""
+def is_never_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, remaining=()) -> bool:
+    """True when Git says the last commit holds nothing of this part in this library; False when it does or Git cannot say.
+
+    The last commit may hold the part under another name (renamed in KiCad since): then a part of the committed library is
+    missing among the `remaining` ones, and the library file belongs in the commit (22-REVIEW-2 WR-05).
+    """
     if not _own_repository(ctx, layout):
         return False
     held = gitops.head_paths(ctx, layout.custom_dir)
@@ -376,7 +380,10 @@ def is_never_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, par
         return True
     data = gitops.head_blob(ctx, layout.custom_dir, spelled)
     loaded = kicad_files.parse_bytes(data, rel, max_nodes=MAX_KICAD_TEXT_NODES) if data is not None else None
-    return isinstance(loaded, kicad_files.LoadedFile) and kicad_files.find_symbol(loaded.root, part) is None
+    if not isinstance(loaded, kicad_files.LoadedFile):
+        return False
+    committed = {ref.name for ref in kicad_files.find_symbols(loaded.root)}
+    return part not in committed and committed <= set(remaining)
 
 
 def is_committed(ctx: GitContext | None, layout: RepoLayout, rel: str, part: str, block: str) -> bool:
@@ -536,7 +543,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         library_path=lib_path,
         remaining_names=tuple(other.name for other in others),
         models=tuple(models_gone),
-        never_committed=uncommitted and is_never_committed(ctx, layout, rel, part),
+        never_committed=uncommitted and is_never_committed(ctx, layout, rel, part, [other.name for other in others]),
     )
 
 
@@ -663,7 +670,7 @@ def delete_commit_plan(result: DeleteResult, *, today: date | None = None) -> Co
     """The files the delete changed, as the commit step takes them: the library file changed (or deleted when it was the
     last part) and every other deleted file marked deleted, with the message of the contract (D-16).
 
-    A part the last commit never held (never_committed) leaves the library file out: what still differs in it is another
+    A part the last commit never held, under no name (never_committed), leaves the library file out: what still differs in it is another
     part's change, which Git > Commit Changes... commits under its own name. The commit step then takes out the files
     Git never had, so a part that was never committed leaves nothing to commit (22-REVIEW WR-01)."""
     plan = result.plan

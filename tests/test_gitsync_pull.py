@@ -6,6 +6,7 @@ permission for local addresses. Every refusal proves HEAD, the index and every f
 """
 
 import contextlib
+import dataclasses
 import hashlib
 import subprocess
 from pathlib import Path
@@ -853,6 +854,48 @@ def test_the_scripts_for_the_combining_commit_run_and_can_change_its_message(wor
     assert outcome.kind == gitsync.PULLED and parents_of(repos) == [mine, theirs]
     body = repos.git(repos.custom, "log", "-1", "--format=%B")
     assert body.startswith(f"Combine changes from {HOST}") and "Added by a script" in body
+
+
+def test_a_script_in_a_folder_of_custom_that_is_not_committed_can_still_refuse(world):
+    """22-REVIEW-2 IN-01: the folder of a combine does not hold it, and the script was passed over without a word."""
+    repos, other = world
+    mine, _theirs = mine_and_theirs(repos, other)
+    (repos.custom / ".hooks").mkdir()
+    (repos.custom / ".hooks/commit-msg").write_bytes(b"#!/bin/sh\necho 'not now' >&2\nexit 1\n")
+    repos.git(repos.custom, "config", "core.hooksPath", ".hooks")
+    outcome = run_pull(repos)
+    assert outcome.kind == gitsync.UPDATE_FAILED and any("not now" in line for line in outcome.output)
+    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == mine
+
+
+def test_both_sides_are_combined_where_git_trusts_custom_only_through_a_setting(world, tmp_path):
+    """22-REVIEW-2 WR-03: on a network share the user lists Custom in safe.directory; the folder of a combine is not listed."""
+    repos, other = world
+    mine, theirs = mine_and_theirs(repos, other)
+    settings = tmp_path / "gitconfig"
+    settings.write_text(f"[safe]\n\tdirectory = {repos.custom.resolve().as_posix()}\n", encoding="utf-8")
+
+    def runner(argv, *, env, **kwargs):
+        # Git's own switch that plays another owner
+        return subprocess.run(argv, env={**env, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_GLOBAL": str(settings)}, **kwargs)
+
+    git, _runner = injected_git()
+    outcome = gitsync.pull(repos.parent, git=dataclasses.replace(git, runner=runner))
+    assert outcome.kind == gitsync.PULLED and parents_of(repos) == [mine, theirs], outcome.output
+    assert len(repos.git(repos.custom, "worktree", "list").splitlines()) == 1
+
+
+def test_new_files_follow_the_rules_for_line_ends_that_come_with_them(tmp_path):
+    """22-REVIEW-2 WR-04: they were written while the old .gitattributes still applied."""
+    repos = make_superproject(tmp_path / "world", autocrlf=True)
+    bare = make_remote_for(repos, shared=True)
+    other = second_clone(repos, bare)
+    other.change({".gitattributes": "*.kicad_sym text\n"})
+    assert run_pull(repos).kind == gitsync.PULLED
+    other.change({".gitattributes": "*.kicad_sym text\n*.step -text\n", "3DModels/new.step": b"one\ntwo\n"})
+    assert run_pull(repos).kind == gitsync.PULLED
+    assert (repos.custom / "3DModels/new.step").read_bytes() == b"one\ntwo\n"
+    assert repos.git(repos.custom, "status", "--porcelain").strip() == ""
 
 
 def test_a_failed_move_forward_never_aborts_a_merge_that_is_not_there(world):

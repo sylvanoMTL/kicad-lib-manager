@@ -1321,7 +1321,7 @@ HELP_PAGES["git"] = _wrap(
          "clean: it moves Custom forward, or combines your commits and theirs in one new commit when you changed "
          "different files. It changes nothing, and names the files, when you and the repository changed the same file "
          "or when a file with changes that are not committed is in the way. After Check Remote its name says how many, "
-         "for example <i>Pull (1 commit)</i>; it is greyed out when there is nothing to pull, as here.", "none"),
+         "for example <i>Pull (1 commit)</i>; without a number, as here, a press asks the repository first.", "none"),
         ("Remote...", "Links Custom to a copy of it on GitHub by its web address, and changes or "
          "removes the link. Nothing is sent.", "none"),
         ("History...", "Lists the commits of Custom, newest first, and shows the message and the "
@@ -1461,8 +1461,8 @@ HELP_PAGES["git"] = _wrap(
     "clean updates, and it contacts GitHub only when you press it. When only GitHub has news, Custom moves forward "
     "to what GitHub holds: nothing is committed, and your own changes that are not committed stay as they are. "
     "The result reads, for example, <i>Pulled 1 commit from github.com. 3 files changed in Custom.</i> After "
-    "<b>Check Remote</b> the item reads <i>Pull (1 commit)</i>, and it is greyed out with <i>Nothing to pull</i> "
-    "when you already have everything.</p>"
+    "<b>Check Remote</b> the item reads <i>Pull (1 commit)</i>. You can press it at any time: it asks GitHub anew, and "
+    "says <i>Nothing to pull: Custom already has everything from github.com.</i> when there is nothing new.</p>"
     "<p>When you and GitHub both have new commits and changed different files, the app combines them in one new "
     "commit named <i>Combine changes from github.com</i>. That commit needs your name and email: open <b>Git "
     "&rarr; Git Name and Email...</b> first, or the pull says so and changes nothing. Your own commits are never "

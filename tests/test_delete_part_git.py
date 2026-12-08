@@ -94,6 +94,24 @@ def test_delete_part_and_commit_it(tmp_path):
     assert left == {".gitignore", "README.md", "Symbols/.gitkeep", "3DModels/.gitkeep", f"Footprints/{ATOMIC_FOOTPRINTS}.pretty/.gitkeep"}
 
 
+def test_a_part_renamed_after_its_commit_can_be_deleted_and_committed(tmp_path):
+    """22-REVIEW-2 WR-05: the last commit holds it under its old name, so the library file belongs in the commit."""
+    repos, root = make_new_collection(tmp_path / "scene")
+    _commit_everything(repos)
+    library = repos.custom / LIBRARY_REL
+    library.write_bytes(library.read_bytes().replace(b'"LM324N', b'"LM324_RENAMED').replace(b":LM324_RENAMED", b":LM324N"))
+    plan = plan_delete(RepoLayout.for_repo(root), LIBRARY_REL, "LM324_RENAMED", git=_ctx())
+    assert not isinstance(plan, Issue), plan
+    result = apply_delete(plan, backup_root=tmp_path / "backups")
+    assert result.ok, result.issues
+
+    outcome = commit_step.run_commit(delete_commit_plan(result), "Remove it", False, git=_ctx())
+
+    assert outcome.committed and not outcome.failed, outcome.issues
+    changed = repos.git(repos.custom, "show", "--name-status", "--no-renames", "--format=", "HEAD").split()
+    assert changed[::2] == ["D", "D", "M"] and set(changed[1::2]) == {LIBRARY_REL, FOOTPRINT_REL, MODEL_REL}
+
+
 def test_delete_an_uncommitted_part(tmp_path):
     # LM324N was imported after the first commit and never committed: only the backup keeps it
     repos, root = make_new_collection(tmp_path / "scene")

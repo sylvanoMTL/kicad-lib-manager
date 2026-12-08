@@ -95,7 +95,7 @@ NO_COMMITS_TIP = "Custom has no commits yet. Commit your parts first."
 # The tips of the Pull item (UI-SPEC section 1): it follows the same counts as Push, and its busy rules 4 to 7
 PULL_TIP = "Bring changes from {host} into Custom. Only clean updates are applied."
 PULL_COUNT_TIP = "Bring {count} from {host} into Custom. Only clean updates are applied."  # {count}: `1 new commit`
-PULL_NOTHING_TIP = "Nothing to pull: Custom already has everything from {host}."
+PULL_NOTHING_TIP = "The last check found nothing to pull. Press to ask {host} again and bring what is new."
 
 # The tips of the Delete Part item (UI-SPEC section 1): enabled, and the one a selection that is not one part of Custom gets
 DELETE_PART_TIP = "Delete the selected part from its library in Custom. You are asked first."
@@ -362,8 +362,9 @@ def pull_state(state: GitState | None, busy: str | None = None, counts: SyncCoun
 
     It changes files of Custom, so it waits for a scan, the import and migration windows and the catalog like Commit
     Changes. A count is never invented: it is what the last Check Remote (or Push, Pull) found, for the same branch. Both
-    sides having news keeps Pull enabled (Push is the item that waits). Before any answer the item is enabled and the
-    pull itself refuses what cannot work.
+    sides having news keeps Pull enabled (Push is the item that waits). An answer that found nothing never disables it: the
+    remote may have news since, and the pull asks again (22-REVIEW-UI-2 IN-01). Before any answer the item is enabled and
+    the pull itself refuses what cannot work.
     """
     refusal = _first_failing(state, NET_MIN_GIT)
     if refusal is not None:
@@ -378,7 +379,7 @@ def pull_state(state: GitState | None, busy: str | None = None, counts: SyncCoun
     if counts is None or (state is not None and state.branch != counts.branch):
         return ItemState(PULL_ITEM_TEXT, True, PULL_TIP.format(host=host))
     if counts.behind <= 0:
-        return ItemState(PULL_ITEM_TEXT, False, PULL_NOTHING_TIP.format(host=host))
+        return ItemState(PULL_ITEM_TEXT, True, PULL_NOTHING_TIP.format(host=host))
     new = f"{counts.behind} new commit" + ("" if counts.behind == 1 else "s")
     return ItemState(pull_text(counts.behind), True, PULL_COUNT_TIP.format(count=new, host=host))
 

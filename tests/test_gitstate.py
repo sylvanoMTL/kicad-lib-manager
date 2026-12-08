@@ -602,9 +602,9 @@ def test_both_sides_having_news_keeps_pull_enabled_and_push_waits():
 
 
 @pytest.mark.parametrize("ahead", [0, 2])
-def test_pull_is_plain_and_disabled_when_a_check_found_nothing_to_bring(ahead):
+def test_pull_is_plain_and_enabled_when_a_check_found_nothing_to_bring(ahead):
     got = pull_item(with_remote(), counts_of(ahead, 0))
-    assert got == gitstate.ItemState("Pu&ll", False, "Nothing to pull: Custom already has everything from github.com.")
+    assert got == gitstate.ItemState("Pu&ll", True, "The last check found nothing to pull. Press to ask github.com again and bring what is new.")
 
 
 def test_pull_follows_rules_1_to_3_then_the_busy_rules_then_9_and_10_in_order():

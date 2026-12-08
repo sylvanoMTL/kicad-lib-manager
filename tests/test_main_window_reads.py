@@ -460,6 +460,46 @@ def test_generate_tables_of_the_migration_window_runs_after_any_read(qtbot, worl
     assert "Atomic_One" in listed(world.project) and shown[-1].startswith("Wrote the library lists of Board")
 
 
+def test_a_scan_that_fails_after_a_migration_ends_the_wait_for_it(qtbot, world, monkeypatch):
+    """22-REVIEW-UI-2 WR-01: Generate Tables waited for ever, the closed window kept the actions locked, a Rescan wrote lists."""
+    window = world.make(collection(world.tmp_path / "one", "Atomic_One"))
+    shown = []
+    status = {"set_result_status": lambda text, severity: shown.append(text), "set_destination": lambda *a, **k: None}
+    scan, broken = main_window.scan_all, []
+
+    def failing(*args, **kwargs):
+        if broken:
+            raise RuntimeError("the disk said no")
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(main_window, "scan_all", failing)
+    failed = "The scan after the migration failed (the disk said no), so the new libraries are not listed yet. "
+    with stand_in(window, "_migration_dialog", **status):
+        broken.append(1)
+        window._on_migrated(None)
+        world.settle()
+        assert shown == [failed + "Press Generate Tables to scan again."] and shown[0] in log_lines(window)
+        window._on_migration_generate()  # it scans again, and says so when that fails too
+        world.settle()
+        assert shown[1:] == ["Generate Tables runs when the rescan finishes", shown[0]]
+        broken.clear()
+        window._on_migration_generate()
+        world.settle()
+        assert "Atomic_One" in listed(world.project) and shown[-1].startswith("Wrote the library lists of Board")
+        broken.append(1)
+        window._on_migrated(None)
+        window._on_migration_generate()
+        world.settle()
+    window._refresh_library_actions()  # the window was closed: nothing waits for it
+    assert window._git_busy_reason() is None and window._switch_refusal() is None
+    before = listed(world.project)
+    (window._root / "Custom/Symbols/Atomic_Two.kicad_sym").write_text(SYMBOL_TEXT, encoding="utf-8")
+    broken.clear()
+    window._on_rescan()
+    world.settle()
+    assert "Custom/Symbols/Atomic_Two.kicad_sym" in names(window) and listed(world.project) == before
+
+
 # -- WR-03: two reads never start from the same old scan --------------------------------------------------------------------
 
 

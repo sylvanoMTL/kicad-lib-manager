@@ -728,6 +728,7 @@ class MainWindow(QMainWindow):
         # two-flag shape as _PostInstall.scan_started above)
         self._pending_migration = False
         self._migration_scan_started = False
+        self._migration_scan_failed = False  # that rescan failed: Generate Tables in the migration window starts a new one
         # The migration Result view's Generate Tables was clicked while a scan ran (or one
         # was still pending); _on_scan_finished runs it once that scan ends (D-24)
         self._generate_after_scan = False
@@ -2968,6 +2969,18 @@ class MainWindow(QMainWindow):
             pending = self._pending_post_install
             if pending is not None and pending.scan_started:
                 self._finish_post_install(None)
+            if self._pending_migration and self._migration_scan_started:
+                # The wait for this scan ends here too: nothing stays locked for a window that may be closed, and a later
+                # Rescan writes no library lists. Generate Tables in the migration window scans again first
+                self._pending_migration = self._migration_scan_started = self._generate_after_scan = False
+                self._migration_scan_failed = True
+                text = (
+                    f"The scan after the migration failed ({error_msg}), so the new libraries are not listed yet. "
+                    "Press Generate Tables to scan again."
+                )
+                if self._migration_dialog is not None:
+                    self._log.log(text, "error")
+                    self._set_migration_status(text, Severity.ERROR)
         finally:
             self._finish_scan()
 
@@ -3934,7 +3947,7 @@ class MainWindow(QMainWindow):
     def _on_migrated(self, result):
         """A migration committed: rescan quietly, then select the new Atomic_ libraries (D-24)."""
         self._pending_migration = True
-        self._migration_scan_started = False
+        self._migration_scan_started = self._migration_scan_failed = False
         if self._reading() is None:
             self._start_scan(show_progress=False)
         # else: _start_waiting_read starts a fresh scan once the current read ends (post-install pattern)
@@ -4593,8 +4606,11 @@ class MainWindow(QMainWindow):
         Deferred (not run here) while a scan runs or a migration rescan is still pending:
         running it against the old self._scan_result would drop the new Atomic_ libraries
         right back out (P-01). _on_scan_finished calls _run_migration_generate once the
-        scan that matters has ended (_finish_scan after any other read).
+        scan that matters has ended (_finish_scan after any other read). When the rescan failed,
+        the press starts a new one, so the old scan is never written either.
         """
+        if self._migration_scan_failed:
+            self._on_migrated(None)
         if self._reading() is not None or self._pending_migration:
             self._generate_after_scan = True
             self._log.log("Generate Tables runs when the rescan finishes", "info")
