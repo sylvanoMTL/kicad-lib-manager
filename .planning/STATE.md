@@ -4,18 +4,18 @@ milestone: v3.0
 milestone_name: Public Library Manager
 current_phase: 22
 current_phase_name: Correcting Parts and Git
-current_plan: 23
+current_plan: 26
 status: executing
-stopped_at: Completed 22-24-PLAN.md
-last_updated: "2026-12-08T04:54:14.796Z"
+stopped_at: Completed 22-25-PLAN.md
+last_updated: "2026-12-08T05:39:02.786Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 3e7e10b2123a5489244d4647c17a9b4ab01b12a7
+state_head: ac9aaf4fbffeda52144cd89a421c8049306f107c
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 166
-  completed_plans: 162
+  completed_plans: 163
   percent: 78
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 23
+Current Plan: 26 (then 22-23)
 Total Plans in Phase: 26
 Status: Ready to execute
 Last activity: 2026-12-07 — Phase 22 execution started
@@ -206,6 +206,7 @@ Progress: [████████░░] 78%
 | Phase 22 P21 | about 3h | 2 tasks | 16 files |
 | Phase 22 P22 | 65 min | 2 tasks | 44 files |
 | Phase 22 P24 | 135 min | 4 tasks | 49 files |
+| Phase 22 P25 | 40 min | 2 tasks | 25 files |
 
 ## Accumulated Context
 
@@ -404,6 +405,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Every control of the phase windows and every menu item has a unique object name, applied by a class decorator (widgets/object_names.py)
 - [Phase 22]: 22-24: the guide pictures are drawn by one command (scripts/guide/capture_pictures.py) from the real windows, hidden, in a process moved into a scratch folder; tests compare names, counts and labels, never pixels
 - [Phase 22]: 22-24: windows that need a real vendor package (import form, preview, result) and the migration window are not drawn; deferred-items.md lists four findings
+- [Phase 22]: A committed part is judged by byte equality with every form the commit can hold on disk (filtered, then stored only when the first holds a CR), never 'equal apart from line ends'; Delete Part, Replace and the Commit step agree with git status under autocrlf true and false
 
 ### Pending Todos
 
@@ -466,8 +468,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T04:53:50.623Z
-Stopped at: Completed 22-24-PLAN.md
+Last session: 2026-12-08T05:38:41.084Z
+Stopped at: Completed 22-25-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
