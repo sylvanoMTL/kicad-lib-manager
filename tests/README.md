@@ -15,6 +15,12 @@ Run these from the repository root with the project's virtual environment.
   It is the same run the GSD test gate uses.
 - Full run: `.\env\Scripts\python.exe -m pytest --full`.
   It runs the slow tests too.
+- One area: `.\env\Scripts\python.exe -m pytest --area git`.
+  It runs only the test modules of that area, and `--full` adds the slow ones.
+  Give `--area` again for a second area.
+  The areas are `git`, `import` (with replacing and deleting parts), `catalog`, `migration`, `tables`, `window`, `installer` (with the release and publishing scripts) and `core` (every module no other area names).
+  The list is `AREAS` in `tests/conftest.py`.
+  Use it while you work; the quick run before a push and the full run before a release stay as they are.
 - Serial reference: `.\env\Scripts\python.exe -m pytest --full -n 0`.
 - One module of slow tests: `.\env\Scripts\python.exe -m pytest tests/test_commit_step.py --full`.
   Without `--full` a module whose tests are all slow ends with `no tests ran` (exit code 5).

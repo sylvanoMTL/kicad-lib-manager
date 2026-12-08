@@ -1,3 +1,4 @@
+import fnmatch
 import itertools
 import os
 import re
@@ -40,8 +41,66 @@ _GAP_RE = re.compile(r"[ \t\r\n]*")
 _ATOM_BAD_RE = re.compile(r'[ \t\r\n()"]')
 
 
+# The areas of --area: the modules of each, as patterns of the file name without `test_` and `.py`. A module may be in several
+# areas; one that no pattern matches is in `core`, so a new module is never lost. An area is never named like a folder of the
+# repository (`build`): pytest would take the word for the folder to search.
+AREAS = {
+    "git": (
+        "commit_*", "copied_text", "correct_and_commit_git", "delete_part_git", "files_never_taken", "git_*", "gitaddress",
+        "gitconfig", "gitops", "gitstate", "gitsync*", "history*", "line_ends_git", "main_window_commit_button",
+        "main_window_git_notice", "main_window_pull", "main_window_reads", "owner_steps", "pending*", "procs*", "pull_*",
+        "remote_dialog", "replace_git",
+    ),
+    "import": (
+        "adapters", "candidate_names", "case_sensitive_install", "categories", "delete_part*", "edits", "field_*", "import_*",
+        "importer_layering", "incoming_check", "install_*", "keywords", "main_window_delete", "main_window_import", "manufacturers",
+        "model_*", "naming_*", "official_footprint", "package_*", "part_deleted_dialog", "preview_tree", "replace_*",
+        "samacsys_adapter", "siblings", "single_footprint", "snapeda_adapter", "undo_user_files", "usage", "vendor_install",
+    ),
+    "catalog": (
+        "catalog_*", "gitnet", "kicad_pcm", "main_window_addons", "main_window_catalog*", "pcm_*", "refresh_overlay", "scan_addons",
+        "scan_catalog", "third_party_sources", "wurth_to_catalog",
+    ),
+    "migration": ("atomic_*", "legacy_rules", "main_window_migration", "migration_*", "shared_footprints", "suggest_atomic"),
+    "tables": (
+        "backup_dialog", "checkout_*", "kicad_config", "kicad_process", "kicad_project", "kicad_setup*", "main_window_path_vars",
+        "main_window_pin_tick", "main_window_project", "path_vars_dialog", "table_*", "uri_diff", "write_tables",
+    ),
+    "window": (
+        "*dialog*", "guide_*", "library_table_*", "log_panel", "main_window*", "menu_regroup", "notify", "plain_*", "startup",
+    ),
+    "installer": (
+        "build_installer", "check_installer", "ci_workflow", "compiled_detection", "cutover_collection", "docs_split", "githooks",
+        "installer_text", "manifests", "notices", "packaging_files", "prepublish_scan", "python_minimum", "release_*", "selftest",
+        "skip_budget", "split_export", "version",
+    ),
+}
+CORE_AREA = "core"
+
+
+def _areas_of(stem: str) -> set[str]:
+    """The areas of a test module, by its file name without `test_` and `.py`."""
+    found = {area for area, patterns in AREAS.items() if any(fnmatch.fnmatchcase(stem, pattern) for pattern in patterns)}
+    return found or {CORE_AREA}
+
+
+def pytest_ignore_collect(collection_path, config):
+    """With --area, leave out the modules of the other areas before they are even imported."""
+    wanted = config.getoption("--area")
+    name = collection_path.name
+    if not wanted or not name.startswith("test_") or not name.endswith(".py"):
+        return None
+    return True if _areas_of(name[len("test_"):-len(".py")]).isdisjoint(wanted) else None
+
+
 def pytest_addoption(parser):
-    """Add --full: the shell-safe way to run the slow tests too (PowerShell 5.1 drops an empty `-m ""`)."""
+    """Add --full: the shell-safe way to run the slow tests too (PowerShell 5.1 drops an empty `-m ""`), and --area."""
+    parser.addoption(
+        "--area",
+        action="append",
+        choices=[*AREAS, CORE_AREA],
+        help="run only the test modules of this area (give it again for a second one); combines with --full",
+    )
     parser.addoption(
         "--full",
         action="store_true",

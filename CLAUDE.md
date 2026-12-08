@@ -161,6 +161,7 @@ The folder must exist and be writable. The app's settings (`settings/`: the ini,
 ## Running the Tests
 - Quick parallel run: `.\env\Scripts\python.exe -m pytest` (skips the tests marked `slow`; the same run the GSD test gate and CI use)
 - Full run: `.\env\Scripts\python.exe -m pytest --full`; serial reference: `--full -n 0`
+- One area while you work: `--area git` (also `import`, `catalog`, `migration`, `tables`, `window`, `installer`, `core`; repeatable, combines with `--full`); the map is `AREAS` in `tests/conftest.py`
 - Debugging (`--pdb`, `-s`, `breakpoint()`): add `-n 0`
 - The suite needs no collection: the tests build their own scratch collections
 - Marker `corpus`: tests that need real vendor samples or a real collection run only when `KICAD_TEST_CORPUS` names a collection folder; otherwise they are deselected and the run prints the count (never quietly skipped)
