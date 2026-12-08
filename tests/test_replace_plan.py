@@ -1133,3 +1133,108 @@ def test_a_part_other_parts_are_built_on_is_refused_with_their_names(scene):
     assert rp.plan.blocked and rp.plan.ops == ()
     assert rp.info.base_of == ("CHILD_Y",)
     assert [i.text for i in rp.plan.issues if i.code == "replace.base"] == [base_of_text("PART", ("CHILD_Y",), "replaced")]
+
+
+# -- the replaced part is a user of what it links afterwards (22-REVIEW CR-02) ------------------------------------
+
+
+def _keep_fixed(scene, **kwargs) -> ReplacePlan:
+    """Replace PART with the footprint name FIXED typed and Skip chosen, so the existing FIXED is kept."""
+    options = InstallOptions(
+        library=LIB, footprint_names={"FP": "FIXED"}, resolutions={f"footprint:{SHARED}:fixed": Resolution("skip")}
+    )
+    rp = scene.replace(options=options, **kwargs)
+    assert not rp.plan.blocked, rp.plan.issues
+    assert rp.plan.footprint_link == f"{SHARED}:FIXED" and rp.plan.model_file is None
+    return rp
+
+
+@pytest.mark.parametrize("old_mpn", ["OLDNAME", PART])
+def test_the_3d_model_of_a_kept_footprint_stays_when_the_replaced_part_links_that_footprint(scene, old_mpn):
+    scene.install(mpn=old_mpn, mpn_now=PART)
+    model = scene.models / f"{old_mpn}.step"
+    assert model.read_bytes() == STEP_BYTES
+    scene.put_footprint("FIXED", f"{old_mpn}.step", pads=("1", "2", "3"))
+
+    rp = _keep_fixed(scene, units=2, model=NEW_STEP)
+
+    assert removed_names(rp) == ["FP.kicad_mod"]
+    assert rp.info.kept == ()  # the model is still this part's own: it neither goes nor stays for another part
+    assert [row for row in rp.info.differences if row.item == "3D model"] == []
+    result = scene.apply(rp)
+    assert result.ok, result.issues
+    assert model.read_bytes() == STEP_BYTES
+    assert scene.footprint_link_of() == f"{SHARED}:FIXED"
+
+
+def test_the_3d_model_row_names_the_model_of_a_kept_footprint(scene):
+    scene.install(mpn="OLDNAME", mpn_now=PART)
+    scene.put_model("FIXED.step", OTHER_STEP)
+    scene.put_footprint("FIXED", "FIXED.step", pads=("1", "2", "3"))
+
+    rp = _keep_fixed(scene, units=2, model=NEW_STEP)
+
+    assert removed_names(rp) == ["FP.kicad_mod", "OLDNAME.step"]
+    row = next(row for row in rp.info.differences if row.item == "3D model")
+    assert (row.installed, row.new) == ("OLDNAME.step", "FIXED.step")
+    assert scene.apply(rp).ok and (scene.models / "FIXED.step").read_bytes() == OTHER_STEP
+
+
+def test_a_model_the_kept_footprint_and_another_part_use_names_the_other_part_only(scene):
+    scene.install(mpn="OLDNAME", mpn_now=PART)
+    scene.put_footprint("FIXED", "OLDNAME.step", pads=("1", "2", "3"))
+    scene.clone("Q")
+
+    rp = _keep_fixed(scene, units=2, model=NEW_STEP)
+
+    assert rp.info.removed == ()
+    assert kept_of(rp)["OLDNAME.step"].users == ("Q",) and kept_of(rp)["FP"].users == ("Q",)
+
+
+def test_a_kept_footprint_that_begins_to_use_the_model_to_be_deleted_stops_the_replace(scene):
+    """The last question uses the rule of the plan: the replaced part counts as a user of what is deleted."""
+    scene.install(mpn="OLDNAME", mpn_now=PART)
+    scene.put_model("FIXED.step", OTHER_STEP)
+    scene.put_footprint("FIXED", "FIXED.step", pads=("1", "2", "3"))
+    rp = _keep_fixed(scene, units=2, model=NEW_STEP)
+    assert removed_names(rp) == ["FP.kicad_mod", "OLDNAME.step"]
+    scene.put_footprint("FIXED", "OLDNAME.step", pads=("1", "2", "3"))  # edited in KiCad while the window was open
+    before = scene.snapshot()
+
+    result = scene.apply(rp, name="never")
+
+    assert not result.ok and [i.code for i in result.issues] == ["replace.in_use_now"]
+    assert scene.snapshot() == before and not (scene.tmp / "never").exists()
+
+
+def test_the_install_is_undone_when_a_3d_model_of_the_kept_footprint_is_gone_afterwards(scene, monkeypatch):
+    """The check after the write covers the models of a kept footprint too, not only one the package brought."""
+    scene.install(mpn="OLDNAME", mpn_now=PART)
+    scene.put_model("FIXED.step", OTHER_STEP)
+    scene.put_footprint("FIXED", "FIXED.step", pads=("1", "2", "3"))
+    rp = _keep_fixed(scene, units=2, model=NEW_STEP)
+    (scene.models / "FIXED.step").unlink()
+    before = scene.snapshot()
+
+    result = scene.apply(rp)
+
+    assert not result.ok and result.issues[0].code == "verify.model_missing"
+    assert "FIXED.step" in result.issues[0].text
+    assert scene.snapshot() == before
+
+
+def test_a_model_only_the_vendor_text_of_the_new_footprint_names_stays(scene):
+    """A package without a 3D model of its own whose footprint names a file of 3DModels: the part uses that file afterwards."""
+    scene.install(mpn="OLDNAME", mpn_now=PART)
+    members = [
+        ("part.kicad_sym", vendor_symbol_lib(PART, props=DESCRIBED, units=2)),
+        ("FP2.kicad_mod", vendor_footprint("FP2", pads=("1", "2", "3"), models=("${CUSTOM_3DMODEL_DIR}/OLDNAME.step",))),
+    ]
+
+    rp = build_replace_plan(
+        scene.members_candidate(members), InstallOptions(library=LIB), scene.layout, ToolContext(), git=no_git()
+    )
+
+    assert not rp.plan.blocked, rp.plan.issues
+    assert removed_names(rp) == ["FP.kicad_mod"]
+    assert scene.apply(rp).ok and (scene.models / "OLDNAME.step").is_file()

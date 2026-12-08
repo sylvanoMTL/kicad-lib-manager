@@ -407,10 +407,12 @@ def _ask_sole_use(plan: InstallPlan) -> Callable[[], Issue | None]:
     """The last question of a replace (T-22-61), asked before the backup folder is made.
 
     Every footprint and 3D model the replace deletes or overwrites in place (plan.sole_use) was decided on the
-    ground that only the replaced part uses it. The plan's hashes cover only the planned files, so a part in
-    another library that began to use one of them since is seen only by asking again, against the disk, in the
-    state the replace leaves: the planned bytes in place, the planned deletions gone, the replaced part left out.
-    A user, or anything that cannot be read, refuses with nothing written and no backup folder.
+    ground that no other part uses it. The plan's hashes cover only the planned files, so a part in another library
+    that began to use one of them since is seen only by asking again, against the disk, in the state the replace
+    leaves: the planned bytes in place, the planned deletions gone. The rule is the plan's own (22-REVIEW CR-02): a
+    file that is deleted must have no user at all, the replaced part included, and only a file that is overwritten
+    in place leaves the replaced part out. A user, or anything that cannot be read, refuses with nothing written
+    and no backup folder.
     """
 
     def ask() -> Issue | None:
@@ -421,7 +423,9 @@ def _ask_sole_use(plan: InstallPlan) -> Callable[[], Issue | None]:
             elif op.data is not None:
                 overrides[op.path] = op.data
         skip = (plan.replace_skip[0], plan.replace_skip[1]) if len(plan.replace_skip) == 2 else None
-        found = usage.users_after(plan.layout, list(plan.sole_use), overrides, skip=skip)
+        deleted = {op.path for op in plan.ops if op.kind == "delete"}
+        found = usage.users_after(plan.layout, [path for path in plan.sole_use if path in deleted], overrides)
+        found |= usage.users_after(plan.layout, [path for path in plan.sole_use if path not in deleted], overrides, skip=skip)
         for path in plan.sole_use:
             users = found[path]
             if users.in_use:

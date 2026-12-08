@@ -18,8 +18,9 @@ Safety rules held here:
   name and the new symbol links to the new one;
 - anything that cannot be read in full counts as a user (usage.users_after), so the file stays and the new file is
   written beside it;
-- a file is overwritten in place or deleted only when this part is its only user, and every such file is in
-  InstallPlan.sole_use so the last question of apply_plan sees a user that appeared in another library;
+- a file is overwritten in place only when this part is its only user, and deleted only when no part at all uses it
+  afterwards, the replaced part with its new footprint included; every such file is in InstallPlan.sole_use so the
+  last question of apply_plan sees a user that appeared since;
 - an item that is another part's (a new footprint name that clashes with a file this part does not use) stays an
   ordinary open conflict;
 - a field the user added or corrected by hand is never dropped without a row that says so; a kept block is copied
@@ -497,9 +498,26 @@ def _footprint_row(old: _Old, new: _View | None, plan: InstallPlan) -> Differenc
     return None
 
 
+def _models_afterwards(plan: InstallPlan) -> str:
+    """The 3D model files the part has after the replace, for the table: the package's, else those its footprint names.
+
+    A kept footprint (or a package whose footprint names a model it does not bring) has no model_file in the plan.
+    """
+    if plan.model_file:
+        return plan.model_file
+    data = next((op.data for op in plan.ops if op.kind == "footprint" and op.path.stem == plan.linked_footprint), None)
+    if data is None:
+        located = delete_part.footprint_file(plan.layout, plan.footprint_link or "")
+        data = delete_part.read_capped(located[0]) if isinstance(located, tuple) else None
+    loaded = kicad_files.parse_bytes(data, "footprint", max_nodes=MAX_KICAD_TEXT_NODES) if data is not None else None
+    ref = kicad_files.footprint_name(loaded.root) if isinstance(loaded, kicad_files.LoadedFile) else None
+    names = [model.path.replace("\\", "/").rpartition("/")[2] for model in kicad_files.find_models(ref.node)] if ref else []
+    return ", ".join(dict.fromkeys(name for name in names if name)) or _NO_VALUE
+
+
 def _model_row(old: _Old, plan: InstallPlan) -> Difference | None:
     before = ", ".join(path.name for path in old.models) or _NO_VALUE
-    after = plan.model_file or _NO_VALUE
+    after = _models_afterwards(plan)
     if before.casefold() != after.casefold():
         return Difference("3D model", before, after)
     if any(op.kind == "model" and op.base_sha256 is not None and op.path.name.casefold() == after.casefold() for op in plan.ops):
@@ -713,8 +731,10 @@ def _settle(
     """The old files the replace leaves behind: a delete operation for each that no part uses after it, a KeptFile for the rest.
 
     The state asked about is the one the replace leaves: the planned symbol library and footprint bytes in place, the
-    footprint deletion decided first so a 3D model only that footprint linked is judged without it. The old part is
-    the skip, so its own footprint is no user of its model. A file whose users could not all be read stays (D-11).
+    footprint deletion decided first so a 3D model only that footprint linked is judged without it. The replaced part
+    is a user like any other (22-REVIEW CR-02): its library holds the new symbol in that state, so a 3D model of the
+    footprint it links afterwards stays. Such a file is still the part's own and is in neither list. A file whose
+    users could not all be read stays (D-11).
     """
     overrides: dict[Path, bytes | None] = {}
     for op in plan.ops:
@@ -728,9 +748,13 @@ def _settle(
     kept: list[KeptFile] = []
 
     def decide(kind: str, name: str, path: Path, added: str, readable: bool = True) -> Issue | None:
-        users = usage.users_after(layout, [path], overrides, skip=skip)[path]
+        users = usage.users_after(layout, [path], overrides)[path]
         if not users.in_use and not readable:
             users = usage.FileUsers((), (f"the footprint {name}",))
+        elif users.in_use:
+            users = usage.users_after(layout, [path], overrides, skip=skip)[path]
+            if not users.in_use:
+                return None  # only the replaced part itself uses it: nothing is left behind
         if users.in_use:
             kept.append(KeptFile(kind, name, path, users.parts, new_name=added, unread=users.unread))
             return None

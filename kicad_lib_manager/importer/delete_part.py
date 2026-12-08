@@ -9,7 +9,8 @@ commit step with the message of the contract (D-16).
 
 Safety rules held here:
 - a footprint or 3D model is found only in the exact folder listing, never by a path built from link text;
-- anything that cannot be read in full counts as a user (usage.users_after), so the file stays;
+- anything that cannot be read in full, and a model path that may name the file, counts as a user (usage.users_after),
+  so the file stays;
 - nothing outside Custom is touched, and no link or junction is followed (run_ops refuses them too);
 - a part that other parts are built on (`extends`) is never deleted on its own.
 """
@@ -174,7 +175,6 @@ class DeletePlan:
     library_path: Path
     remaining_names: tuple[str, ...] = ()
     models: tuple[str, ...] = ()
-    skip: tuple[str, str] = ("", "")
 
     @property
     def library_data(self) -> bytes | None:
@@ -417,7 +417,6 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         if new_data is None
         else FileOp("symbol_lib", lib_path, data=new_data, base_sha256=base_sha)
     )
-    skip = (library if lib_path.parent == layout.symbols_dir else rel, part)
     overrides: dict[Path, bytes | None] = {lib_path: new_data}
 
     index = {symbol.name: symbol for symbol in symbols}
@@ -434,7 +433,8 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
 
     if located is not None:
         fp_path, fp_library, fp_name = located
-        fp_users = usage.users_after(layout, [fp_path], overrides, skip=skip)[fp_path]
+        # asked without a skip: the override already holds the library without the part (usage.users_after)
+        fp_users = usage.users_after(layout, [fp_path], overrides)[fp_path]
         fp_goes = not fp_users.in_use
         models = model_files(layout, fp_path)
         if isinstance(models, Issue):
@@ -455,7 +455,7 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         else:
             kept.append(KeptFile("footprint", fp_path.name[: -len(_FOOTPRINT_SUFFIX)], fp_path, fp_users.parts, unread=fp_users.unread))
         if model_paths:
-            model_users = usage.users_after(layout, model_paths, overrides, skip=skip)
+            model_users = usage.users_after(layout, model_paths, overrides)
             for model in model_paths:
                 users = model_users[model]
                 if users.in_use:
@@ -489,7 +489,6 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
         library_path=lib_path,
         remaining_names=tuple(other.name for other in others),
         models=tuple(models_gone),
-        skip=skip,
     )
 
 
@@ -510,7 +509,7 @@ def _recheck(plan: DeletePlan):
         files = [op.path for op in plan.ops if op.kind == "delete" and op.path != plan.library_path]
         if not files:
             return None
-        found = usage.users_after(plan.layout, files, overrides, skip=plan.skip)
+        found = usage.users_after(plan.layout, files, overrides)
         for path in files:
             users = found[path]
             if users.in_use:

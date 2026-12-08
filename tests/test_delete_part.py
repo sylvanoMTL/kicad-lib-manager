@@ -927,3 +927,36 @@ def test_a_delete_plan_is_a_frozen_value(layout):
 
     with pytest.raises(dataclasses.FrozenInstanceError):
         plan.part = "B"  # type: ignore[misc]
+
+
+# -- a 3D model another footprint names in another path form stays (22-REVIEW WR-03) -------------------------------
+
+
+@pytest.mark.parametrize(
+    "path_text",
+    ["$(CUSTOM_3DMODEL_DIR)/PART1.step", "${CUSTOM_3DMODEL_DIR}/./PART1.step", "${MY_MODELS}/PART1.step", "D:/models/PART1.step"],
+)
+def test_a_model_another_footprint_names_in_another_path_form_stays_and_names_the_part(layout, tmp_path, path_text):
+    library = _library(layout, LIB, _part("PART1"), _part("PART2"))
+    _with_files(layout, "PART1")
+    _footprint(layout, "PART2", path_text)
+
+    plan = _plan(layout, library, "PART1")
+
+    assert [row.what for row in plan.rows] == ["Symbol", "Footprint"]
+    assert [kept_text(item, layout.repo_root) for item in plan.kept] == ["The 3D model PART1.step stays: PART2 also uses it."]
+    assert apply_delete(plan, backup_root=tmp_path / "bk").ok
+    assert (layout.models_dir / "PART1.step").read_bytes() == STEP
+
+
+@pytest.mark.parametrize("path_text", ["${KICAD9_3DMODEL_DIR}/Package.3dshapes/PART1.step", "${WE_3DMODEL_DIR}/PART1.step"])
+def test_a_model_of_the_same_name_in_a_folder_of_kicad_or_the_catalog_does_not_keep_the_file(layout, tmp_path, path_text):
+    library = _library(layout, LIB, _part("PART1"), _part("PART2"))
+    _with_files(layout, "PART1")
+    _footprint(layout, "PART2", path_text)
+
+    plan = _plan(layout, library, "PART1")
+
+    assert plan.kept == () and plan.models == ("PART1.step",)
+    assert apply_delete(plan, backup_root=tmp_path / "bk").ok
+    assert not (layout.models_dir / "PART1.step").exists()

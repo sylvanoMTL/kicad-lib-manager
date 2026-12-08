@@ -18,13 +18,20 @@ Links and model names compare with letter case folded, because KiCad on Windows 
 ever built from link text (Pitfall 10): a footprint link is compared with the names the folders list, and a model
 name is compared with the names found in footprint files.
 
+A footprint can name one 3D model in many ways, so a model path is read as text the way KiCad reads it (_ModelRule):
+every form of a variable, `.` and `..` and both slashes. A path that is shown to lie elsewhere is no user. A path that
+is not (a variable of the user's own, the project folder, an absolute or relative path) is a user when its last part
+is the file's name: doubt keeps the file (plan 22-27).
+
 `overrides` maps a path to the bytes it will hold (None: the file will be gone), so one function answers for a plan
 that is not written yet, and for what a commit will hold.
 """
 
 import hashlib
 import os
+import re
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -32,6 +39,8 @@ from pathlib import Path
 
 from .. import kicad_files
 from ..atomic_check import CUSTOM_MODEL_PREFIX
+from ..catalog.curated import CURATED
+from ..catalog.manifest import load as load_catalog_record
 from ..models import Issue
 from .commit_plan import sanitize_line
 from .layout import RepoLayout
@@ -116,6 +125,11 @@ def footprint_of(ref: kicad_files.SymbolRef, index: dict[str, kicad_files.Symbol
     return ""
 
 
+def _folded(text: str) -> str:
+    """A link or path for comparing: letter case, blanks around it and the way accents are stored do not matter."""
+    return unicodedata.normalize("NFC", text).strip().casefold()
+
+
 def _footprint_values(ref: kicad_files.SymbolRef, index: dict[str, kicad_files.SymbolRef]) -> list[str]:
     """Every Footprint value of the nearest symbol of the extends chain that declares one (a repeated field counts)."""
     seen = {ref.name}
@@ -149,7 +163,7 @@ def _symbol_links(data: bytes) -> tuple[tuple[str, frozenset[str]], ...] | None:
     for ref in kicad_files.find_symbols(root):
         index.setdefault(ref.name, ref)
     return tuple(
-        (ref.name, frozenset(value.casefold() for value in _footprint_values(ref, index)))
+        (ref.name, frozenset(_folded(value) for value in _footprint_values(ref, index)))
         for ref in kicad_files.find_symbols(root)
     )
 
@@ -385,7 +399,7 @@ def _skipped(library: _Library, name: str, skip: tuple[str, str] | None) -> bool
 
 
 def _users_of_link(libraries: Iterable[_Library], link: str, skip: tuple[str, str] | None) -> list[PartRef]:
-    folded = link.casefold()
+    folded = _folded(link)
     found: list[PartRef] = []
     for library in libraries:
         for name, links in library.links or ():
@@ -399,13 +413,77 @@ def _unread_libraries(libraries: Iterable[_Library], tree: _Tree) -> tuple[str, 
     return (*tree.unread, *(library.label for library in libraries if library.links is None))
 
 
-def _model_matches(text: str, folded_model: str) -> bool:
-    """True when a footprint's model path names the 3D model (letter case and slash direction ignored)."""
-    path = text.replace("\\", "/").casefold()
-    prefix = CUSTOM_MODEL_PREFIX.casefold()
-    if path.startswith(prefix):
-        return path[len(prefix):] == folded_model
-    return path.endswith("/3dmodels/" + folded_model)
+# The four ways KiCad reads a variable in a path: ${X}, $(X), %X% (Windows) and $X
+_VARIABLE = r"\$\{([^}]*)\}|\$\(([^)]*)\)|%([^%/]+)%|\$(\w+)"
+_LEADING_VARIABLE_RE = re.compile(rf"(?:{_VARIABLE})(?=/|$)")
+_ANY_VARIABLE_RE = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|%[^%/]+%|\$\w+")
+_CUSTOM_VARIABLE = CUSTOM_MODEL_PREFIX[2:-2].casefold()
+_COLLECTION_VARIABLE = "kicad_lib_github"
+# The folders KiCad itself installs or downloads into. KIPRJMOD is not one of them: a project can be anywhere.
+_KICAD_FOLDER_RE = re.compile(r"kicad\d+_(?:3dmodel|footprint|symbol|template|design_block)_dir|kicad\d+_3rd_party|kisys3dmod|kisysmod")
+_EMBEDDED_PREFIX = "kicad-embed://"  # the model is inside the footprint file
+
+
+def _segments(path: str, base: tuple[str, ...] = ()) -> tuple[str, ...] | None:
+    """base plus the folders and the name of path, `.` and `..` followed; None when path climbs above base's start."""
+    found = list(base)
+    for piece in path.split("/"):
+        if piece == "..":
+            if not found:
+                return None
+            found.pop()
+            continue
+        piece = piece.rstrip(" .")  # Windows drops blanks and dots at the end of a name; `.` is the folder itself
+        if piece:
+            found.append(piece)
+    return tuple(found)
+
+
+def _may_be(piece: str, name: str) -> bool:
+    """True when one part of a model path is name, or holds a variable that can make it name."""
+    if piece == name:
+        return True
+    fixed = _ANY_VARIABLE_RE.split(piece)
+    return len(fixed) > 1 and re.fullmatch(".*".join(re.escape(text) for text in fixed), name, re.DOTALL) is not None
+
+
+class _ModelRule:
+    """Whether the model path a footprint holds names a file below Custom/3DModels (T-22-67).
+
+    Text only: a path from a footprint file can name a share on the network, so it is never looked up. The collection's
+    own two variables are followed as the app sets them. A path below a folder of KiCad or of a library the catalog
+    installed lies outside Custom. Everything else is in doubt and counts when its last part is the file's name.
+    """
+
+    def __init__(self, layout: RepoLayout):
+        try:
+            parts = layout.models_dir.relative_to(layout.repo_root).parts
+        except ValueError:
+            parts = layout.models_dir.parts[-2:]
+        self._models = tuple(_folded(part) for part in parts)
+        recorded = load_catalog_record(layout.repo_root)  # a record that cannot be read proves nothing about a variable
+        entries = (*CURATED, *(() if isinstance(recorded, Issue) else recorded.libraries))
+        self._catalog = frozenset(name.casefold() for entry in entries for name in entry.vars)
+
+    def names(self, text: str, model: str) -> bool:
+        """True when the model path text names, or may name, the file model (a path relative to 3DModels)."""
+        path = _folded(text.replace("\\", "/"))
+        wanted = _segments(_folded(model.replace("\\", "/")))
+        if not path or not wanted or path.startswith(_EMBEDDED_PREFIX):
+            return False
+        lead = _LEADING_VARIABLE_RE.match(path)
+        if lead is not None:
+            name = next(group for group in lead.groups() if group is not None).strip()
+            rest = path[lead.end():]
+            where = None
+            if not _ANY_VARIABLE_RE.search(rest):  # a second variable can lead anywhere
+                where = _segments(rest, self._models if name == _CUSTOM_VARIABLE else ())
+            if where is not None and name in (_CUSTOM_VARIABLE, _COLLECTION_VARIABLE):
+                return where == (*self._models, *wanted)
+            if where is not None and (_KICAD_FOLDER_RE.fullmatch(name) or name in self._catalog):
+                return False
+        last = re.split(r"[/:]", path)[-1].rstrip(" .")  # `:` ends the search path names of older KiCad versions
+        return _may_be(last, wanted[-1])
 
 
 def symbols_linking(
@@ -429,9 +507,8 @@ def symbols_linking(
     return LinkScan(tuple(_users_of_link(libraries, link, skip)), _unread_libraries(libraries, tree))
 
 
-def _model_users(footprints: Iterable[_Footprint], model: str) -> list[_Footprint]:
-    folded = model.replace("\\", "/").casefold()
-    return [fp for fp in footprints if fp.models is not None and any(_model_matches(text, folded) for text in fp.models)]
+def _model_users(footprints: Iterable[_Footprint], model: str, rule: _ModelRule) -> list[_Footprint]:
+    return [fp for fp in footprints if fp.models is not None and any(rule.names(text, model) for text in fp.models)]
 
 
 def _unread_footprints(footprints: Iterable[_Footprint], tree: _Tree) -> tuple[str, ...]:
@@ -447,7 +524,7 @@ def footprints_linking_model(layout: RepoLayout, model: str, *, overrides: Overr
     tree = _walk(layout)
     footprints = _footprint_files(layout, _normal(overrides), tree)
     return LinkScan(
-        tuple(PartRef(fp.library, fp.label) for fp in _model_users(footprints, model)),
+        tuple(PartRef(fp.library, fp.label) for fp in _model_users(footprints, model, _ModelRule(layout))),
         _unread_footprints(footprints, tree),
     )
 
@@ -496,8 +573,11 @@ def users_after(
     The users are read from every symbol library and footprint file below Custom, in any subfolder, the way a scan
     of the collection lists them. overrides maps a path to the bytes it will hold (None: gone), so the same call
     answers for a replace or a delete that is not written yet, and for what a commit will hold. skip = (library,
-    symbol) is the part being replaced or deleted (see symbols_linking for how the library is named): it is no
-    user, and a footprint whose only part is skip is no user of a 3D model. A footprint no part links is a user of
+    symbol) is a part to leave out (see symbols_linking for how the library is named): it is no user, and a
+    footprint whose only part is skip is no user of a 3D model. skip answers "does anyone else use it", which is
+    what a file overwritten in place needs. A file that is to be DELETED is always asked about without skip: the
+    overrides already hold the part as it will be, and the replaced part is a user of what it links then (T-22-67).
+    A model path that cannot be shown to name another file counts (_ModelRule). A footprint no part links is a user of
     its 3D model (`the footprint X`). Every entry that could not be read is in `unread` of every file asked
     about, so FileUsers.in_use is the one thing to test. A path that is neither a footprint file nor a file below
     3DModels has no users.
@@ -507,6 +587,7 @@ def users_after(
     libraries = _symbol_libraries(layout, normal, tree)
     symbol_unread = _unread_libraries(libraries, tree)
     footprints: list[_Footprint] | None = None
+    rule: _ModelRule | None = None
     result: dict[Path, FileUsers] = {}
     for path in files:
         link = _footprint_link(layout, path)
@@ -517,11 +598,11 @@ def users_after(
         if model is None:
             result[path] = FileUsers()
             continue
-        if footprints is None:
-            footprints = _footprint_files(layout, normal, tree)
+        if footprints is None or rule is None:
+            footprints, rule = _footprint_files(layout, normal, tree), _ModelRule(layout)
         refs: list[PartRef] = []
         bare: list[str] = []
-        for fp in _model_users(footprints, model):
+        for fp in _model_users(footprints, model, rule):
             link = f"{fp.library}:{fp.name}"
             if not _users_of_link(libraries, link, None):
                 bare.append(sanitize_line(f"the footprint {fp.label}"))

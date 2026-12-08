@@ -5,6 +5,7 @@ be read in full counts as a possible user of every file, so no file is deleted, 
 """
 
 import builtins
+import json
 import os
 import subprocess
 import sys
@@ -16,9 +17,11 @@ from customfixtures import atomic_lib, atomic_part
 from installfixtures import vendor_footprint
 
 from kicad_lib_manager import kicad_files
+from kicad_lib_manager.catalog import manifest
 from kicad_lib_manager.importer import usage
 from kicad_lib_manager.importer.layout import RepoLayout
 from kicad_lib_manager.importer.usage import FileUsers, LinkScan, PartRef
+from kicad_lib_manager.models import Issue
 
 SHARED = "Atomic_Footprints"
 MODEL_PATH = "${CUSTOM_3DMODEL_DIR}/SOIC-8.step"
@@ -600,3 +603,113 @@ def test_holds_links_names_the_paths_the_index_reads():
     assert not usage.holds_links("Other/stray.kicad_mod")
     assert not usage.holds_links("3DModels/X.step")
     assert not usage.holds_links("README.md")
+
+
+# -- every way a footprint can name a 3D model of Custom: doubt keeps the file (22-REVIEW WR-03) -------------------
+
+
+def _is_user(layout, path_text: str, model: str = "PART1.step") -> bool:
+    _library(layout, "Atomic_B", _part("B-1", "B"))
+    _footprint(layout, "B", path_text)
+    target = layout.models_dir / model
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"ISO-10303-21;\n")
+    found = usage.users_after(layout, [target], None)[target]
+    assert found.unread == ()
+    assert (found.parts == ("B-1",)) == found.in_use
+    assert bool(usage.footprints_linking_model(layout, model).found) == found.in_use
+    return found.in_use
+
+
+@pytest.mark.parametrize(
+    "path_text",
+    [
+        "${CUSTOM_3DMODEL_DIR}/PART1.step",
+        "$(CUSTOM_3DMODEL_DIR)/PART1.step",
+        "%CUSTOM_3DMODEL_DIR%/PART1.step",
+        "$CUSTOM_3DMODEL_DIR/PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/./PART1.step",
+        "${CUSTOM_3DMODEL_DIR}//PART1.step",
+        "${CUSTOM_3DMODEL_DIR}\\PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/sub/../PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/../3DModels/PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/../../Custom/3DModels/PART1.step",
+        "${custom_3dmodel_dir}/part1.STEP",
+        " ${CUSTOM_3DMODEL_DIR}/PART1.step ",
+        "${CUSTOM_3DMODEL_DIR}/PART1.step.",  # Windows drops the dot at the end of a name
+        "${CUSTOM_3DMODEL_DIR}/${PART}.step",  # a variable in the name can be any name
+        "${KICAD_LIB_GITHUB}/Custom/3DModels/PART1.step",
+        "$(KICAD_LIB_GITHUB)/Custom/./3DModels/PART1.step",
+        "${KICAD_LIB_GITHUB}/../somewhere/Custom/3DModels/PART1.step",
+        "${MY_MODELS}/PART1.step",
+        "${MY_MODELS}/deep/er/PART1.step",
+        "${KICAD_LIBRARY_OF_MINE}/PART1.step",
+        "${KIPRJMOD}/../Custom/3DModels/PART1.step",
+        "${KICAD9_3DMODEL_DIR}/../../mine/PART1.step",  # climbs out of KiCad's folder
+        "${WE_3DMODEL_DIR}/../../../Custom/3DModels/PART1.step",
+        "D:/old computer/Custom/3DModels/PART1.step",
+        "D:\\somewhere\\PART1.step",
+        "//server/share/PART1.step",
+        "/opt/models/PART1.step",
+        "PART1.step",
+        "./PART1.step",
+        "../3DModels/PART1.step",
+        ":MYALIAS:PART1.step",  # the search path names of older KiCad versions
+        "MYALIAS:PART1.step",
+    ],
+)
+def test_a_model_path_that_may_name_the_file_counts_as_a_user(layout, path_text):
+    assert _is_user(layout, path_text)
+
+
+@pytest.mark.parametrize(
+    "path_text",
+    [
+        "${CUSTOM_3DMODEL_DIR}/PART10.step",
+        "${CUSTOM_3DMODEL_DIR}/sub/PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/../Other/PART1.step",
+        "${CUSTOM_3DMODEL_DIR}/${PART}.wrl",
+        "${KICAD_LIB_GITHUB}/ThirdParty/acme/3dmodels/PART1.step",
+        "${MY_MODELS}/PART1.wrl",
+        "${KICAD9_3DMODEL_DIR}/Package_SO.3dshapes/PART1.step",
+        "$(KICAD6_3DMODEL_DIR)/3dmodels/PART1.step",
+        "${KISYS3DMOD}/PART1.step",
+        "${KICAD10_3RD_PARTY}/3dmodels/com_acme/PART1.step",
+        "${WE_3DMODEL_DIR}/PART1.step",
+        "kicad-embed://PART1.step",
+        "D:/old computer/PART1.step/other.step",
+        "",
+    ],
+)
+def test_a_model_path_that_names_another_file_is_no_user(layout, path_text):
+    assert not _is_user(layout, path_text)
+
+
+def test_a_model_in_a_subfolder_is_compared_with_its_folder_and_by_its_name_when_in_doubt(layout):
+    assert _is_user(layout, "$(CUSTOM_3DMODEL_DIR)/Sub/./PART1.step", "sub/PART1.step")
+    assert _is_user(layout, "${MY_SUB}/PART1.step", "sub/PART1.step")
+    assert not _is_user(layout, "${CUSTOM_3DMODEL_DIR}/PART1.step", "sub/PART1.step")
+
+
+def test_the_variables_of_the_installed_catalog_libraries_are_not_the_users(layout):
+    entry = {
+        "id": "acme", "url": "https://github.com/acme/lib.git", "branch": "main", "commit": "a" * 40,
+        "installed": "2026-12-01", "vars": {"ACME_3DMODEL_DIR": "models"},
+    }
+    assert _is_user(layout, "${ACME_3DMODEL_DIR}/PART1.step")  # nothing is known about this variable
+    record = layout.repo_root / "catalog.json"
+    record.write_text(json.dumps({"format": 1, "libraries": [entry]}), encoding="utf-8")
+    assert not isinstance(manifest.load(layout.repo_root), Issue), manifest.load(layout.repo_root)
+    assert not _is_user(layout, "${ACME_3DMODEL_DIR}/PART1.step")
+    record.write_text("{", encoding="utf-8")  # a record that cannot be read proves nothing
+    assert _is_user(layout, "${ACME_3DMODEL_DIR}/PART1.step")
+
+
+def test_the_link_text_of_a_model_path_is_never_looked_up_on_the_disk(layout, monkeypatch):
+    """A path from a footprint file can name a share on the network: it is compared as text only."""
+    asked = []
+    for name in ("stat", "lstat", "listdir", "scandir"):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda path=".", *a, _real=real, **k: (asked.append(str(path)), _real(path, *a, **k))[1])
+    assert _is_user(layout, "//server/share/PART1.step")
+    assert not [path for path in asked if "server" in path]

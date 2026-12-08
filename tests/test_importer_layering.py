@@ -184,12 +184,15 @@ ALLOWED: dict[str, set[str]] = {
         "importer.layout",
         "importer.usage",
     },
-    # Phase 22 who uses a footprint or a 3D model, read from disk; importer.commit_plan gives it the one text cleaner
+    # Phase 22 who uses a footprint or a 3D model, read from disk; importer.commit_plan gives it the one text cleaner.
+    # The variables of the catalog's libraries (22-27): the curated list and the catalog.json reader, no network module
     "importer.usage": {
         "models",
         "kicad_files",
         "sexpr",
         "atomic_check",
+        "catalog.curated",
+        "catalog.manifest",
         "importer.commit_plan",
         "importer.layout",
         "importer.package",

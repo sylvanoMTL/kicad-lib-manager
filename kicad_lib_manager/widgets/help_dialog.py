@@ -456,7 +456,9 @@ HELP_PAGES["library_tree"] = _wrap(
     "while a scan runs or another window of the app is busy, and its tip says why.</p>"
     "<p>The app always asks first. The question lists <b>What will be deleted</b>: the symbol, and its "
     "footprint and its 3D model when no other part uses them. A footprint or a 3D model that another part "
-    "still uses stays, and the question names it under <b>Files that stay</b>, with the parts that use it. A "
+    "still uses stays, and the question names it under <b>Files that stay</b>, with the parts that use it. When "
+    "the app cannot be sure, the file stays too: for example, when the footprint of another part names a 3D model "
+    "of the same name through a path variable of your own. A "
     "part that other parts are built on cannot be deleted until those parts are gone.</p>"
     + _figure("delete-question.pic", "The question of Delete Part, with its controls numbered", 616, [
         ("Delete LM324N", "The part and the library it is in."),
@@ -859,7 +861,8 @@ HELP_PAGES["importing"] = _wrap(
          "installed part has, such as one you added yourself, starts ticked, so it is still there after the "
          "replace; take the tick off to remove it. Every other field starts unticked, so the package's value is "
          "used. The preview on the right shows the values that will be written."),
-        ("Files that will be removed", "The old footprint and 3D model files that no other part uses. "
+        ("Files that will be removed", "The old footprint and 3D model files that no part uses after the replace. "
+         "If you keep a footprint that names the old 3D model, the model stays. "
          "They are backed up first; if they were committed, Git still has them."),
         ("Files kept for other parts", "The files another part uses, with the parts that use them and the new file "
          "that is added beside each. The files of other parts are never changed."),

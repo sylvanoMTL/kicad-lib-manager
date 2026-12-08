@@ -86,15 +86,25 @@ def _linked_footprint(plan: InstallPlan, library: LoadedFile) -> tuple[LoadedFil
 
 
 def _model_issues(plan: InstallPlan, footprint: LoadedFile) -> list[Issue]:
+    """The model the package brought is linked first, and every model file of Custom the footprint names is there.
+
+    The second part also holds for a footprint the plan keeps (plan.model_file is None then): what the part links
+    after the install must be complete, whoever wrote it (22-REVIEW CR-02).
+    """
     ref = footprint_name(footprint.root)
     models = find_models(ref.node) if ref is not None else []
-    expected = f"{MODEL_DIR_VAR}/{plan.model_file}"
-    if not models or models[0].path != expected:
-        found = models[0].path if models else None
-        return [_err("verify.model_missing", f"The footprint links the model {found!r}, expected {expected!r}")]
-    if not _listed_file(plan.layout.models_dir, plan.model_file):
-        return [_err("verify.model_missing", f"{plan.model_file} is not in Custom/3DModels")]
-    return []
+    if plan.model_file is not None:
+        expected = f"{MODEL_DIR_VAR}/{plan.model_file}"
+        if not models or models[0].path != expected:
+            found = models[0].path if models else None
+            return [_err("verify.model_missing", f"The footprint links the model {found!r}, expected {expected!r}")]
+    prefix = f"{MODEL_DIR_VAR}/"
+    names = dict.fromkeys(model.path[len(prefix):] for model in models if model.path.startswith(prefix))
+    return [
+        _err("verify.model_missing", f"{name} is not in Custom/3DModels")
+        for name in names
+        if not _listed_file(plan.layout.models_dir, name)
+    ]
 
 
 def deleted_files_gone(ops: Iterable[FileOp]) -> list[Path]:
@@ -152,7 +162,7 @@ def verify_install(plan: InstallPlan) -> list[Issue]:
     if plan.linked_footprint is not None and names.count(plan.symbol_name) == 1:
         footprint, problems = _linked_footprint(plan, library)
         issues.extend(problems)
-        if plan.model_file is not None and footprint is not None:
+        if footprint is not None:
             issues.extend(_model_issues(plan, footprint))
         # Soft check: against the footprint the written Footprint field really resolves to (D-09)
         ref = footprint_name(footprint.root) if footprint is not None else None
