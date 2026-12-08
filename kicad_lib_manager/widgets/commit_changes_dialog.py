@@ -39,6 +39,7 @@ from .content_view import ContentViewDialog
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .import_dialog import TaskWorker
 from .import_result import _heading
+from .path_text import plain_tip
 
 WINDOW_TITLE = "Commit Changes"
 WINDOW_CAPTION = "Commit Changes - KiCad Library Manager"
@@ -65,7 +66,7 @@ UNTICK_MANY = "Untick them to commit the others, or fix them first."
 OTHER_CHANGE_ONE = "1 other change in Custom stays uncommitted"
 OTHER_CHANGES = "{count} other changes in Custom stay uncommitted"
 NOT_CHECKED_TEXT = "not checked"
-CHANGED_MARK = "changed since install"  # the panel's own words for a file that changed after the plan was made
+CHANGED_MARK = "changed since this window read it"  # a file that changed after the plan was made (no install happened here)
 _STATUS_TEXT = {"added": "Added", "changed": "Changed", "removed": "Removed"}
 _TICK_QUIET_MS = 250  # a tick change starts the new probe after this quiet time
 _REASON_ROLE = Qt.ItemDataRole.UserRole + 1  # the gate's sentence on a reason row
@@ -127,7 +128,7 @@ class _SpanDelegate(QStyledItemDelegate):
 
     Column 0 of a child row is painted over columns 0 and 1; column 1 of a child row paints nothing, so it cannot
     cover the long text; the Status column keeps its own text. The text is elided in the middle, but the muted
-    suffix of a file row (`(shared with LM358N)`, `(changed since install)`) is always drawn whole after it, so the
+    suffix of a file row (`(shared with LM358N)`, `(changed since this window read it)`) is always drawn whole after it, so the
     path is what gives way. Every other row is painted as usual.
     """
 
@@ -624,8 +625,8 @@ class CommitChangesDialog(QDialog):
                 )
                 item.setCheckState(0, Qt.CheckState.Checked if self._ticks.get(part.key, True) else Qt.CheckState.Unchecked)
                 item.setData(0, Qt.ItemDataRole.UserRole, part.key)
-                item.setToolTip(0, name)
-                item.setToolTip(1, library)
+                item.setToolTip(0, plain_tip(name))
+                item.setToolTip(1, plain_tip(library))
                 item.setToolTip(2, _STATUS_TEXT[part.status])
                 item.setForeground(1, muted)
                 tree.addTopLevelItem(item)
@@ -634,7 +635,7 @@ class CommitChangesDialog(QDialog):
                     note = f"(shared with {', '.join(shared)})" if shared else ""
                     child = QTreeWidgetItem([file.display, "", _STATUS_TEXT[file.status]])
                     child.setFont(0, mono)
-                    child.setToolTip(0, file.display)
+                    child.setToolTip(0, plain_tip(file.display))
                     child.setData(0, _FILE_ROLE, file.rel)
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                     item.addChild(child)
@@ -654,7 +655,7 @@ class CommitChangesDialog(QDialog):
                 for file in changes.other_files:
                     child = QTreeWidgetItem([file.display, "", _STATUS_TEXT[file.status]])
                     child.setFont(0, mono)
-                    child.setToolTip(0, file.display)
+                    child.setToolTip(0, plain_tip(file.display))
                     child.setData(0, _FILE_ROLE, file.rel)
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                     other.addChild(child)
@@ -825,10 +826,10 @@ class CommitChangesDialog(QDialog):
                     child.setData(0, _SUFFIX_ROLE, suffix)
                     if marked:
                         child.setForeground(0, amber)
-                        child.setToolTip(0, f"{display} changed after this window read it. Click Check again.")
+                        child.setToolTip(0, plain_tip(f"{display} changed after this window read it. Click Check again."))
                     else:
                         child.setData(0, Qt.ItemDataRole.ForegroundRole, None)
-                        child.setToolTip(0, shown)
+                        child.setToolTip(0, plain_tip(shown))
         finally:
             self._updating = False
 
@@ -844,7 +845,7 @@ class CommitChangesDialog(QDialog):
             child = QTreeWidgetItem([f"⚠ {line}", "", ""])
             child.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             child.setForeground(0, amber)
-            child.setToolTip(0, line)
+            child.setToolTip(0, plain_tip(line))
             child.setData(0, _REASON_ROLE, text)
             item.insertChild(index, child)
             made.append(child)

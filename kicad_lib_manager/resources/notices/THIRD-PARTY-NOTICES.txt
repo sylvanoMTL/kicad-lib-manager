@@ -4,7 +4,7 @@ KiCad Library Manager - third-party notices
 This file names the software that ships inside KiCad Library Manager, under
 which licence each part is used, and where to get its source. The full texts
 of the licences are in the files next to this one (see "Licence files" at the
-end) and in Help > About > Licences....
+end) and in the app (Help > About > Licences...).
 
 
 1. KiCad Library Manager

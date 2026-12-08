@@ -52,7 +52,7 @@ STEP_CRASHED = (
 )  # fill {reason} with str.format
 
 # what pushing means for a commit that was just made
-NOT_PUSHED_NO_REMOTE = "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
+NOT_PUSHED_NO_REMOTE = "Not pushed: Custom has no remote yet. Use Git > Remote... to set one."
 NOT_PUSHED_PARENT = "Not pushed: push the parent repository with a Git tool outside this app."
 NOT_PUSHED_SOME = "Not pushed: Custom has commits that wait. Use Git > Push to send them."  # a remote is set, the count is not known
 
@@ -188,7 +188,7 @@ def not_made_from_custom(host: str) -> str:
     return (
         f"{host} already holds different work: that repository was not made from Custom "
         "(for example, it was created with a README). Nothing was sent or changed. "
-        "Create a new empty repository (no README, no .gitignore, no licence), then use its address in Git > Remote...."
+        "Create a new empty repository (no README, no .gitignore, no licence), then use Git > Remote... to link Custom to it."
     )
 
 
@@ -223,10 +223,10 @@ def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
             f"{nothing or 'Nothing was sent.'} Press Show to see which file."
         )
     if key == NOT_REACHABLE:
-        where = "Check your internet connection" if step == STEP_ADDRESS else (
-            "Check your internet connection and the address in Git > Remote..."
+        advice = "Check your internet connection, then try again." if step == STEP_ADDRESS else (
+            "Check your internet connection and the address in Git > Remote..., then try again."
         )
-        return f"Could not reach {host}.{spaced} {where}, then try again."
+        return f"Could not reach {host}.{spaced} {advice}"
     if key == SIGN_IN:
         if step == STEP_ADDRESS:
             return (
@@ -237,7 +237,7 @@ def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
             return f"{host} did not accept your sign-in, so nothing was checked. Try again and sign in when the browser opens."
         return f"{host} did not accept your sign-in.{spaced} Try again and sign in when the browser opens."
     if key == NOT_FOUND:
-        tail = "Check the address." if step == STEP_ADDRESS else "Check the address in Git > Remote...."
+        tail = "Check the address." if step == STEP_ADDRESS else "Open Git > Remote... and check the address."
         return f"{host} says this repository does not exist, or you may not use it.{spaced} {tail}"
     if key in (TIMED_OUT, STALLED):
         return f"{host} did not answer in time, so the step was stopped.{spaced} Check your internet connection, then try again."

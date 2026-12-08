@@ -13,7 +13,6 @@ default (a field only the installed part has starts kept). Every text in the box
 field called `R&D <note>` shows as typed, and a long one is cut in the middle with the whole text as tooltip.
 """
 
-import html
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
@@ -28,7 +27,7 @@ from ..importer import replace as replace_text
 from ..importer.replace import Difference, ReplaceInfo
 from . import theme
 from .import_result import OPEN_ROWS_MAX, ListToggle, WrappedLabel, _FilesList
-from .path_text import elide_path
+from .path_text import elide_path, plain_tip
 
 TICK_TEXT = "Replace the installed part"  # public: the tests, the help page and the focus target name the tick with it
 EXPLAIN_TEXT = (
@@ -57,11 +56,6 @@ LIST_ROWS = 6  # rows of the removed list shown before it scrolls
 _COLUMNS = ("Item", "Installed", "New package", KEEP_HEADER)
 _MONO_ITEMS = ("Footprint", "3D model")  # rows whose values are file or library names
 _FRAME_QSS = f"QFrame#replaceBox {{ background-color: {theme.SURFACE_HEADER}; border: 1px solid {theme.BORDER}; }}"
-
-
-def plain_tip(text: str) -> str:
-    """A tooltip that shows the text as typed: Qt reads a tooltip that starts with `<` as markup, so that one is escaped."""
-    return f"<p>{html.escape(text)}</p>" if text.lstrip().startswith("<") else text
 
 
 def _one_line(text: str) -> str:

@@ -1869,14 +1869,14 @@ def test_ahead_counts_and_not_pushed_lines(tmp_path):
     third.git(third.custom, "remote", "remove", "origin")
     bare = commit_step.run_commit(_plan(third), MESSAGE, False, git=_ctx())
     assert [i.text for i in bare.issues if i.severity is Severity.INFO] == [
-        "Not pushed: Custom has no remote yet. Set one with Git > Remote..."
+        "Not pushed: Custom has no remote yet. Use Git > Remote... to set one."
     ]
 
 
 @pytest.mark.parametrize(
     ("ahead", "text"),
     [
-        (None, "Not pushed: Custom has no remote yet. Set one with Git > Remote..."),
+        (None, "Not pushed: Custom has no remote yet. Use Git > Remote... to set one."),
         (1, "Not pushed: 1 commit waits. Use Git > Push to send it."),
         (2, "Not pushed: 2 commits wait. Use Git > Push to send them."),
     ],
@@ -1893,7 +1893,7 @@ def test_not_pushed_sentence_counts_commits(ahead, text):
 @pytest.mark.parametrize(
     ("waiting", "remote", "text"),
     [
-        (None, False, "Not pushed: Custom has no remote yet. Set one with Git > Remote..."),
+        (None, False, "Not pushed: Custom has no remote yet. Use Git > Remote... to set one."),
         (1, True, "Not pushed: 1 commit waits. Use Git > Push to send it."),
         (7, True, "Not pushed: 7 commits wait. Use Git > Push to send them."),
         (None, True, "Not pushed: Custom has commits that wait. Use Git > Push to send them."),  # a remote, the count unknown

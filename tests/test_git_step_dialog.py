@@ -18,6 +18,7 @@ from kicad_lib_manager import gitsync, gittexts
 from kicad_lib_manager.models import Severity
 from kicad_lib_manager.widgets import theme
 from kicad_lib_manager.widgets.git_step_dialog import GitStepDialog, SyncCore, open_step_window, squeeze
+from kicad_lib_manager.widgets.path_text import plain_tip
 
 HOST = "example.com"
 GOOD = gitsync.SyncOutcome(
@@ -327,7 +328,7 @@ def test_a_150_character_host_or_file_name_elides_widens_nothing_and_shows_as_ty
     ended(qtbot, dialog)
     assert dialog.width() == width
     assert "..." in dialog._heading.text() and "&" in dialog._heading.text() and "<b>not bold</b>" in dialog._heading.text()
-    assert dialog._heading.toolTip() == "✖ " + text  # the whole text is the tooltip
+    assert dialog._heading.toolTip() == plain_tip("✖ " + text)  # the whole text, as typed, is the tooltip
     dialog._show_toggle.click()
     assert not any(
         bar.isVisible() for bar in dialog.findChildren(QScrollBar) if bar.orientation() == Qt.Orientation.Horizontal

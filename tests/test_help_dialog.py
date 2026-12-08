@@ -1767,7 +1767,7 @@ def test_the_commit_button_and_the_menu_item_are_named_where_a_part_is_left_unco
     importing = _page_text("importing")
     assert "Commit Changes (n)" in importing and "Git → Commit Changes... commits it later" in importing
     migrating = _page_text("migrating")
-    assert "committed later with Git → Commit Changes..." in migrating
+    assert "committed later: use Git → Commit Changes... for that" in migrating
     # the old advice to commit by hand is gone from every page
     assert not any("commit manually" in _page_text(key) for key in HELP_PAGES)
 

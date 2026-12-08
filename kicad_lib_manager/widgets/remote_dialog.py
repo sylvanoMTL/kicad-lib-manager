@@ -34,6 +34,7 @@ from . import theme
 from .background import BackgroundTask, run_in_background
 from .catalog_pages import LinkLabel
 from .import_result import ElidedLabel, _heading
+from .path_text import plain_tip
 
 WINDOW_TITLE = "Remote"
 WINDOW_CAPTION = "Remote - KiCad Library Manager"
@@ -410,7 +411,7 @@ class RemoteDialog(QDialog):
             if current is None or self._busy():
                 return
             self._remove_body.setText(REMOVE_BODY.format(address=_short(gitaddress.display(current.url))))
-            self._remove_body.setToolTip(gitaddress.shown(current.url))
+            self._remove_body.setToolTip(plain_tip(gitaddress.shown(current.url)))
         self._stack.setCurrentIndex(index)
         # a page that is not shown takes no height: the window is as tall as the page in front
         for page_index, page in enumerate((self._form, self._confirm_page)):
@@ -656,7 +657,7 @@ class RemoteDialog(QDialog):
         colour = theme.SUCCESS if glyph == GLYPH_OK else theme.ERROR
         self._result.setStyleSheet(f"color: {colour};")
         self._result.setText(glyph + sentence)
-        self._result.setToolTip(tooltip or sentence)
+        self._result.setToolTip(plain_tip(tooltip or sentence))
         self._result.show()
         self._check_row.hide()
         self._hide_network_row()
@@ -681,7 +682,7 @@ class RemoteDialog(QDialog):
         self._hide_network_row()
         self._check_stop = stop = threading.Event()
         self._net_busy_label.setText(CHECKING.format(host=_short(typed.host)))
-        self._net_busy_label.setToolTip(typed.host)
+        self._net_busy_label.setToolTip(plain_tip(typed.host))
         self._net_cancel.setEnabled(True)
         self._net_busy.show()
 
@@ -715,7 +716,7 @@ class RemoteDialog(QDialog):
         else:
             self._show_network_row(outcome.text, outcome.level, outcome.note, ok=outcome.ok)
             if outcome.output and outcome.level == Severity.ERROR:
-                self._net_row.setToolTip(outcome.text)
+                self._net_row.setToolTip(plain_tip(outcome.text))
         self._address.setFocus()
         self._refresh()
 
@@ -732,12 +733,12 @@ class RemoteDialog(QDialog):
             glyph, colour, log_level = "", theme.MUTED, Severity.INFO  # a cancelled check: neither a success nor a failure
         self._net_row.setStyleSheet(f"color: {colour};")
         self._net_row.setText(glyph + _short(sentence, 200))
-        self._net_row.setToolTip(sentence)
+        self._net_row.setToolTip(plain_tip(sentence))
         self._net_row.show()
         issues = [Issue(log_level, "gitsync.check_address", sentence)]
         if note:
             self._net_note.setText(GLYPH_WARNING + note)
-            self._net_note.setToolTip(note)
+            self._net_note.setToolTip(plain_tip(note))
             self._net_note.show()
             issues.append(Issue(Severity.WARNING, "gitsync.check_address_note", note))
         else:

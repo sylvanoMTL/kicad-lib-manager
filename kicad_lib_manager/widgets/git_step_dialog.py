@@ -36,6 +36,7 @@ from ..models import Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import OPEN_ROWS_MAX, ListToggle
+from .path_text import plain_tip
 
 ACTIONS = {gittexts.STEP_CHECK: "Check Remote", gittexts.STEP_PUSH: "Push", gittexts.STEP_PULL: "Pull"}
 CANCEL_TEXT = "Cancel"
@@ -175,7 +176,7 @@ class GitStepDialog(QDialog):
         # what a Push sends and to which repository (the user may never have used Git); gone when the step ends
         self._scope = _muted(gitaddress.shown(scope))
         self._scope.setObjectName("stepScope")
-        self._scope.setToolTip(gitaddress.shown(scope))
+        self._scope.setToolTip(plain_tip(gitaddress.shown(scope)))
         self._scope.setVisible(bool(scope))
         outer.addWidget(self._scope)
         self._note = _muted(gittexts.SIGN_IN_NOTE)
@@ -322,7 +323,7 @@ class GitStepDialog(QDialog):
         if self._slow:
             text += "\n" + gittexts.STILL_WAITING.format(host=self._host)
         self._step_label.setText(squeeze(text))
-        self._step_label.setToolTip(text)
+        self._step_label.setToolTip(plain_tip(text))
         self._fit_height()
 
     def _check_slow(self):
@@ -386,7 +387,7 @@ class GitStepDialog(QDialog):
             glyph, tint, edge = GLYPH_OK, theme.SUCCESS_TINT, theme.SUCCESS
         text = glyph + outcome.text
         self._heading.setText(squeeze(text))
-        self._heading.setToolTip(text)
+        self._heading.setToolTip(plain_tip(text))
         self._heading.setStyleSheet(
             f"QLabel#stepHeading {{ background-color: {tint}; border: 1px solid {edge}; padding: {theme.SP_SM}px; }}"
         )
@@ -419,7 +420,7 @@ class GitStepDialog(QDialog):
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        label.setToolTip(shown)
+        label.setToolTip(plain_tip(shown))
         label.setStyleSheet(
             f"QLabel#stepExtraLine {{ background-color: {tint}; border: 1px solid {edge}; padding: {theme.SP_SM}px; }}"
         )

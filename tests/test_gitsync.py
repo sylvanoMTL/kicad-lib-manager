@@ -183,12 +183,12 @@ def test_the_contract_sentences_of_check_remote_word_for_word():
         f"{HOST} did not accept your sign-in, so nothing was checked. Try again and sign in when the browser opens."
     )
     assert gittexts.network_failure(gittexts.NOT_FOUND, gittexts.STEP_CHECK, HOST) == (
-        f"{HOST} says this repository does not exist, or you may not use it. Check the address in Git > Remote...."
+        f"{HOST} says this repository does not exist, or you may not use it. Open Git > Remote... and check the address."
     )
     assert gittexts.not_made_from_custom(HOST) == (
         f"{HOST} already holds different work: that repository was not made from Custom (for example, it was created with "
         "a README). Nothing was sent or changed. Create a new empty repository (no README, no .gitignore, no licence), then "
-        "use its address in Git > Remote...."
+        "use Git > Remote... to link Custom to it."
     )
 
 

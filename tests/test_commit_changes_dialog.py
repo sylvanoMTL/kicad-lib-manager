@@ -22,6 +22,7 @@ from kicad_lib_manager.widgets import theme
 from kicad_lib_manager.widgets.commit_changes_dialog import (
     CommitChangesCore, CommitChangesDialog, committed_line, parts_text, summary_text,
 )
+from kicad_lib_manager.widgets.path_text import plain_tip
 
 AMP = "Atomic_Amplifier_Operational"
 REG = "Atomic_Regulator_Linear"
@@ -1172,7 +1173,7 @@ def test_a_file_changed_after_the_read_is_marked_and_refused_until_check_again(q
     qtbot.waitUntil(lambda: dialog._panel.state() == "gated", timeout=10000)
     item = dialog._items[key_of(AMP, "LM324N")]
     row = item.child(2)
-    assert row.text(0) == f"⚠ {stale_display}  (changed since install)" and row.foreground(0).color().name().lower() == theme.AMBER.lower()
+    assert row.text(0) == f"⚠ {stale_display}  (changed since this window read it)" and row.foreground(0).color().name().lower() == theme.AMBER.lower()
     assert dialog._panel._strip.text() == f"⚠ Commit refused: {commit_step.stale_text((stale_display,))}"  # the existing stale text
     assert "Untick" not in dialog._panel._strip.text() and not dialog._commit_button.isEnabled()
     assert dialog._panel._check_again_button.isVisibleTo(dialog)
@@ -1224,7 +1225,7 @@ def test_long_names_elide_never_widen_the_window_and_markup_is_shown_as_typed(qt
     tree = dialog._tree
     item = dialog._items[first.key]
     # shown as typed, in full as the tooltip, elided in the middle
-    assert item.text(0) == name and item.text(1) == library and item.toolTip(0) == name and item.toolTip(1) == library
+    assert item.text(0) == name and item.text(1) == library and item.toolTip(0) == plain_tip(name) and item.toolTip(1) == plain_tip(library)
     assert tree.textElideMode() == Qt.TextElideMode.ElideMiddle
     assert item.child(0).toolTip(0) == reason and item.child(0).text(0) == f"⚠ {reason}"
     file_row = next(item.child(i) for i in range(item.childCount()) if item.child(i).data(0, Qt.ItemDataRole.UserRole + 2) == long_rel)

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 
 from ..importer.preview import PreviewRow, PreviewSection
 from . import theme
-from .path_text import elide_path
+from .path_text import elide_path, plain_tip
 
 _TONE_COLORS = {
     "success": theme.SUCCESS,
@@ -153,8 +153,8 @@ class PreviewTree(QTreeWidget):
         # Plain item text: QTreeWidgetItem never interprets markup
         item = QTreeWidgetItem([row.text, row.detail])
         item.setData(0, Qt.ItemDataRole.UserRole, row)
-        item.setToolTip(0, row.text)
-        item.setToolTip(1, row.detail)
+        item.setToolTip(0, plain_tip(row.text))
+        item.setToolTip(1, plain_tip(row.detail))
         color = _TONE_COLORS.get(row.tone)
         needs_choice = row.detail == _NEEDS_CHOICE
         if color is not None:

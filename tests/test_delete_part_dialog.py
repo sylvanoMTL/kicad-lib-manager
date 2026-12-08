@@ -19,6 +19,7 @@ from kicad_lib_manager.widgets import theme
 from kicad_lib_manager.widgets.delete_part_dialog import (
     DELETE_TEXT, KEEP_TEXT, KICAD_OPEN_TEXT, MIN_WIDTH, OPEN_WIDTH, DeletePartDialog,
 )
+from kicad_lib_manager.widgets.path_text import plain_tip
 
 PLACED = "Parts already placed from this library in your KiCad projects will show a missing symbol."
 LAST = (
@@ -260,7 +261,7 @@ def test_long_names_elide_in_the_middle_widen_nothing_and_keep_their_full_text(s
     for label in (dialog._lead, *dialog._kept_labels, *dialog._consequences, *dialog._notes):
         assert label.geometry().right() <= dialog.width()
     # the lead and the cells are elided here and whole in the tooltip; the markup characters are shown as typed
-    assert dialog._lead.text() != dialog.lead_text() and dialog._lead.toolTip() == dialog.lead_text()
+    assert dialog._lead.text() != dialog.lead_text() and dialog._lead.toolTip() == plain_tip(dialog.lead_text())
     assert dialog.lead_text() == f"Delete {part_name} from {library}?"
     assert dialog._lead.textFormat() == Qt.TextFormat.PlainText
     assert dialog.table().item(1, 1).toolTip() == long_path

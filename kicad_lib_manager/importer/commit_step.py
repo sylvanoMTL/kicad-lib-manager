@@ -249,10 +249,15 @@ def _is_cancelled(cancelled: Callable[[], bool] | None) -> bool:
     return cancelled is not None and bool(cancelled())
 
 
-def stale_text(stale: tuple[str, ...]) -> str:
-    """The plain-language reason for files that changed after the install (D-08, D-09)."""
+def stale_text(stale: tuple[str, ...], *, pending: bool = False) -> str:
+    """The plain-language reason for files that changed after the install (D-08, D-09).
+
+    A plan read from the state of Custom (the Commit Changes window) has no install behind it: its files changed after
+    the window read them.
+    """
+    when = "after this window read it" if pending else "after the install or the last check"
     return (
-        f"{', '.join(stale)} changed after the install or the last check (for example, edited in KiCad). "
+        f"{', '.join(stale)} changed {when} (for example, edited in KiCad). "
         "Click Check again to use the current content."
     )
 
@@ -420,7 +425,7 @@ def probe_commit(
     if gate.refused:
         reasons.append(refusal_summary(gate) + ".")
     if stale:
-        reasons.append(stale_text(stale))
+        reasons.append(stale_text(stale, pending=cplan.pending))
     fields["issues"] = (*fields["issues"], *gate_issues(gate))
     return CommitProbe(
         state="gated" if reasons else "ready",  # a stale file or a broken rule is known before any click (D-03, D-08)
@@ -582,7 +587,7 @@ def _precheck(
         return errors[0]
     stale = changed_since_install(cplan)
     if stale:
-        return Issue(Severity.ERROR, "commit.stale_file", "Not committed: " + stale_text(stale))
+        return Issue(Severity.ERROR, "commit.stale_file", "Not committed: " + stale_text(stale, pending=cplan.pending))
     reason = _repository_unavailable(ctx, cplan) or _busy_unavailable(ctx, cplan)
     if reason:
         return Issue(Severity.ERROR, "commit.refused", f"Not committed: {reason}")

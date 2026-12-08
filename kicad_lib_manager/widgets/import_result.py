@@ -18,6 +18,7 @@ from ..importer.delete_part import DeleteResult
 from ..importer.plan import InstallPlan, InstallResult
 from ..models import Severity
 from . import theme
+from .path_text import plain_tip
 
 _FILES_ROWS = 8  # Files written rows shown before the list scrolls
 OPEN_ROWS_MAX = 3  # a list with at most this many rows is always shown; a longer one starts collapsed
@@ -57,7 +58,7 @@ class ElidedLabel(QLabel):
     def set_full_text(self, text: str):
         self._full = text
         if self._full_tooltip:
-            self.setToolTip(text)
+            self.setToolTip(plain_tip(text))
         self._refresh()
 
     def full_text(self) -> str:
@@ -121,7 +122,7 @@ class WrappedLabel(QLabel):
                 else word
                 for word in self._full.split(" ")
             )
-        self.setToolTip(self._full if shown != self._full else "")
+        self.setToolTip(plain_tip(self._full) if shown != self._full else "")
         if QLabel.text(self) != shown:
             super().setText(shown)
 
@@ -604,7 +605,7 @@ class ImportResultView(QWidget):
         mono = QFont(theme.MONO_FAMILY, theme.MONO_PT)
         for text, path in rows:
             item = QListWidgetItem(text)
-            item.setToolTip(text)
+            item.setToolTip(plain_tip(text))
             item.setFont(mono)
             item.setData(Qt.ItemDataRole.UserRole, Path(path))
             widget.addItem(item)
@@ -711,7 +712,7 @@ class ImportResultView(QWidget):
             except ValueError:
                 shown = Path(path).as_posix()
             item = QListWidgetItem(shown)
-            item.setToolTip(shown)
+            item.setToolTip(plain_tip(shown))
             item.setData(Qt.ItemDataRole.UserRole, Path(path))
             files.addItem(item)
         self._files_heading.setText(f"Files written ({files.count()})")

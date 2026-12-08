@@ -23,6 +23,7 @@ from ..importer.delete_part import DeletePlan
 from . import theme
 from .catalog_pages import destructive_button_qss
 from .import_result import ElidedLabel, WrappedLabel
+from .path_text import plain_tip
 
 WINDOW_TITLE = "Delete Part?"
 DELETE_TEXT = "Delete Part"
@@ -236,7 +237,7 @@ class DeletePartDialog(QDialog):
             for column, (text, mono) in enumerate(((item.what, False), (item.where, True))):
                 cell = QTableWidgetItem(text)
                 cell.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                cell.setToolTip(text)
+                cell.setToolTip(plain_tip(text))
                 if mono:
                     cell.setFont(self._mono_font())
                 table.setItem(row, column, cell)

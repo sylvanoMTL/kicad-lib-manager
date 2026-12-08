@@ -27,6 +27,7 @@ from ..models import Issue, Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel, _heading
+from .path_text import plain_tip
 
 WINDOW_TITLE = "Git Name and Email"
 WINDOW_CAPTION = "Git Name and Email - KiCad Library Manager"
@@ -446,7 +447,7 @@ class GitIdentityDialog(QDialog):
         if replaced is not None:
             old_name, old_email = (_short(text) if text else NOT_SET for text in replaced)
             self._replace_line.setText(GLYPH_WARNING + REPLACE_WARNING.format(name=old_name, email=old_email))
-            self._replace_line.setToolTip(REPLACE_WARNING.format(name=replaced[0] or NOT_SET, email=replaced[1] or NOT_SET))
+            self._replace_line.setToolTip(plain_tip(REPLACE_WARNING.format(name=replaced[0] or NOT_SET, email=replaced[1] or NOT_SET)))
         self._replace_line.setVisible(replaced is not None)
         if self._everywhere():
             self._save_button.setText(SAVE_REPLACE if replaced is not None else SAVE_ACCOUNT)
@@ -482,7 +483,7 @@ class GitIdentityDialog(QDialog):
         colour = theme.SUCCESS if severity is Severity.SUCCESS else theme.ERROR
         self._result.setStyleSheet(f"color: {colour};")
         self._result.setText(glyph + sentence)
-        self._result.setToolTip(sentence)
+        self._result.setToolTip(plain_tip(sentence))
         self._result.show()
         self._fit_height()
 
@@ -526,7 +527,7 @@ class GitIdentityDialog(QDialog):
         sentence = template.format(name=name, email=email)
         shown = template.format(name=_short(name), email=_short(email))
         self._show_result(shown, Severity.SUCCESS)
-        self._result.setToolTip(sentence)
+        self._result.setToolTip(plain_tip(sentence))
         self.issues_logged.emit([Issue(Severity.SUCCESS, "gitconfig.saved", sentence)])
         self._touched = {"name": False, "email": False}
         self._tick.setChecked(False)
