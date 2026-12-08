@@ -548,7 +548,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
 | 21. Windows Installer and Release | v3.0 | 14/15 | In Progress | - |
-| 22. Correcting Parts and Git | v3.0 | 24/26 | In Progress | - |
+| 22. Correcting Parts and Git | v3.0 | 25/26 | In Progress | - |
 
 ## Backlog
 
@@ -577,7 +577,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 24/26 plans executed
+**Plans:** 25/26 plans executed
 
 Plans:
 **Wave 1**
@@ -643,7 +643,7 @@ Plans:
 - [x] 22-25-PLAN.md — A committed part counts as committed with Git for Windows' default line ends; five small corrections of windows found by the pictures
 
 **Wave 20** *(blocked on Wave 19 completion)*
-- [ ] 22-26-PLAN.md — The missing guide pictures (import form, preview and result, migration, catalog Add preview) and the ones that mislead
+- [x] 22-26-PLAN.md — The missing guide pictures (import form, preview and result, migration, catalog Add preview) and the ones that mislead
 
 **Wave 21** *(blocked on Wave 20 completion)*
 - [ ] 22-23-PLAN.md — Gate: full suite, skip budget, scans, one local build; the owner checks the sign-in, Push, Pull, the forgotten parts, replace and delete (blocking checkpoint)
