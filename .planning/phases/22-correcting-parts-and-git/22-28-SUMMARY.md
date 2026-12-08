@@ -261,6 +261,7 @@ Further tests: a save before each single read of the undo, a save while the undo
 ## Issues Encountered
 
 - One run of the matrix lost an added file once. The cause was the test: copies of its sample repository shared one hooks folder, so a deleting script of another case ran. Each copy has its own now.
+- `main` was pushed to GitHub from the editor at 12:07 while the first full run was going (the editor's own Git log shows it), so `8c48dc8` and `3904ce0` are public already. The later commits are not.
 - `8c48dc8` alone fails `tests/test_layering.py` (the new module was not in its list); `3904ce0` fixes it.
 
 ## Known Stubs
@@ -281,7 +282,7 @@ Ready for 22-29 (the findings of the UI review), then 22-23 again (the owner's c
 
 ## Self-Check: PASSED
 
-The three created files exist, and `8c48dc8`, `3904ce0` and `9947edd` are in the history of `main`. The verify commands of both tasks and the full suite ended with exit code 0. Nothing was pushed, and no test used the network.
+The three created files exist, and `8c48dc8`, `3904ce0` and `9947edd` are in the history of `main`. The verify commands of both tasks and the full suite ended with exit code 0. No command of this plan pushed anything, and no test used the network.
 
 ---
 *Phase: 22-correcting-parts-and-git*
