@@ -24,7 +24,7 @@ Each step says what you should see. Anything else is a finding to write down.
 3. Finish with the Start tick on. The app opens. Close it, then start it again from the Start menu (entry `KiCad Library Manager`).
 4. With no collection the first-run window opens (Set Up Your Library Folder). Choose New Library Collection... and create one in Documents.
 5. The main window shows the empty collection and the scan finishes. Open the User Guide (`F1`) and look at Installing and Updating.
-6. Do one import: Import Part... with a vendor package or a folder of loose files, then commit the part. No console window may flash on screen during the git and kicad-cli steps.
+6. Do one import: Import Part... with a vendor package or a folder of loose files, then commit the part. Import a second part and close the window without committing: **Commit Changes (1)** shows in the action bar, and Git > Commit Changes... commits it. Import the first package again: the window offers Replace the installed part. No console window may flash on screen during the git and kicad-cli steps.
 7. Look at every window you opened: the build ships no software OpenGL library, so a blank or black window on this PC is a finding. Write down the window, the Windows version and the graphics adapter.
 8. Close the app and start it again: the log says `Showing the saved scan`.
 9. With the app still open, run the installer of the second build. It must stop with the message that the app is running and offer Retry or Cancel. Close the app, then choose Retry: it upgrades in place. Start the app: it works, and your settings, the collection and a desktop shortcut (if you made one) are still there.

@@ -54,9 +54,10 @@ The app in [`sylvanoMTL/kicad-lib-manager`](https://github.com/sylvanoMTL/kicad-
 
 - **Import Part...** takes a package from Ultra Librarian, SnapEDA, SamacSys or loose files and places the symbol, footprint and 3D model in `Custom/`, named by the atomic scheme.
 - **Generate Tables** writes the KiCad library tables for the libraries you select.
-- **Commit** records an imported part in the `Custom` submodule after you confirm.
+- **Git > Commit Changes...** (`Ctrl+Shift+C`) lists everything in `Custom` that is not committed, part by part, and commits the parts you tick. **Git > Remote...** links `Custom` to a copy of it on GitHub, and **Git > Push** and **Git > Pull** send and bring commits. Git asks you to sign in in your browser; the app never sees your password.
+- **Delete Part...** (Libraries menu or right-click on a part) removes a part by mistake, and importing the corrected package again offers **Replace the installed part**.
 
-Start the app with `--library-root <this folder>` or let it find the folder through `KICAD_LIB_GITHUB`. Commit in `Custom` first, push it, then commit the updated gitlink here.
+Start the app with `--library-root <this folder>` or let it find the folder through `KICAD_LIB_GITHUB`. Commit in `Custom` first (**Git > Commit Changes...**), push it (**Git > Push**), then commit the updated gitlink here: the Commit step has the option to record the new version of `Custom` in this parent repository, but pushing the parent repository stays a step for a Git tool outside the app.
 
 ## Naming and the atomic rule
 

@@ -47,7 +47,7 @@ Manual route (rare — when the importer can't be used):
 2. Add the symbol to the matching `Atomic_<stem>` library via KiCad Symbol Editor
    (copy/paste), with fields filled per the atomic rule above
 3. Fix 3D model paths to use `${CUSTOM_3DMODEL_DIR}/<filename>.step`
-4. Commit in the Custom submodule first, then update the parent repo
+4. Commit in the Custom submodule first (Git > Commit Changes... in the app), then update the parent repo
 
 ## Adding a New Library Submodule
 ```
@@ -56,7 +56,7 @@ git submodule add <repo-url> <VendorName>/<LibName>
 Then run the library manager app on this folder to scan and generate the updated library tables.
 
 ## Git Workflow
-- Always commit submodule changes separately (cd into the submodule, commit, push, then update the parent gitlink)
+- Always commit submodule changes separately: in the app, Git > Commit Changes... commits in `Custom` and Git > Push sends it; then update the parent gitlink (the Commit step has an option for that) and push the parent repository with a Git tool
 - Use descriptive commit messages with component category context
 - The generated `sym-lib-table` and `fp-lib-table` are machine-specific and not committed (`.gitignore` excludes them, with `env/`, `venv/`, `.venv/` and `__pycache__/`)
 - Vendor downloads under `downloaded_examples/` stay local: they are ignored and never committed

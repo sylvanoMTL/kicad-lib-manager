@@ -48,7 +48,7 @@ Manual route (rare — when the importer can't be used):
 2. Add the symbol to the matching `Atomic_<stem>` library via KiCad Symbol Editor
    (copy/paste), with fields filled per the atomic rule above
 3. Fix 3D model paths to use `${CUSTOM_3DMODEL_DIR}/<filename>.step`
-4. Commit in the Custom submodule first, then update the parent repo
+4. Commit in the Custom submodule first (Git > Commit Changes... in the app), then update the parent repo
 
 ## Adding a Third-Party Library
 Use the app: Libraries > Library Catalog... (`Ctrl+Shift+L`). Pick a library from the list or give the address of its public GitHub repository; the app downloads it into `ThirdParty/<name>/`, checks it, asks you to confirm its licence and its path variables, and records it in `catalog.json`. Then run Generate Tables from the app to write the library tables, and commit `catalog.json` here by hand. Do not clone a library into this folder yourself and do not turn it into a submodule: the catalog keeps the folder, the recorded version and the path variables in step.
@@ -56,7 +56,7 @@ Use the app: Libraries > Library Catalog... (`Ctrl+Shift+L`). Pick a library fro
 On another computer the clone of this repository has no `ThirdParty/` content. The catalog then shows **Problem: folder missing** for each library of `catalog.json`; **Reinstall** downloads it again.
 
 ## Git Workflow
-- Always commit submodule changes separately (cd into the submodule, commit, push, then update the parent gitlink)
+- Always commit submodule changes separately: in the app, Git > Commit Changes... commits in `Custom` and Git > Push sends it; then update the parent gitlink (the Commit step has an option for that) and push the parent repository with a Git tool
 - Commit `catalog.json` after the app changes it, with a message that names the library
 - Use descriptive commit messages with component category context
 - The generated `sym-lib-table` and `fp-lib-table` are machine-specific and not committed (`.gitignore` excludes them, with `env/`, `venv/`, `.venv/` and `__pycache__/`)

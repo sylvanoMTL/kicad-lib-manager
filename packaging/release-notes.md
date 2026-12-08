@@ -1,6 +1,6 @@
 # KiCad Library Manager $version
 
-KiCad Library Manager imports vendor parts into your own KiCad library collection, checks them against the atomic rule, writes the library lists of your KiCad project and keeps third-party libraries up to date.
+KiCad Library Manager imports vendor parts into your own KiCad library collection, checks them against the atomic rule, writes the library lists of your KiCad project, keeps third-party libraries up to date, and commits and saves your collection on GitHub from its Git menu, without a terminal.
 
 ## Install
 
@@ -33,7 +33,7 @@ The installer and the app are not code-signed, so Windows may warn you:
 
 ## Git
 
-The library catalog downloads and the Commit steps need Git for Windows from https://git-scm.com/download/win. The installer and the app both tell you when it is missing; the rest of the app works without it.
+The library catalog downloads, the Git menu (Git > Commit Changes..., Check Remote, Push, Pull, Remote..., History..., Git Name and Email...) and the Commit steps need Git for Windows from https://git-scm.com/download/win. The installer and the app both tell you when it is missing; the rest of the app works without it. The app never asks for your GitHub password: when GitHub wants a sign-in, Git opens a browser window.
 
 ## Uninstall
 

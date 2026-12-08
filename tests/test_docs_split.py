@@ -681,3 +681,120 @@ def test_claude_md_build_section_states_the_rules():
 def test_docs_name_no_pyinstaller():
     for relative in ("README.md", "CLAUDE.md"):
         assert "pyinstaller" not in _read(relative).casefold(), f"{relative} names PyInstaller"
+
+
+# ── Phase 22, plan 22-22: the Git menu and correcting a part ────────────────
+
+_PHASE_22_MODULES = (
+    "counts.py", "gittexts.py", "gitops.py", "gitstate.py", "gitconfig.py", "gitaddress.py", "gitsync.py",
+    "pending.py", "usage.py", "delete_part.py", "replace.py",
+    "commit_host.py", "commit_changes_dialog.py", "git_identity_dialog.py", "history_dialog.py", "remote_dialog.py",
+    "git_step_dialog.py", "delete_part_dialog.py", "part_deleted_dialog.py", "replace_box.py", "path_text.py",
+)
+
+_COLLECTION_TEMPLATES = (
+    "scripts/catalog/collection/README.md", "scripts/catalog/collection/CLAUDE.md",
+    "scripts/split/collection/README.md", "scripts/split/collection/CLAUDE.md",
+)
+
+
+def test_readme_names_the_git_menu():
+    text = _read("README.md")
+    for token in (
+        "Git > Commit Changes...", "Git > Remote...", "Git > Push", "Git > Pull", "Git > Check Remote", "Git > History...",
+        "Git > Git Name and Email...", "Ctrl+Shift+C", "Commit Changes (n)", "Delete Part...", "Replace the installed part",
+        "Replace Part", "Keep mine", "Keep Part",
+    ):
+        assert token in text, f"the README does not name {token!r}"
+    # the sentence that the app never sees a password, and where the sign-in happens
+    assert "never sees, asks for or stores your password" in text and "browser window" in text
+    # the Git paragraph of the install part names the Git menu
+    assert "**Git** menu" in _section(text, "### With the installer (Windows)", "### From source")
+    # the new sections come in the order of the story: collection, commit and save, correct
+    assert text.index("## Choosing or creating a collection") < text.index("## Committing and saving your collection")
+    assert text.index("## Committing and saving your collection") < text.index("## Correcting a part")
+
+
+def test_claude_md_names_the_phase_22_modules():
+    structure = _section(_read("CLAUDE.md"), "## Repository Structure", "## Importing Parts")
+    for module in _PHASE_22_MODULES:
+        assert f"`{module}`" in structure or f"`importer/{module}`" in structure, f"{module} is not in Repository Structure"
+        assert any((REPO_ROOT / "kicad_lib_manager").rglob(module)), f"{module} does not exist"
+    # which module may reach the user's remote
+    assert "`gitsync.py` — the only module that lets Git talk to the user's own remote" in structure
+    assert "never the catalog's" in structure
+
+
+def test_claude_md_menu_bar_and_dialog_rules_of_the_git_phase():
+    text = _read("CLAUDE.md")
+    bar = _section(text, "### Menu Bar", "### Menu Shortcuts")
+    assert "- **Git**: Commit Changes..., Check Remote, Push, Pull, Remote..., History..., Git Name and Email..." in bar
+    assert "Delete Part..." in bar and "- **Libraries**: " in bar
+    assert "`Ctrl+Shift+C` — Commit Changes... (Git)" in _section(text, "### Menu Shortcuts", "## Running the Tests")
+    for token in ("tests/test_git_surfaces.py", "one-surface rule", "plain_tip", "`Check Remote`, `Push` or `Pull`", "`Replace Part`"):
+        assert token in text, f"the Dialogs bullet is missing {token!r}"
+
+
+_DEFERRED_FEATURES = (
+    "creates the repository", "creates a repository", "create the repository for you", "creates your repository",
+    "checks github at start", "checks the remote at start", "checks your remote at start", "when the app starts it asks github",
+    "type your token", "paste your token", "enter your token", "enter your password", "type your password", "paste your password",
+    "delete several parts", "delete more than one part", "delete all the parts", "deletes several parts",
+    "delete the selected parts", "pushes the parent repository for you",
+)
+
+
+def test_docs_promise_no_deferred_feature():
+    """Nothing describes a feature the app does not have: no repository made on GitHub, no check of the remote at start,
+    no typed token or password, no deletion of several parts at once."""
+    import html
+
+    from kicad_lib_manager.widgets.help_dialog import HELP_PAGES
+
+    texts = {relative: _read(relative) for relative in ("README.md", "CLAUDE.md", "packaging/release-notes.md", *_COLLECTION_TEMPLATES)}
+    for key, page in HELP_PAGES.items():
+        texts[f"help page {key}"] = html.unescape(re.sub(r"<[^>]+>", " ", page))
+    for where, text in texts.items():
+        flat = " ".join(text.split()).casefold()
+        for phrase in _DEFERRED_FEATURES:
+            assert phrase not in flat, f"{where} promises {phrase!r}"
+    # and what the guide does say about them is the other way round
+    git = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", HELP_PAGES["git"])).split())
+    assert "never creates, renames or deletes anything on GitHub" in git
+    assert "this app never asks for, sees or stores your password" in git
+    assert "One part at a time" in " ".join(html.unescape(re.sub(r"<[^>]+>", " ", HELP_PAGES["library_tree"])).split())
+
+
+@pytest.mark.parametrize("relative", _COLLECTION_TEMPLATES)
+def test_the_collection_templates_say_to_commit_in_the_app(relative):
+    text = _read(relative)
+    assert "Git > Commit Changes..." in text, f"{relative} still tells the user to commit in Custom by hand"
+    assert "Git > Push" in text or relative.endswith("CLAUDE.md") and "Git > Push" in text
+    # the parent repository stays a step outside the app, and the templates say so
+    assert "parent" in text
+
+
+def test_the_release_texts_name_the_git_menu():
+    notes = _read("packaging/release-notes.md")
+    assert "Git > Commit Changes..." in notes and "never asks for your GitHub password" in notes
+    checklist = _read("packaging/RELEASE-CHECKLIST.md")
+    assert "Commit Changes (1)" in checklist and "Replace the installed part" in checklist
+
+
+def test_tests_readme_lists_the_phase_22_slow_modules():
+    text = _read("tests/README.md")
+    for module in (
+        "test_pending_git.py", "test_delete_part_git.py", "test_replace_git.py", "test_gitconfig.py", "test_history.py",
+        "test_gitsync_git.py", "test_gitsync_pull.py", "test_commit_changes_git.py", "test_main_window_commit_button.py",
+    ):
+        assert module in text, f"tests/README.md does not list {module}"
+        assert (REPO_ROOT / "tests" / module).is_file(), f"{module} does not exist"
+    assert "never reaches a real remote" in text and "GIT_CONFIG_GLOBAL" in text and "account-wide Git settings" in text
+
+
+@pytest.mark.parametrize("relative", [*_COLLECTION_TEMPLATES, "tests/README.md"])
+def test_the_phase_22_docs_hold_no_workstation_path_or_address(relative):
+    text = _read(relative)
+    assert _WORKSTATION_PATH.search(text) is None and _GIT_BASH_PATH.search(text) is None, relative
+    for address in _AT_ADDRESS.findall(text):
+        assert "noreply" in address, f"{relative} holds an email address"

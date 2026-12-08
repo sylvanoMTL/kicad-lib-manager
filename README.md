@@ -21,7 +21,7 @@ Windows 11 is the main platform. There are two ways in: the installer, which nee
 
 **Windows warnings.** The installer and the app are not code-signed, so Windows may warn you. SmartScreen may show "Windows protected your PC": choose **More info**, then **Run anyway**. Smart App Control on Windows 11 blocks unsigned apps and offers no **Run anyway**; it has to be off for this app (Windows Security > App & browser control > Smart App Control), or you use the source route below instead. Check the SHA-256 first, as above, before you get past either warning.
 
-**Git for Windows.** The library catalog downloads and the Commit steps need Git, from https://git-scm.com/download/win. The installer and the app both say so when Git is missing, and the rest of the app works without it.
+**Git for Windows.** The library catalog downloads, the **Git** menu (commits, saving to GitHub, history) and the Commit steps need Git, from https://git-scm.com/download/win. The installer and the app both say so when Git is missing, and the rest of the app works without it.
 
 **Updating.** When a newer release exists, the log says so once and **Help** shows **Download Version X.Y.Z...**, which opens that release's page in your browser. The app never downloads or installs anything itself: download the new installer, check it the same way and run it over the old one. It asks you to close the app first, and it keeps your settings and your desktop shortcut.
 
@@ -69,6 +69,25 @@ After you switch to another folder the app shows the `Change KiCad path variable
 - **Use KiCad's Folder** and **Recent Library Collections** switch to a folder in one step. **Show Library Folder in Explorer** opens it. All of them are in the same submenu, Settings > Library Folder.
 
 At start the app takes the first of these that passes the folder check: `--library-root`, `KICAD_LIBMGR_ROOT`, the folder you chose last time, KiCad's `KICAD_LIB_GITHUB`. When none does, the first-run window opens.
+
+## Committing and saving your collection
+
+You commit and save a collection from the **Git** menu, without a terminal. It needs Git for Windows (see above) and works on `Custom`, the folder that holds your own libraries.
+
+- **Git > Commit Changes...** (`Ctrl+Shift+C`) lists what is waiting in `Custom` part by part, with every part ticked, and commits the parts you leave ticked. After an import the Result view has the same Commit step, and **Commit Changes (n)** in the action bar counts the parts that still wait. Nothing is committed until you press **Commit**: Enter and Esc never commit.
+- **Git > Remote...** links `Custom` to an empty repository that you created on GitHub, by its https address (**Save Remote**). Nothing is sent by it.
+- **Git > Push** sends the commits of `Custom` to that repository, all of them or nothing. **Git > Check Remote** says first what is waiting there. **Git > Pull** brings in the commits that GitHub holds and you do not, only when that is a clean update: when you and GitHub changed the same file, nothing is changed, the app names the files and never mixes two versions of a KiCad library file.
+- **Git > History...** lists the commits of `Custom` and the files of each, and changes nothing.
+- **Git > Git Name and Email...** sets the name and email Git puts on your commits.
+
+When GitHub asks you to sign in, Git opens a browser window: the app never sees, asks for or stores your password or an access key, and it never accepts an address that holds one. The app does not create or delete a repository on GitHub, and the Git menu contacts GitHub only when you press Check Remote, Push or Pull (or Check Address in the Remote window).
+
+## Correcting a part
+
+- A part that was imported wrong is corrected by importing the corrected package again. The import window sees that the part is already in the library and offers the box **Replace the installed part**, never ticked by itself. Ticked, it shows **What differs** (a long value wraps over up to three lines), a **Keep mine** tick on every field (a value you corrected by hand stays when you tick it, and a field you added yourself stays unless you untick it), the old files that go and the files kept for other parts. **Replace Part** makes a backup and replaces the part in one step, and the Result view proposes the commit.
+- **Delete Part...** (right-click a part of `Custom` in the Symbols list, or Libraries > Delete Part...) removes one part at a time. The question lists the files, **Keep Part** is its safe default, and files that another part uses stay. Parts already placed from that library in your KiCad projects then show a missing symbol.
+
+The User Guide (`F1`), page **Git**, explains each window.
 
 ## Development
 
