@@ -3,12 +3,15 @@
 Every string that comes from a package or an Issue is shown as plain text, never as markup.
 """
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeyEvent, QPainter, QResizeEvent
+from PySide6.QtGui import (
+    QAction, QDesktopServices, QFont, QGuiApplication, QKeyEvent, QKeySequence, QPainter, QResizeEvent,
+)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -34,7 +37,71 @@ _QWIDGETSIZE_MAX = 16777215  # Qt's "no maximum height"
 _BAR_BUTTON_QSS = "\nQPushButton { padding: 0px 16px; }"
 
 
-class ElidedLabel(QLabel):
+def copy_menu(parent: QWidget, copy, select_all) -> QMenu:
+    """The right-click menu of a text that is shown cut: the two entries Qt gives a selectable text, with its own copy.
+
+    copy is None when nothing is selected.
+    """
+    menu = QMenu(parent)
+    action = menu.addAction("&Copy")
+    action.setShortcut(QKeySequence(QKeySequence.StandardKey.Copy))
+    action.setEnabled(copy is not None)
+    if copy is not None:
+        action.triggered.connect(lambda _checked=False: copy())
+    menu.addSeparator()
+    menu.addAction("Select All", select_all)
+    return menu
+
+
+class _CutLabel(QLabel):
+    """A label that may show its text cut and never hands the cut text out (22-REVIEW-UI WR-07).
+
+    _pieces are (shown, whole) pairs, in order: joined they are the shown text and the whole text. A copy takes every
+    cut piece the selection touches whole, so a copied path is the path. Nothing changes for a text shown as it is.
+    """
+
+    _pieces: tuple[tuple[str, str], ...] = ()
+
+    def _is_cut(self) -> bool:
+        return any(shown != whole for shown, whole in self._pieces)
+
+    def selected_whole(self) -> str:
+        """The selected text with every cut piece whole; "" without a selection."""
+        if not self.hasSelectedText():
+            return ""
+        shown_text = QLabel.text(self)
+        raw = shown_text.encode("utf-16-le")  # Qt counts in UTF-16 units
+        start = len(raw[: 2 * self.selectionStart()].decode("utf-16-le", "ignore"))
+        end = start + len(self.selectedText())
+        copied, at = [], 0
+        for shown, whole in self._pieces:
+            first, last = max(start - at, 0), min(end - at, len(shown))
+            if first < last:
+                copied.append(shown[first:last] if shown == whole else whole)
+            at += len(shown)
+        return "".join(copied)
+
+    def _copy_whole(self):
+        QGuiApplication.clipboard().setText(self.selected_whole())
+
+    def keyPressEvent(self, event: QKeyEvent):
+        if event.matches(QKeySequence.StandardKey.Copy) and self.hasSelectedText() and self._is_cut():
+            self._copy_whole()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event):
+        if not self._is_cut() or not self.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse:
+            super().contextMenuEvent(event)
+            return
+        copy = self._copy_whole if self.hasSelectedText() else None
+        units = len(QLabel.text(self).encode("utf-16-le")) // 2
+        copy_menu(self, copy, lambda: self.setSelection(0, units)).exec(event.globalPos())
+        event.accept()
+
+
+class ElidedLabel(_CutLabel):
     """One-line plain-text label that elides its text to fit the width; the full text stays available.
 
     The size policy is Ignored horizontally, so a long text never widens the layout it sits in.
@@ -77,16 +144,18 @@ class ElidedLabel(QLabel):
         width = self.contentsRect().width()
         # width < 40: not laid out yet; show everything and elide on the first real resize
         shown = self._full if width < 40 else self.fontMetrics().elidedText(self._full, self._mode, width)
+        self._pieces = ((shown, self._full),)
         if self.text() != shown:
             self.setText(shown)
 
 
-class WrappedLabel(QLabel):
+class WrappedLabel(_CutLabel):
     """A wrapped plain-text label that never widens its column (plan 22-19).
 
     A word that is wider than the label (a long path, part or library name has no space to break at) is cut in the
     middle where it is shown and the whole text is the tooltip; text() always returns the whole text, so a caller
-    never sees the cut. Text that fits is shown as it is. Its minimum width is 0, so the column sets the width.
+    never sees the cut, and neither does a copy. Text that fits is shown as it is, and every line keeps its own words
+    and its line break. Its minimum width is 0, so the column sets the width.
     """
 
     def __init__(self, parent=None):
@@ -111,18 +180,21 @@ class WrappedLabel(QLabel):
 
     def _refresh(self):
         width = self.contentsRect().width()
-        shown = self._full
+        words = re.split(r"([ \n])", self._full)  # the words and, between them, the space or line break that follows
+        pieces = [(word, word) for word in words]
         # width < 40: not laid out yet; show everything and cut on the first real resize
         if width >= 40:
             metrics = self.fontMetrics()
             room = width - 8  # a little less than the line, so a cut word is never wrapped again
             # three dots, not the one-character ellipsis: a line may break after that character, in the middle of the word
-            shown = " ".join(
-                metrics.elidedText(word, Qt.TextElideMode.ElideMiddle, room).replace("…", "...")
+            pieces = [
+                (metrics.elidedText(word, Qt.TextElideMode.ElideMiddle, room).replace("…", "..."), word)
                 if metrics.horizontalAdvance(word) > width
-                else word
-                for word in self._full.split(" ")
-            )
+                else (word, word)
+                for word in words
+            ]
+        self._pieces = tuple(pieces)
+        shown = "".join(piece for piece, _word in pieces)
         self.setToolTip(plain_tip(self._full) if shown != self._full else "")
         if QLabel.text(self) != shown:
             super().setText(shown)

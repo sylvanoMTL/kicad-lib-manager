@@ -5,6 +5,7 @@ hand-built one (deletefixtures.synthetic_plan) for any count or length. Nothing 
 and the window cannot close while a commit runs.
 """
 
+import dataclasses
 import threading
 from pathlib import Path
 
@@ -470,3 +471,20 @@ def test_nothing_is_left_to_commit_when_git_never_had_the_part(qtbot, tmp_path):
     assert not panel.commit_button.isEnabled()
     window.result_view().close_button.click()
     assert NOT_COMMITTED not in [issue.text for issue in logged]
+
+
+def test_a_file_view_that_cannot_be_built_says_why_in_the_view_and_in_the_log(qtbot, open_window, tmp_path, dialogs):
+    def broken(_cplan, _rel):
+        raise OSError("the disk is gone")
+
+    core = dataclasses.replace(fake_core(), pre_import_diff=broken)
+    window = open_window(real_result(tmp_path), core=core)
+    panel = ready(qtbot, window)
+    panel.file_activated.emit(f"Symbols/{LIB}.kicad_sym")
+    qtbot.waitUntil(lambda: bool(window._content_views), timeout=10000)
+    sentence = "The view of the file could not be built: OSError: the disk is gone. Close it and try again."
+    view = window._content_views[0]
+    assert view.isVisible() and view._text.toPlainText() == sentence
+    assert [(issue.severity, issue.text) for issue in window.logged if issue.code == "commit.view_failed"] == [(Severity.ERROR, sentence)]
+    assert dialogs.calls == []
+    view.close()

@@ -62,12 +62,13 @@ from ..library_scanner import ConfirmAnswer
 from ..models import Issue, Severity
 from ..settings import migration_draft_file
 from . import notify
-from .commit_host import CommitStepHost
+from .commit_host import CommitStepHost, failed_view
 from .commit_panel import CommitPanel
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_dialog import ADD_MODEL_TEXT, OFFICIAL_FOOTPRINT_TEXT, TaskWorker, fit_window, official_candidates
+from .import_result import copy_menu
 from .mnemonics import literal
 from .object_names import named_widgets
 from .preview_tree import PreviewTree
@@ -1389,13 +1390,14 @@ class MigrationDialog(QDialog):
         op = self._plan.ops[row.op_index]
         repo_root = self._repo_root
         core = self._core
+        self._run_content(lambda: core.op_content(op, repo_root))
 
-        def task(progress):
-            return core.op_content(op, repo_root)
-
-        worker = self._spawn(task)
-        worker.result.connect(self._on_file_content_ready)
-        worker.start()
+    def _on_file_content_failed(self, text: str):
+        if self._closing:
+            return
+        issue, content = failed_view(text)
+        self.issues_logged.emit([issue])
+        self._on_file_content_ready(content)
 
     def _on_file_content_ready(self, content: ContentText):
         view = ContentViewDialog(content, parent=self)
@@ -1679,9 +1681,22 @@ class MigrationDialog(QDialog):
         if text != edit.text():
             edit.setText(text)
 
+    def _copy_dest_text(self):
+        QGuiApplication.clipboard().setText(self._dest_full)
+
     def eventFilter(self, watched, event):
-        if watched is self._dest_edit and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            self._refresh_dest_text()
+        if watched is self._dest_edit:
+            kind = event.type()
+            if kind in (QEvent.Type.Resize, QEvent.Type.Show):
+                self._refresh_dest_text()
+            elif watched.text() != self._dest_full:  # shown cut: a copy gives the whole text (22-REVIEW-UI WR-07)
+                if kind == QEvent.Type.KeyPress and event.matches(QKeySequence.StandardKey.Copy) and watched.hasSelectedText():
+                    self._copy_dest_text()
+                    return True
+                if kind == QEvent.Type.ContextMenu:
+                    copy = self._copy_dest_text if watched.hasSelectedText() else None
+                    copy_menu(watched, copy, watched.selectAll).exec(event.globalPos())
+                    return True
         return super().eventFilter(watched, event)
 
     def set_result_status(self, text: str, severity: Severity):
@@ -1766,6 +1781,7 @@ class MigrationDialog(QDialog):
         """Build a ContentText on a worker (a diff or hash never runs on the GUI thread), then show it."""
         worker = self._spawn(lambda progress: build())
         worker.result.connect(self._on_file_content_ready)
+        worker.failed.connect(self._on_file_content_failed)
         worker.start()
 
     # -- closing (D-14 Task 3 extends this with the "waits without blocking" rule) --

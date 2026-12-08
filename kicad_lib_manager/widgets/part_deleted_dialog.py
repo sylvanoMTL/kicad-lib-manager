@@ -21,7 +21,7 @@ from ..importer.content import ContentText
 from ..importer.delete_part import NOT_COMMITTED_LOG, DeleteResult, delete_commit_plan
 from ..models import Issue, Severity
 from . import notify, theme
-from .commit_host import CommitStepHost
+from .commit_host import CommitStepHost, failed_view
 from .commit_panel import CommitPanel
 from .content_view import ContentViewDialog
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
@@ -241,7 +241,15 @@ class PartDeletedDialog(QDialog):
         """Build a ContentText on a worker (a diff or hash never runs on the GUI thread), then show it."""
         worker = self._spawn(lambda progress: build())
         worker.result.connect(self._on_content_ready)
+        worker.failed.connect(self._on_content_failed)
         worker.start()
+
+    def _on_content_failed(self, text: str):
+        if self._closing:
+            return
+        issue, content = failed_view(text)
+        self.issues_logged.emit([issue])
+        self._on_content_ready(content)
 
     def _on_content_ready(self, content: ContentText):
         if self._closing:

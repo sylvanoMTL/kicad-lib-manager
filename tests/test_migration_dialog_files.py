@@ -468,6 +468,30 @@ def test_file_row_opens_diff_off_thread(qtbot, make_dialog, tmp_path, monkeypatc
     assert recorded.get("opened") is True
 
 
+def test_a_file_view_that_cannot_be_built_says_why_in_the_view_and_in_the_log(qtbot, make_dialog, tmp_path):
+    op = MigrationOp("write", tmp_path / "x.kicad_sym", "Custom/Symbols/x.kicad_sym", data=b"new\n", base_sha256="dead")
+
+    def broken(op_, repo_root):
+        raise OSError("the disk is gone")
+
+    core = core_with(
+        tmp_path,
+        build_plan=lambda inventory, choices, ctx: _plan_for(inventory, ops=(op,)),
+        check_plan=lambda plan, inventory, kicad_fp_dir: GateOutcome((), {}),
+        op_content=broken,
+    )
+    dialog = make_dialog(core)
+    logged = []
+    dialog.issues_logged.connect(logged.extend)
+    qtbot.waitUntil(lambda: dialog._plan is not None, timeout=30000)
+    dialog._on_file_row(dialog._files_tree.sections[0].rows[0])
+    qtbot.waitUntil(lambda: bool(dialog._content_views), timeout=30000)
+    sentence = "The view of the file could not be built: OSError: the disk is gone. Close it and try again."
+    assert dialog._content_views[0]._text.toPlainText() == sentence
+    assert [issue.text for issue in logged if issue.code == "commit.view_failed"] == [sentence]
+    dialog._content_views[0].close()
+
+
 def test_op_content_kinds(tmp_path, monkeypatch):
     repo_root = tmp_path
 

@@ -976,6 +976,8 @@ HELP_PAGES["importing"] = _wrap(
     "<b>Switch to main</b> is offered. An old commit that main does not contain is refused, "
     "and so is a main that is behind the remote's main: the panel says nothing was "
     "switched and what to do next.</li>"
+    "<li>When the commit in Custom works and the one in the parent repository does not, the step shows the "
+    "command that finishes it by hand. Copy it from its box and paste it into PowerShell.</li>"
     "<li>The hooks of both repos always run.</li>"
     "<li>Your work is never pushed by this step. The result names how many commits wait "
     "to be pushed, and <b>Git &rarr; Push</b> sends them.</li>"
@@ -1378,7 +1380,8 @@ HELP_PAGES["git"] = _wrap(
     ]) +
     "<p>Nothing is committed until you click <b>Commit</b>. No key does it for you: Enter does not commit, and "
     "neither does <code>Ctrl+Return</code>. <b>Close</b> is the default button, and Esc closes the window, "
-    "except while a commit runs. After a commit the committed parts leave the list, the parts you left unticked "
+    "except while a commit or <b>Switch to main</b> runs. The ticks cannot be changed then, so the commit holds "
+    "what you see ticked. After a commit the committed parts leave the list, the parts you left unticked "
     "stay, and the window says what was committed. When nothing is left it shows <i>Nothing to commit</i>. "
     "A file that changes after the window read it (edited in KiCad, for example) is marked "
     "<i>changed since this window read it</i> and keeps <b>Commit</b> off until you press <b>Check again</b>. "

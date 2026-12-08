@@ -4,11 +4,12 @@ No git runs here: the core's read, probe and commit are fakes that record their 
 the real ones (importer/pending.py is pure), so the window is driven exactly as it is with git.
 """
 
+import random
 import threading
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QPoint, Qt, Signal
 from PySide6.QtWidgets import QPushButton, QSizePolicy
 
 from kicad_lib_manager import gittexts
@@ -1500,3 +1501,301 @@ def test_the_identity_button_is_absent_in_every_other_state(qtbot, make_dialog, 
     dialog = make_dialog(Script([two_parts(tmp_path)]))
     wait_ready(qtbot, dialog)
     assert not dialog._panel._identity_button.isVisibleTo(dialog)
+
+
+# -- a commit holds what is ticked on the screen, whatever runs in between (22-REVIEW-UI CR-01) -------------------------
+
+
+def click_tick(qtbot, dialog, item):
+    """A real mouse click on the tick box of a row (a locked row ignores it)."""
+    rect = dialog._tree.visualItemRect(item)
+    qtbot.mouseClick(dialog._tree.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(rect.left() + 9, rect.center().y()))
+
+
+def on_screen(dialog) -> set[str]:
+    """The files of the rows that are ticked on the screen, read from the tree itself."""
+    changes, found = dialog._changes, set()
+    for part_ in changes.parts:
+        if dialog._items[part_.key].checkState(0) == Qt.CheckState.Checked:
+            found |= {f.rel for f in part_.files}
+    if dialog._other_item is not None and dialog._other_item.checkState(0) == Qt.CheckState.Checked:
+        found |= {f.rel for f in changes.other_files}
+    return found
+
+
+OFF_BRANCH = "Custom is not on a branch: it is on the old commit 3f9a2c1, which is part of main. main is 2 commits ahead."
+
+
+def held_switch(tmp_path, ok: bool):
+    """A script whose Switch to main waits for `release`; the probe offers the switch until it has worked."""
+    switched = []
+    script = Script([two_parts(tmp_path)], probe_for=lambda plan: (
+        ready_probe() if switched else state_probe("offer_switch", OFF_BRANCH, branch=None, detached=True)))
+    script.release, script.switching = threading.Event(), threading.Event()
+
+    def switch(plan):
+        script.switches.append(plan)
+        script.switching.set()
+        script.release.wait(30)
+        if not ok:
+            return SwitchOutcome(False, (Issue(Severity.ERROR, "commit.switch_failed", gittexts.SWITCH_FAILED),), "")
+        switched.append(plan)
+        return SwitchOutcome(True, (Issue(Severity.SUCCESS, "commit.switched", "Switched Custom to main"),))
+
+    script.switch_to_main = switch
+    script.switched = switched
+    return script
+
+
+def test_the_ticks_are_locked_while_custom_switches_to_main(qtbot, make_dialog, tmp_path):
+    script = held_switch(tmp_path, ok=True)
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=10000)
+    second, other = dialog._items[key_of(REG, "MCP1703T-1202E_CB")], dialog._other_item
+    click_tick(qtbot, dialog, second)  # the ticks are live before the switch (and the click reaches the box)
+    assert second.checkState(0) == Qt.CheckState.Unchecked
+    click_tick(qtbot, dialog, second)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=10000)
+
+    qtbot.mouseClick(dialog._panel._switch_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(script.switching.is_set, timeout=10000)
+    click_tick(qtbot, dialog, second)
+    click_tick(qtbot, dialog, other)
+    qtbot.mouseClick(dialog._deselect_all, Qt.MouseButton.LeftButton)
+    assert second.checkState(0) == other.checkState(0) == Qt.CheckState.Checked  # locked: nothing moved
+    assert not dialog._select_all.isEnabled() and not dialog._deselect_all.isEnabled() and not dialog._write_again.isEnabled()
+    assert not dialog._committing_note.isVisibleTo(dialog)  # that line is about a commit
+
+    script.release.set()
+    wait_ready(qtbot, dialog)
+    assert second.flags() & Qt.ItemFlag.ItemIsUserCheckable and dialog._deselect_all.isEnabled()
+    click_tick(qtbot, dialog, second)
+    click_tick(qtbot, dialog, other)
+    wait_ready(qtbot, dialog)
+    shown = on_screen(dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(script.commits), timeout=10000)
+    assert {f.rel for f in script.commits[0][0].files} == shown == {f.rel for f in part(tmp_path, AMP, "LM324N").files}
+
+
+def test_the_ticks_come_back_after_a_switch_that_failed(qtbot, make_dialog, tmp_path):
+    script = held_switch(tmp_path, ok=False)
+    dialog = make_dialog(script)
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=10000)
+    second = dialog._items[key_of(REG, "MCP1703T-1202E_CB")]
+    qtbot.mouseClick(dialog._panel._switch_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(script.switching.is_set, timeout=10000)
+    click_tick(qtbot, dialog, second)
+    assert second.checkState(0) == Qt.CheckState.Checked
+    script.release.set()
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch" and not dialog.is_committing(), timeout=10000)
+    assert second.flags() & Qt.ItemFlag.ItemIsUserCheckable and dialog._select_all.isEnabled()
+    click_tick(qtbot, dialog, second)  # and what is unticked now is what a later switch and commit use
+    assert second.checkState(0) == Qt.CheckState.Unchecked
+    script.switched.append("by hand")
+    wait_ready(qtbot, dialog)
+    shown = on_screen(dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: bool(script.commits), timeout=10000)
+    assert {f.rel for f in script.commits[0][0].files} == shown
+    assert shown.isdisjoint({f.rel for f in part(tmp_path, REG, "MCP1703T-1202E_CB").files})
+
+
+@pytest.mark.parametrize("difference", ["plan", "message"])
+def test_commit_compares_the_plan_and_the_message_with_the_screen_and_commits_nothing_when_they_differ(
+    qtbot, make_dialog, tmp_path, dialogs, difference
+):
+    """The second guard, on its own: the first one (the locked ticks) is gone around here on purpose."""
+    script = Script([two_parts(tmp_path)])
+    dialog = make_dialog(script)
+    wait_ready(qtbot, dialog)
+    if difference == "plan":  # the box is unticked and nobody heard of it
+        dialog._updating = True
+        dialog._items[key_of(REG, "MCP1703T-1202E_CB")].setCheckState(0, Qt.CheckState.Unchecked)
+        dialog._updating = False
+    else:
+        dialog._panel.set_message_text("Add something else")
+    shown = on_screen(dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    assert dialog._panel.state() == "probing" and not dialog.is_committing()
+    wait_ready(qtbot, dialog)
+    assert script.commits == [] and dialogs.calls == []
+    sentence = "Nothing was committed: the list had changed. Check the ticks and the message, then press Commit again."
+    assert dialog._panel.outcome_lines() == [f"⚠ {sentence}"]
+    assert [issue.text for issue in dialog.logged if issue.code == "commit.ticks_changed"] == [sentence]
+
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)  # what is on the screen goes in on the next press
+    qtbot.waitUntil(lambda: bool(script.commits), timeout=10000)
+    plan, message, _bump = script.commits[0]
+    assert {f.rel for f in plan.files} == shown and message == plan.message
+    assert dialog.ticked_parts() == (["LM324N"] if difference == "plan" else ["LM324N", "MCP1703T-1202E_CB"])
+
+
+class HeldWorker(QObject):
+    """A TaskWorker that does its work when the test says so, on the GUI thread: every order of answers can be played."""
+
+    progress = Signal(str, int, int)
+    result = Signal(object)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, fn, queue):
+        super().__init__()
+        self._fn, self._queue, self._running = fn, queue, False
+
+    def start(self):
+        self._running = True
+        self._queue.append(self)
+
+    def isRunning(self):
+        return self._running
+
+    def wait(self, _ms=0):
+        return True
+
+    def answer(self):
+        value = self._fn(lambda *args: None)
+        self.result.emit(value)
+        self._running = False
+        self.finished.emit()
+
+
+@pytest.fixture
+def held_dialog(qtbot, tmp_path, monkeypatch):
+    """make(script): the window with held workers; dialog.queue holds the ones that have not answered, oldest first."""
+
+    def make(script):
+        queue: list = []
+
+        def spawn(self, fn, tag=None):
+            worker = HeldWorker(fn, queue)
+            self._workers.append(worker)
+            worker.finished.connect(lambda w=worker: self._reap(w))
+            return worker
+
+        monkeypatch.setattr(CommitChangesDialog, "_spawn", spawn)
+        dialog = CommitChangesDialog(tmp_path, None, core=script.core())
+        qtbot.addWidget(dialog)
+        dialog.queue = queue
+        dialog.logged = []
+        dialog.issues_logged.connect(lambda issues: dialog.logged.extend(issues))
+        dialog._probe_timer.setInterval(0)
+        dialog.show()
+        return dialog
+
+    return make
+
+
+def answer(dialog, index=0):
+    dialog.queue.pop(index).answer()
+
+
+def third_part(tmp_path) -> PendingChanges:
+    base = two_parts(tmp_path)
+    return changes_of(tmp_path, [*base.parts, part(tmp_path, "Atomic_Connector", "J1")])
+
+
+@pytest.mark.parametrize("step", ["switch", "failed commit"])
+def test_a_read_that_answers_during_a_git_step_is_shown_after_it_and_never_behind_its_back(qtbot, held_dialog, tmp_path, step):
+    """Check again reads Custom while the ticks stay live: the plan of a tick change can be probed and started first."""
+    state = {"now": "gated"}
+    probes = {
+        "gated": lambda: state_probe("gated", "stale", stale=("Custom/3DModels/LM324N.step",), gate=GateResult()),
+        "offer": lambda: state_probe("offer_switch", OFF_BRANCH, branch=None, detached=True),
+        "ready": ready_probe,
+    }
+    refused = CommitOutcome(issues=(Issue(Severity.ERROR, "commit.failed", "Git could not commit. Try again."),))
+    script = Script([two_parts(tmp_path), third_part(tmp_path)], probe_for=lambda plan: probes[state["now"]](), outcome=refused)
+    script.switch_outcome = SwitchOutcome(True, ())
+    dialog = held_dialog(script)
+    answer(dialog)  # the read
+    answer(dialog)  # the probe
+    assert dialog._panel.state() == "gated"
+    qtbot.mouseClick(dialog._panel._check_again_button, Qt.MouseButton.LeftButton)  # a read is on its way
+    click_tick(qtbot, dialog, dialog._other_item)
+    qtbot.waitUntil(lambda: len(dialog.queue) == 2, timeout=10000)
+    state["now"] = "offer" if step == "switch" else "ready"
+    answer(dialog, 1)  # the probe of the new ticks is faster than the read
+    button = dialog._panel._switch_button if step == "switch" else dialog._commit_button
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert dialog.is_committing() and len(dialog.queue) == 2
+
+    answer(dialog, 0)  # the read: a third part has come in
+    assert dialog._tree.topLevelItemCount() == 3  # the tree keeps what the step works on
+    assert not (dialog._tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable) and not dialog._select_all.isEnabled()
+    state["now"] = "ready"
+    answer(dialog)  # the step ends
+    script.outcome = None
+    while dialog.queue:
+        answer(dialog)
+        qtbot.wait(1)
+    assert row_texts(dialog)[:3] == ["LM324N", "MCP1703T-1202E_CB", "J1"] and dialog._panel.state() == "ready"
+    commits, shown = len(script.commits), on_screen(dialog)
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    answer(dialog)
+    assert len(script.commits) == commits + 1 and {f.rel for f in script.commits[-1][0].files} == shown
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_no_order_of_clicks_and_answers_commits_anything_but_the_ticks_on_the_screen(qtbot, held_dialog, tmp_path, seed):
+    rng = random.Random(seed)
+    pool = [two_parts(tmp_path), third_part(tmp_path), changes_of(tmp_path, two_parts(tmp_path).parts[:1]),
+            changes_of(tmp_path, third_part(tmp_path).parts, others=())]
+    outcomes = [None, CommitOutcome(issues=(Issue(Severity.ERROR, "commit.failed", "Git could not commit. Try again."),))]
+    script = Script([pool[0]])
+    script.read_pending = lambda root, **kwargs: rng.choice(pool)
+    script.probe_for = lambda plan: rng.choice([
+        ready_probe(), ready_probe(), state_probe("offer_switch", OFF_BRANCH, branch=None, detached=True),
+        state_probe("gated", "stale", stale=("Custom/3DModels/LM324N.step",), gate=GateResult()),
+    ])
+    script.switch_to_main = lambda plan: SwitchOutcome(rng.random() < 0.6, ())
+    plain_commit = script.run_commit
+
+    def run_commit(plan, message, bump_parent, **kwargs):
+        script.outcome = rng.choice(outcomes)
+        return plain_commit(plan, message, bump_parent, **kwargs)
+
+    script.run_commit = run_commit
+    dialog = held_dialog(script)
+    panel, tree, left = dialog._panel, dialog._tree, Qt.MouseButton.LeftButton
+    expected, unlocked = [], 0
+    for _ in range(300):
+        can = ["answer"] * 6 * bool(dialog.queue) + ["wait"] * 5  # wait: the quiet time after a tick passes
+        if tree.topLevelItemCount() and dialog._stack.currentIndex() == 0:
+            can += ["tick"] * (6 if dialog.is_committing() else 1) + ["all"] * (3 if panel.state() == "idle" else 1) + ["none"] * (rng.random() < 0.2)
+        can += ["check"] * 2 * panel._check_again_button.isVisibleTo(dialog)
+        can += ["switch"] * 12 * (panel._switch_button.isVisibleTo(dialog) and panel._switch_button.isEnabled())
+        can += ["commit"] * 4 * (dialog._commit_button.isEnabled() and dialog._commit_button.isVisibleTo(dialog))
+        can += ["type"] * (not panel._message.isReadOnly() and rng.random() < 0.1)
+        action = rng.choice(can)
+        if action == "answer":
+            answer(dialog, rng.randrange(len(dialog.queue)))
+        elif action == "wait":
+            qtbot.wait(1)
+        elif action == "tick":
+            click_tick(qtbot, dialog, tree.topLevelItem(rng.randrange(tree.topLevelItemCount())))
+        elif action in ("all", "none"):
+            qtbot.mouseClick(dialog._select_all if action == "all" else dialog._deselect_all, left)
+        elif action == "check":
+            qtbot.mouseClick(panel._check_again_button, left)
+        elif action == "switch":
+            qtbot.mouseClick(panel._switch_button, left)
+        elif action == "type":
+            panel._message.setPlainText("My own words")
+        else:
+            shown, typed, summary = on_screen(dialog), panel.message_typed(), dialog._summary.text()
+            qtbot.mouseClick(dialog._commit_button, left)
+            if dialog.is_committing():
+                expected.append((shown, typed, panel.message(), summary))
+        if dialog.is_committing():  # locked for as long as Git works, whatever answers meanwhile
+            unlocked += dialog._select_all.isEnabled() or bool(tree.topLevelItem(0).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    while dialog.queue:
+        answer(dialog)
+    assert len(script.commits) == len(expected) > 0
+    for (plan, message, _bump), (shown, typed, box, summary) in zip(script.commits, expected, strict=True):
+        assert {f.rel for f in plan.files} == shown and message == box
+        assert f"({len(shown)} file" in summary
+        if not typed:
+            assert message == plan.message  # the proposed message names exactly these parts
+    assert unlocked == 0
+    assert not [issue for issue in dialog.logged if issue.code == "commit.ticks_changed"]  # the locks alone are enough

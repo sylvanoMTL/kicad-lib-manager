@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from ..counts import names, plural
 from ..importer.commit_gate import GateResult, scan_result_for
 from ..importer.commit_plan import CommitPlan, sanitize_line
-from ..importer.commit_step import CommitProbe, pending_diff, probe_commit, run_commit, switch_to_main
+from ..importer.commit_step import CommitOutcome, CommitProbe, pending_diff, probe_commit, run_commit, switch_to_main
 from ..importer.content import ContentText
 from ..importer.pending import (
     OTHER, PartKey, PendingChanges, linked_toggle_note, not_checked, old_failure_notes, pending_commit_plan,
@@ -33,7 +33,7 @@ from ..importer.pending import (
 from ..models import Issue, Severity
 from . import theme
 from .atomic_check_dialog import AtomicCheckDialog
-from .commit_host import CommitStepHost
+from .commit_host import CommitStepHost, failed_view
 from .commit_panel import CommitPanel
 from .content_view import ContentViewDialog
 from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
@@ -57,9 +57,10 @@ EMPTY_HEADING = "Nothing to commit"
 EMPTY_BODY = "Every file in Custom is already committed."
 EMPTY_HINT = "Import a part, replace one or delete one, then come back."
 NOTHING_TICKED = "Nothing is ticked."
-VIEW_FAILED = "The view of the file could not be built: {reason}. Close it and try again."
 COULD_NOT_READ = "Custom could not be read: {reason}. Close this window, then open Git > Commit Changes... again."
 COMMITTING_NOTE = "Committing cannot be stopped halfway."
+# the last look at the press of Commit found another plan or message than the window shows (22-REVIEW-UI CR-01)
+TICKS_CHANGED = "Nothing was committed: the list had changed. Check the ticks and the message, then press Commit again."
 WRITE_AGAIN_TEXT = "Write Message Again"
 WRITE_AGAIN_TIP = "Replace the message with one built from the ticked parts. Your own text is lost."
 UNTICK_ONE = "Untick it to commit the others, or fix it first."
@@ -85,7 +86,7 @@ _STATUS_COLUMN = 120
 _PART_MINIMUM = 190  # px: the indent and tick box in front of a part name (about 55) and 20 characters of it (about 6.5 px each)
 _COMMIT_MINIMUM_WIDTH = 112
 _OTHER = "other files"  # the data of the Other files group row (a part row holds its PartKey)
-_LOCKED_STATES = ("committing", "unavailable", "refused")  # the panel states in which the ticks cannot change
+_LOCKED_STATES = ("committing", "switching", "unavailable", "refused")  # the panel states in which the ticks cannot change
 
 
 def parts_text(count: int) -> str:
@@ -257,6 +258,10 @@ class CommitChangesDialog(QDialog):
     Opens at once, reads what waits in Custom off the GUI thread and fills the part tree; every row starts ticked.
     A tick change rebuilds the commit plan, the message (until the user typed over it) and the summary line and
     probes the new plan; only a fresh probe can enable Commit.
+
+    A commit holds what is ticked on the screen (22-REVIEW-UI CR-01). While Git works (Switch to main or a commit) the
+    host takes no other plan, so the ticks are locked and a read of Custom that answers then is made again afterwards.
+    As a second guard the press of Commit compares the plan and the message with the tree (_is_on_screen).
     """
 
     issues_logged = Signal(list)
@@ -300,6 +305,7 @@ class CommitChangesDialog(QDialog):
         self._plan_notes: dict[int, tuple[list[str], bool, int]] = {}  # id(plan) -> (part names, other, files)
         self._workers: list[TaskWorker] = []
         self._read_gen = 0
+        self._read_late = False  # a read of Custom answered while Git worked: it is made again when the step ends
         self._closing = False
         self._pending_result: int | None = None
         self._atomic_dialog: AtomicCheckDialog | None = None
@@ -336,8 +342,11 @@ class CommitChangesDialog(QDialog):
             probe_applied=self._on_probe_applied,
             commit_done=self._on_commit_finished,
             recheck=self._on_check_again,
+            switch_done=self._on_git_step_ended,
+            confirm=self._is_on_screen,
         )
         self._panel.commit_requested.connect(self._on_commit_requested)  # after the host's own slot
+        self._panel.switch_requested.connect(self._sync_lock)
         self._panel.message_edited.connect(self._on_message_edited)
         self._panel.identity_requested.connect(self._on_identity_requested)
         self._load()
@@ -537,6 +546,7 @@ class CommitChangesDialog(QDialog):
     def _load(self):
         """Read what waits in Custom off the GUI thread; only the newest read is shown."""
         self._read_gen += 1
+        self._read_late = False
         generation = self._read_gen
         core, root = self._core, self._root
         worker = self._spawn(lambda progress: core.read_pending(root))
@@ -547,6 +557,9 @@ class CommitChangesDialog(QDialog):
     def _on_read_done(self, generation: int, result):
         if self._closing or generation != self._read_gen:
             return
+        if self._host.is_committing():
+            self._read_late = True
+            return
         if isinstance(result, Issue):
             self._show_unreadable(result)
             return
@@ -554,6 +567,9 @@ class CommitChangesDialog(QDialog):
 
     def _on_read_failed(self, generation: int, text: str):
         if self._closing or generation != self._read_gen:
+            return
+        if self._host.is_committing():
+            self._read_late = True
             return
         issue = Issue(Severity.ERROR, "pending.read_failed", COULD_NOT_READ.format(reason=text))
         self._show_unreadable(issue)
@@ -804,6 +820,10 @@ class CommitChangesDialog(QDialog):
         self._deselect_all.setEnabled(enabled)
         self._write_again.setEnabled(not locked)
 
+    def _sync_lock(self):
+        """The ticks are locked while Git works and in the states no tick can change; else they are live."""
+        self._set_locked(self._host.is_committing() or self._panel.state() in _LOCKED_STATES)
+
     # -- why a row is blocked ---------------------------------------------------------------------------
 
     def _visible_reasons(self) -> tuple[dict[PartKey, tuple[str, ...]], frozenset[PartKey]]:
@@ -929,7 +949,7 @@ class CommitChangesDialog(QDialog):
         if first and plan is not None and not self._started:
             self._started = True
             self._host.start(plan)
-            self._set_locked(False)
+            self._sync_lock()
             return
         if self._fresh_message:
             self._fresh_message = False
@@ -942,7 +962,7 @@ class CommitChangesDialog(QDialog):
             self._host.replace_plan(plan, keep_outcome=self._outcome_kept)
         elif self._host.begin_plan(plan, keep_outcome=self._outcome_kept):
             self._probe_timer.start()
-        self._set_locked(False)
+        self._sync_lock()
 
     def _launch_probe(self):
         """The ticks have been quiet: probe the plan the host is showing."""
@@ -999,30 +1019,64 @@ class CommitChangesDialog(QDialog):
         judged = probe.state in ("ready", "gated")
         self._gate = probe.gate if judged else None
         self._stale = frozenset(probe.stale) if judged else frozenset()
-        self._set_locked(self._panel.state() in _LOCKED_STATES)
+        self._sync_lock()
         self._refresh_rows()
         self._panel.set_strip_extra(self._strip_extra(probe))
         notes = old_failure_notes(self._gate) if self._gate is not None else []
         self._old_label.setText("\n".join(notes))
         self._old_label.setVisible(bool(notes))
 
+    def _is_on_screen(self, plan: CommitPlan, message: str) -> bool:
+        """The last look at the press of Commit: the plan holds the files of the ticked rows and the message names them.
+
+        The boxes of the tree are read again, whatever the window noted before. When something differs nothing is
+        committed: the plan is built from the boxes, judged again, and the user presses Commit once more.
+        """
+        changes = self._changes
+        if changes is None:
+            return False
+        checked = Qt.CheckState.Checked
+        keys = {key for key, item in self._items.items() if item.checkState(0) == checked}
+        other = self._other_item is not None and self._other_item.checkState(0) == checked
+        wanted = self._core.pending_commit_plan(changes, keys, other)
+        proposed = self._core.pending_message(changes, keys, other)
+        same_message = self._panel.message_typed() or message.split() == proposed.split()
+        if wanted is not None and wanted.files == plan.files and same_message:
+            return True
+        self._ticks = {key: key in keys for key in self._ticks}
+        if self._other_item is not None:
+            self._other = other
+        issue = Issue(Severity.WARNING, "commit.ticks_changed", TICKS_CHANGED)
+        self.issues_logged.emit([issue])
+        self._outcome_kept = False
+        self._panel.show_outcome(CommitOutcome(issues=(issue,)))  # stays on show through the new check
+        self._ticks_changed(immediate=True)
+        return False
+
     def _on_commit_requested(self, message: str, bump_parent: bool):
         """The host started the commit: the ticks stay as they are until it ends."""
         if self._host.is_committing():
-            self._set_locked(True)
+            self._sync_lock()
             self._committing_note.show()
+
+    def _on_git_step_ended(self):
+        """Switch to main or a commit ended, well or not: the ticks are live again, and a read that came too early is made again."""
+        self._sync_lock()
+        if self._read_late:
+            self._load()
 
     def _on_commit_finished(self, outcome):
         """A commit ended: what it committed leaves the tree, the rest stays ticked as it was."""
         self._committing_note.hide()
-        self._set_locked(False)
         if self._panel.committed():
+            self._sync_lock()
             self._outcome_kept = True
             self._fresh_message = True
             self.committed.emit(outcome)
             self._load()
         else:
             self._outcome_kept = False
+            self._on_git_step_ended()
 
     # -- the file views ---------------------------------------------------------------------------------
 
@@ -1055,9 +1109,9 @@ class CommitChangesDialog(QDialog):
     def _on_content_failed(self, session: int, text: str):
         if self._closing or session != self._content_session:
             return
-        sentence = VIEW_FAILED.format(reason=text)
-        self.issues_logged.emit([Issue(Severity.ERROR, "commit.view_failed", sentence)])
-        self._show_content(ContentText(title="Changes in the file", header="", body=sentence, kind="error"))
+        issue, content = failed_view(text)
+        self.issues_logged.emit([issue])
+        self._show_content(content)
 
     def _show_content(self, content: ContentText):
         view = ContentViewDialog(content, parent=self)

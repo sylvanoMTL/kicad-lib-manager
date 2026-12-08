@@ -7,8 +7,8 @@ Issue is shown as plain text.
 
 import math
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QKeyEvent, QResizeEvent, QShowEvent, QTextCursor
+from PySide6.QtCore import QEvent, QMimeData, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QKeyEvent, QResizeEvent, QShowEvent, QTextCursor, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit,
     QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -27,6 +27,7 @@ from .object_names import named_widgets
 _FILES_ROWS = 6  # rows shown before the file list scrolls
 _MESSAGE_LINES = 4  # fewest lines of the message box
 _MESSAGE_MAX_LINES = 12  # most lines of the message box; a longer message scrolls inside
+_COMMAND_MAX_LINES = 8  # most lines of the box with the command to finish by hand; a longer one scrolls inside
 _PREVIEW_LINES = 3
 _OUTPUT_LINES = 8  # lines of git output shown before the box scrolls
 _EARLIER_SHOWN = 10  # earlier Custom commits listed before "...and k more"
@@ -129,6 +130,101 @@ def _readonly_box(lines: int) -> QPlainTextEdit:
     return box
 
 
+def _fitting_height(box: QPlainTextEdit, fewest: int, most: int) -> int:
+    """The height a wrapping box needs for its text: `fewest` to `most` visual lines (a long line counts as it wraps)."""
+    document = box.document()
+    layout = document.documentLayout()
+    lines, text_height, block = 0, 0.0, document.begin()
+    while block.isValid():
+        text_height += layout.blockBoundingRect(block).height()  # lays the block out when it has no lines yet
+        lines += max(1, block.lineCount())
+        block = block.next()
+    lines = max(lines, 1)
+    line_height = max(text_height / lines, float(box.fontMetrics().lineSpacing()))  # real lines can be fractional
+    shown = max(fewest, min(most, lines))
+    margins = int(document.documentMargin()) * 2 + 2 * box.frameWidth()
+    # one pixel more than the lines need: the box counts a line as visible only when its viewport is
+    # strictly taller, and a text that fits must not get a scroll bar
+    return math.ceil(line_height * shown) + margins + 1
+
+
+class _CommandBox(QPlainTextEdit):
+    """A command to copy: the whole command, wrapped where it must be, never shortened; a copy is exactly its text."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setReadOnly(True)
+        self.setFont(_mono_font())
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # no bar while everything fits: a bar that comes and goes with the height would wrap the text anew each time
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setTabChangesFocus(True)
+
+    def setPlainText(self, text: str):
+        super().setPlainText(text)
+        self._fit()
+
+    def resizeEvent(self, event: QResizeEvent):
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self._fit()
+
+    def _fit(self):
+        """As tall as the command at this width, up to _COMMAND_MAX_LINES; a longer one gets a scroll bar."""
+        if self.viewport().width() < theme.SP_XL:
+            return
+        height = _fitting_height(self, 1, _COMMAND_MAX_LINES)
+        if self.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff and (
+            _fitting_height(self, 1, _COMMAND_MAX_LINES + 1) > height
+        ):
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        if height != self.height():
+            self.setFixedHeight(height)
+
+    def createMimeDataFromSelection(self) -> QMimeData:
+        # Qt's own copy turns a no-break space into a space, which names another folder
+        data = QMimeData()
+        data.setText(self.textCursor().selectedText().replace(" ", "\n"))
+        return data
+
+
+class _ManualStep(QWidget):
+    """How to finish a commit by hand: the words that name the shell, and under them the command alone in its own box.
+
+    Selecting everything in the box (a triple click, Ctrl+A) gives the command and nothing else (22-REVIEW-UI WR-07).
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(theme.SP_XS)
+        self._words = _wrapped_label()
+        self._words.setObjectName("manualWords")
+        lay.addWidget(self._words)
+        self._command = _CommandBox()
+        self._command.setObjectName("manualCommand")
+        self._command.setAccessibleName("Command to finish by hand")
+        lay.addWidget(self._command)
+
+    def set_step(self, words: str, command: str):
+        self._words.setText(words)
+        self._command.setPlainText(command)
+
+    def text(self) -> str:
+        """The words and the command as one line; "" when there is nothing to do by hand."""
+        return f"{self._words.text()} {self.command()}".strip()
+
+    def command(self) -> str:
+        """The command as it must be typed."""
+        return self._command.document().toRawText().replace(" ", "\n")
+
+    def textInteractionFlags(self) -> Qt.TextInteractionFlag:
+        return self._command.textInteractionFlags()
+
+
 @named_widgets(
     "commitPanel",
     {
@@ -173,7 +269,8 @@ class CommitPanel(QWidget):
         self._outcome_severities: list[Severity] = []
         self._pending_refusal: tuple[Issue, ...] = ()  # shown again on top of the next probe (D-11)
         self._pending_output: tuple[str, ...] = ()  # the output-box lines of that refusal (D-16, D-17)
-        self._pending_manual: str = ""  # the manual-command label text of that refusal, empty when none
+        self._pending_manual: str = ""  # the command to finish by hand of that refusal, empty when none
+        self._pending_words: str = ""  # the words over that command (which shell it is for)
         self._parent_wanted: bool | None = None  # the user's parent choice; None until the first probe
         self._updating = False  # True while the panel itself changes the parent box
         self._setting_message = False  # True while the panel or its host puts a message into the box
@@ -328,10 +425,7 @@ class CommitPanel(QWidget):
         self._outcome_layout.setSpacing(theme.SP_XS)
         self._outcome_frame.hide()
         lay.addWidget(self._outcome_frame)
-        self._manual_label = _plain_label()
-        self._manual_label.setFont(_mono_font())
-        self._manual_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._manual_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._manual_label = _ManualStep()
         self._manual_label.hide()
         lay.addWidget(self._manual_label)
         self._output = _readonly_box(_OUTPUT_LINES)
@@ -640,10 +734,10 @@ class CommitPanel(QWidget):
         # a parent-only bump (D-14) has no Custom commit; its parent commit counts as the commit
         self._committed = outcome.committed or (outcome.parent_only and outcome.parent_commit is not None)
         # the late-commit warning (D-12) and the parent-only failure carry a manual command too (D-16, D-17)
-        manual = ""
+        manual, words = "", outcome.manual_label or MANUAL_LABEL
         if outcome.manual_command and (outcome.committed or outcome.parent_only):
-            manual = f"{outcome.manual_label or MANUAL_LABEL} {outcome.manual_command}"
-            self._manual_label.setText(manual)
+            manual = outcome.manual_command
+            self._manual_label.set_step(words, manual)
             self._manual_label.show()
         if self._committed:
             self._drop_pending()
@@ -654,6 +748,7 @@ class CommitPanel(QWidget):
             self._pending_refusal = tuple(outcome.issues)
             self._pending_output = tuple(output)
             self._pending_manual = manual
+            self._pending_words = words
             self._set_state("probing")
 
     # -- internals -------------------------------------------------------------------------------
@@ -673,20 +768,7 @@ class CommitPanel(QWidget):
         box = self._message
         if box.viewport().width() < theme.SP_XL:
             return
-        document = box.document()
-        layout = document.documentLayout()
-        lines, text_height, block = 0, 0.0, document.begin()
-        while block.isValid():
-            text_height += layout.blockBoundingRect(block).height()  # lays the block out when it has no lines yet
-            lines += max(1, block.lineCount())
-            block = block.next()
-        lines = max(lines, 1)
-        line_height = max(text_height / lines, float(box.fontMetrics().lineSpacing()))  # real lines can be fractional
-        shown = max(_MESSAGE_LINES, min(_MESSAGE_MAX_LINES, lines))
-        margins = int(document.documentMargin()) * 2 + 2 * box.frameWidth()
-        # one pixel more than the lines need: the box counts a line as visible only when its viewport is
-        # strictly taller, and a message that fits must not get a scroll bar
-        height = math.ceil(line_height * shown) + margins + 1
+        height = _fitting_height(box, _MESSAGE_LINES, _MESSAGE_MAX_LINES)
         if height != self._message_height:
             self._message_height = height
             box.setFixedHeight(height)
@@ -721,7 +803,7 @@ class CommitPanel(QWidget):
         self._render_issues(self._pending_refusal)
         self._set_output(self._pending_output)
         if self._pending_manual:
-            self._manual_label.setText(self._pending_manual)
+            self._manual_label.set_step(self._pending_words, self._pending_manual)
             self._manual_label.show()
 
     def _render_issues(self, issues) -> list[str]:
@@ -785,7 +867,7 @@ class CommitPanel(QWidget):
         self._outcome_severities = []
         self._tint_outcome_frame()
         self._manual_label.hide()
-        self._manual_label.setText("")
+        self._manual_label.set_step("", "")
         self._set_output([])
 
     def _set_output(self, lines):

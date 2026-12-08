@@ -15,10 +15,20 @@ from collections.abc import Callable
 from ..gittexts import STEP_CRASHED, SWITCH_FAILED
 from ..importer.commit_plan import CommitPlan
 from ..importer.commit_step import CommitOutcome, CommitProbe, SwitchOutcome, combined_view
+from ..importer.content import ContentText
 from ..models import Issue, Severity
 from .commit_panel import CommitPanel
 from .import_dialog import TaskWorker
 from .notify import level_for
+
+VIEW_FAILED = "The view of the file could not be built: {reason}. Close it and try again."
+
+
+def failed_view(reason: str) -> tuple[Issue, ContentText]:
+    """What a double click on a file shows and logs when its view could not be built: the same sentence in both."""
+    sentence = VIEW_FAILED.format(reason=reason)
+    issue = Issue(Severity.ERROR, "commit.view_failed", sentence)
+    return issue, ContentText(title="Changes in the file", header="", body=sentence, kind="error")
 
 
 class CommitStepHost:
@@ -33,7 +43,9 @@ class CommitStepHost:
     surface and no dialog opens (UI-SPEC section 10).
 
     probe_applied(probe) runs after every probe the panel took, commit_done(outcome) after every commit outcome the
-    panel showed. recheck() replaces Check again: a window that re-reads its own plan calls replace_plan itself.
+    panel showed, switch_done() after every Switch to main, well or not. recheck() replaces Check again: a window that
+    re-reads its own plan calls replace_plan itself. confirm(plan, message) is the last question before a commit starts:
+    a window whose ticks make the plan answers False when the plan is not what it shows, and nothing is committed.
     """
 
     def __init__(
@@ -50,6 +62,8 @@ class CommitStepHost:
         probe_applied: Callable[[CommitProbe], None] | None = None,
         commit_done: Callable[[object], None] | None = None,
         recheck: Callable[[], None] | None = None,
+        switch_done: Callable[[], None] | None = None,
+        confirm: Callable[[CommitPlan, str], bool] | None = None,
     ):
         self._panel = panel
         self._core = core
@@ -62,6 +76,8 @@ class CommitStepHost:
         self._probe_applied = probe_applied
         self._commit_done = commit_done
         self._recheck = recheck
+        self._switch_done = switch_done
+        self._confirm = confirm
         self._plan: CommitPlan | None = None
         self._probe: CommitProbe | None = None
         self._probe_worker: TaskWorker | None = None
@@ -249,7 +265,12 @@ class CommitStepHost:
         self._log(list(outcome.issues))
         if outcome.ok:
             self._start_probe(reprobe=True)
-            return
+        else:
+            self._show_switch_failed(outcome)
+        if self._switch_done is not None:
+            self._switch_done()
+
+    def _show_switch_failed(self, outcome):
         texts = [i.text for i in outcome.issues if i.severity is Severity.ERROR] or [i.text for i in outcome.issues]
         shown = texts[0] if texts else SWITCH_FAILED
         self._panel.show_switch_failed(shown)
@@ -261,6 +282,8 @@ class CommitStepHost:
             return
         probe = self._probe
         if probe is None:
+            return
+        if self._confirm is not None and not self._confirm(self._plan, message):
             return
         core, fp_dir, plan = self._core, self._kicad_fp_dir, self._plan
         self._panel.set_committing()
