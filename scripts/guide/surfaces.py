@@ -696,7 +696,7 @@ def tree_menu():
     window.hide()  # the menu is the surface; the window behind it is no second picture
     menu = tree._build_context_menu(tree._sym_tree, item)
     menu.setToolTipsVisible(False)
-    menu.setMinimumWidth(menu.sizeHint().width() + 30)  # room after the longest label for its circle
+    menu.setFixedWidth(150)  # room after the longest label for its circle
     _KEEP.append(menu)
     return menu
 

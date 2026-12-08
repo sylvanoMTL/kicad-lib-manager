@@ -520,7 +520,7 @@ HELP_PAGES["selecting"] = _wrap(
     "<h3>Right-click menu</h3>"
     "<p>Right-click on either tree for <b>Expand All</b> / <b>Collapse All</b>. On a library row there is also "
     "<b>Rescan this library</b>:</p>"
-    + _figure("tree-menu.pic", "The right-click menu of a library row, with its entries numbered", 112, [
+    + _figure("tree-menu.pic", "The right-click menu of a library row, with its entries numbered", 143, [
         ("Expand All", "Opens every group and library of that tree."),
         ("Collapse All", "Closes them again."),
         ("Rescan this library", "Reads just that library again (and, for a footprint library, the symbol libraries that "
