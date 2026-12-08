@@ -69,6 +69,7 @@ from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_dialog import ADD_MODEL_TEXT, OFFICIAL_FOOTPRINT_TEXT, TaskWorker, fit_window, official_candidates
 from .mnemonics import literal
+from .object_names import named_widgets
 from .preview_tree import PreviewTree
 from .project_picker import pick_project_file
 from .theme import (
@@ -318,6 +319,13 @@ class _LoadOutcome:
     loaded: "LoadedDraft | Issue"
 
 
+@named_widgets(
+    "migrationDialog",
+    {
+        "_strip": "problemStrip", "_tree": "partList", "_tabs": "detailTabs", "_run_btn": "runMigrationButton",
+        "_library_combo": "libraryCombo", "_symbol_name_edit": "symbolNameField", "_value_edit": "valueField",
+    },
+)
 class MigrationDialog(QDialog):
     """Window-modal migration window (it blocks the main window, so the Result view shows and changes the
     Destination itself). Opens to a refusal page or the grouped, gated part list (D-15, D-25)."""
@@ -550,6 +558,7 @@ class MigrationDialog(QDialog):
         self._run_btn.clicked.connect(self._on_run)
         bottom.addWidget(self._run_btn)
         close_btn = QPushButton(_CLOSE_TEXT)
+        close_btn.setObjectName("closeButton")
         close_btn.clicked.connect(self.reject)
         bottom.addWidget(close_btn)
         lay.addLayout(bottom)
@@ -620,6 +629,7 @@ class MigrationDialog(QDialog):
             ("description", "Description"),
         ):
             edit = QLineEdit()
+            edit.setObjectName(f"{name}Field")
             edit.textEdited.connect(lambda text, n=name: self._on_field_edited(n, text))
             form.addRow(label, self._framed(edit, name))
             self._field_edits[name] = edit

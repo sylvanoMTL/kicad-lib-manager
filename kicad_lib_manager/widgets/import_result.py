@@ -428,6 +428,7 @@ class ImportResultView(QWidget):
         self._status_labels: dict[str, QLabel] = {}
         for row in ("library_list", "tables", *_HINT_ROWS):
             label = _plain_label()
+            label.setObjectName({"library_list": "libraryListRow", "tables": "libraryTablesRow", "generate_hint": "generateHint", "checkout_hint": "checkoutHint"}[row])
             self._status_labels[row] = label
             status.addWidget(label)
         for row in _HINT_ROWS:

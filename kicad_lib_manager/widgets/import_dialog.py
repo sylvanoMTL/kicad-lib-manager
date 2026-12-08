@@ -489,7 +489,16 @@ def _is_replace(plan) -> bool:
 
 @named_widgets(
     "importDialog",
-    {"_browse_btn": "browseZipButton", "_browse_folder_btn": "browseFolderButton", "_start_cancel_btn": "cancelButton"},
+    {
+        "_browse_btn": "browseZipButton", "_browse_folder_btn": "browseFolderButton", "_start_cancel_btn": "cancelButton",
+        "_offer_label": "offerLabel", "_offer_kinds_label": "offerKindsLabel", "_offer_open_btn": "offerOpenButton",
+        "_header_row": "packageHeader", "_package_label": "packageLabel", "_change_btn": "changePackageButton",
+        "_items_host": "itemsForm", "_add_model_btn": "addModelButton", "_library_combo": "libraryCombo",
+        "_library_badge": "libraryBadge", "_fp_vendor_radio": "vendorFootprintRadio",
+        "_fp_official_radio": "officialFootprintRadio", "_official_combo": "officialFootprintCombo",
+        "_fp_name_edit": "footprintNameField", "_fp_field": "footprintField", "_preview": "previewTree",
+        "_install_btn": "installButton", "_cancel_btn": "installCancelButton",
+    },
 )
 class ImportDialog(QDialog):
     """Window-modal import dialog. Emits installed(InstallResult, InstallPlan) after a successful install."""
@@ -1263,6 +1272,9 @@ class ImportDialog(QDialog):
     @staticmethod
     def _heading(text: str) -> QLabel:
         label = QLabel(text)
+        words = "".join(ch if ch.isalnum() else " " for ch in text).title().split()
+        if words:  # the hook a picture of the window finds the heading by: "Target library" -> targetLibraryHeading
+            label.setObjectName(words[0].lower() + "".join(words[1:]) + "Heading")
         font = label.font()
         font.setBold(True)
         label.setFont(font)
@@ -1479,6 +1491,7 @@ class ImportDialog(QDialog):
             row_lay.setContentsMargins(0, 0, 0, 0)
             row_lay.setSpacing(SP_XS)
             edit = QLineEdit()
+            edit.setObjectName(f"{name}Field")
             edit.setAccessibleName(label)
             edit.setMinimumHeight(28)
             if name in ("datasheet", "description", "manufacturer"):
@@ -1508,6 +1521,7 @@ class ImportDialog(QDialog):
             row_lay.setContentsMargins(0, 0, 0, 0)
             row_lay.setSpacing(SP_XS)
             edit = QLineEdit()
+            edit.setObjectName(f"{name}Text")
             edit.setAccessibleName(label)
             edit.setMinimumHeight(28)
             edit.setToolTip(_TEXT_TIPS[name])
@@ -2293,6 +2307,7 @@ class ImportDialog(QDialog):
         if self._model_combo is not None:
             self._model_combo.currentIndexChanged.connect(self._on_model_changed)
         button = QPushButton(ADD_MODEL_TEXT)
+        button.setObjectName("addModelButton")  # built again with the items, after the window's names were applied
         button.setAutoDefault(False)
         button.setDefault(False)
         button.clicked.connect(self._on_add_model)

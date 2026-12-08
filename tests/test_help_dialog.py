@@ -2069,7 +2069,7 @@ def test_the_git_page_ends_with_correcting_a_part_delete_and_replace():
         "Commit Changes (n)", "Git → Commit Changes... lists it as Removed", "Git → History...", "Git → Push",
         # the replace half
         "import the corrected package again", "Replace the installed part", "Keep mine",
-        "a field you added yourself stays unless you take its tick off", "Replace LM324N in Atomic_Amplifier_Operational",
+        "a field you added yourself stays unless you take its tick off", "Replace LM358N in Atomic_Amplifier_Operational",
     ):
         assert phrase in text, phrase
     for word in ("HEAD", "staged", "upstream", "origin", "merge"):
@@ -2082,14 +2082,14 @@ def test_importing_explains_replacing_a_part_that_is_already_installed():
     )
     text = _section_text("importing", "Replacing a part that is already installed")
     for phrase in (
-        "LM324N is already installed in Atomic_Amplifier_Operational.", "Replace the installed part",
+        "LM358N is already installed in Atomic_Amplifier_Operational.", "Replace the installed part",
         "The app never ticks it for you.",
-        "LM324N is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both.",
+        "LM358N is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both.",
         "Overwrite for the part's own symbol, footprint or 3D model is the same as ticking the box",
         "What differs", "Keep mine", "starts ticked, so it is still there after the replace",
         "Files that will be removed", "backed up first", "Files kept for other parts",
-        "close its Symbol Editor first", "not committed yet", "Replace Part", "Replaced LM324N in Atomic_Amplifier_Operational",
-        "Files removed", "Replace LM324N in Atomic_Amplifier_Operational", "the old part is still in the library",
+        "close its Symbol Editor first", "not committed yet", "Replace Part", "Replaced LM358N in Atomic_Amplifier_Operational",
+        "Files removed", "Replace LM358N in Atomic_Amplifier_Operational", "the old part is still in the library",
     ):
         assert phrase in text, phrase
     for word in ("ki_keywords", "ki_fp_filters", "HEAD", "staged", "S-expression"):

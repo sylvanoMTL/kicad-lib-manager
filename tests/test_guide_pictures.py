@@ -332,3 +332,65 @@ def test_the_readme_pictures_hold_no_numbered_circle_and_are_not_kept_in_the_gui
         if picture.get("readme"):
             assert picture.get("guide") is False and picture["controls"] == [], picture["name"]
             assert not (GUIDE_DIR / picture["name"]).exists()
+
+
+# ── plan 22-26: the made-up package, the unhinted text, the circle placement ─────────────────────
+
+
+def test_the_made_up_package_is_a_zip_of_a_symbol_a_footprint_and_a_3d_model_the_importer_reads(tmp_path):
+    from kicad_lib_manager.importer.package import open_package
+
+    sample = _load("sample")
+    zip_path = sample.write_vendor_package(tmp_path / "downloads")
+    assert zip_path.name == sample.IMPORT_ZIP and zip_path.suffix == ".zip"
+    with open_package(zip_path, tmp_path) as package:
+        kinds = sorted(file.kind for file in package.files)
+        assert not [issue for issue in package.issues if issue.severity.name == "ERROR"], package.issues
+    assert "symbol" in " ".join(kinds) and "footprint" in " ".join(kinds) and "model" in " ".join(kinds), kinds
+
+
+def test_the_made_up_package_names_a_well_known_part_and_nothing_of_a_vendor_download(tmp_path):
+    sample = _load("sample")
+    privacy = _load("privacy")
+    text = sample.vendor_symbol_bytes().decode("ascii") + sample.vendor_footprint_bytes().decode("ascii")
+    assert sample.IMPORT_PART in text and privacy.refused(text) is None
+    assert sample.IMPORT_PART not in [part[1] for part in sample.PARTS]  # the part is new to the sample collection
+
+
+def test_the_engine_makes_every_font_unhinted_so_a_recording_scales_linearly(qapp):
+    from PySide6.QtGui import QFont
+
+    engine = _load("capture_pictures")
+    before = QFont(qapp.font())
+    try:
+        engine.unhinted_app_font(qapp)
+        assert qapp.font().hintingPreference() == QFont.HintingPreference.PreferNoHinting
+    finally:
+        qapp.setFont(before)
+
+
+def test_a_circle_can_be_asked_to_stand_right_of_its_control_and_a_stray_name_is_refused(tmp_path):
+    engine = _load("capture_pictures")
+    spec = tmp_path / "pictures.json"
+    base = {"name": "x.pic", "surface": "s", "group": ["a"], "controls": ["a"], "labels": ["A"]}
+    spec.write_text(json.dumps({"pictures": [{**base, "after": ["a"]}]}), encoding="utf-8")
+    assert engine.load_specs(spec)[0].after == ("a",)
+    spec.write_text(json.dumps({"pictures": [{**base, "after": ["b"]}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="'after' names no numbered control"):
+        engine.load_specs(spec)
+
+
+def test_a_circle_asked_to_stand_right_goes_right_even_on_a_list_row(qapp):
+    from PySide6.QtCore import QRect
+
+    engine = _load("capture_pictures")
+    row = QRect(30, 40, 200, 20)
+    bounds = QRect(0, 0, 300, 100)
+    (inside,) = engine.place_callouts([row], bounds, "x", kinds=["list"])
+    (outside,) = engine.place_callouts([row], bounds, "x", kinds=["list"], after_first=[True])
+    assert inside.x() < row.right() < outside.x()
+
+
+def test_every_picture_that_asks_for_a_right_hand_circle_names_a_numbered_control():
+    for picture in _every_spec():
+        assert set(picture.get("after", [])) <= set(picture["controls"]), picture["name"]

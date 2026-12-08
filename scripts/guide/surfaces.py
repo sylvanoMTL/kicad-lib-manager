@@ -92,6 +92,9 @@ def prepare() -> dict:
     startup.apply_scratch_root(scratch)
     footprints = scratch / "kicad-footprints"
     footprints.mkdir(exist_ok=True)
+    import sample
+
+    sample.write_stock_footprints(footprints)  # the app finds KiCad's own footprints, as it does on a computer with KiCad
     settings.save_kicad_fp_dir(footprints)
     # Every way out of the process answers "nothing" or raises
     addons._default_opener = _offline
@@ -186,7 +189,9 @@ def main_window(
         True, (2, 47, 1), True, "main", False, waiting or 0, (1 if waiting else 0), remote, host,
     )
     ctx["main_window"].read_git_state = lambda repo_root, **kwargs: answer
-    window = startup.start_window(["guide", "--library-root", str(root), "--scratch-root", str(ctx["scratch"])], {})
+    # The folder is the user's own choice (as the window has it for a person who opened or created it in the app), so
+    # the box shows the folder alone: no grey line about --library-root, which only a developer's start has
+    window = startup.start_window(["guide", "--scratch-root", str(ctx["scratch"])], {}, chosen=str(root))
     if isinstance(window, int):
         raise RuntimeError(f"the main window did not start (exit code {window})")
     window.resize(*size)
@@ -302,6 +307,10 @@ def step_dialog(action: str = "push"):
     dialog.show()
     dialog.start()
     _wait_until(lambda: not dialog.is_running(), "the step window ending")
+    from PySide6.QtTest import QTest
+
+    dialog._show_toggle.setChecked(True)  # Show is open: the lines Git said are in view, and the button now reads Hide
+    QTest.qWait(500)
     _KEEP.append(dialog)
     return dialog
 
@@ -389,7 +398,11 @@ def identity_dialog():
 
 
 def replace_box():
-    """The Already installed box of the import window for LM324N, ticked: what differs, what goes and what stays."""
+    """The Already installed box of the import window for LM358N, ticked: what differs, what goes and what stays.
+
+    The part's own footprint is used by no other part, so it goes; its 3D model is the generic DIP-8 one that the
+    footprint of NE555P links too, so it stays and the new model is written beside it.
+    """
     import sample
     from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -404,15 +417,16 @@ def replace_box():
     custom = root / "Custom"
     pretty = custom / "Footprints" / "Atomic_Footprints.pretty"
     info = ReplaceInfo(
-        "LM324N", "Atomic_Amplifier_Operational",
-        removed=(pretty / "DIP-14_W7.62mm.kicad_mod", custom / "3DModels" / "LM324N.step"),
-        kept=(KeptFile("footprint", "DIP-8_W7.62mm", pretty / "DIP-8_W7.62mm.kicad_mod", ("LM358N", "NE555P")),),
+        "LM358N", "Atomic_Amplifier_Operational",
+        removed=(pretty / "DIP-8_W7.62mm.kicad_mod",),
+        kept=(KeptFile("model", "DIP-8_W7.62mm.step", custom / "3DModels" / "DIP-8_W7.62mm.step", ("NE555P",),
+                       new_name="DIP-8_W7.62mm_Socket.step"),),
         differences=(
-            Difference("Footprint", "DIP-14_W7.62mm", "DIP-14_W7.62mm_Socket"),
-            Difference("3D model", "LM324N.step", "DIP-14_W7.62mm_Socket.step"),
-            Difference("Datasheet", "ti.com/lit/ds/symlink/lm324.pdf", "ti.com/lit/ds/symlink/lm324b.pdf", keepable=True, key="datasheet"),
+            Difference("Footprint", "DIP-8_W7.62mm", "DIP-8_W7.62mm_Socket"),
+            Difference("3D model", "DIP-8_W7.62mm.step", "DIP-8_W7.62mm_Socket.step"),
+            Difference("Datasheet", "ti.com/lit/ds/symlink/lm358.pdf", "ti.com/lit/ds/symlink/lm358b.pdf", keepable=True, key="datasheet"),
             Difference(
-                "Description", "Quad operational amplifier, DIP-14", "Quad op amp, 3 MHz, DIP-14", keepable=True,
+                "Description", "Dual operational amplifier, DIP-8", "Dual op amp, 700 kHz, DIP-8", keepable=True,
                 key="description",
             ),
         ),
@@ -424,7 +438,7 @@ def replace_box():
     box = ReplaceBox()
     layout.addWidget(box)
     layout.addStretch(1)
-    box.show_installed("LM324N", "Atomic_Amplifier_Operational")
+    box.show_installed("LM358N", "Atomic_Amplifier_Operational")
     box.show_info(info, root)
     window.resize(620, 560)
     window.show()
@@ -469,7 +483,6 @@ def part_deleted():
     ctx = prepare()
     from kicad_lib_manager.importer import delete_part
     from kicad_lib_manager.importer.layout import RepoLayout
-    from kicad_lib_manager.widgets.import_result import ElidedLabel
     from kicad_lib_manager.widgets.part_deleted_dialog import PartDeletedDialog
 
     source = history_collection()
@@ -489,9 +502,7 @@ def part_deleted():
     panel = dialog.findChild(CommitPanel, "commitPanel")
     _wait_until(lambda: panel._state != "probing", "the Part Deleted window checking Custom")
     QTest.qWait(500)
-    backup = dialog.findChild(ElidedLabel, "backupFolder")
-    if backup is not None:  # the real folder is a temporary one of this run: the picture shows a neutral sample
-        backup.set_full_text(sample.SHOWN_COLLECTION + chr(92) + "backups" + chr(92) + "2026-12-02_11-25-40")
+    _mask(dialog)  # the real backup folder is a temporary one of this run: the picture shows the app's own place, neutral
     _KEEP.append(dialog)
     return dialog
 
@@ -506,14 +517,24 @@ def _mask(top) -> None:
 
     BS = chr(92)
     pairs = (
+        (WORLD / "backups", sample.SHOWN_BACKUPS),
         (WORLD / "collections" / "Example_Parts", sample.SHOWN_COLLECTION),
         (WORLD / "projects" / "Example_Board", sample.SHOWN_PROJECT),
         (WORLD / "collections", sample.SHOWN_COLLECTION.rsplit(BS, 1)[0]),
         (WORLD / "projects", sample.SHOWN_PROJECT.rsplit(BS, 1)[0]),
+        (WORLD / "scratch" / "kicad_world" / "3rdparty", "C:" + BS + "KiCad" + BS + "Documents" + BS + "KiCad" + BS + "10.0" + BS + "3rdparty"),
         (WORLD, "C:" + BS + "KiCad" + BS + "Sample"),
     )
 
+    # The app names a backup folder <backups>/<kind>/<second it was made>_<library>: the picture shows the app's own
+    # place, neutral, and the library (a long folder is elided in the middle, so a short one keeps its first words)
+    sep = "[" + BS + BS + "/]"  # a backslash or a slash
+    word = "[^" + BS + BS + r"/\s]+"
+    root = sep.join(re.escape(part) for part in re.split("[" + BS + BS + "/]", str(WORLD / "backups")))
+    backup = re.compile(root + "(?:" + sep + word + ")*?" + sep + r"\d{8}-\d{6}(?:-\d+)?_(" + word + ")")
+
     def masked(text: str) -> str:
+        text = backup.sub(lambda found: sample.SHOWN_BACKUPS + BS + found.group(1), text)
         for real, shown in pairs:
             for form in (str(real), str(real).replace(BS, "/"), str(real).lower()):
                 text = text.replace(form, shown)
@@ -615,19 +636,27 @@ def restore_backup():
 
 
 def atomic_check():
-    """The Check Atomic Parts window on the sample collection: LM393DR breaks the rule, its fix is offered."""
+    """The Check Atomic Parts window on a collection with three problems: a missing 3D model and two that have a ticked fix."""
+
     import sample
 
     ctx = prepare()
     from kicad_lib_manager import library_scanner
     from kicad_lib_manager.widgets.atomic_check_dialog import AtomicCheckDialog
 
-    root = WORLD / "collections" / "Example_Parts"
+    root = WORLD / "collections" / "Example_Parts_check"
     if not root.exists():
         sample.write_collection(root)
+        library = root / "Custom" / "Symbols" / "Atomic_Regulator_Linear.kicad_sym"
+        text = library.read_text(encoding="utf-8")
+        # the Value of TLV70033DDCR is not its MPN, and the Manufacturer of LM1117-3.3 is the short form
+        text = text.replace('(property "Value" "TLV70033DDCR"', '(property "Value" "TLV70033"', 1)
+        head, _, tail = text.partition('(symbol "LM1117-3.3"')
+        tail = tail.replace('(property "Manufacturer" "Texas Instruments"', '(property "Manufacturer" "TI"', 1)
+        library.write_text(head + '(symbol "LM1117-3.3"' + tail, encoding="utf-8", newline="\r\n")
     result = library_scanner.scan_all(root, None, ctx["scratch"] / "kicad-footprints")
     dialog = AtomicCheckDialog(result, root, focus=("Custom/Symbols/Atomic_Comparator.kicad_sym", "LM393DR"))
-    dialog.resize(760, 300)
+    dialog.resize(760, 420)
     dialog.show()
     from PySide6.QtTest import QTest
 
@@ -637,12 +666,59 @@ def atomic_check():
     return dialog
 
 
-def catalog():
-    """The Library Catalog window on the sample collection: the app's own curated entry, selected, with no network."""
+def _example_open_parts():
+    """The curated sample of the catalog: an open library of the app's own list, invented for the pictures."""
+    from kicad_lib_manager.catalog.curated import CuratedEntry
+
+    return CuratedEntry(
+        id="ExampleOpenParts", name="Example Open Parts", description="Symbols, footprints and 3D models for example parts.",
+        url="https://github.com/example/example-open-parts.git", branch="main", licence_spdx="CC-BY-4.0", proprietary=False,
+        size_mb=69, install_mb=310, vars={"EXAMPLE_OPEN_3DMODEL_DIR": ""}, symbol_libs=30, footprint_libs=21,
+        licence_url="https://github.com/example/example-open-parts#license",
+    )
+
+
+def _catalog_services(**changes):
+    """The catalog's functions with the way out closed: KiCad's settings and add-on list are samples, Git and GitHub are not asked."""
+    from dataclasses import replace
+
+    import catalog_sample
+
+    ctx = prepare()
+    from kicad_lib_manager.catalog import addons, curated, kicad_pcm
+    from kicad_lib_manager.catalog.ops import NetStatus
+    from kicad_lib_manager.widgets import catalog_dialog as cd
+
+    class Usage:
+        free = 10**13
+
+    world = ctx["scratch"] / "kicad_world"  # inside the scratch folder: a folder outside it is ignored while the scratch switch is set
+    if not world.exists():
+        catalog_sample.write_kicad_world(world)
+    shown = list(catalog_sample.listings())
+    values = dict(
+        curated=(_example_open_parts(), curated.curated_by_id("WurthElektronik")),
+        net_status=lambda root: NetStatus(object(), (2, 50, 0), None, None),
+        clean_staging=lambda root: [],
+        current_path_vars=lambda **kw: {"KICAD_LIB_GITHUB": "C:/KiCad/Example_Parts", "CUSTOM_3DMODEL_DIR": "C:/KiCad/Example_Parts/Custom/3DModels"},
+        size_on_disk=lambda folder: 0,
+        kicad_running=lambda: [],
+        kicad_running_strict=lambda: [],
+        free_space=lambda root: Usage(),
+        stock_fp=lambda fp_dir=None: frozenset({"Device"}),
+        stock_sym=lambda fp_dir=None: frozenset({"Device"}),
+        read_index=lambda: addons.IndexRead(tuple(shown), None, False, ""),
+        kicad_setup=lambda: kicad_pcm.locate(config_base=world / "config"),
+        check_updates=lambda root, mf, net, **kw: {},
+    )
+    values.update(changes)
+    return replace(cd.CatalogServices(), **values)
+
+
+def _open_catalog(services, size: tuple[int, int]):
+    """The catalog window on a sample collection; waits until KiCad's add-on list and settings are read."""
     import sample
-    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QTreeWidget
 
     prepare()
     from kicad_lib_manager.widgets.catalog_dialog import CatalogDialog
@@ -650,42 +726,328 @@ def catalog():
     root = WORLD / "collections" / "Example_Parts"
     if not root.exists():
         sample.write_collection(root)
-    dialog = CatalogDialog(root)
-    dialog.resize(740, 560)
+    dialog = CatalogDialog(root, services=services)
+    dialog.resize(*size)
     dialog.show()
-    QTest.qWait(3000)
-    tree = dialog.findChild(QTreeWidget)
-    if tree is not None and tree.topLevelItemCount():
-        tree.setCurrentItem(tree.topLevelItem(0))
-    QTest.qWait(1500)
+    _wait_until(
+        lambda: bool(dialog._index_state != "reading" and dialog._kicad_view is not None and dialog._kicad_view.offers),
+        "the catalog reading KiCad's add-on list", 60.0,
+    )
+    QTest.qWait(800)
+    return dialog
+
+
+def _select_row(dialog, name: str) -> None:
+    tree = dialog._tree
+    for row in range(tree.topLevelItemCount()):
+        item = tree.topLevelItem(row)
+        if item.text(0) == name:
+            tree.setCurrentItem(item)
+            item.setSelected(True)
+            return
+    raise RuntimeError(f"the catalog list has no row {name!r}")
+
+
+def catalog():
+    """The Library Catalog window with libraries in different states, KiCad's settings found and one that has an update selected."""
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QPushButton
 
+    dialog = _open_catalog(_catalog_services(), (760, 800))
+    _select_row(dialog, "Example Connectors")
+    QTest.qWait(1200)
     for button in dialog.findChildren(QPushButton):  # the buttons of the details page are built by the page, unnamed
-        if button.text() == "Add This Library":
-            button.setObjectName("addLibraryButton")
+        if button.text() == "Update This Library":
+            button.setObjectName("updateLibraryButton")
     _mask(dialog)
     _KEEP.append(dialog)
     return dialog
 
 
-def import_start():
-    """The import window at its start page: nothing chosen yet."""
-    import sample
+def catalog_add_preview():
+    """The Add preview of the catalog after the download of Example Open Parts was checked: what will be added and the names it shares."""
+    from datetime import datetime
+    from types import SimpleNamespace
+
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    prepare()
+    from kicad_lib_manager.catalog import ops, validate
+
+    commit = "a" * 40
+
+    def stage_add(root, plan, net, *, progress=None, cancel=None, stock_fp=frozenset(), stock_sym=frozenset(), own=None,
+                  other_catalog=None, free_space=None, check_progress=None):
+        report = validate.StagingReport(
+            ("Example_Capacitors", "Example_Connectors", "Example_Resistors"), ("Example_Footprints", "Example_Packages"),
+            (validate.Collision("Example_Resistors", "Symbol", "your Custom libraries"),
+             validate.Collision("Device", "Footprint", "a KiCad library")),
+            {}, 0, None, (),
+        )
+        return ops.Staged(plan.source, WORLD / "staging" / plan.source.id, commit, report, (), plan, dict(plan.source.vars))
+
+    dialog = _open_catalog(_catalog_services(stage_add=stage_add), (760, 860))
+    dialog._list_stack.setMaximumHeight(150)  # the list is not the subject: the page below it gets the height
+    _select_row(dialog, "Example Open Parts")
+    QTest.qWait(500)
+    dialog._add_btn.click()
+    _wait_until(lambda: dialog._page_kind == "licence", "the catalog opening the licence page")
+    page = dialog._licence_page
+    if page.tick() is not None:
+        page.tick().setChecked(True)
+    page.primary_button().click()
+    _wait_until(lambda: dialog._page_kind == "preview", "the catalog showing the Add preview")
+    QTest.qWait(800)
+    preview = dialog._preview_page
+    names = {
+        "What will be added": "whatHeading", "Path variables": "pathVarsHeading", "Libraries with the same name": "sameNameHeading",
+    }
+    for label in preview.findChildren(QLabel):
+        if label.text() in names:
+            label.setObjectName(names[label.text()])
+    for button in preview.findChildren(QPushButton):
+        if button.text() == "Add Library":
+            button.setObjectName("addLibraryPrimaryButton")
+        elif button.text() == "Discard Download":
+            button.setObjectName("discardDownloadButton")
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def _downloads() -> Path:
+    """The scratch Downloads folder of the guide: it holds the made-up package, three minutes old."""
+    import os
+    import time
+
+    import sample
+
+    folder = WORLD / "home" / "Downloads"
+    target = folder / sample.IMPORT_ZIP
+    if not target.exists():
+        sample.write_vendor_package(folder)
+    when = time.time() - 180
+    os.utime(target, (when, when))
+    return folder
+
+
+def import_collection(tag: str) -> Path:
+    """A copy of a collection whose Custom is a Git repository with all six sample parts committed (one copy for each surface)."""
+    import shutil
+
+    import sample
+
+    base = WORLD / "collections" / "Example_Parts_import_base"
+    if not base.exists():
+        custom = sample.write_collection(base, with_broken_part=False)
+        sample.make_repository(custom)
+        sample.commit_all(custom, "Add the first parts", "2026-11-18T09:30:00")
+    root = WORLD / "collections" / f"Example_Parts_import_{tag}"
+    if not root.exists():
+        shutil.copytree(base, root)
+    return root
+
+
+def _import_window(root: Path, size: tuple[int, int]):
+    """The import window on a collection, with the scratch Downloads folder, KiCad's footprints but no KiCad command-line tool."""
+    from dataclasses import replace
 
     ctx = prepare()
     from kicad_lib_manager.importer.layout import RepoLayout
-    from kicad_lib_manager.widgets.import_dialog import ImportDialog
+    from kicad_lib_manager.importer.plan import ToolContext
+    from kicad_lib_manager.widgets.import_dialog import ImportCore, ImportDialog
+
+    core = replace(
+        ImportCore(), detect_tools=lambda kicad_fp_dir: ToolContext(kicad_footprints_dir=kicad_fp_dir), downloads_dir=_downloads, kicad_running=lambda: [],
+    )
+    dialog = ImportDialog(
+        root, RepoLayout.for_repo(root), kicad_fp_dir=ctx["scratch"] / "kicad-footprints", core=core,
+        backup_root=WORLD / "backups",
+    )
+    dialog.resize(*size)
+    dialog.show()
+    return dialog
+
+
+def _plan_ready(dialog) -> bool:
+    return (
+        dialog._plan is not None and dialog._plan_gen == dialog._gen and dialog._building is None
+        and dialog._queued is None and not dialog._dirty
+    )
+
+
+def import_start():
+    """The import window at its start page: the newest part zip of the Downloads folder is offered, never opened."""
+    from PySide6.QtTest import QTest
+
+    import sample
+
+    dialog = _import_window(import_collection("start"), (640, 360))
+    _wait_until(lambda: dialog._offer_path is not None, "the import window finding the zip in Downloads")
+    QTest.qWait(300)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def _import_open(tag: str, *, description: str | None = None, size: tuple[int, int] = (820, 1000)):
+    """The import window with the made-up package open and the target library chosen; ``description`` is typed into its field."""
+    from PySide6.QtTest import QTest
+
+    import sample
+
+    dialog = _import_window(import_collection(tag), size)
+    _wait_until(lambda: dialog._offer_path is not None, "the import window finding the zip in Downloads")
+    dialog.open_path(_downloads() / sample.IMPORT_ZIP)
+    _wait_until(lambda: _plan_ready(dialog), "the import window building its first preview")
+    dialog.resize(*size)  # the window sets its own size when a package opens
+    dialog._library_combo.setEditText(sample.IMPORT_LIBRARY)
+    dialog._library_combo.textActivated.emit(sample.IMPORT_LIBRARY)
+    _wait_until(lambda: _plan_ready(dialog), "the import window building the preview of the chosen library")
+    if description is not None:
+        _type(dialog._field_edits["description"], description)
+        QTest.qWait(900)  # the preview is built again a moment after the last key
+        _wait_until(lambda: _plan_ready(dialog), "the import window building the preview with the Description")
+    QTest.qWait(600)
+    from PySide6.QtWidgets import QLineEdit
+
+    for field in dialog.findChildren(QLineEdit):  # a long text starts at its first letter, not scrolled to its end
+        field.setCursorPosition(0)
+    return dialog
+
+
+def migration():
+    """The Migrate to Atomic Libraries window on a collection of old-named libraries: the part list, one problem in the strip, NE555P open."""
+    from dataclasses import replace
+    from pathlib import Path as _Path
+
+    from PySide6.QtTest import QTest
+
+    import sample
+
+    prepare()
+    from kicad_lib_manager.importer.layout import RepoLayout
+    from kicad_lib_manager.importer.migration.draft import LoadedDraft
+    from kicad_lib_manager.importer.migration.gate import GateOutcome, StripLine
+    from kicad_lib_manager.importer.migration.inventory import Inventory, InventoryPart
+    from kicad_lib_manager.importer.migration.plan import MigrationPlan, PartPlan
+    from kicad_lib_manager.importer.migration.precheck import Precheck
+    from kicad_lib_manager.importer.plan import PartText, ToolContext
+    from kicad_lib_manager.importer.suggest import LibrarySuggestion
+    from kicad_lib_manager.models import Issue, Severity
+    from kicad_lib_manager.widgets.migration_dialog import MigrationCore, MigrationDialog
 
     root = WORLD / "collections" / "Example_Parts"
     if not root.exists():
         sample.write_collection(root)
-    dialog = ImportDialog(root, RepoLayout.for_repo(root), kicad_fp_dir=ctx["scratch"] / "kicad-footprints")
+    layout = RepoLayout.for_repo(root)
+    # (old library, part, new library, Manufacturer, Datasheet, Description)
+    rows = (
+        ("Amplifier_Operational_TI", "LM324N", "Atomic_Amplifier_Operational", "Quad operational amplifier, DIP-14"),
+        ("Amplifier_Operational_TI", "LM358N", "Atomic_Amplifier_Operational", "Dual operational amplifier, DIP-8"),
+        ("Regulator_Linear_TI", "TLV70033DDCR", "Atomic_Regulator_Linear", "200 mA LDO regulator, 3.3 V, SOT-23-5"),
+        ("Regulator_Linear_TI", "LM1117-3.3", "Atomic_Regulator_Linear", "800 mA LDO regulator, 3.3 V, SOT-223"),
+        ("Timer_TI", "NE555P", "Atomic_Timer", ""),
+    )
+    parts, inventory_parts = [], []
+    for old_library, name, target, description in rows:
+        key = (f"Custom/Symbols/{old_library}.kicad_sym", name)
+        suggestion = LibrarySuggestion(target, "own", f"Suggested from the parts in your {target}", (), (), ())
+        fields = {
+            "Reference": "U", "Value": name, "Manufacturer": "Texas Instruments", "MPN": name,
+            "Datasheet": f"https://www.ti.com/lit/ds/symlink/{name.split('-')[0].lower()}.pdf", "Description": description,
+        }
+        inventory_parts.append(InventoryPart(
+            key=key, library=old_library, rel_path=key[0], name=name, extends=None, fields=fields, footprint="",
+            version=20231120, block_sha256="", atomic=True,
+        ))
+        parts.append(PartPlan(
+            key=key, source_library=old_library, target_library=target, suggestion=suggestion, old_name=name, new_name=name,
+            mpn=name, parent=None, footprint_old="", footprint_new="", footprint_target="shared", model_files=(),
+            field_changes=(), generated_text=PartText(keywords=f"{name} {target}"), part_text=PartText(), issues=(),
+            library_basis="suggested",
+        ))
+    inventory = Inventory(
+        layout=layout, parts=tuple(inventory_parts), footprints=(), models=(), model_linkers={}, bak_files=(),
+        symbol_libraries=(), footprint_libraries=(), issues=(),
+    )
+    plan = MigrationPlan(
+        layout=layout, parts=tuple(parts), ops=(), library_map=(), symbol_renames=(), footprint_links=(), model_renames=(),
+        leftovers=(), families=(), conflicts=(), removed_libraries=(), bak_files=(), map_text="", issues=(),
+    )
+    sick = parts[-1].key
+    gate = GateOutcome((StripLine(sick, "NE555P: no Description", "description"),), {sick: 1})
+    core = replace(
+        MigrationCore(),
+        check_custom=lambda custom_dir, repo_root: Precheck(True, (), "head", "main", ""),
+        read_inventory=lambda layout: inventory,
+        detect_tools=lambda kicad_fp_dir: ToolContext(),
+        prepare_context=lambda inventory, tools, kicad_fp_dir, progress=None: "ctx",
+        build_plan=lambda inventory, choices, ctx: plan,
+        check_plan=lambda plan, inventory, kicad_fp_dir: gate,
+        fingerprints=lambda inventory: {},
+        load_draft=lambda path, repo_root: Issue(Severity.INFO, "draft.none", "No saved migration draft yet."),
+        draft_file=lambda repo_root: WORLD / "migration-draft.json",
+        kicad_running=lambda: [],
+    )
+    dialog = MigrationDialog(root, WORLD / "scratch" / "kicad-footprints", core=core)
+    dialog.resize(1000, 520)
     dialog.show()
-    QTest.qWait(1500)
+    _wait_until(lambda: dialog._gate is not None and dialog._tree.topLevelItemCount() > 0, "the migration window building its part list")
+    from PySide6.QtWidgets import QSplitter
+
+    dialog.findChild(QSplitter).setSizes([500, 480])  # the Status column of the part list shows its words
+    dialog._select_part(sick)
+    QTest.qWait(1200)
     _mask(dialog)
     _KEEP.append(dialog)
     return dialog
+
+
+def import_form():
+    """The edit step of the import window on the made-up package: the target library chosen, the Description still empty."""
+    dialog = _import_open("form")
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def import_ready():
+    """The same step with the Description typed: the preview is complete and Install Part is on."""
+    from PySide6.QtTest import QTest
+
+    dialog = _import_open("ready", description="Dual low-noise operational amplifier, DIP-8", size=(1040, 1000))
+    _wait_until(lambda: dialog._install_btn.isEnabled(), "Install Part switching on")
+    QTest.qWait(300)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
+def import_result():
+    """The Result view after the install: what was written, the library rows, the backup folder and the Commit step."""
+    from PySide6.QtTest import QTest
+
+    from kicad_lib_manager.models import Severity
+    from kicad_lib_manager.widgets.commit_panel import CommitPanel
+
+    dialog = _import_open("result", description="Dual low-noise operational amplifier, DIP-8", size=(1100, 1000))
+    _wait_until(lambda: dialog._install_btn.isEnabled(), "Install Part switching on")
+    dialog._install_btn.click()
+    _wait_until(lambda: dialog.result is not None, "the import installing the part")
+    panel = dialog._result_view.findChild(CommitPanel, "commitPanel")
+    _wait_until(lambda: panel is not None and panel._state != "probing", "the Commit step checking Custom")
+    view = dialog._result_view
+    # What the main window writes into the two rows when the install is done (the dialog has no main window here)
+    view.set_status("library_list", "Updated; Atomic_Amplifier_Operational is selected", Severity.SUCCESS)
+    view.set_status("tables", "Not needed: existing libraries", Severity.INFO)
+    QTest.qWait(900)
+    _mask(dialog)
+    _KEEP.append(dialog)
+    return dialog
+
+
 
 
 def tree_menu():
@@ -695,6 +1057,19 @@ def tree_menu():
     item = next(i for rel, i in tree._sym_items.items() if rel.endswith("Atomic_Amplifier_Operational.kicad_sym"))
     window.hide()  # the menu is the surface; the window behind it is no second picture
     menu = tree._build_context_menu(tree._sym_tree, item)
+    menu.setToolTipsVisible(False)
+    menu.setFixedWidth(150)  # room after the longest label for its circle
+    _KEEP.append(menu)
+    return menu
+
+
+def tree_menu_part():
+    """The right-click menu of a part row of Custom: Delete Part... joins the two entries every row has."""
+    window = main_window()
+    tree = window._tree
+    library = next(i for rel, i in tree._sym_items.items() if rel.endswith("Atomic_Amplifier_Operational.kicad_sym"))
+    window.hide()  # the menu is the surface; the window behind it is no second picture
+    menu = tree._build_context_menu(tree._sym_tree, library.child(0))
     menu.setToolTipsVisible(False)
     menu.setFixedWidth(150)  # room after the longest label for its circle
     _KEEP.append(menu)
@@ -738,6 +1113,12 @@ SURFACES = {
     "restore-backup": restore_backup,
     "atomic-check": atomic_check,
     "catalog": catalog,
+    "catalog-add-preview": catalog_add_preview,
+    "migration": migration,
     "import-start": import_start,
+    "import-form": import_form,
+    "import-ready": import_ready,
+    "import-result": import_result,
     "tree-menu": tree_menu,
+    "tree-menu-part": tree_menu_part,
 }

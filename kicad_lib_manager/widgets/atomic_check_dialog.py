@@ -106,6 +106,7 @@ class AtomicCheckDialog(QDialog):
         buttons.addWidget(self._deselect_all_btn)
         buttons.addStretch()
         close_btn = QPushButton("Close")
+        close_btn.setObjectName("closeButton")
         close_btn.clicked.connect(self.reject)
         buttons.addWidget(close_btn)
         self._preview_btn = QPushButton()

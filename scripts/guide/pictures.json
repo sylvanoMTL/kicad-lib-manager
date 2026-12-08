@@ -3,7 +3,7 @@
     {
       "name": "main-window-top.pic",
       "surface": "main-window",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "collectionBox",
         "projectBox",
@@ -26,12 +26,15 @@
         "+ Import Part into Custom...",
         "Rescan",
         "Commit Changes (2)"
-      ]
+      ],
+      "margins": {
+        "bottom": 0
+      }
     },
     {
       "name": "main-window-trees.pic",
       "surface": "main-window-wide",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "selectAllButton",
         "deselectAllButton",
@@ -47,7 +50,10 @@
         "Select All",
         "Deselect All",
         "Symbols"
-      ]
+      ],
+      "margins": {
+        "right": 2
+      }
     },
     {
       "name": "git-menu.pic",
@@ -79,7 +85,7 @@
     {
       "name": "commit-changes-list.pic",
       "surface": "commit-changes",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "changesHeading",
         "selectAllButton",
@@ -105,7 +111,7 @@
     {
       "name": "commit-changes-commit.pic",
       "surface": "commit-changes",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "messageTitle",
         "commitMessage",
@@ -132,7 +138,7 @@
     {
       "name": "remote.pic",
       "surface": "remote",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "pages"
       ],
@@ -156,10 +162,11 @@
     {
       "name": "git-step.pic",
       "surface": "step-push",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "stepHeading",
         "showOutputToggle",
+        "gitOutput",
         "closeButton"
       ],
       "controls": [
@@ -169,14 +176,14 @@
       ],
       "labels": [
         "Pushed 2 commits",
-        "Show",
+        "Hide",
         "Close"
       ]
     },
     {
       "name": "history.pic",
       "surface": "history",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "branchLine",
         "pages",
@@ -196,7 +203,7 @@
     {
       "name": "git-identity.pic",
       "surface": "identity",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "currentName",
         "currentEmail",
@@ -222,12 +229,231 @@
         "Use these for all my repositories on this Windows account",
         "Save for Custom",
         "Close"
+      ],
+      "margins": {
+        "top": 0
+      }
+    },
+    {
+      "name": "import-start.pic",
+      "surface": "import-start",
+      "margin": 22,
+      "group": [
+        "offerLabel",
+        "offerKindsLabel",
+        "offerOpenButton",
+        "browseZipButton",
+        "browseFolderButton",
+        "cancelButton"
+      ],
+      "controls": [
+        "offerLabel",
+        "offerOpenButton",
+        "browseZipButton",
+        "browseFolderButton",
+        "cancelButton"
+      ],
+      "labels": [
+        "Newest part in Downloads",
+        "Open",
+        "Browse zip...",
+        "Browse folder...",
+        "Cancel"
+      ]
+    },
+    {
+      "name": "import-items.pic",
+      "surface": "import-form",
+      "margin": 22,
+      "group": [
+        "itemsHeading",
+        "itemsForm",
+        "targetLibraryHeading",
+        "libraryCombo",
+        "libraryBadge"
+      ],
+      "controls": [
+        "itemsForm",
+        "addModelButton",
+        "libraryCombo",
+        "libraryBadge"
+      ],
+      "labels": [
+        "Items",
+        "Add 3D model...",
+        "Target library",
+        "existing"
+      ],
+      "after": [
+        "addModelButton"
+      ],
+      "margins": {
+        "right": 2,
+        "top": 10
+      }
+    },
+    {
+      "name": "import-footprint.pic",
+      "surface": "import-form",
+      "margin": 22,
+      "group": [
+        "footprintHeading",
+        "vendorFootprintRadio",
+        "officialFootprintRadio",
+        "footprintNameField"
+      ],
+      "controls": [
+        "vendorFootprintRadio",
+        "officialFootprintRadio",
+        "footprintNameField"
+      ],
+      "labels": [
+        "Install the vendor footprint into Atomic_Footprints",
+        "Use an official KiCad footprint",
+        "Name"
+      ],
+      "margins": {
+        "right": 2
+      }
+    },
+    {
+      "name": "import-fields.pic",
+      "surface": "import-form",
+      "margin": 8,
+      "group": [
+        "fieldsHeading",
+        "footprintField",
+        "valueField",
+        "datasheetField",
+        "descriptionField",
+        "manufacturerField",
+        "mpnField",
+        "keywordsText",
+        "fp_descriptionText",
+        "fp_tagsText"
+      ],
+      "controls": [
+        "footprintField",
+        "valueField",
+        "datasheetField",
+        "descriptionField",
+        "manufacturerField",
+        "mpnField",
+        "keywordsText"
+      ],
+      "labels": [
+        "Footprint",
+        "Value",
+        "Datasheet",
+        "Description",
+        "Manufacturer",
+        "MPN",
+        "Keywords"
+      ]
+    },
+    {
+      "name": "import-atomic.pic",
+      "surface": "import-form",
+      "margin": 22,
+      "group": [
+        "installStrip",
+        "installButton",
+        "installCancelButton"
+      ],
+      "controls": [
+        "installStrip",
+        "installButton",
+        "installCancelButton"
+      ],
+      "labels": [
+        "Install is blocked",
+        "Install Part",
+        "Cancel"
+      ]
+    },
+    {
+      "name": "import-preview.pic",
+      "surface": "import-ready",
+      "margin": 8,
+      "group": [
+        "previewHeading",
+        "previewTree#Already in the target format"
+      ],
+      "controls": [
+        "previewTree#Files (3)",
+        "previewTree#Path rewrites (3)",
+        "previewTree#Field changes (4)",
+        "previewTree#Format (2)"
+      ],
+      "labels": [
+        "Files",
+        "Path rewrites",
+        "Field changes",
+        "Format"
+      ]
+    },
+    {
+      "name": "import-result.pic",
+      "surface": "import-result",
+      "margin": 22,
+      "group": [
+        "resultBanner",
+        "filesHeading",
+        "filesList",
+        "libraryListRow",
+        "libraryTablesRow",
+        "backupFolder",
+        "openFolderButton"
+      ],
+      "controls": [
+        "resultBanner",
+        "filesList",
+        "libraryListRow",
+        "libraryTablesRow",
+        "backupFolder",
+        "openFolderButton"
+      ],
+      "labels": [
+        "Installed NE5532P into Atomic_Amplifier_Operational",
+        "Files written",
+        "Library list",
+        "Library tables",
+        "Backup folder",
+        "Open folder"
+      ]
+    },
+    {
+      "name": "import-commit.pic",
+      "surface": "import-result",
+      "margin": 22,
+      "group": [
+        "commitHeading",
+        "branchLine",
+        "commitFilesList",
+        "commitMessage",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "controls": [
+        "commitFilesList",
+        "commitMessage",
+        "panelCommitButton",
+        "closeButton"
+      ],
+      "labels": [
+        "Files to commit",
+        "Message",
+        "Commit",
+        "Close"
+      ],
+      "after": [
+        "closeButton"
       ]
     },
     {
       "name": "replace-box.pic",
       "surface": "replace-box",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "replaceBox"
       ],
@@ -247,7 +473,7 @@
     {
       "name": "delete-question.pic",
       "surface": "delete-question",
-      "margin": 4,
+      "margin": 22,
       "group": [
         "questionLead",
         "deletedHeading",
@@ -270,7 +496,7 @@
     {
       "name": "part-deleted-result.pic",
       "surface": "part-deleted",
-      "margin": 4,
+      "margin": 22,
       "group": [
         "resultBanner",
         "filesHeading",
@@ -294,7 +520,7 @@
     {
       "name": "part-deleted-commit.pic",
       "surface": "part-deleted",
-      "margin": 4,
+      "margin": 22,
       "group": [
         "commitHeading",
         "commitFilesList",
@@ -318,7 +544,7 @@
     {
       "name": "first-run.pic",
       "surface": "first-run",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "setupHeading",
         "useKiCadFolderButton",
@@ -342,7 +568,7 @@
     {
       "name": "new-collection.pic",
       "surface": "new-collection",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "newCollectionHeading",
         "parentFolder",
@@ -371,7 +597,7 @@
     {
       "name": "path-vars.pic",
       "surface": "path-vars",
-      "margin": 4,
+      "margin": 18,
       "group": [
         "pathVarsLead",
         "variablesTable",
@@ -392,9 +618,31 @@
       ]
     },
     {
+      "name": "migration.pic",
+      "surface": "migration",
+      "margin": 22,
+      "group": [
+        "problemStrip",
+        "partList#NE555P",
+        "valueField"
+      ],
+      "controls": [
+        "problemStrip",
+        "partList#Atomic_Amplifier_Operational",
+        "libraryCombo",
+        "descriptionField"
+      ],
+      "labels": [
+        "NE555P: no Description",
+        "Atomic_Amplifier_Operational",
+        "Library",
+        "Description"
+      ]
+    },
+    {
       "name": "restore-backup.pic",
       "surface": "restore-backup",
-      "margin": 12,
+      "margin": 18,
       "group": [
         "backupFolderLabel",
         "backupFolder",
@@ -423,12 +671,13 @@
     {
       "name": "atomic-check.pic",
       "surface": "atomic-check",
-      "margin": 12,
+      "margin": 22,
       "group": [
         "problemSummary",
         "problemTree",
         "selectAllButton",
         "deselectAllButton",
+        "closeButton",
         "previewButton"
       ],
       "controls": [
@@ -436,20 +685,22 @@
         "problemTree",
         "selectAllButton",
         "deselectAllButton",
+        "closeButton",
         "previewButton"
       ],
       "labels": [
-        "1 problem in 1 symbol",
+        "3 problems in 3 symbols",
         "Problem",
         "Select All",
         "Deselect All",
+        "Close",
         "Preview"
       ]
     },
     {
       "name": "catalog.pic",
       "surface": "catalog",
-      "margin": 12,
+      "margin": 30,
       "group": [
         "searchField",
         "libraryList",
@@ -460,35 +711,51 @@
         "searchField",
         "checkUpdatesButton",
         "addByUrlButton",
-        "libraryList",
-        "addLibraryButton",
+        "libraryList#Example Connectors",
+        "libraryList#Example Passives",
+        "libraryList#Example Power Parts",
+        "libraryList#Example Sensors",
+        "updateLibraryButton",
         "closeButton"
       ],
       "labels": [
         "Search libraries",
         "Check for Updates",
         "Add by URL...",
-        "Name",
-        "Add This Library",
+        "Example Connectors",
+        "Example Passives",
+        "Example Power Parts",
+        "Example Sensors",
+        "Update This Library",
         "Close"
+      ],
+      "after": [
+        "libraryList#Example Connectors",
+        "libraryList#Example Passives",
+        "libraryList#Example Power Parts",
+        "libraryList#Example Sensors"
       ]
     },
     {
-      "name": "import-start.pic",
-      "surface": "import-start",
-      "margin": 0,
+      "name": "catalog-add-preview.pic",
+      "surface": "catalog-add-preview",
+      "margin": 22,
       "group": [
-        "importDialog"
+        "detailPane"
       ],
       "controls": [
-        "browseZipButton",
-        "browseFolderButton",
-        "cancelButton"
+        "whatHeading",
+        "pathVarsHeading",
+        "sameNameHeading",
+        "discardDownloadButton",
+        "addLibraryPrimaryButton"
       ],
       "labels": [
-        "Browse zip...",
-        "Browse folder...",
-        "Cancel"
+        "What will be added",
+        "Path variables",
+        "Libraries with the same name",
+        "Discard Download",
+        "Add Library"
       ]
     },
     {
@@ -510,6 +777,27 @@
         "Expand All",
         "Collapse All",
         "Rescan this library"
+      ]
+    },
+    {
+      "name": "tree-menu-part.pic",
+      "surface": "tree-menu-part",
+      "margin": 0,
+      "side": "text",
+      "group": [
+        "actExpandAll",
+        "actCollapseAll",
+        "actDeletePart"
+      ],
+      "controls": [
+        "actExpandAll",
+        "actCollapseAll",
+        "actDeletePart"
+      ],
+      "labels": [
+        "Expand All",
+        "Collapse All",
+        "Delete Part..."
       ]
     },
     {

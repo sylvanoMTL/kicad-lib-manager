@@ -437,13 +437,16 @@ HELP_PAGES["library_tree"] = _wrap(
     "You can type in a missing datasheet or description, or pick a missing 3D model. "
     "You see the exact changes before anything is written, and the libraries are scanned "
     "again afterwards.</p>"
-    + _figure("atomic-check.pic", "The Check Atomic Parts window, with its controls numbered", 744, [
-        ("1 problem in 1 symbol", "How many problems the last scan found, in how many parts."),
-        ("Problem", "One row for each part with a problem, and a row under it for each rule it breaks. The Fix "
-         "column offers a safe fix or a button to choose a file."),
+    + _figure("atomic-check.pic", "The Check Atomic Parts window with three problems, its controls numbered", 744, [
+        ("3 problems in 3 symbols", "How many problems the last scan found, in how many parts."),
+        ("Problem", "One row for each part with a problem, and a row under it for each rule it breaks. A safe fix "
+         "has a tick and starts ticked, such as writing the MPN into the Value; a missing 3D model has a button, "
+         "<b>Choose 3D model...</b>, to pick the file."),
         ("Select All", "Ticks every fix that can be applied."),
         ("Deselect All", "Unticks every fix."),
-        ("Preview", "Shows the exact changes before anything is written. Its text counts the ticked fixes."),
+        ("Close", "Closes the window without changing anything."),
+        ("Preview", "Shows the exact changes before anything is written. Its text counts the ticked fixes, and it "
+         "is off while none is ticked."),
     ]) +
     "<h3>Deleting a part</h3>"
     "<p>To remove a part you do not want, right-click it in the <b>Symbols</b> list and choose "
@@ -525,6 +528,13 @@ HELP_PAGES["selecting"] = _wrap(
         ("Collapse All", "Closes them again."),
         ("Rescan this library", "Reads just that library again (and, for a footprint library, the symbol libraries that "
          "link to it) and keeps your ticks."),
+    ]) +
+    "<p>On a part of <code>Custom</code> in the <b>Symbols</b> list the menu has <b>Delete Part...</b> instead:</p>"
+    + _figure("tree-menu-part.pic", "The right-click menu of a part of Custom, with its entries numbered", 143, [
+        ("Expand All", "Opens every group and library of that tree."),
+        ("Collapse All", "Closes them again."),
+        ("Delete Part...", "Asks first, then deletes the part and the files no other part uses (see Deleting a part). "
+         "It is off while a scan runs or another window of the app is busy."),
     ]) +
     '<p class="hint"><b>Note:</b> Footprint checkboxes are managed automatically '
     "by the footprint filter (see <i>Footprint Filter</i> section). You can still "
@@ -673,7 +683,10 @@ HELP_PAGES["importing"] = _wrap(
     "loaded. The newest zip in your Downloads folder that holds a symbol and a footprint is offered, with "
     "what it holds; other zips are passed over, and the offered one is never opened by itself. "
     "<b>Browse zip...</b> takes any zip.</p>"
-    + _figure("import-start.pic", "The start page of the import window, with its controls numbered", 640, [
+    + _figure("import-start.pic", "The start page of the import window, with its controls numbered", 600, [
+        ("Newest part in Downloads", "The newest zip in your Downloads folder that holds a symbol and a footprint, with its age "
+         "and what it holds. It is only offered: nothing is opened until you press Open."),
+        ("Open", "Opens the offered zip."),
         ("Browse zip...", "Takes any zip."),
         ("Browse folder...", "Takes a folder of KiCad files."),
         ("Cancel", "Closes the import window without importing anything."),
@@ -696,6 +709,16 @@ HELP_PAGES["importing"] = _wrap(
     "<p>Pick the symbol, one footprint and the 3D model to import. When the package "
     "holds several footprints, only the one you pick is installed; the others are "
     "listed under <b>Not used</b> in the preview.</p>"
+    + _figure("import-items.pic", "The Items and Target library boxes of the import window, with their controls numbered", 400, [
+        ("Items", "The symbol, the footprint and the 3D model the package holds. A package with several footprints "
+         "lets you pick one."),
+        ("Add 3D model...", "Adds the 3D model for a package that came without one: a .step, .stp or .wrl file, or a "
+         "zip that holds it."),
+        ("Target library", "The library the part goes into. Type a name or pick one from the list; your own Atomic_ "
+         "libraries come first."),
+        ("existing", "Says the library is already in your collection. A library that is new says so, and the import "
+         "creates its file."),
+    ]) +
     "<p>SnapEDA ships the 3D model as a separate download. Click <b>" + ADD_MODEL_TEXT + "</b> "
     "on the 3D model row and pick the <code>.step</code>, <code>.stp</code> or "
     "<code>.wrl</code> file, or the <code>.zip</code> that holds it. The added model is "
@@ -731,6 +754,13 @@ HELP_PAGES["importing"] = _wrap(
     "<p>By default the vendor's footprint is installed into one shared library, "
     "<code>Atomic_Footprints</code>, and the symbol links to it as "
     "<code>Atomic_Footprints:</code> followed by the footprint name.</p>"
+    + _figure("import-footprint.pic", "The Footprint box of the import window, with its controls numbered", 400, [
+        (VENDOR_FOOTPRINT_TEXT, "Installs the footprint of the package into the shared library. This is the default."),
+        (OFFICIAL_FOOTPRINT_TEXT, "Links the part to a footprint that KiCad ships instead. It is off when KiCad's "
+         "footprints were not found."),
+        ("Name", "The name of the footprint. It starts as the vendor's name, and the small button at its right puts "
+         "that name back."),
+    ]) +
     "<p>To use a footprint that KiCad already ships, choose <b>" + OFFICIAL_FOOTPRINT_TEXT
     + "</b>. A list of KiCad's footprints appears, with the best matches for this part "
     "first, and typing filters it. The symbol then links to that official footprint. "
@@ -755,6 +785,18 @@ HELP_PAGES["importing"] = _wrap(
     "(see Atomic check). The MPN cannot "
     "be empty. Value always equals the MPN, so it is shown but cannot be "
     "edited.</p>"
+    + _figure("import-fields.pic", "The Fields box of the import window, with its fields numbered", 392, [
+        ("Footprint", "The link the symbol gets to its footprint. It is shown for reading and cannot be edited."),
+        ("Value", "Always the same as the MPN, so it cannot be edited either."),
+        ("Datasheet", "The link to the part's datasheet. It is required."),
+        ("Description", "What the part is, in one line. It is required: while it is empty, its box is outlined in "
+         "amber and says what to type."),
+        ("Manufacturer", "The maker, in its standard spelling. When the package gives none, it is taken from the "
+         "datasheet link if the company is known."),
+        ("MPN", "The manufacturer's part number. It names the 3D model file and cannot be empty."),
+        ("Keywords", "A text filled in for you, as are the Footprint description and the Footprint tags below it. "
+         "KiCad's choosers search them. Edit one, or press the small button at its right to write it again."),
+    ]) +
     "<p>The Manufacturer is written in its standard spelling: <i>TI</i> becomes "
     "<i>Texas Instruments</i>, and the preview lists the correction under the field "
     "changes. When the vendor gave no Manufacturer, it is taken from the Datasheet link "
@@ -768,6 +810,12 @@ HELP_PAGES["importing"] = _wrap(
     "<p><b>Install Part</b> stays blocked until the part passes the atomic check. The part "
     "needs an MPN, a Manufacturer, a footprint that exists, a Value equal to the MPN, a "
     "Datasheet link, a Description and a 3D model.</p>"
+    + _figure("import-atomic.pic", "The bottom bar of the import window while the part fails the atomic check, with its controls numbered", 820, [
+        ("Install is blocked", "The amber strip lists what is missing, one problem each. Click a problem to jump to the "
+         "field that fixes it."),
+        ("Install Part", "Stays off while the strip lists a problem."),
+        ("Cancel", "Closes the window without installing. Nothing is written."),
+    ]) +
     "<p>The amber strip lists each problem on its own line. Click a problem to jump to the "
     "field that fixes it. A problem clears as soon as you type a valid value. "
     "A missing 3D model is fixed with <b>" + ADD_MODEL_TEXT + "</b> or by choosing <b>"
@@ -788,10 +836,10 @@ HELP_PAGES["importing"] = _wrap(
     "becomes available again when the comparison is ready.</p>"
     "<h3>Replacing a part that is already installed</h3>"
     "<p>When the package holds a part that your library already has, a box opens at the top of the left "
-    "column and says <i>LM324N is already installed in Atomic_Amplifier_Operational.</i> This is how a part that "
+    "column and says <i>LM358N is already installed in Atomic_Amplifier_Operational.</i> This is how a part that "
     "was imported wrong is corrected: import the corrected package again instead of editing files. The box holds "
     "one tick, <b>Replace the installed part</b>. The app never ticks it for you.</p>"
-    "<p>Until you tick it, the import works as before, and the strip at the bottom says <i>LM324N is already "
+    "<p>Until you tick it, the import works as before, and the strip at the bottom says <i>LM358N is already "
     "installed. Tick Replace the installed part to replace it, or choose Rename below to keep both.</i> Click "
     "that sentence to go to the tick. Choose <b>Rename</b> in the Conflicts section when you want a second part "
     "beside the first. <b>Overwrite</b> for the part's own symbol, footprint or 3D model is the same as ticking "
@@ -822,10 +870,21 @@ HELP_PAGES["importing"] = _wrap(
     "<p>When the package is the same as the installed part, or differs only in fields you kept, there is "
     "nothing to replace and <b>Replace Part</b> stays off. Otherwise press <b>Replace Part</b>, the button that "
     "was <b>Install Part</b>: the app makes a backup, replaces the part in one step, and the result says "
-    "<i>Replaced LM324N in Atomic_Amplifier_Operational</i> with a <b>Files removed</b> list. The Commit step "
-    "proposes the message <i>Replace LM324N in Atomic_Amplifier_Operational</i>, with a <i>Removed</i> line when "
+    "<i>Replaced LM358N in Atomic_Amplifier_Operational</i> with a <b>Files removed</b> list. The Commit step "
+    "proposes the message <i>Replace LM358N in Atomic_Amplifier_Operational</i>, with a <i>Removed</i> line when "
     "files went. If anything goes wrong, one message says why and the old part is still in the library.</p>"
     "<h3>Install and result</h3>"
+    "<p>The preview on the right shows what the install will do, and it is built again each time you change "
+    "something. When the part is ready, a green line under the left column counts the files that are new, "
+    "modified and unchanged, and <b>Install Part</b> is on.</p>"
+    + _figure("import-preview.pic", "The preview of the import window, with its groups numbered", 616, [
+        ("Files", "The files the install writes: new files in green, and changed files marked as modified."),
+        ("Path rewrites", "How the footprint link, the 3D model path and the footprint filter are changed to the "
+         "names of your library."),
+        ("Field changes", "Every field the app sets or corrects, with its value before and after, for example "
+         "the Manufacturer in its standard spelling."),
+        ("Format", "Whether the symbol file is brought to the format of the library it joins. Here it already is."),
+    ]) +
     "<p>Nothing is written until you click <b>Install Part</b>. <b>Cancel</b>, to its "
     "right, closes the dialog without installing anything, the same as the window's "
     "close button. While it installs, your choices are locked, a progress bar shows "
@@ -852,6 +911,17 @@ HELP_PAGES["importing"] = _wrap(
     "Symbol and Footprint editors to see the library. The right column holds the "
     "Commit step. The window keeps its width and becomes only as tall as the result needs, never taller "
     "than it was; once you resize it, it keeps your size.</p>"
+    + _figure("import-result.pic", "The left column of the result of an install, with its rows numbered", 560, [
+        ("Installed NE5532P into Atomic_Amplifier_Operational", "What was installed. At its right the line counts the "
+         "warnings; here there are none."),
+        ("Files written", "The files the install wrote. Double-click one to read it."),
+        ("Library list", "Says that the library list was read again and the library is ticked."),
+        ("Library tables", "Says whether a row had to be written into the library lists of your KiCad project. Here "
+         "the library was in them already, so none was."),
+        ("Backup folder", "Where the old versions of the files the install changed were kept before anything was "
+         "written. It is in the app's own folder, outside your collection."),
+        ("Open folder", "Opens the backup folder in Windows Explorer."),
+    ]) +
     "<p>When KiCad reads its libraries from a different folder than this one "
     "(<code>KICAD_LIB_GITHUB</code>), an amber line in the result names both "
     "folders. The installed part is still written; nothing is blocked. KiCad will "
@@ -867,6 +937,13 @@ HELP_PAGES["importing"] = _wrap(
     "without scrolling, and the message box opens on its first line. A list of more than "
     "three files starts collapsed (press <b>Show</b>), and Files to commit opens by itself "
     "when a file is marked.</p>"
+    + _figure("import-commit.pic", "The Commit step of the result of an install, with its controls numbered", 560, [
+        ("Files to commit", "Exactly the files the install wrote. None can be left out."),
+        ("Message", "Already says what was added and where the package came from. Edit it if you like."),
+        ("Commit", "Commits the files in Custom. Nothing is committed before you press it."),
+        ("Close", "Closes the window. A part you did not commit waits under Git &rarr; Commit Changes and is counted "
+         "on the Commit Changes (n) button."),
+    ]) +
     "<ul>"
     "<li><b>Also record this version of Custom in the parent repository</b> is ticked by "
     "default. The message for the parent commit is generated and shown.</li>"
@@ -932,14 +1009,18 @@ HELP_PAGES["catalog"] = _wrap(
     "without copying files by hand. Open the catalog with "
     "<b>Libraries &rarr; Library Catalog...</b> (<code>Ctrl+Shift+L</code>). When the last check found newer versions, "
     "the menu entry says how many, for example <b>Library Catalog... (2 updates)</b>.</p>"
-    + _figure("catalog.pic", "The Library Catalog window with a library selected, its controls numbered", 740, [
+    + _figure("catalog.pic", "The Library Catalog window with libraries in different states, its controls numbered", 740, [
         ("Search libraries", "Type to narrow the list."),
         ("Check for Updates", "Asks GitHub and KiCad's add-on list whether newer versions exist."),
         ("Add by URL...", "Adds a public GitHub repository by its web address."),
-        ("Name", "One row for each library, with its status, its licence and its size. Select a row to see its "
-         "details below."),
-        ("Add This Library", "The button of the selected row's status: here the library is not installed. Others "
-         "read Update This Library, Remove This Library or Reinstall This Library."),
+        ("Example Connectors", "Update available: KiCad's add-on list has a newer version than the one installed. It is "
+         "the selected row, so its details are below."),
+        ("Example Passives", "Installed, with a tick: it is current."),
+        ("Example Power Parts", "Installed and pinned in KiCad's Plugin and Content Manager, so the app does not "
+         "update it."),
+        ("Example Sensors", "Not installed: select it and press Add This Library to add it."),
+        ("Update This Library", "The button of the selected row's status. Other rows offer Add This Library, Remove "
+         "This Library or Reinstall This Library."),
         ("Close", "Closes the window. It is not remembered between runs."),
     ]) +
     "<h3>What the catalog is</h3>"
@@ -1014,6 +1095,15 @@ HELP_PAGES["catalog"] = _wrap(
     "Generate Tables never lists two libraries with one name; tick one yourself if you want it.</li>"
     "<li><b>Path variables</b> &mdash; a KiCad path variable the library's 3D models need (see below).</li>"
     "</ul>"
+    + _figure("catalog-add-preview.pic", "The Add preview of the catalog, with its parts numbered", 740, [
+        ("What will be added", "The folder under ThirdParty, the record in catalog.json and how many symbol and "
+         "footprint libraries the download holds."),
+        ("Path variables", "The KiCad path variable the library's 3D models need and the folder it will point to."),
+        ("Libraries with the same name", "A warning and a table of the libraries that share a name with one you "
+         "already have, KiCad's own included. They start unticked in the main window."),
+        ("Discard Download", "Deletes the downloaded copy and leaves your collection as it was."),
+        ("Add Library", "The one step that writes into your collection."),
+    ]) +
     "<p>Press <b>Add Library</b> to add it, or <b>Discard Download</b> to delete the copy and leave your "
     "collection as it was. Nothing is written to your collection before <b>Add Library</b>. Its last step, the "
     "move into place and the record, takes a moment and cannot be stopped halfway: the strip says so, and "
@@ -1337,7 +1427,8 @@ HELP_PAGES["git"] = _wrap(
     + _figure("git-step.pic", "The small window of a finished push, with its controls numbered", 456, [
         ("Pushed 2 commits", "The result, in one sentence, in a block tinted by what happened: green for done, "
          "amber for something to know, red for something that failed."),
-        ("Show", "Lists, in at most eight lines, what Git said."),
+        ("Hide", "The button that reads <b>Show</b> while the lines are folded away. Open, as here, it lists in at "
+         "most eight lines what Git said: the address the commits went to and the branch it set up."),
         ("Close", "Closes the window. While the step runs the window has <b>Cancel</b> instead."),
     ]) +
     "<p>Push sends only what is committed. Parts that are not committed yet stay in Custom: use <b>Git &rarr; "
@@ -1467,7 +1558,7 @@ HELP_PAGES["git"] = _wrap(
     "installed</b>, explains the table and <b>Keep mine</b>). A value you corrected by hand is shown beside the "
     "package's and is kept when you tick <b>Keep mine</b>, and a field you added yourself stays unless you take "
     "its tick off.</p>"
-    "<p>A replace is committed like an import: the result proposes <i>Replace LM324N in "
+    "<p>A replace is committed like an import: the result proposes <i>Replace LM358N in "
     "Atomic_Amplifier_Operational</i>, and if you close the window first, <b>Commit Changes (n)</b> counts it. "
     "The earlier version stays in <b>Git &rarr; History...</b> and in the backup folder.</p>"
 )
@@ -1506,6 +1597,16 @@ HELP_PAGES["migrating"] = _wrap(
     "confidence is marked <b>" + SUGGESTED_MARK + "</b> and does not block the run. The "
     "<b>Library</b> list also offers the other libraries that hold similar parts, and the "
     "reason for the suggestion is shown under the field.</p>"
+    + _figure("migration.pic", "The migration window with one problem in the failure strip, its controls numbered", 1000, [
+        ("NE555P: no Description", "The failure strip: one line for each problem that blocks the run. Click a line to "
+         "jump to the part and the field."),
+        ("Atomic_Amplifier_Operational", "A group of the part list: the library its parts would move into. Each part "
+         "shows a pass mark or its number of problems, and where its library came from."),
+        ("Library", "The library the selected part moves into, with the app's suggestion and its reason under the "
+         "field. Pick another or type a name to change it."),
+        ("Description", "A required field. While it is empty the strip names it; type the text and the line goes "
+         "away."),
+    ]) +
     "<p>Selecting a part shows its detail pane: the <b>Library</b> field with the app's "
     "suggestion, the <b>Symbol name</b> taken from the MPN, and the MPN, Manufacturer, "
     "Datasheet and Description fields, the same as importing a part. The footprint row "
