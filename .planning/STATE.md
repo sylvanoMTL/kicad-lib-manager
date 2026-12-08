@@ -6,16 +6,16 @@ current_phase: 22
 current_phase_name: Correcting Parts and Git
 current_plan: 26
 status: executing
-stopped_at: Completed 22-26-PLAN.md
-last_updated: "2026-12-08T07:08:18.531Z"
+stopped_at: 22-23 Task 1 done (gate green, installer built); Task 2 owner check open
+last_updated: "2026-12-08T07:41:13.447Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 22 execution started
-state_head: 6f123b7aa35bee5ba18bd70be8cf0ce75076bad7
+state_head: 44dc29bfc039c3b6657f1bb9435d3804f3b083aa
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 166
-  completed_plans: 164
+  completed_plans: 165
   percent: 78
 ---
 
@@ -471,9 +471,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T07:08:16.162Z
-Stopped at: Completed 22-26-PLAN.md
-Resume file: None
+Last session: 2026-12-08T07:41:11.461Z
+Stopped at: 22-23 Task 1 done (gate green, installer built); Task 2 owner check open
+Resume file: dist/OWNER-CHECK.md
 
 ## Operator Next Steps
 
