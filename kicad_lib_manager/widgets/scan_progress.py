@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
 )
 
+from .mnemonics import literal
 from .theme import SP_MD, SP_SM
 
 _MIN_WIDTH = 420
@@ -67,10 +68,10 @@ class ScanProgressDialog(QDialog):
             "Its libraries are still listed, and Rescan checks them again."
         )
         if source in self._requested:
-            self.skip_button.setText(f"Skipping {source}...")
+            self.skip_button.setText(f"Skipping {literal(source)}...")
             self.skip_button.setEnabled(False)
             return
-        self.skip_button.setText(f"Skip {source}")
+        self.skip_button.setText(f"Skip {literal(source)}")
         self.skip_button.setEnabled(True)
 
     def finish(self):
@@ -95,6 +96,6 @@ class ScanProgressDialog(QDialog):
         if source is None:
             return
         self._requested.add(source)
-        self.skip_button.setText(f"Skipping {source}...")
+        self.skip_button.setText(f"Skipping {literal(source)}...")
         self.skip_button.setEnabled(False)
         self.skip_requested.emit(source)

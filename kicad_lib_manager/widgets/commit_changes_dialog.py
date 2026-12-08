@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QKeyEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
@@ -76,11 +76,13 @@ _SUFFIX_ROLE = Qt.ItemDataRole.UserRole + 3  # the muted words at the end of a f
 _NAMES_IN_OUTCOME = 3
 _WINDOW_SIZE = (900, 640)
 _MINIMUM_SIZE = (760, 520)
-_SPLIT_SIZES = (520, 380)
+_SPLIT_SIZES = (560, 340)  # the right pane opens at its minimum, so the left one has room for all three columns
 _LEFT_MINIMUM = 380
 _RIGHT_MINIMUM = 340
-_LIBRARY_COLUMN = 200
+_LIBRARY_COLUMN = 200  # the Library column's width when there is room; it gives way first (see _ChangesTree)
+_LIBRARY_FLOOR = 56
 _STATUS_COLUMN = 120
+_PART_MINIMUM = 190  # px: the indent and tick box in front of a part name (about 55) and 20 characters of it (about 6.5 px each)
 _COMMIT_MINIMUM_WIDTH = 112
 _OTHER = "other files"  # the data of the Other files group row (a part row holds its PartKey)
 _LOCKED_STATES = ("committing", "unavailable", "refused")  # the panel states in which the ticks cannot change
@@ -190,7 +192,29 @@ class _SpanDelegate(QStyledItemDelegate):
 
 
 class _ChangesTree(QTreeWidget):
-    """The part tree. Enter activates the current row and stops there, so it never reaches the default button."""
+    """The part tree. Enter activates the current row and stops there, so it never reaches the default button.
+
+    The Part column keeps `_PART_MINIMUM` px (its indent, a tick box and a part number of 20 characters), so the part
+    names stay readable at the window's minimum size: the Library column gives way first (down to `_LIBRARY_FLOOR`;
+    its text is elided in the middle and the whole name is its tooltip), and the Status column keeps its own width.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.viewport().installEventFilter(self)  # a change of the viewport's width (also a scroll bar appearing) refits
+
+    def eventFilter(self, watched, event):
+        if watched is self.viewport() and event.type() == QEvent.Type.Resize:
+            self.fit_columns()
+        return super().eventFilter(watched, event)
+
+    def fit_columns(self) -> None:
+        """Part takes what the Library and Status columns leave; Library is `_LIBRARY_COLUMN` wide when there is room."""
+        header = self.header()
+        room = self.viewport().width() - header.sectionSize(2) - _PART_MINIMUM
+        library = max(_LIBRARY_FLOOR, min(_LIBRARY_COLUMN, room))
+        if header.sectionSize(1) != library:
+            header.resizeSection(1, library)
 
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

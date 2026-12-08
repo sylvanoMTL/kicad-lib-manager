@@ -291,7 +291,7 @@ class AtomicCheckDialog(QDialog):
 
     def _refresh_count(self):
         count = len(self.checked_specs())
-        self._preview_btn.setText(f"Preview & apply {_plural(count, 'fix', 'fixes')}")
+        self._preview_btn.setText(f"Preview && apply {_plural(count, 'fix', 'fixes')}")  # && draws one & (a single one marks a key)
         self._preview_btn.setEnabled(count > 0)
 
     # ── Page 1: preview and apply ───────────────────────────────────────────

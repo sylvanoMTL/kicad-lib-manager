@@ -43,3 +43,16 @@ FIELD_FRAME_QSS = "\n".join([
     "QFrame#fieldFrame { border: 2px solid transparent; border-radius: 2px; }",
     f'QFrame#fieldFrame[blocked="true"] {{ border: 2px solid {AMBER}; }}',
 ])
+
+
+def fit_button_heights(floor: int, *buttons) -> int:
+    """Give every button the same minimum height: `floor`, or what the tallest of them needs when that is more.
+
+    A button with one of the stylesheets above has 8 px of padding and, with the Windows 11 style or a scaled screen,
+    needs more than the 28 px floor of a control. A window whose height adds up minimum heights would draw the button
+    at the floor and cut the bottom of its text. Call it after the stylesheet is set. Returns the height used.
+    """
+    height = max([floor, *(button.sizeHint().height() for button in buttons)])
+    for button in buttons:
+        button.setMinimumHeight(height)
+    return height

@@ -374,6 +374,7 @@ class RemoteDialog(QDialog):
         self._close_button = QPushButton(CLOSE_TEXT)
         self._close_button.setAutoDefault(True)
         self._close_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
+        theme.fit_button_heights(_FIELD_MIN_HEIGHT, self._save_button, self._close_button)  # the padded accent button needs more
         self._close_button.setToolTip(CLOSE_TIP)
         self._close_button.setStatusTip(CLOSE_TIP)
         self._close_button.clicked.connect(self.reject)

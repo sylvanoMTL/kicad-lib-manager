@@ -181,6 +181,17 @@ def test_keep_part_is_the_default_button_and_has_the_first_focus(show):
     assert [b.text() for b in dialog.findChildren(QPushButton)] == ["Delete Part", "Keep Part"]
 
 
+def test_the_buttons_are_never_squeezed_below_what_their_text_needs(show):
+    # The red button has 8 px of padding; at 28 px a window that adds up minimum heights cut the bottom of its label
+    dialog = show(synthetic_plan())
+    delete, keep = dialog.delete_button(), dialog.keep_button()
+
+    assert delete.height() >= delete.sizeHint().height()
+    assert keep.height() >= keep.sizeHint().height()
+    assert delete.height() == keep.height() >= 28
+    assert dialog.height() >= dialog.layout().minimumSize().height()
+
+
 def test_enter_esc_and_the_close_box_answer_keep_part(qtbot, show):
     for press in (
         lambda d: qtbot.keyClick(d, Qt.Key.Key_Return),

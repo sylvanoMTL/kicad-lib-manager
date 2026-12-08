@@ -159,12 +159,12 @@ def test_deselect_all_and_select_all_move_every_fix_row(setup):
     dialog = setup.make()
     total = len(dialog.checked_specs())
     assert total > 5
-    assert dialog._preview_btn.text() == f"Preview & apply {total} fixes"
+    assert dialog._preview_btn.text() == f"Preview && apply {total} fixes"  # changed in 22-25: && draws one &
 
     dialog._deselect_all_btn.click()
 
     assert dialog.checked_specs() == []
-    assert dialog._preview_btn.text() == "Preview & apply 0 fixes"
+    assert dialog._preview_btn.text() == "Preview && apply 0 fixes"
     assert not dialog._preview_btn.isEnabled()
 
     dialog._select_all_btn.click()
@@ -188,7 +188,7 @@ def test_a_typed_datasheet_is_checked_like_the_scan_and_becomes_one_fix_row(setu
 
     assert _result_rows(item) == [('Datasheet → "https://example.com/ds.pdf"', "", True)]
     assert len(dialog.checked_specs()) == before + 1
-    assert dialog._preview_btn.text() == f"Preview & apply {before + 1} fixes"
+    assert dialog._preview_btn.text() == f"Preview && apply {before + 1} fixes"
 
     _type(dialog, item, "https://example.com/other.pdf")
 

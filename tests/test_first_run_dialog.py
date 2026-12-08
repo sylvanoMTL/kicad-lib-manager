@@ -128,6 +128,21 @@ def test_window_shape(made):
     assert dialog._notice_strip is None
 
 
+def test_no_empty_band_between_the_heading_and_its_sentence(qtbot, made):
+    make, _ = made
+    dialog = make()
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.resize(560, dialog.height() + 120)  # a window taller than its content: the spare height goes below the choices
+
+    heading, body = dialog._heading, dialog._body
+    assert heading.height() <= heading.fontMetrics().height() * 2  # the height of its own line, not of the sentence
+    gap = body.geometry().top() - heading.geometry().bottom()
+    assert 0 <= gap <= 2 * frd.theme.SP_SM
+    last_choice = dialog._row3.geometry().bottom()
+    assert dialog._quit_btn.mapTo(dialog, dialog._quit_btn.rect().topLeft()).y() - last_choice > 100  # the spare height
+
+
 def test_row1_without_kicad_folder(made, qtbot):
     make, _ = made
     for none in (None, "   "):

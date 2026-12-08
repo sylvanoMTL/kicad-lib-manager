@@ -272,6 +272,7 @@ class GitIdentityDialog(QDialog):
         self._close_button.setAutoDefault(True)
         self._close_button.setDefault(True)  # the answer of Esc and the close box
         self._close_button.setMinimumHeight(_FIELD_MIN_HEIGHT)
+        theme.fit_button_heights(_FIELD_MIN_HEIGHT, self._save_button, self._close_button)  # the padded accent button needs more
         self._close_button.clicked.connect(self.reject)
         bar.addWidget(self._close_button)
         outer.addLayout(bar)

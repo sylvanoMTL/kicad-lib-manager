@@ -84,11 +84,15 @@ class FirstRunDialog(QDialog):
         font.setPointSize(theme.HEADING_PT)
         font.setBold(True)
         self._heading.setFont(font)
+        # heading and sentence take the height of their text and no more: spare height goes below the choices, never
+        # between the heading and its sentence (changed in 22-25)
+        self._heading.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         outer.addWidget(self._heading)
 
         self._body = QLabel(_BODY)
         self._body.setWordWrap(True)
         self._body.setStyleSheet(f"color: {theme.MUTED};")
+        self._body.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         outer.addWidget(self._body)
         outer.addSpacing(theme.SP_LG - theme.SP_SM)  # 24 px between the heading block and what follows
 
@@ -143,6 +147,7 @@ class FirstRunDialog(QDialog):
         )
         self._row3_btn.clicked.connect(self._on_new)
 
+        outer.addStretch(1)  # a window taller than its content keeps the spare height here, below the choices
         box = QDialogButtonBox()
         self._quit_btn = box.addButton("Quit", QDialogButtonBox.ButtonRole.RejectRole)
         self._quit_btn.setMinimumHeight(_MIN_CONTROL_HEIGHT)

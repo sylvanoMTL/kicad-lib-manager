@@ -226,6 +226,7 @@ class NewCollectionDialog(QDialog):
         self._create_btn.setStyleSheet(theme.PRIMARY_BUTTON_QSS)
         self._create_btn.setMinimumWidth(112)
         self._create_btn.setMinimumHeight(_MIN_CONTROL_HEIGHT)
+        theme.fit_button_heights(_MIN_CONTROL_HEIGHT, self._back_btn, self._create_btn)  # the padded accent button needs more
         self._create_btn.clicked.connect(self._on_create)
         for button in (self._back_btn, self._create_btn):
             button.setAutoDefault(False)

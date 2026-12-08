@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QKeySequence
 
 from kicad_lib_manager.importer.migration.inventory import Inventory
 from kicad_lib_manager.importer.migration.gate import GateOutcome
@@ -325,6 +326,27 @@ def test_clash_row_resolution_reaches_plan(qtbot, make_dialog, tmp_path):
 
     strip_target = dialog._targets.get("conflict:footprint:FP1")
     assert strip_target is row.overwrite_button
+
+
+def test_derive_box_draws_an_ampersand_of_the_parent_name(qtbot, make_dialog, tmp_path):
+    part_a = _part(KEY_A, "Lib", "Atomic_Connector", "P&1")
+    part_b = _part(KEY_B, "Lib", "Atomic_Connector", "P2")
+    family = FamilyRow(parent=KEY_A, member=KEY_B, derive=True)
+
+    def fake_build_plan(inventory, choices, ctx):
+        return _plan_for(inventory, (part_a, part_b), families=(family,))
+
+    core = core_with(
+        tmp_path, build_plan=fake_build_plan, check_plan=lambda plan, inventory, kicad_fp_dir: GateOutcome((), {})
+    )
+    dialog = make_dialog(core)
+    qtbot.waitUntil(lambda: dialog._current_key == KEY_A, timeout=30000)
+    dialog._select_part(KEY_B)
+    qtbot.waitUntil(lambda: dialog._current_key == KEY_B, timeout=30000)
+
+    # one & marks a shortcut key and is not drawn; && is drawn as one &
+    assert dialog._derive_check.text() == DERIVE_TEXT.format(parent="P&&1")
+    assert QKeySequence.mnemonic(dialog._derive_check.text()).isEmpty()  # no key is marked: the & is drawn
 
 
 def test_derive_box(qtbot, make_dialog, tmp_path):

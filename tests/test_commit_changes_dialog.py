@@ -171,6 +171,27 @@ def test_the_window_has_the_contract_frame(qtbot, make_dialog, tmp_path):
     assert dialog._panel._title.text() == "Commit Changes"
 
 
+def test_the_part_names_stay_readable_at_the_minimum_size_and_the_opening_size_is_as_before(qtbot, make_dialog, tmp_path):
+    dialog = make_dialog(Script([two_parts(tmp_path)]))
+    wait_ready(qtbot, dialog)
+    tree = dialog._tree
+    header = tree.header()
+    qtbot.waitUntil(lambda: header.sectionSize(1) == 200, timeout=5000)  # the opening size: the columns as before
+    assert header.sectionSize(2) == 120
+
+    dialog.resize(*dialog.minimumSize().toTuple())
+    qtbot.waitUntil(lambda: dialog.width() == dialog.minimumWidth(), timeout=5000)
+    qtbot.waitUntil(lambda: header.sectionSize(1) < 200, timeout=5000)
+
+    assert header.sectionSize(0) >= 190  # room for a tick box and a part number of 20 characters
+    assert header.sectionSize(1) >= 56 and header.sectionSize(2) == 120  # the Library column gave way, Status did not
+    assert header.sectionSize(0) + header.sectionSize(1) + header.sectionSize(2) <= tree.viewport().width()
+    assert tree.topLevelItem(0).toolTip(1) != ""  # the whole library name stays the tooltip of the elided cell
+
+    dialog.resize(900, 640)
+    qtbot.waitUntil(lambda: header.sectionSize(1) == 200, timeout=5000)  # and it comes back
+
+
 def test_the_window_opens_at_once_and_says_it_is_checking(qtbot, make_dialog, tmp_path):
     gate = threading.Event()
     script = Script([two_parts(tmp_path)])

@@ -320,7 +320,7 @@ Top to bottom, margins 16, spacing 8:
 
 1. **Header row:** Heading `Commit Changes` (10pt bold), then the **branch line** (see Nits) in Body, then the `Help` tool button at the right end (`F1`; opens the User Guide on the Git page without changing the saved place, as the import window's Help does).
 2. **Strip** (the panel's own `_strip`, hidden unless a state needs it): `Checking Custom and the parent repo...` while probing (muted); `⚠ Commit unavailable: {reason}` / `⚠ Commit refused: {reason}` (amber tint); the `Switch to main` offer with its button; `⚠ Nothing to commit: Custom already holds these files` only when every ticked file already equals the last commit. All reused word for word.
-3. **Body: a horizontal splitter**, left 520 / right 380 (left minimum 380, right minimum 340, children not collapsible).
+3. **Body: a horizontal splitter**, left 560 / right 340 (left minimum 380, right minimum 340, children not collapsible) (changed in 22-25: was 520 / 380; the right pane opens at its minimum so the left one holds all three columns). The Part column keeps 190 px (the indent, a tick box and a part number of 20 characters); at the window's minimum size the Library column gives way first, down to 56 px, elided in the middle with its whole name as tooltip, and Status keeps 120 px (changed in 22-25).
 
 ### Left column: the part tree
 
@@ -751,7 +751,7 @@ Refusals shown as the item's disabled tips (rules 4 to 7) or, when the question 
 After `Delete Part` the question closes, the status bar says `Deleting {part}...` with a busy cursor, the actions are locked as for a scan-like write, and the job runs off the GUI thread: backup first, then the deletes, then a quiet rescan of `Custom` that keeps the ticks. The result opens in a **window-modal Result window** titled `Part Deleted - KiCad Library Manager`, the Import Result view's layout (`ImportResultView`) with:
 
 - **Banner** (the view's success line, with Help at the right end): `Deleted {part} from {library}`, and the warnings summary (`No warnings.` / the count).
-- **Left column:** `Warnings` (when any); `Files deleted (n)` (`Show` rule, Mono, each with `Deleted`); `Files kept (n)` (each: `{path}: also used by {part}`), hidden when none; the status rows: `Library list: {library} was deleted because this was its last part. Press Generate Tables to remove it from the library lists of your KiCad project.` (only then; otherwise `Library list: {library} now holds {n} parts.` as `1 part`), and the **Backup folder** row (always shown).
+- **Left column:** `Warnings` (when any); `Files deleted (n)` (`Show` rule, Mono, each with `Deleted`; the library file of a last part stands once, as the deleted part's file, and counts once: changed in 22-25); `Files kept (n)` (each: `{path}: also used by {part}`), hidden when none; the status rows: `Library list: {library} was deleted because this was its last part. Press Generate Tables to remove it from the library lists of your KiCad project.` (only then; otherwise `Library list: {library} now holds {n} parts.` as `1 part`), and the **Backup folder** row (always shown).
 - **Right column:** the import's Commit step unchanged, with the proposed message
 
 ```

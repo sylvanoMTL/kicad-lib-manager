@@ -129,8 +129,9 @@ class DeletePartDialog(QDialog):
         self._delete.setDefault(False)
         self._keep.setAutoDefault(True)
         self._keep.setDefault(True)
-        for button in (self._delete, self._keep):
-            button.setMinimumHeight(ROW_PX)
+        # The red button's style sheet pads it by 8 px, so with the Windows 11 style or a scaled screen it needs more than
+        # ROW_PX; the window adds up minimum heights, so both buttons are given what the red one needs (or text is cut)
+        theme.fit_button_heights(ROW_PX, self._delete, self._keep)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
         outer.addWidget(self._buttons)

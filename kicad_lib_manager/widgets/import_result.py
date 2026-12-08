@@ -571,7 +571,7 @@ class ImportResultView(QWidget):
         self._files_list.setAccessibleName("Files deleted")
         self._fill_rows(
             self._files_list, self._files_toggle, self._files_heading, "Files deleted",
-            [(self._deleted_text(row, plan.part, repo_root), row.path) for row in plan.rows],
+            self._deleted_rows(plan, repo_root),
         )
         kept = [(self._kept_text(item, repo_root), item.path) for item in plan.kept]
         self._kept_box.setVisible(bool(kept))
@@ -598,6 +598,19 @@ class ImportResultView(QWidget):
             return Path(path).relative_to(repo_root).as_posix()
         except ValueError:
             return Path(path).as_posix()
+
+    @classmethod
+    def _deleted_rows(cls, plan, repo_root: Path) -> list[tuple[str, Path]]:
+        """The Files deleted rows (text, path): one per file. The last part of a library lists the library file as the
+        Symbol row and again as the Library file row of the question; here it stands once, as the deleted part's file."""
+        seen: set[Path] = set()
+        rows = []
+        for row in plan.rows:
+            if row.path in seen:
+                continue
+            seen.add(row.path)
+            rows.append((cls._deleted_text(row, plan.part, repo_root), row.path))
+        return rows
 
     @classmethod
     def _deleted_text(cls, row, part: str, repo_root: Path) -> str:

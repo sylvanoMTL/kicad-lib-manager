@@ -206,8 +206,11 @@ def test_the_library_row_of_a_last_part_says_the_library_is_gone_and_to_press_ge
         "Press Generate Tables to remove it from the library lists of your KiCad project."
     )
     assert theme.AMBER in view._status_labels["library_list"].styleSheet()
-    assert files_rows(view)[-1] == f"Custom/Symbols/{LIB}.kicad_sym: Deleted"  # the library file itself, once more
-    assert view._files_heading.text() == "Files deleted (4)"
+    # changed in 22-25: the library file is listed once, as the deleted part's file, and counted once
+    rows = files_rows(view)
+    assert rows[0] == f"Custom/Symbols/{LIB}.kicad_sym: Deleted LM324N"
+    assert [row for row in rows if f"Symbols/{LIB}.kicad_sym" in row] == [rows[0]]
+    assert view._files_heading.text() == f"Files deleted ({len(rows)})" and len(rows) == 3
 
 
 def test_the_backup_row_is_always_shown_and_opens_only_a_folder_that_was_made(open_window, tmp_path):

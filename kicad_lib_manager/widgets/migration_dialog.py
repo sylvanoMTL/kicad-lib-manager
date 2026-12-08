@@ -68,6 +68,7 @@ from .git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_
 from .conflict_row import ConflictRow
 from .content_view import ContentViewDialog
 from .import_dialog import ADD_MODEL_TEXT, OFFICIAL_FOOTPRINT_TEXT, TaskWorker, fit_window, official_candidates
+from .mnemonics import literal
 from .preview_tree import PreviewTree
 from .project_picker import pick_project_file
 from .theme import (
@@ -914,7 +915,7 @@ class MigrationDialog(QDialog):
             return
         parent_part = self._part_by_key(family.parent)
         parent_name = parent_part.new_name if parent_part is not None else family.parent[1]
-        self._derive_check.setText(DERIVE_TEXT.format(parent=parent_name))
+        self._derive_check.setText(DERIVE_TEXT.format(parent=literal(parent_name)))
         self._derive_check.setVisible(True)
         self._derive_check.blockSignals(True)
         self._derive_check.setChecked(choice.derive)
