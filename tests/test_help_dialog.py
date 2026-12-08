@@ -971,7 +971,7 @@ def test_help_outline_numbers_follow_the_menu_order():
     assert numbers["importing#conflicts"] == "4.4.7"
     assert [entry.text for entry in outline if entry.parent == "filter"] == ["5.1 How it works", "5.2 Per-source scoping"]
     assert sum(1 for entry in outline if entry.anchor is not None) == (
-        27 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
+        28 + len(CATALOG_SECTIONS) + len(help_dialog.page_sections("library_folder"))
         + len(help_dialog.page_sections("installing")) + len(help_dialog.page_sections("git"))
     )
     first = outline[0]
@@ -1709,7 +1709,7 @@ PINNED_SECTIONS = [
     ("library_folder", "kicad-path-variables-after-a-switch"), ("library_folder", "for-development-and-testing"),
     ("kicad_detection", "why-it-matters"), ("kicad_detection", "auto-detection"),
     ("kicad_detection", "manual-selection"),
-    ("library_tree", "columns"), ("library_tree", "atomic-parts"),
+    ("library_tree", "columns"), ("library_tree", "atomic-parts"), ("library_tree", "deleting-a-part"),
     ("selecting", "right-click-menu"),
     ("generating", "project-library-lists"), ("generating", "what-happens"),
     ("generating", "pin-atomic-libraries-in-kicad"),
@@ -1721,7 +1721,7 @@ PINNED_SECTIONS = [
     ("catalog", "licences"), ("catalog", "updating"), ("catalog", "removing"),
     ("catalog", "if-a-library-shows-a-problem"), ("catalog", "update-checks"), ("catalog", "path-variables"),
     ("git", "the-git-menu"), ("git", "committing-your-changes"), ("git", "remote-push-and-pull"), ("git", "history"),
-    ("git", "git-name-and-email"),
+    ("git", "git-name-and-email"), ("git", "correcting-a-part"),
     ("migrating", "before-you-start"), ("migrating", "the-preview"), ("migrating", "run-and-result"),
     ("migrating", "afterwards"),
     ("restoring", "restore-process"),
@@ -1738,7 +1738,7 @@ def test_section_keys_are_unchanged_by_the_menu_regroup():
     outline = help_dialog.help_outline()
     assert PINNED_SECTIONS == [(entry.page, entry.anchor) for entry in outline if entry.anchor]
     assert PINNED_KEYS == [entry.key for entry in outline if not entry.anchor]
-    assert len(PINNED_SECTIONS) == 55 and len(PINNED_KEYS) == 21
+    assert len(PINNED_SECTIONS) == 57 and len(PINNED_KEYS) == 21
 
 
 def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
@@ -1746,7 +1746,7 @@ def test_the_git_page_names_the_menu_and_the_window_in_plain_words():
     assert help_dialog.page_sections("git") == [
         ("the-git-menu", "The Git menu"), ("committing-your-changes", "Committing your changes"),
         ("remote-push-and-pull", "Remote, push and pull"), ("history", "History"),
-        ("git-name-and-email", "Git name and email"),
+        ("git-name-and-email", "Git name and email"), ("correcting-a-part", "Correcting a part"),
     ]
     for text in ("Git → Commit Changes...", "Ctrl+Shift+C", "Other files", "Nothing to commit", "Commit"):
         assert text in page, text
@@ -2037,3 +2037,34 @@ def test_the_git_page_explains_pull_the_combine_the_same_file_refusal_the_undo_a
     assert table.index("Push") < table.index("Pull") < table.index("Remote...")
     assert "Pull (1 commit)" in table and "Pull waits like Commit Changes..." in table
     assert "while the Commit Changes window is open" in table
+
+
+def test_the_library_tree_page_explains_deleting_a_part_before_the_user_tries_it():
+    """Plan 22-19: what the question lists, why Keep Part is the safe answer, the missing symbol, the emptied library."""
+    sections = help_dialog.page_sections("library_tree")
+    assert sections[-1] == ("deleting-a-part", "Deleting a part")  # the last section of the page, after the atomic parts
+    text = _section_text("library_tree", "Deleting a part")
+    for phrase in (
+        "right-click it in the Symbols list and choose Delete Part...", "Libraries → Delete Part...", "Only parts of Custom",
+        "never needs Git", "What will be deleted", "Files that stay", "no other part uses them",
+        "Keep Part is the safe answer", "Enter, Esc and the close box all choose it", "Only a click on Delete Part deletes",
+        "copied to a backup folder first", "every file is put back",
+        "will show a missing symbol", "Symbol Editor", "stays visible in KiCad until it is deleted there too",
+        "the library file is deleted too", "Generate Tables then removes the library's row", "no other row is touched",
+        "Part Deleted", "Remove LM324N from Atomic_Amplifier_Operational", "Nothing is committed until you click Commit",
+        "Commit Changes (n)", "Git → Commit Changes...", "Removed", "the backup is then the only copy",
+    ):
+        assert phrase in text, phrase
+    for word in ("HEAD", "staged", "upstream", "origin", "merge"):
+        assert word not in text, word
+
+
+def test_the_git_page_ends_with_the_first_half_of_correcting_a_part():
+    """Plan 22-19: the delete half (plan 22-21 adds the replace half); the pinned h3 pairs only grew."""
+    assert help_dialog.page_sections("git")[-1] == ("correcting-a-part", "Correcting a part")
+    text = _section_text("git", "Correcting a part")
+    for phrase in (
+        "without a terminal", "Delete Part...", "Keep Part is the safe answer", "never committed", "Part Deleted",
+        "Commit Changes (n)", "Git → Commit Changes... lists it as Removed", "Git → History...", "Git → Push",
+    ):
+        assert phrase in text, phrase

@@ -30,7 +30,7 @@ from .import_result import ImportResultView
 
 WINDOW_TITLE = "Part Deleted - KiCad Library Manager"
 HELP_TEXT = "Help"
-HELP_TOPIC = "library_tree"  # the User Guide's key for the Library Tree page (Deleting a part)
+HELP_TOPIC = "library_tree#deleting-a-part"  # the User Guide's key of the section Deleting a part (Library Tree page)
 _HELP_TIP = "Open the User Guide on Deleting a part (F1). This window stays open."
 _WINDOW_SIZE = QSize(940, 480)
 _MIN_SIZE = QSize(720, 360)

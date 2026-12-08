@@ -19,6 +19,7 @@ from kicad_lib_manager.importer.delete_part import DeleteResult, DeleteRow
 from kicad_lib_manager.importer.plan import KeptFile
 from kicad_lib_manager.models import Issue, Severity
 from kicad_lib_manager.widgets import theme
+from kicad_lib_manager.widgets.help_dialog import help_outline
 from kicad_lib_manager.widgets.part_deleted_dialog import HELP_TOPIC, DeleteCore, PartDeletedDialog
 
 NOT_COMMITTED = (
@@ -127,6 +128,7 @@ def test_help_sits_on_the_banner_row_opens_the_guide_on_the_page_and_f1_does_the
     asked = []
     window = open_window(synthetic_result(synthetic_plan()), show_guide=asked.append)
     view = window.result_view()
+    assert HELP_TOPIC == "library_tree#deleting-a-part" and HELP_TOPIC in {entry.key for entry in help_outline()}
     assert view.help_button.isVisibleTo(window)
     assert view.help_button.defaultAction().text() == "Help"
     assert view.help_button.defaultAction().shortcut().toString() == "F1"
