@@ -756,7 +756,10 @@
         "Libraries with the same name",
         "Discard Download",
         "Add Library"
-      ]
+      ],
+      "margins": {
+        "bottom": 2
+      }
     },
     {
       "name": "tree-menu.pic",
