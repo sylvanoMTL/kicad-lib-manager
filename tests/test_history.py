@@ -92,7 +92,10 @@ def test_history_from_the_git_menu(qtbot, make_window):
     repos, _root, window = make_window()
     first = repos.git(repos.custom, "rev-parse", "HEAD").strip()
     assert window._act_history.isEnabled()
-    assert [path for path in menu_layout(window) if path.startswith("Git > ")][2] == "Git > History..."
+    git_items = [path for path in menu_layout(window) if path.startswith("Git > ")]
+    # Check Remote, Push, Pull and Remote... sit between Commit Changes... and History... since plans 22-14 to 22-17
+    assert git_items[git_items.index("Git > History...") - 1] == "Git > ---"
+    assert git_items[git_items.index("Git > History...") + 1] == "Git > Git Name and Email..."
 
     window._act_history.trigger()
     dialog = window._history_dialog
