@@ -9,6 +9,7 @@ Every answer has to be true: it never says nothing was changed when Custom moved
 
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -409,6 +410,17 @@ def test_with_windows_line_ends_a_save_is_kept_too(tmp_path, tmp_path_factory):
     assert {rel: data for rel, data in world.files_of_the_update().items() if rel != CHANGED} == {
         rel: data for rel, data in world.old_files.items() if rel != CHANGED
     }
+
+
+def test_a_save_that_is_only_the_beginning_of_the_new_version_is_the_users_too(forward, monkeypatch):
+    """The beginning of the new version counts as Git's own unfinished write only when Git was ended or could not write."""
+    world = forward
+    beginning = blob(world, world.tip, CHANGED)[:40]
+    monkeypatch.setattr(sys.modules[__name__], "SAVED", beginning)
+    world.filter(CHANGED, "save", fails=True)
+    outcome = world.pull()
+    assert (world.custom / CHANGED).read_bytes() == beginning
+    assert outcome.kind == gitsync.UPDATE_FAILED and outcome.files == (CHANGED,)
 
 
 def test_the_users_save_of_a_file_whose_folder_the_update_made_keeps_the_folder(forward):

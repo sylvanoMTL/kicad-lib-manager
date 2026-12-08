@@ -4363,21 +4363,23 @@ def test_git_state_changes_only_after_click(qtbot, tmp_path, monkeypatch):
     before_click: list[list] = []
     after_click: list[list] = []
     state = {"installed": False, "clicked": False}
-    real_run = subprocess.run
 
-    def run(args, *a, **kw):
-        argv = [str(part) for part in args] if isinstance(args, (list, tuple)) else [str(args)]
-        if "git" in Path(argv[0]).name.lower():
-            bucket = after_click if state["clicked"] else before_click if state["installed"] else before_install
-            bucket.append(argv)
-        return real_run(args, *a, **kw)
+    class Popen(subprocess.Popen):
+        """Every process the app starts, whichever way (a commit has its own runner since plan 22-28)."""
+
+        def __init__(self, args, *a, **kw):
+            argv = [str(part) for part in args] if isinstance(args, (list, tuple)) else [str(args)]
+            if "git" in Path(argv[0]).name.lower():
+                bucket = after_click if state["clicked"] else before_click if state["installed"] else before_install
+                bucket.append(argv)
+            super().__init__(args, *a, **kw)
 
     def apply_then_flag(plan, *, backup_root=None, progress=None):
         result = real_apply_plan(plan, backup_root=backup_root, progress=progress)
         state["installed"] = True  # git may only start after this point
         return result
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", Popen)
     core = replace(
         ImportCore(),
         detect_tools=lambda kicad_fp_dir: ToolContext(),
