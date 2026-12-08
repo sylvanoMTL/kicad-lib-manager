@@ -7,10 +7,10 @@ current_phase_name: Correcting Parts and Git
 current_plan: 23
 status: executing
 stopped_at: 22-23 Task 1 repeated on the final code (061a1dd); waiting at the owner check (Task 2)
-last_updated: "2026-12-08T21:05:40.911Z"
+last_updated: "2026-12-08T21:09:55.674Z"
 last_activity: 2026-12-08
 last_activity_desc: "Completed plan 22-30 (second review: a Pull after a cut-off goes on; Pull is never greyed out by an old answer)"
-state_head: 061a1ddfa58299ce3ee69e9a8dd070ef02330f96
+state_head: 4213466a142580a170291115f2ede994b8b3d982
 progress:
   total_phases: 9
   completed_phases: 7
@@ -469,6 +469,7 @@ v1.0 quick tasks are archived in `milestones/v1.0-quick/` and v2.0 quick tasks (
 | 261206-h3f | Accept MSVC 14.3 or newer in the Nuitka build (GitHub runner has MSVC 14.5) | 2026-12-06 | 1b5a83f | [261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-](./quick/261206-h3f-accept-msvc-14-3-or-newer-in-the-nuitka-/) |
 | 261206-if5 | Drop the app folder Nuitka puts on PATH in the compiled app; selftest folder check sees 8.3 names | 2026-12-06 | 466cb69 | [261206-if5-drop-the-app-folder-from-path-in-the-com](./quick/261206-if5-drop-the-app-folder-from-path-in-the-com/) |
 | 261207-nyo | The import window offers the newest Downloads zip that really holds a part (symbol and footprint, read from names only) | 2026-12-07 | 6085622, bf75d9a | [261207-nyo-offer-the-newest-part-package-in-downloa](./quick/261207-nyo-offer-the-newest-part-package-in-downloa/) |
+| 15 | Run one area of the test suite with pytest --area NAME (4213466) | 2026-12-08 | 4213466 | — |
 
 ### Roadmap Evolution
 
