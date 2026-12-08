@@ -19,7 +19,7 @@ from kicad_lib_manager.widgets.replace_box import (
 ROOT = Path("collection")
 PART = "LM324N"
 LIB = "Atomic_Amplifier_Operational"
-FOOTPRINT_DIR = ROOT / "Custom" / "Footprints" / "Atomic_Footprints.pretty"
+FOOTPRINT_DIR = Path("collection/Custom/Footprints/Atomic_Footprints.pretty")  # made-up paths: nothing here reads a disk
 
 
 def field(item, installed, new, *, key=None, kept=False):
