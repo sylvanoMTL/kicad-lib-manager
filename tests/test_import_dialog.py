@@ -2541,8 +2541,10 @@ def test_conflict_rows_order(qtbot, make_item_dialog, item_layout):
     layout = dialog._conflicts_layout
     assert [layout.itemAt(i).widget() for i in range(layout.count())] == [dialog._conflict_rows[k] for k in keys]
     prefix = "Choose Overwrite, Rename or Skip for "
+    # Phase 22, plan 22-21 (the owner's case): the installed part's own symbol is one sentence that leads to the tick; the
+    # footprint and the 3D model here are not the part's own files, so they still ask for a choice each
     assert list(strip_links(dialog)) == [
-        prefix + "symbol CSD85301Q2",
+        "CSD85301Q2 is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both.",
         prefix + "footprint DQK0006B",
         prefix + "3D model CSD85301Q2.stp",
     ]

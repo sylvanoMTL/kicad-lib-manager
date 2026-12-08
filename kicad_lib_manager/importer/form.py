@@ -85,6 +85,8 @@ NEW_LIBRARY_BADGE = "new - creates .kicad_sym"
 # -- the blocking reasons (D-09, PREV-07) ----------------------------------------------------------
 
 UPDATING_REASON = "Updating preview..."
+# The reason for a package with another MPN than the installed part (replace.MPN_DIFFERS_REASON is the same text; a test pins both)
+MPN_DIFFERS_REASON = "The MPN differs from the installed part"
 BUILD_FAILED_REASON = "Error: Preview could not be built - see the log"
 _KIND_LABELS = {"symbol": "symbol", "footprint": "footprint", "model": "3D model"}
 
@@ -122,6 +124,12 @@ class FormStatus:
     datasheet_text: str = ""
     description_text: str = ""
     manufacturer_text: str = ""
+    # Phase 22 (changed after plan 22-20): while the part is installed and Replace the installed part is not ticked, the
+    # window gives the conflict keys of this part's own symbol, footprint and 3D model here, with the part's name. They do not
+    # stand in the strip one by one: one sentence leads to the tick. Empty when the part is not installed, the tick is on, or
+    # the user chose Rename or Skip for the part's symbol (a second part is then made, and its items ask as before).
+    own_items: frozenset[str] = frozenset()
+    installed_part: str = ""
 
 
 def _blank_renames(status: FormStatus, plan: InstallPlan | None) -> list[Conflict]:
@@ -198,6 +206,23 @@ def _atomic_sentence(rule: str, text: str) -> str:
     if rule == "model_3d":
         return f"{label}: {_plain(text).rstrip('.')}. Use Add 3D model... or an official KiCad footprint"
     return f"{label}: {_plain(text)}"
+
+
+def installed_choice_text(part: str) -> str:
+    """The one reason that stands for this part's own conflicts while the replace tick is off (UI-SPEC section 7)."""
+    return (
+        f"{' '.join(part.split())} is already installed. Tick Replace the installed part to replace it, "
+        "or choose Rename below to keep both."
+    )
+
+
+def replace_reason(issue: Issue) -> Reason:
+    """The reason for a refusal of a replace: its words and the tick, where the box says what is wrong (UI-SPEC section 7)."""
+    if issue.code == "replace.mpn":
+        return Reason(MPN_DIFFERS_REASON, "replace")
+    if issue.code == "replace.base":
+        return Reason(issue.text, "replace")
+    return Reason(f"Error: {issue.text}", "replace")
 
 
 def atomic_reason(issue: Issue) -> Reason:
@@ -291,10 +316,16 @@ def blocking_reasons(status: FormStatus, plan: InstallPlan | None) -> list[Reaso
     if status.build_failed:
         reasons.append(Reason(BUILD_FAILED_REASON, "plan"))
     elif plan is not None:
+        # The installed part is the first thing to say: the tick, or Rename, is the way out (this part's own items below it
+        # no longer ask for a choice each)
+        if status.own_items and status.installed_part and any(c.key in status.own_items for c in plan.unresolved_conflicts):
+            reasons.append(Reason(installed_choice_text(status.installed_part), "replace"))
         for issue in plan.issues:
             if issue.severity is not Severity.ERROR or explained(issue):
                 continue
-            if issue.code.startswith(_ATOMIC_PREFIX):
+            if issue.code.startswith("replace."):
+                reasons.append(replace_reason(issue))
+            elif issue.code.startswith(_ATOMIC_PREFIX):
                 reasons.append(atomic_reason(issue))
             elif issue.code == "install.official_missing":
                 # A request, not a failure: it reads as the plain sentence and points at the picker
@@ -308,7 +339,7 @@ def blocking_reasons(status: FormStatus, plan: InstallPlan | None) -> list[Reaso
     if plan is not None:
         skipped = {c.key for c in renames}  # a Rename was chosen: it needs a name, not a choice
         for conflict in plan.unresolved_conflicts:
-            if conflict.key not in skipped:
+            if conflict.key not in skipped and conflict.key not in status.own_items:
                 reasons.append(Reason(
                     f"Choose Overwrite, Rename or Skip for {kind_label(conflict.kind)} {conflict.name}",
                     f"conflict:{conflict.key}",

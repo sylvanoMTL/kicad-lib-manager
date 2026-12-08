@@ -619,3 +619,81 @@ def test_build_options_generated_texts():
     assert edited.related_stems == ("Sensor_Motion", "Diode")
     # the empty text is not part of the blank-field "cleared" rule
     assert edited.cleared == frozenset()
+
+
+# -- plan 22-21: the installed part leads to the tick; the reasons of a refused replace point at the tick ---------------
+
+PART_KEY = f"symbol:{TEST_LIBRARY}:LM324N"
+OWN_KEYS = frozenset({PART_KEY, "model:LM324N.step"})
+CHOICE = (
+    "LM324N is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both."
+)
+
+
+def own_status(**changes) -> FormStatus:
+    return status(own_items=OWN_KEYS, installed_part="LM324N", **changes)
+
+
+def own_plan(*extra_conflicts, issues=()) -> InstallPlan:
+    conflicts = (
+        Conflict(PART_KEY, "symbol", "LM324N", "Lib.kicad_sym"),
+        Conflict("model:LM324N.step", "model", "LM324N.step", "3DModels"),
+        *extra_conflicts,
+    )
+    return fake_plan(issues=issues, conflicts=conflicts)
+
+
+def test_the_part_s_own_conflicts_stand_in_the_strip_as_one_sentence_that_leads_to_the_tick():
+    reasons = blocking_reasons(own_status(), own_plan())
+    assert pairs(reasons) == [(CHOICE, "replace")]
+    # without the part's own keys the strip is what it was: one choice for each
+    plain = blocking_reasons(status(), own_plan())
+    assert [t for t, _ in pairs(plain)] == [
+        "Choose Overwrite, Rename or Skip for symbol LM324N",
+        "Choose Overwrite, Rename or Skip for 3D model LM324N.step",
+    ]
+
+
+def test_another_parts_conflict_still_stands_in_the_strip_after_the_sentence():
+    other = Conflict("footprint:Lib:SOIC-14", "footprint", "SOIC-14", "Lib.pretty")
+    reasons = blocking_reasons(own_status(), own_plan(other))
+    assert pairs(reasons) == [
+        (CHOICE, "replace"),
+        ("Choose Overwrite, Rename or Skip for footprint SOIC-14", "conflict:footprint:Lib:SOIC-14"),
+    ]
+
+
+def test_the_sentence_leads_the_plan_errors_and_is_left_out_once_the_symbol_has_a_choice():
+    issues = (Issue(ERR, "install.no_symbol", "The package holds no symbol to install"),)
+    reasons = blocking_reasons(own_status(), own_plan(issues=issues))
+    assert [t for t, _ in pairs(reasons)] == [CHOICE, "Error: The package holds no symbol to install"]
+    # no sentence when none of the part's own keys is open (the window also gives no keys once the symbol has a choice)
+    resolved = fake_plan(conflicts=(Conflict(PART_KEY, "symbol", "LM324N", "Lib.kicad_sym", resolution=Resolution("skip")),))
+    assert blocking_reasons(own_status(), resolved) == []
+    assert blocking_reasons(status(), own_plan()) != []
+
+
+def test_the_installed_part_name_is_one_line_in_the_sentence():
+    assert form.installed_choice_text("A\nB  C") == (
+        "A B C is already installed. Tick Replace the installed part to replace it, or choose Rename below to keep both."
+    )
+
+
+def test_the_refusals_of_a_replace_become_reasons_with_the_tick_as_target():
+    base = "LM324N is the base of LM324N_B, so it cannot be replaced on its own. Delete those parts first, or keep it."
+    plan = fake_plan(issues=(
+        Issue(ERR, "replace.mpn", "The MPN is different, so this package is not the same part. Choose another part name or library, or cancel."),
+        Issue(ERR, "replace.base", base),
+        Issue(ERR, "replace.spelling", "The kept Manufacturer is spelled otherwise"),
+    ))
+    assert pairs(blocking_reasons(status(), plan)) == [
+        ("The MPN differs from the installed part", "replace"),
+        (base, "replace"),
+        ("Error: The kept Manufacturer is spelled otherwise", "replace"),
+    ]
+
+
+def test_the_mpn_reason_text_is_the_one_replace_module_names():
+    from kicad_lib_manager.importer.replace import MPN_DIFFERS_REASON
+
+    assert form.MPN_DIFFERS_REASON == MPN_DIFFERS_REASON == "The MPN differs from the installed part"

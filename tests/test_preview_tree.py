@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QKeySequence
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView
 
@@ -251,3 +251,79 @@ def test_item_clamped_when_tree_narrows(qtbot, tree):
     qtbot.waitUntil(lambda: tree.viewport().width() >= wide_viewport)
     assert tree.columnWidth(0) == clamped
     assert tree.columnWidth(1) > detail
+
+
+# -- plan 22-21: a Files row shows its file name whole; the folders give way ----------------------------------------------
+
+LONG_PATH = "Custom/Footprints/Atomic_Footprints.pretty/SOIC-14_LM324N.kicad_mod"
+
+
+def _drawn(tree, item, width=None):
+    """The text the Item cell of a row draws at the tree's present width (or at `width`)."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    option = QStyleOptionViewItem()
+    option.font = item.font(0)
+    option.rect = QRect(0, 0, width if width is not None else tree.columnWidth(0) - tree.indentation(), 20)
+    tree.itemDelegateForColumn(0).initStyleOption(option, tree.indexFromItem(item, 0))
+    return option.text
+
+
+def test_a_files_row_keeps_the_file_name_and_the_glyph_and_the_folders_give_way(qtbot, tree):
+    rows = tuple(
+        PreviewRow(text=f"{glyph} {LONG_PATH}", detail=word, glyph=glyph, tone=tone, kind="file")
+        for glyph, word, tone in (("+", "new", "success"), ("~", "modified", "default"), ("-", "removed", "warning"))
+    )
+    tree.render((PreviewSection("Files", rows),))
+    tree.resize(520, 260)
+    tree.show()
+    qtbot.waitExposed(tree)
+    for index, glyph in enumerate("+~-"):
+        item = _child(tree, 0, index)
+        fits = QFontMetrics(item.font(0)).horizontalAdvance(f"{glyph} SOIC-14_LM324N.kicad_mod") + 12
+        for width in (fits + 140, fits + 60, fits + 4):  # the name fits, the folders give way
+            drawn = _drawn(tree, item, width)
+            assert drawn.startswith(f"{glyph} ") and drawn.endswith("SOIC-14_LM324N.kicad_mod"), (width, drawn)
+        assert _drawn(tree, item, fits + 140) != f"{glyph} {LONG_PATH}"  # the path did not fit: the folders are cut
+        assert item.toolTip(0) == item.text(0)  # the whole path stays in the tooltip
+        assert item.text(0) == f"{glyph} {LONG_PATH}"  # and the row's own text is untouched (copy gives the whole path)
+    # a path that fits is drawn as it is, and so is one that fits only with the folders cut as far as `Cu...`
+    assert _drawn(tree, _child(tree, 0, 0), 2000) == f"+ {LONG_PATH}"
+
+
+def test_only_a_file_name_that_is_too_long_on_its_own_is_cut_itself(qtbot, tree):
+    name = "N" * 80 + ".kicad_mod"
+    tree.render((PreviewSection("Files", (_file(f"+ Custom/Footprints/X.pretty/{name}", "new", "+", "success"),)),))
+    tree.resize(520, 260)
+    tree.show()
+    qtbot.waitExposed(tree)
+    drawn = _drawn(tree, _child(tree, 0, 0), 200)
+    assert drawn.startswith("+ ") and "/" not in drawn and "…" in drawn and len(drawn) < len(name)
+
+
+def test_other_rows_are_drawn_as_the_tree_draws_them(qtbot, tree):
+    tree.render((
+        PreviewSection("Path rewrites", (PreviewRow(text="Footprint " + "F" * 90, detail="a → b", kind="rewrite"),)),
+        PreviewSection("Files", (_file("+ Custom/A.stp", "new", "+", "success"),)),
+    ))
+    tree.resize(520, 260)
+    tree.show()
+    qtbot.waitExposed(tree)
+    assert _drawn(tree, _child(tree, 0, 0), 120) == "Footprint " + "F" * 90  # Qt's own elision cuts it, the delegate does not
+    assert _drawn(tree, _child(tree, 1, 0), 400) == "+ Custom/A.stp"
+
+
+def test_the_item_column_follows_the_real_width_until_somebody_sets_it(qtbot, tree):
+    tree.render(_sections())
+    tree.resize(300, 260)
+    tree.show()
+    qtbot.waitExposed(tree)
+    narrow = tree.columnWidth(0)
+    tree.resize(900, 260)  # the window settled at its real size after the first show
+    qtbot.waitUntil(lambda: tree.viewport().width() > 600)
+    assert tree.columnWidth(0) > narrow and abs(tree.columnWidth(0) - round(tree.viewport().width() * ITEM_SHARE)) <= 1
+    tree.header().resizeSection(0, 222)  # a width set by hand (a drag does the same) is never reset
+    tree.resize(1000, 260)
+    qtbot.waitUntil(lambda: tree.viewport().width() > 700)
+    assert tree.columnWidth(0) == 222

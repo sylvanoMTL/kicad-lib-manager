@@ -40,6 +40,7 @@ SCANNED = (
     "widgets/delete_part_dialog.py",
     "widgets/part_deleted_dialog.py",
     "importer/replace.py",
+    "widgets/replace_box.py",
 )
 
 _MIN_WORDS = 3  # a path, a ref name or a code (`commit.refused`) is shorter and is never shown as a sentence

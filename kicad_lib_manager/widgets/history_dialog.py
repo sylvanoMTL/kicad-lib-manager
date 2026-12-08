@@ -34,6 +34,7 @@ from ..models import Issue, Severity
 from . import theme
 from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel, _heading
+from .path_text import elide_path
 
 WINDOW_TITLE = "History"
 WINDOW_CAPTION = "History - KiCad Library Manager"
@@ -106,22 +107,6 @@ def time_text(seconds: int) -> str:
 
 def short_id(sha: str) -> str:
     return sha[:SHORT_ID]
-
-
-def elide_path(metrics: QFontMetrics, path: str, width: int) -> str:
-    """path fitted into width pixels, the file name kept whole when there is room: `Custom/Sy.../Atomic_Amplifier.kicad_sym`.
-
-    The folders in front give way first (elided in the middle); only a file name that is too long for the row on its
-    own is elided itself, in the middle. The whole path is the tooltip.
-    """
-    if width <= 0 or metrics.horizontalAdvance(path) <= width:
-        return path
-    head, slash, name = path.rpartition("/")
-    if slash:
-        room = width - metrics.horizontalAdvance(name) - metrics.horizontalAdvance("/")
-        if room >= metrics.horizontalAdvance("Cu…"):
-            return metrics.elidedText(head, Qt.TextElideMode.ElideMiddle, room) + "/" + name
-    return metrics.elidedText(name or path, Qt.TextElideMode.ElideMiddle, width)
 
 
 @dataclass(frozen=True)

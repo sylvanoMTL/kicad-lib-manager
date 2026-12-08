@@ -1,9 +1,12 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QGuiApplication, QKeySequence
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeWidget, QTreeWidgetItem
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView, QHeaderView, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem,
+)
 
 from ..importer.preview import PreviewRow, PreviewSection
 from . import theme
+from .path_text import elide_path
 
 _TONE_COLORS = {
     "success": theme.SUCCESS,
@@ -13,8 +16,30 @@ _TONE_COLORS = {
 }
 _NEEDS_CHOICE = "Needs a choice"
 
-ITEM_SHARE = 0.55  # Item's share of the viewport, applied once when the tree is first shown at a real width
+ITEM_SHARE = 0.5 # Item's share of the viewport, applied while the tree is laid out until the column is set otherwise
 MIN_COLUMN_WIDTH = 120  # px, the narrowest either column may be (header minimum section size and clamp margin)
+
+
+class _FileNameDelegate(QStyledItemDelegate):
+    """Draws the Item cell of a Files row so that the file name is always whole (Phase 22, UI-SPEC section 7).
+
+    The row's text is `{glyph} {path}` (`- Custom/Footprints/Atomic_Footprints.pretty/SOIC-14.kicad_mod`). When it does
+    not fit the cell, the folders in the middle give way (`Custom/Foot.../SOIC-14.kicad_mod`) and only a file name that
+    is too long on its own is cut itself; the glyph stays in front. The whole text is the tooltip. Every other cell is
+    drawn as the tree draws it.
+    """
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
+        super().initStyleOption(option, index)
+        row = index.data(Qt.ItemDataRole.UserRole) if index.column() == 0 else None
+        if not isinstance(row, PreviewRow) or row.kind != "file":
+            return
+        glyph = f"{row.glyph} " if row.glyph and row.text.startswith(f"{row.glyph} ") else ""
+        metrics = QFontMetrics(option.font)
+        room = option.rect.width() - metrics.horizontalAdvance(glyph) - 12
+        option.text = glyph + elide_path(metrics, row.text[len(glyph):], room)
+        option.textElideMode = Qt.TextElideMode.ElideNone
+        option.features &= ~QStyleOptionViewItem.ViewItemFeature.WrapText
 
 
 class PreviewTree(QTreeWidget):
@@ -41,10 +66,12 @@ class PreviewTree(QTreeWidget):
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setItemDelegateForColumn(0, _FileNameDelegate(self))
         self.itemDoubleClicked.connect(self._on_double_clicked)
         header.sectionResized.connect(self._on_section_resized)
         self._sections: tuple[PreviewSection, ...] = ()
         self._item_width_set = False
+        self._applied_width = -1  # the width this class gave Item last: a different one was set by somebody else
 
     @property
     def sections(self) -> tuple[PreviewSection, ...]:
@@ -53,10 +80,18 @@ class PreviewTree(QTreeWidget):
     # -- column widths -----------------------------------------------------------------------------
 
     def _apply_initial_width(self) -> None:
-        # Set once, so a width the user dragged is never reset; render() never touches column widths
-        if self._item_width_set or not self.isVisible() or self.viewport().width() < 2 * MIN_COLUMN_WIDTH:
+        # The share is applied while the tree is laid out: the first size it is shown at can be a provisional one (the
+        # window settles after it), so the share follows the real width until anybody else sets the column (a drag of the
+        # divider, the clamp or a program), and from then on a width is never reset; render() never touches column widths
+        if not self.isVisible() or self.viewport().width() < 2 * MIN_COLUMN_WIDTH:
             return
-        self.setColumnWidth(0, round(self.viewport().width() * ITEM_SHARE))
+        if self._item_width_set and self.columnWidth(0) != self._applied_width:
+            return
+        width = round(self.viewport().width() * ITEM_SHARE)
+        if self._item_width_set and width == self._applied_width:
+            return
+        self.setColumnWidth(0, width)
+        self._applied_width = self.columnWidth(0)
         self._item_width_set = True
 
     def _clamp_item_width(self) -> None:

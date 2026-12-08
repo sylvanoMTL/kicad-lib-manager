@@ -137,6 +137,31 @@ def link_text(file: str) -> str:
     return f"{sanitize_line(file)} is reached through a link, so it cannot be replaced from here. Nothing was changed."
 
 
+_KIND_WORDS = {"footprint": "footprint", "model": "3D model"}
+_USER_NAMES = 3  # parts named in a line before `and {k} more`
+
+
+def kept_lines(item: KeptFile, shown: str) -> tuple[str, str]:
+    """The two lines of one file that stays (UI-SPEC section 7, block 3): why it stays, then the file written beside it.
+
+    shown is the file's path as the box shows it. The second line is empty when the replace writes no file beside this one.
+    """
+    path = sanitize_line(shown)
+    users = [sanitize_line(name) for name in item.users]
+    unread = [sanitize_line(name) for name in item.unread]
+    reasons: list[str] = []
+    if users:
+        verb = "also uses" if len(users) == 1 else "also use"
+        reasons.append(f"{counts.names(users, _USER_NAMES)} {verb} it.")
+    if unread:
+        reasons.append(f"{counts.names(unread, _USER_NAMES)} could not be read, so a part in it may use it.")
+    first = f"{path} stays: {' '.join(reasons)}"
+    second = ""
+    if item.new_name:
+        second = f"The new {_KIND_WORDS.get(item.kind, item.kind)} is added as {sanitize_line(item.new_name)}, beside it."
+    return first, second
+
+
 def kept_unwritable_text(part: str, library: str) -> str:
     return (
         f"The fields you kept could not be written into {sanitize_line(library)}, so {sanitize_line(part)} cannot be replaced. "
@@ -661,6 +686,21 @@ def _derive(
         wanted[conflict.key] = Resolution("rename") if users.in_use else Resolution("overwrite")
         kinds[conflict.key] = conflict.kind
     return wanted, kinds
+
+
+def own_conflict_keys(plan: InstallPlan, layout: RepoLayout, part: str) -> frozenset[str]:
+    """The keys of the conflicts of an ordinary import plan that are this part's own symbol, footprint and 3D model.
+
+    The window uses it while Replace the installed part is not ticked: those three are the installed part itself, so the
+    strip leads to the tick instead of asking for a choice for each. A conflict with another part's file is not in the
+    answer. Reads the library and the files the part uses; writes nothing and asks no git.
+    """
+    library = plan.library
+    old = _read_old(layout, plan.symbol_lib_path, part)
+    if isinstance(old, Issue):
+        return frozenset(c.key for c in plan.conflicts if c.kind == "symbol" and c.key == f"symbol:{library}:{part}")
+    _, kinds = _derive(plan, old, library, part, layout, (library, part))
+    return frozenset(kinds)
 
 
 def _in_shared_library(old: _Old) -> bool:

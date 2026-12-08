@@ -58,7 +58,7 @@ from ..importer.plan import Conflict, InstallOptions, InstallPlan, InstallResult
 from ..importer.planner import build_plan, default_symbol_name, detect_tools
 from ..importer.preview import file_counts, preview_sections
 from ..importer.replace import (
-    ReplaceInfo, build_replace_plan, failed_text, identical_text, not_restored_text, replaced_text,
+    ReplaceInfo, build_replace_plan, failed_text, identical_text, not_restored_text, own_conflict_keys, replaced_text,
 )
 from ..importer.siblings import SiblingIndex, own_index, pick, stock_index
 from ..importer.stems import ATOMIC_PREFIX, allowed_stems, name_verdict
@@ -385,6 +385,7 @@ class ImportCore:
     detect_tools: Callable = detect_tools
     build_plan: Callable = build_plan
     build_replace_plan: Callable = build_replace_plan
+    own_conflicts: Callable = own_conflict_keys
     apply_plan: Callable = apply_plan
     kicad_running: Callable = kicad_running
     list_symbol_libs: Callable = list_symbol_libs
@@ -444,12 +445,15 @@ class BuildAnswer:
 
     part is the default name of the part the import would add when the target library already holds it, else "".
     info is the ReplaceInfo of a replace plan and is None for a plain import's plan: the box was not ticked when the
-    build was asked for, so the installed part was only looked at, never planned for.
+    build was asked for, so the installed part was only looked at, never planned for. own holds, for a plain plan of an
+    installed part, the keys of the conflicts that are the part's own symbol, footprint and 3D model: the strip leads to
+    the tick for them instead of asking for a choice each (changed after plan 22-20).
     """
 
     plan: InstallPlan
     part: str = ""
     info: ReplaceInfo | None = None
+    own: frozenset[str] = frozenset()
 
     @property
     def replacing(self) -> bool:
@@ -474,7 +478,8 @@ def build_answer(core: ImportCore, candidate, options: InstallOptions, layout, t
         part = default_symbol_name(candidate, options) or ""
         if part not in plan.installed_symbols:
             part = ""
-    return BuildAnswer(plan, part)
+    own = frozenset(core.own_conflicts(plan, layout, part)) if part and plan.conflicts else frozenset()
+    return BuildAnswer(plan, part, own=own)
 
 
 def _is_replace(plan) -> bool:
@@ -2049,10 +2054,26 @@ class ImportDialog(QDialog):
         """
         if checked:
             self._replace_target = self._replace_key()
+            self._start_replace_kicad_check(self._replace_target)
         else:
             self._replace_target = None
             self._replace_box.forget_kept()
+            self._replace_box.set_kicad_open(False)
         self._request_rebuild()
+
+    def _start_replace_kicad_check(self, target: tuple[str, str]):
+        """Look for a running KiCad off the GUI thread while the tick is on; the amber line only warns (UI-SPEC section 4b)."""
+        core = self._core
+        worker = self._spawn(lambda progress: core.kicad_running())
+        worker.result.connect(lambda names, t=target: self._on_replace_kicad(t, names))
+        worker.failed.connect(lambda text: None)  # a failed check shows nothing and logs nothing
+        worker.start()
+
+    def _on_replace_kicad(self, target: tuple[str, str], names):
+        """The answer counts only while the tick still belongs to the part it was asked for."""
+        if self._closing or self._replace_target != target or not self._replace_box.is_replacing():
+            return
+        self._replace_box.set_kicad_open(bool(names))
 
     def _replacing(self) -> bool:
         """True while the replace tick is on for a part that is installed."""
@@ -2075,7 +2096,8 @@ class ImportDialog(QDialog):
             box.clear()
             return
         box.show_installed(answer.part, plan.library, answer.info.uncommitted if answer.info is not None else False)
-        box.show_info(answer.info)
+        box.show_info(answer.info, self._repo_root)
+        self._set_tab_order()  # the Keep mine ticks of the table are new widgets
 
     def _form_values(self) -> FormValues:
         """Read the controls: item choices as vendor names, one footprint (D-14)."""
@@ -2350,7 +2372,7 @@ class ImportDialog(QDialog):
 
     def _set_tab_order(self):
         """Items come after the page's widgets in creation order, so chain the whole left pane by hand."""
-        chain: list[QWidget] = [self._change_btn, self._replace_box.tick()]
+        chain: list[QWidget] = [self._change_btn, *self._replace_box.focus_chain()]
         for widget in (
             self._symbol_combo,
             self._fp_combo,
@@ -2724,8 +2746,36 @@ class ImportDialog(QDialog):
         self._resolutions = {}
         self._conflicts_box.hide()
 
+    def _own_items(self) -> tuple[frozenset[str], str]:
+        """(the conflict keys of the installed part's own symbol, footprint and 3D model, the part's name) while they stand for it.
+
+        They stand for the installed part while the replace tick is off and the user has not chosen Rename or Skip for the
+        part's symbol: the strip then leads to the tick in one sentence instead of asking for a choice for each. Nothing is
+        returned for a plan that is not the newest or for a part that is not installed.
+        """
+        answer = self._plan_answer
+        plan = self._plan
+        if (
+            answer is None or plan is None or self._plan_gen != self._gen or not answer.part or not answer.own
+            or not self._replace_box.is_active() or self._replacing()
+        ):
+            return frozenset(), ""
+        symbol_key = f"symbol:{plan.library}:{answer.part}"
+        if symbol_key not in answer.own or symbol_key in self._resolutions:
+            return frozenset(), ""
+        return answer.own, answer.part
+
     def _on_conflict_choice(self, key: str, resolution: Resolution | None):
         """A button was picked: keep the choice and rebuild at once (it supersedes any typing timer)."""
+        if resolution is not None and resolution.action == "overwrite" and key in self._own_items()[0]:
+            # Overwrite of the installed part's own symbol, footprint or 3D model is Replace the installed part: one way to
+            # replace, with Keep mine, the lists of files and the backup, never a bare overwrite that leaves old files behind
+            row = self._conflict_rows.get(key)
+            if row is not None:
+                row.set_resolution(None)
+            self._resolutions.pop(key, None)
+            self._replace_box.press_tick()
+            return
         if resolution is None:
             self._resolutions.pop(key, None)
         else:
@@ -3226,6 +3276,7 @@ class ImportDialog(QDialog):
         plan = self._plan
         current = plan is not None and self._plan_gen == self._gen
         settled = self._settled_keys()
+        own_items, installed_part = self._own_items()
         return FormStatus(
             updating=self._updating() or (not current and not self._build_failed),
             build_failed=self._build_failed,
@@ -3243,6 +3294,8 @@ class ImportDialog(QDialog):
             datasheet_text=self._field_edits["datasheet"].text(),
             description_text=self._field_edits["description"].text(),
             manufacturer_text=self._field_edits["manufacturer"].text(),
+            own_items=own_items,
+            installed_part=installed_part,
         )
 
     def _set_strip(self, text: str, *, rich: bool = False, style: str = "", tooltip: str = ""):
