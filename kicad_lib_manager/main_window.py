@@ -84,10 +84,12 @@ from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialo
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
 from .widgets.remote_dialog import RemoteCore, RemoteDialog, open_remote_window
+from .widgets.git_step_dialog import ACTIONS as STEP_NAMES
 from .widgets.git_step_dialog import GitStepDialog, SyncCore, open_step_window
 from .widgets.path_vars_dialog import ALREADY_RIGHT, ALREADY_RIGHT_TEXT, QUESTION, PathVarsDialog
 from .widgets.project_picker import pick_project_file
 from .widgets.import_result import ElidedLabel
+from .widgets.path_text import plain_tip
 from .widgets.theme import (
     ACCENT_BUTTON_QSS, AMBER, AMBER_TINT, HEADING_PT, MONO_FAMILY, MONO_PT, MUTED, PRIMARY_BUTTON_QSS, SP_MD, SP_SM,
     SP_XS,
@@ -250,6 +252,16 @@ _BUSY_DELETE = (
     "The library folder cannot change while a part is being deleted. Try again when it ends."
 )
 _CATALOG_WAIT_DELETE = "Wait for the delete to finish."
+# A folder switch while a window of the Git menu or of Delete Part works on the current Custom (22-REVIEW-UI WR-01)
+_BUSY_WINDOW = "The library folder cannot change while {window} is open. Close that window first."
+_BUSY_STEP = "The library folder cannot change while {step} is running. Try again when it ends."
+# The drop of a package on the window while it cannot open the import window
+_DROP_BUSY_TEXT = "Import is unavailable while a scan is running."
+_DROP_DELETED_TEXT = "Close the Part Deleted window first."
+# Libraries the project's lists name and the ticks could not know about (22-REVIEW-UI WR-04)
+_TICKED_LISTED = "Ticked {names}: the library lists of {project} name {them}."
+_TICKED_LINKED = " Also ticked what {they} use{s}: {names}."
+_TICKED_NAMES_SHOWN = 5
 # The log line of a scan request that arrives while a scan runs
 _SCAN_RUNNING_TEXT = "A scan is already running; request ignored."
 # The log line of an action that needs a scan result before the first scan ended
@@ -399,6 +411,7 @@ class _CatalogFollowup:
     previous: ScanResult | None = None
     scan_started: bool = False  # a full scan replaced the source rescan; _on_scan_finished applies the selection
     applied: bool = False       # the selection was applied (a failed scan leaves it False)
+    waiting: bool = False       # another read runs: the source rescan starts when it ends (_start_waiting_read)
 
 
 class ScanWorker(QThread):
@@ -419,6 +432,11 @@ class ScanWorker(QThread):
         # thread, read by this thread once per file
         self._skip_lock = threading.Lock()
         self._skip_sources: set[str] = set()
+
+    @property
+    def root(self) -> Path:
+        """The library folder this worker reads."""
+        return self._repo_root
 
     def request_skip(self, source: str):
         """GUI thread: the scan stops that source's 3D model path check."""
@@ -502,6 +520,11 @@ class LibraryRescanWorker(QThread):
         self._rel_path = rel_path
         self._cache_file = cache_file
 
+    @property
+    def root(self) -> Path:
+        """The library folder this worker reads."""
+        return self._repo_root
+
     def run(self):
         try:
             entries = None
@@ -557,6 +580,11 @@ class CatalogRescanWorker(QThread):
         self._cache_file = cache_file
         self._last_percent = -1
 
+    @property
+    def root(self) -> Path:
+        """The library folder this worker reads."""
+        return self._repo_root
+
     def _report(self, done: int, total: int):
         """Send a count to the window when its whole percent changed, and always the last one."""
         percent = done * 100 // total if total > 0 else 0
@@ -592,8 +620,8 @@ class CatalogRescanWorker(QThread):
             failure = None
             if self._cache_file is not None:
                 try:
-                    failure = scan_cache.save(
-                        self._cache_file, self._repo_root, self._kicad_fp_dir, fingerprint, merged
+                    failure = scan_cache.update_source(
+                        self._cache_file, self._repo_root, self._kicad_fp_dir, fingerprint, merged, self._folder
                     )
                 except Exception as e:
                     failure = Issue(
@@ -683,6 +711,9 @@ class MainWindow(QMainWindow):
         self._own_rescan_started = False
         self._own_rescan_done: list = []
         self._own_worker: CatalogRescanWorker | None = None
+        # The read of one catalog library after its job; _reading() is the one answer about the three kinds of reads
+        self._catalog_reader: CatalogRescanWorker | None = None
+        self._full_scan_waiting = False  # a full scan was wanted while a read ran (_scan_when_free): it starts when that ends
         # Delete Part (plan 22-18): None, "planning" (the plan is read), "question" (the question is open) or "running"
         # (the delete runs; it cannot be stopped halfway and the window cannot close). While it is set the actions are
         # locked as during a scan
@@ -751,6 +782,11 @@ class MainWindow(QMainWindow):
         self._project_seq = 0
         self._ticks_for: str | None = None
         self._ticks_pending = False
+        # What the ticks could not hold because it was not there (_tick_listed, 22-REVIEW-UI WR-04): the libraries the lists
+        # of _ticks_for named when the ticks were read or written, and the ticked ones that went away since. _pull_brought
+        # says that the read of Custom after a Pull has not ended yet
+        self._ticks_absent: frozenset[str] = frozenset()
+        self._pull_brought = False
         # The KiCad path-variable question after a switch (ROOT-10): armed by a switch (or by a first-run
         # start, switched=True), asked once when that scan has ended
         self._offer_vars_after_scan = switched
@@ -1513,7 +1549,8 @@ class MainWindow(QMainWindow):
         """Why the library folder cannot change right now (UI-SPEC "Busy refusals"), or None."""
         if self._delete_phase is not None:
             return _BUSY_DELETE
-        if self._worker is not None and not ignore_scan:
+        reading = self._reading()
+        if reading == "scan" and not ignore_scan:
             return _BUSY_SCAN
         if self._import_dialog is not None or self._pending_post_install is not None:
             return _BUSY_IMPORT
@@ -1525,11 +1562,26 @@ class MainWindow(QMainWindow):
             return _BUSY_ATOMIC
         # An idle catalog window never blocks a switch (D-16)
         catalog = self._catalog
+        if reading == "catalog":
+            return _BUSY_CATALOG
         if catalog is not None:
             if catalog.is_job_running() or catalog.is_finishing():
                 return _BUSY_CATALOG
             if catalog.holds_download():
                 return _BUSY_CATALOG_DOWNLOAD
+        # The windows that work on Custom of the folder they were opened for: they cover the menus, but a folder check that
+        # was started before can answer while one is open (22-REVIEW-UI WR-01)
+        sync = self._sync_dialog
+        if sync is not None:
+            name = STEP_NAMES[sync.action]
+            return _BUSY_STEP.format(step=name) if sync.is_running() else _BUSY_WINDOW.format(window=name)
+        for dialog, name in (
+            (self._commit_changes_dialog, "Commit Changes"), (self._deleted_dialog, "Part Deleted"),
+            (self._remote_dialog, "Remote"), (self._git_identity_dialog, "Git Name and Email"),
+            (self._history_dialog, "History"),
+        ):
+            if dialog is not None:
+                return _BUSY_WINDOW.format(window=name)
         return None
 
     def _refuse_switch(self, text: str):
@@ -1615,6 +1667,7 @@ class MainWindow(QMainWindow):
         self._scan_result = None
         # The ticks of the old folder's scan are gone, so no project is the source of any tick now (IN-02)
         self._ticks_for = None
+        self._ticks_absent = frozenset()
         self._ticks_pending = False
         self._reset_catalog_for_switch()
         self._forget_git_state()  # the count belongs to the old folder; the scan below reads the new one at its end
@@ -2053,6 +2106,45 @@ class MainWindow(QMainWindow):
             return path.parent
         return path
 
+    def _reading(self) -> str | None:
+        """The one answer to "is the library being read" (22-REVIEW-UI WR-01 to WR-03).
+
+        "scan" while a scan, the rescan of one library or the read of Custom after a Pull or a delete runs, "catalog" while
+        one library of the catalog is read after its job, None otherwise. A read counts from its start until its answer is
+        taken (the worker, not the state of its thread), and two never run at once: each starts from the last scan result
+        and replaces it whole, so the second waits (_start_waiting_read).
+        """
+        if self._worker is not None or self._own_worker is not None:
+            return "scan"
+        return "catalog" if self._catalog_reader is not None else None
+
+    def _pull_running(self) -> bool:
+        """True from the press of Pull until its result: the files of Custom can change at any moment."""
+        sync = self._sync_dialog
+        return sync is not None and sync.action == gittexts.STEP_PULL and sync.is_running()
+
+    def _read_refusal(self) -> str | None:
+        """Why an action that a running scan blocks is refused right now, for the log and its dialog; None when it may run.
+
+        The controls are disabled in these states; this is for what does not go through a control (a double click, a
+        button of the catalog window, a trigger that still arrives).
+        """
+        if self._delete_phase is not None:
+            return _CATALOG_WAIT_DELETE
+        reading = self._reading()
+        if reading is not None:
+            return _SCAN_RUNNING_TEXT if reading == "scan" else _WAIT_FOR_CATALOG
+        return gitstate.BUSY_PULL if self._pull_running() else None
+
+    def _refuse_while_reading(self, title: str) -> bool:
+        """Say why the action named `title` cannot run now (the log and one dialog); False when it can."""
+        refusal = self._read_refusal()
+        if refusal is None:
+            return False
+        self._log.log(refusal, "info")
+        self._notify(title, [refusal], "info")
+        return True
+
     def _set_scan_running(self, running: bool):
         """Disable the controls that must not act while a scan is in flight."""
         self._scan_running = running
@@ -2060,13 +2152,20 @@ class MainWindow(QMainWindow):
         self._refresh_library_actions(running)
         self._refresh_catalog_block()
 
+    def _refresh_after_step(self):
+        """A step of the Git menu started or ended: a Pull blocks what a running scan blocks, the catalog window included."""
+        self._refresh_busy_controls()
+        self._refresh_library_actions()
+        self._refresh_catalog_block()
+
     def _refresh_busy_controls(self):
         """Enable the controls that must not act while a scan runs or the catalog works on the collection.
 
-        The one list: a scan disables all of them, a catalog job (or its finishing) only Rescan, Generate Tables,
-        Import Part and Migrate, with the status tip "Wait for the library catalog to finish." (RESEARCH Pitfall 10).
+        The one list: a scan (or a running Pull, which changes the files a scan reads) disables all of them, a catalog job
+        (or its finishing) only Rescan, Generate Tables, Import Part and Migrate, with the status tip "Wait for the
+        library catalog to finish." (RESEARCH Pitfall 10).
         """
-        scan = self._scan_running
+        scan = self._scan_running or self._pull_running()
         catalog = self._catalog_busy()
         catalog_gated = (
             self._rescan_btn, self._act_rescan, self._act_generate, self._generate_btn,
@@ -2118,8 +2217,9 @@ class MainWindow(QMainWindow):
             return  # the toolbar is still being built
         catalog = self._catalog_busy()
         reason = self._project_box_reason()
+        scan = self._scan_running or self._pull_running()
         for control, normal in ((self._act_generate, _GENERATE_TIP), (self._generate_btn, "")):
-            control.setEnabled(not self._scan_running and not catalog and not reason)
+            control.setEnabled(not scan and not catalog and not reason)
             if catalog:
                 continue
             tip = reason or normal
@@ -2160,7 +2260,7 @@ class MainWindow(QMainWindow):
         locked = bool(reason)
         tip = _CHECKING_TEXT if reason == _CHECKING_TEXT else _TICKS_LOCKED_TEXT
         self._tree.set_ticks_locked(locked, tip if locked else "")
-        busy = self._scan_running or self._refreshing
+        busy = self._scan_running or self._refreshing or self._pull_running()
         shown = tip if locked and not busy else ""
         for button, action, enabled_tip in (
             (self._select_all_btn, self._act_select_all, _SELECT_ALL_TIP),
@@ -2206,17 +2306,20 @@ class MainWindow(QMainWindow):
         reuse_cache=True (app start only) shows the saved scan when no library file
         changed; every other scan is a full scan, and every full scan saves its result.
 
-        Refuses while a worker exists, because a disabled control does not stop a
+        Refuses while a read of any kind runs (_reading), because a disabled control does not stop a
         programmatic caller (the post-import rescan included). The guard keys on
         the worker reference, not on the thread's running state: the custom
         finished signal fires while run() has not returned yet.
         """
+        if self._closing:
+            return  # nobody would wait for the thread (22-REVIEW-UI WR-05)
         if self._delete_phase is not None:
             self._log.log(_CATALOG_WAIT_DELETE, "info")  # no scan starts while a part is being deleted
             return
-        if self._worker is not None or self._own_worker is not None:
+        if self._reading() is not None:
             self._log.log(_SCAN_RUNNING_TEXT, "info")
             return
+        self._full_scan_waiting = False
 
         self._set_scan_running(True)
         self._show_list_page(None)
@@ -2238,16 +2341,35 @@ class MainWindow(QMainWindow):
             "info",
         )
 
-        self._worker = ScanWorker(
+        worker = ScanWorker(
             self._root, self._kicad_fp_dir,
             cache_file=scan_cache_file(self._root), reuse_cache=reuse_cache,
         )
-        self._worker.progress.connect(self._on_scan_progress)
-        self._worker.checking.connect(self._on_scan_checking)
-        self._worker.note.connect(self._log.log_issue)
-        self._worker.finished.connect(self._on_scan_finished)
-        self._worker.error.connect(self._on_scan_error)
-        self._worker.start()
+        self._worker = worker
+        worker.progress.connect(self._on_scan_progress)
+        worker.checking.connect(self._on_scan_checking)
+        worker.note.connect(self._log.log_issue)
+        worker.finished.connect(lambda result, w=worker: self._on_scan_finished(result, w))
+        worker.error.connect(lambda text, w=worker: self._on_scan_error(text, w))
+        worker.start()
+
+    def _takes_scan_answer(self, worker) -> bool:
+        """Whether the answer of a scan or a library rescan is shown: never an older worker's, another folder's or after close.
+
+        worker is None for a direct call (a test). A switch waits for every read, so an answer about another folder is
+        only a safeguard: the read ends and the folder the window shows is read instead.
+        """
+        if worker is not None and worker is not self._worker:
+            return False
+        if self._closing:
+            if self._progress is not None:
+                self._progress.finish()  # the Loading Libraries window never outlives this one
+            return False
+        if worker is None or worker.root == self._root:
+            return True
+        self._finish_scan()
+        self._start_scan()
+        return False
 
     def _rescan_own(self, on_done=None):
         """Custom changed on disk without the import, migration or catalog steps (a Pull; later a delete): read it again.
@@ -2259,13 +2381,38 @@ class MainWindow(QMainWindow):
         scan is running the read starts when it ends. on_done is called once, after the read ended, whatever its
         result; every end of this read counts again what Custom holds that is not committed (_finish_scan).
         """
+        if self._closing:
+            return  # the files are as they are; the next start reads them (22-REVIEW-UI WR-05)
         if on_done is not None:
             self._own_rescan_done.append(on_done)
-        if self._worker is not None or self._own_worker is not None:
-            self._own_rescan_waiting = True  # _finish_scan starts it when the running scan ends
+        if self._reading() is not None:
+            self._own_rescan_waiting = True  # _start_waiting_read starts it when the running read ends
             return
         self._own_rescan_started = True
         self._start_own_rescan()
+
+    def _start_waiting_read(self):
+        """Start what waited for the read that just ended, one read at a time; the next one starts when this one ends.
+
+        An import, a migration or atomic fixes that were written while a read ran want the quiet full scan; a Pull or a
+        delete the read of Custom; a finished catalog job the read of its library (22-REVIEW-UI WR-03: two reads that start
+        from the same scan result would each lose what the other found).
+        """
+        if self._closing or self._reading() is not None:
+            return
+        pending, followup = self._pending_post_install, self._catalog_followup
+        if (
+            self._full_scan_waiting or (pending is not None and not pending.scan_started)
+            or (self._pending_migration and not self._migration_scan_started)
+        ):
+            self._start_scan(show_progress=False)
+        elif self._own_rescan_waiting:
+            self._own_rescan_waiting = False
+            self._own_rescan_started = True
+            self._start_own_rescan()
+        elif followup is not None and followup.waiting:
+            followup.waiting = False
+            self._start_catalog_rescan(followup)
 
     def _start_own_rescan(self):
         self._set_scan_running(True)
@@ -2276,13 +2423,26 @@ class MainWindow(QMainWindow):
         # Finished threads are never deleteLater'd, same rule as the catalog's rescan workers
         self._catalog_workers.append(worker)
         self._own_worker = worker
-        worker.result.connect(self._on_own_rescanned)
-        worker.failed.connect(self._on_own_rescan_failed)
+        worker.result.connect(lambda value, w=worker: self._on_own_rescanned(value, w))
+        worker.failed.connect(lambda text, w=worker: self._on_own_rescan_failed(text, w))
         worker.finished.connect(self._on_catalog_worker_finished)
         worker.start()
 
-    def _on_own_rescanned(self, value):
+    def _takes_own_answer(self, worker: CatalogRescanWorker) -> bool:
+        """Whether the answer of the read of Custom is used; see _takes_scan_answer for the three that are not."""
+        if worker is not self._own_worker:
+            return False
         self._own_worker = None
+        if self._closing:
+            return False
+        if worker.root == self._root:
+            return True
+        self._own_full_scan()
+        return False
+
+    def _on_own_rescanned(self, value, worker: CatalogRescanWorker):
+        if not self._takes_own_answer(worker):
+            return
         if isinstance(value, Issue):
             self._log.log_issue(value)  # "... running a full rescan instead."
             self._own_full_scan()
@@ -2292,7 +2452,9 @@ class MainWindow(QMainWindow):
             if failure is not None:
                 self._log.log_issue(failure)
             previous = self._scan_result
-            self._copy_selection(previous, merged)  # the user's ticks stay; a library that is new starts unticked
+            # the user's ticks stay; a library that is new starts unticked, unless the project's lists name it
+            self._copy_selection(previous, merged)
+            self._tick_listed(previous, merged)
             self._log_issues(self._trim_collided_selection(merged))
             self._scan_result = merged
             self._share_scan_with_catalog()
@@ -2304,8 +2466,9 @@ class MainWindow(QMainWindow):
         finally:
             self._finish_scan()
 
-    def _on_own_rescan_failed(self, text: str):
-        self._own_worker = None
+    def _on_own_rescan_failed(self, text: str, worker: CatalogRescanWorker):
+        if not self._takes_own_answer(worker):
+            return
         self._log.log(STEP_FAILED.format(text=text), "error")
         self._own_full_scan()
 
@@ -2344,9 +2507,7 @@ class MainWindow(QMainWindow):
 
     def _on_library_rescan_requested(self, kind: str, rel_path: str):
         """Rescan one library from the right-click menu; same busy guard as _start_scan (O-09)."""
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_RESCAN_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._closing or self._refuse_while_reading(_RESCAN_TITLE):
             return
         if self._scan_result is None:
             self._log.log(_NO_SCAN_RESULT_TEXT, "info")
@@ -2360,21 +2521,25 @@ class MainWindow(QMainWindow):
         self._rescan_label = (kind, nickname)
         self.statusBar().showMessage(f"Rescanning {nickname}...")
 
-        self._worker = LibraryRescanWorker(
+        worker = LibraryRescanWorker(
             self._root, self._kicad_fp_dir, self._scan_result, kind, rel_path,
             cache_file=scan_cache_file(self._root),
         )
-        self._worker.note.connect(self._log.log_issue)
-        self._worker.finished.connect(self._on_library_rescanned)
-        self._worker.error.connect(self._on_scan_error)
-        self._worker.start()
+        self._worker = worker
+        worker.note.connect(self._log.log_issue)
+        worker.finished.connect(lambda outcome, w=worker: self._on_library_rescanned(outcome, w))
+        worker.error.connect(lambda text, w=worker: self._on_scan_error(text, w))
+        worker.start()
 
-    def _on_library_rescanned(self, outcome: LibraryRescan | None):
+    def _on_library_rescanned(self, outcome: LibraryRescan | None, worker=None):
+        if not self._takes_scan_answer(worker):
+            return
         try:
             self.statusBar().clearMessage()
             if outcome is not None:
                 # The live check boxes win over the worker's snapshot of them (O-08)
                 self._copy_selection(self._scan_result, outcome.result)
+                self._tick_listed(self._scan_result, outcome.result)
                 self._log_issues(self._trim_collided_selection(outcome.result))
                 self._scan_result = outcome.result
                 self._share_scan_with_catalog()
@@ -2383,7 +2548,7 @@ class MainWindow(QMainWindow):
                 self._log_library_rescanned(outcome)
         finally:
             self._finish_scan()
-            if outcome is None and self._worker is None:
+            if outcome is None and self._reading() is None:
                 # Only a full scan is right here (O-10); the reason was logged already
                 self._start_scan()
 
@@ -2421,19 +2586,8 @@ class MainWindow(QMainWindow):
                 self._populate_tree(self._scan_result)
             else:
                 self._ticks_pending = False
-        pending = self._pending_post_install
-        if pending is not None and not pending.scan_started:
-            # An install finished while another scan ran; scan again now, quietly
-            self._start_scan(show_progress=False)
-        if self._pending_migration and not self._migration_scan_started:
-            # A migration committed while an unrelated scan ran; scan again now, quietly
-            self._start_scan(show_progress=False)
-        if self._own_rescan_waiting and self._worker is None and self._own_worker is None:
-            # A Pull changed Custom while another scan ran; read it again now, quietly
-            self._own_rescan_waiting = False
-            self._own_rescan_started = True
-            self._start_own_rescan()
-        if self._worker is None and self._own_worker is None:
+        self._start_waiting_read()
+        if self._reading() is None:
             # Only when nothing above started a fresh scan; otherwise _set_scan_running(True)
             # already disabled the action again and this would wrongly re-enable it
             self._refresh_migrate_action()
@@ -2442,18 +2596,23 @@ class MainWindow(QMainWindow):
             if self._catalog_followup is not None and self._catalog_followup.scan_started:
                 self._finish_catalog_followup()
             # After the offer step: while its question is pending the focus waits (_on_path_var_check)
-            if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
+            if self._focus_after_scan and self._reading() is None and not self._offer_from_switch:
                 self._focus_after_scan = False
                 self._apply_focus()
         # Every scan end counts again what Custom holds that is not committed (a library rescan, a scan that failed
         # and the scan after a folder switch, an import or a migration included); a scan that started above counts
-        # at its own end
-        if self._worker is None and self._own_worker is None:
+        # at its own end. A catalog library that is read next holds nothing of Custom, so it delays neither
+        if self._reading() != "scan":
             self._refresh_git_state()
-            self._own_rescan_started = False
+            self._own_rescan_started = self._pull_brought = False
             done, self._own_rescan_done = self._own_rescan_done, []
             for callback in done:
                 callback()
+        if self._generate_after_scan and not self._pending_migration and self._reading() is None:
+            # Generate Tables was pressed in the migration window while another read than the migration's own ran
+            self._generate_after_scan = False
+            if self._migration_dialog is not None:
+                self._run_migration_generate()
 
     def _offer_path_vars_after_switch(self):
         """Ask the existing path-variable question once the scan of a switch has ended (ROOT-10).
@@ -2462,7 +2621,7 @@ class MainWindow(QMainWindow):
         the existing confirm (default No, KiCad-open variant), so nothing is written without Yes.
         The Loading Libraries window is closed by now.
         """
-        if not self._offer_vars_after_scan or self._worker is not None:
+        if not self._offer_vars_after_scan or self._reading() is not None:
             return
         self._offer_vars_after_scan = False
         if self._path_var_busy:
@@ -2473,7 +2632,9 @@ class MainWindow(QMainWindow):
             self._offer_from_switch = True
             self._sync_path_vars()
 
-    def _on_scan_finished(self, result: ScanResult):
+    def _on_scan_finished(self, result: ScanResult, worker=None):
+        if not self._takes_scan_answer(worker):
+            return
         try:
             if self._progress is not None:
                 self._progress.finish()
@@ -2497,6 +2658,7 @@ class MainWindow(QMainWindow):
                 self._apply_project_ticks(result, self._project)
             else:
                 self._reapply_selection(previous, result)
+                self._tick_listed(previous, result)
             followup = self._catalog_followup
             if followup is not None and followup.scan_started and not followup.applied:
                 # The ticks were carried over above; the finished catalog job's libraries are ticked now
@@ -2607,18 +2769,85 @@ class MainWindow(QMainWindow):
                     ))
         return issues
 
-    def _select_linked_footprints(self, result: ScanResult, log: bool = True) -> int:
+    def _tick_listed(self, previous: ScanResult | None, result: ScanResult):
+        """Tick the libraries the project's lists name and nobody could tick before, because they were not there
+        (22-REVIEW-UI WR-04).
+
+        The ticks count as the project's once its lists were read or written, so Generate Tables would remove the row of a
+        library that came into the collection after that, as if the user had unticked it. Ticked are, when the lists name
+        them now: a library whose row was in the lists when the ticks were read (a Rescan after another Git program brought
+        it), a library that was ticked and went away (another version of Custom, and back), and after a Pull every library
+        that is new. The footprint libraries they link to are ticked too; every other tick stays, and a row that came into
+        the lists later ticks nothing at a Rescan (the ticks, not the lists, decide then). The lists are those of the project
+        the ticks belong to, whatever the box holds now; they are only read. One info line names what was ticked.
+        """
+        here = {lib.rel_path for lib in (*result.symbol_libs, *result.footprint_libs)}
+        before = [*previous.symbol_libs, *previous.footprint_libs] if previous is not None else []
+        wanted = self._ticks_absent & here
+        if self._pull_brought and previous is not None:
+            wanted |= here - {lib.rel_path for lib in before}
+        self._ticks_absent = (self._ticks_absent - here) | {lib.rel_path for lib in before if lib.selected} - here
+        if not wanted or self._ticks_for is None:
+            return
+        file, shown = Path(self._ticks_for), self._project.file
+        # _ticks_for is folded to one letter case: the box spells the name as the user does
+        project = shown.stem if shown is not None and os.path.normcase(str(shown)) == self._ticks_for else file.stem
+        fresh = wanted & self._listed_rows(file.parent)
+        ticked: dict[str, list] = {"symbol": [], "footprint": []}
+        for kind, libs in (("symbol", result.symbol_libs), ("footprint", result.footprint_libs)):
+            by_path = {lib.rel_path: lib for lib in libs}
+            for lib in sorted(libs, key=lambda item: item.rel_path):
+                if lib.rel_path not in fresh or lib.selected:
+                    continue
+                if any(by_path[peer].selected for peer in lib.collision_peers if peer in by_path):
+                    continue  # one library per name: the one that is ticked stays
+                lib.selected = True
+                ticked[kind].append(lib)
+        named = [lib.nickname for libs in ticked.values() for lib in libs]
+        if not named:
+            return
+        had = {lib.rel_path for lib in result.footprint_libs if lib.selected}
+        self._select_linked_footprints(result, log=False, symbols=ticked["symbol"])
+        linked = [lib.nickname for lib in result.footprint_libs if lib.selected and lib.rel_path not in had]
+        named = list(dict.fromkeys(named))  # a symbol and a footprint library of one name are named once
+        one = len(named) == 1
+        text = _TICKED_LISTED.format(
+            names=capped_names(named, _TICKED_NAMES_SHOWN), project=project, them="it" if one else "them",
+        )
+        if linked:
+            text += _TICKED_LINKED.format(
+                they="it" if one else "they", s="s" if one else "", names=capped_names(linked, _TICKED_NAMES_SHOWN),
+            )
+        self._log.log(text, "info")
+
+    @staticmethod
+    def _listed_rows(folder: Path) -> frozenset[str]:
+        """The libraries (paths below the library folder) the managed rows of a project's two lists name; none for a
+        list that is missing or cannot be read."""
+        rows: frozenset[str] = frozenset()
+        for list_name in ("sym-lib-table", "fp-lib-table"):
+            info = table_info(folder / list_name)
+            if isinstance(info, TableInfo):
+                rows |= info.managed
+        return rows
+
+    def _note_absent(self, result: ScanResult, rows: frozenset[str]):
+        """The ticks were just read from lists with these rows, or written to them: the rows whose library is not here wait."""
+        self._ticks_absent = rows - {lib.rel_path for lib in (*result.symbol_libs, *result.footprint_libs)}
+
+    def _select_linked_footprints(self, result: ScanResult, log: bool = True, symbols: list | None = None) -> int:
         """Select the footprint libraries referenced by selected symbols, per source.
 
         Additive: a footprint the project's lists hold stays selected. log=False leaves the line about the added
-        ones out (the read of a project's ticks says what it did in its own line).
+        ones out (the read of a project's ticks says what it did in its own line). symbols limits it to the links of
+        these symbol libraries.
         """
         fp_by_path = {lib.rel_path: lib for lib in result.footprint_libs}
         added = 0
         for source in sorted({lib.source for lib in result.symbol_libs}):
             needed = {
                 ref.library_name
-                for sym in result.symbol_libs
+                for sym in (result.symbol_libs if symbols is None else symbols)
                 if sym.source == source and sym.selected
                 for ref in sym.footprint_refs
             }
@@ -2679,6 +2908,7 @@ class MainWindow(QMainWindow):
                 lib.selected = lib.rel_path in fp_paths
         else:
             self._select_atomic_libraries(result)
+        self._note_absent(result, frozenset().union(*managed.values()))
         self._log_issues(self._trim_collided_selection(result))
         self._select_linked_footprints(result, log=False)
 
@@ -2711,13 +2941,15 @@ class MainWindow(QMainWindow):
         if os.path.normcase(str(state.file)) == self._ticks_for:
             self._ticks_pending = False
             return
-        if self._worker is not None or self._scan_result is None:
+        if self._reading() == "scan" or self._scan_result is None:
             self._ticks_pending = True
             return
         self._apply_project_ticks(self._scan_result, state)
         self._populate_tree(self._scan_result)
 
-    def _on_scan_error(self, error_msg: str):
+    def _on_scan_error(self, error_msg: str, worker=None):
+        if not self._takes_scan_answer(worker):
+            return
         try:
             if self._progress is not None:
                 self._progress.finish()
@@ -2978,22 +3210,33 @@ class MainWindow(QMainWindow):
             return text, Severity.SUCCESS
         return text, Severity.INFO
 
-    def _import_busy(self) -> bool:
-        """True while a scan runs, the import dialog is open, or the migration window
-        is open (D-19, T-13-40): the drag-and-drop refusal then covers migration too."""
-        return (
-            self._worker is not None
-            or self._import_dialog is not None
-            or self._migration_dialog is not None
+    def _import_refusal(self) -> str | None:
+        """Why a drop cannot open the import window now, or None (D-19, T-13-40).
+
+        A read of the library, a delete, the import or migration window, a running Pull, and the two windows with a Commit
+        step of their own for the same Custom (22-REVIEW-UI WR-02). The catalog's work is said by _open_import.
+        """
+        if (
+            self._reading() == "scan" or self._import_dialog is not None or self._migration_dialog is not None
             or self._delete_phase is not None
-        )
+        ):
+            return _DROP_BUSY_TEXT
+        if self._pull_running():
+            return gitstate.BUSY_PULL
+        if self._commit_changes_dialog is not None:
+            return gitstate.BUSY_COMMIT
+        return _DROP_DELETED_TEXT if self._deleted_dialog is not None else None
+
+    def _import_busy(self) -> bool:
+        return self._import_refusal() is not None
 
     def _refuse_busy_drag(self, event) -> bool:
         """Ignore a drag or drop while busy and say why; True when refused."""
-        if not self._import_busy():
+        refusal = self._import_refusal()
+        if refusal is None:
             return False
         event.ignore()
-        self.statusBar().showMessage("Import is unavailable while a scan is running.", 3000)
+        self.statusBar().showMessage(refusal, 3000)
         return True
 
     def dragEnterEvent(self, event):
@@ -3046,12 +3289,16 @@ class MainWindow(QMainWindow):
 
     def _open_import(self, path: Path | None = None):
         """Open the Import Part dialog, optionally with a package already chosen."""
+        if self._closing:
+            return  # a drop opens the window on the next turn of the event loop
         if self._migration_dialog is not None:
             text = "Close the migration window before importing."
             self._log.log(text, "info")
             self._notify(_IMPORT_TITLE, [text], "info")
             return
-        if self._import_busy():
+        refusal = self._import_refusal()
+        if refusal is not None:
+            self.statusBar().showMessage(refusal, 3000)
             return
         if self._catalog_busy():
             self._log.log(_WAIT_FOR_CATALOG, "info")
@@ -3099,9 +3346,7 @@ class MainWindow(QMainWindow):
 
     def _open_atomic_check(self, focus: tuple[str, str] | None = None):
         """Open Check Atomic Parts on the last scan; it never scans or checks on the GUI thread (D-12)."""
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_ATOMIC_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._closing or self._refuse_while_reading(_ATOMIC_TITLE):
             return
         if self._atomic_dialog is not None:
             self._atomic_dialog.raise_()
@@ -3130,9 +3375,17 @@ class MainWindow(QMainWindow):
         self._open_atomic_check(focus=(rel_path, name))
 
     def _on_atomic_fixes_applied(self, issues: list[Issue]):
-        """Fixes were written: log them, then rescan so the fixed problems are gone."""
+        """Fixes were written: log them, then rescan so the fixed problems are gone (after the read that runs, if one does)."""
         self._log_issues(issues)
-        self._start_scan()
+        self._scan_when_free()
+
+    def _scan_when_free(self):
+        """A full scan that must not be lost: now, or (quietly) when the read that runs has ended. That read started before
+        the change the scan is for, so it can miss it."""
+        if self._reading() is None:
+            self._start_scan()
+        else:
+            self._full_scan_waiting = True
 
     def _on_atomic_dialog_finished(self, _result: int):
         dialog, self._atomic_dialog = self._atomic_dialog, None
@@ -3334,18 +3587,16 @@ class MainWindow(QMainWindow):
         migration window, catalog work; None when the window is idle. A delete in any phase comes first (plan 22-18)."""
         if self._delete_phase is not None:
             return gitstate.BUSY_DELETE
-        if self._scan_running or self._worker is not None:
+        reading = self._reading()
+        if self._scan_running or reading == "scan":
             return gitstate.BUSY_SCAN
         if self._import_dialog is not None or self._pending_post_install is not None:
             return gitstate.BUSY_IMPORT
         if self._migration_dialog is not None or self._pending_migration:
             return gitstate.BUSY_MIGRATION
-        if self._catalog_busy():
+        if reading == "catalog" or self._catalog_busy():
             return gitstate.BUSY_CATALOG
-        sync = self._sync_dialog
-        if sync is not None and sync.action == gittexts.STEP_PULL and sync.is_running():
-            return gitstate.BUSY_PULL  # the files of Custom are being brought up to date
-        return None
+        return gitstate.BUSY_PULL if self._pull_running() else None  # the files of Custom are being brought up to date
 
     def _pull_busy_reason(self) -> str | None:
         """Why Pull must wait: the four busy sentences, a running pull, or the Commit Changes window being open."""
@@ -3485,6 +3736,7 @@ class MainWindow(QMainWindow):
             self._root, self, action, host=host, count=count, scope=scope, core=SYNC_CORE,
             on_outcome=self._on_sync_outcome, on_closed=self._on_sync_closed,
         )
+        self._refresh_after_step()
 
     def _on_sync_outcome(self, outcome):
         """One step ended: the sentence goes to the log at its level; what the step learned about the two sides is kept.
@@ -3493,6 +3745,9 @@ class MainWindow(QMainWindow):
         its commits began to be sent says it does not know what the remote holds, so what was kept is forgotten: Push
         goes back to its plain text until the next Check Remote.
         """
+        if self._closing:
+            return  # the window closed over a step that was just ending (close_now drops it too)
+        self._refresh_after_step()  # the step has ended: what a running Pull blocked is free (a read below locks it again)
         if outcome.level == Severity.ERROR:
             level = "error"
         elif outcome.level == Severity.WARNING:
@@ -3535,6 +3790,7 @@ class MainWindow(QMainWindow):
         if outcome.kind == gitsync.UPDATE_HALFWAY or (outcome.kind == gitsync.PULLED and outcome.files):
             before = self._failing_parts()
             dialog = self._sync_dialog
+            self._pull_brought = True  # until this read has ended, a new library the project's lists name is ticked
             self._rescan_own(on_done=lambda: self._add_lines_after_pull(outcome, before, dialog))
         else:
             self._refresh_git_state()
@@ -3571,6 +3827,8 @@ class MainWindow(QMainWindow):
 
     def _on_sync_closed(self):
         self._sync_dialog = None
+        if not self._closing:
+            self._refresh_after_step()
 
     def _open_history(self):
         """Open the History window (rules 1 to 3 only); one window at a time. A refused trigger is ignored silently."""
@@ -3591,13 +3849,7 @@ class MainWindow(QMainWindow):
 
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
-        if self._delete_phase is not None:
-            self._log.log(_CATALOG_WAIT_DELETE, "info")
-            self._notify(_MIGRATE_TITLE, [_CATALOG_WAIT_DELETE], "info")
-            return
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_MIGRATE_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._closing or self._refuse_while_reading(_MIGRATE_TITLE):
             return
         if self._import_dialog is not None:
             text = "Close the import window before migrating."
@@ -3683,9 +3935,9 @@ class MainWindow(QMainWindow):
         """A migration committed: rescan quietly, then select the new Atomic_ libraries (D-24)."""
         self._pending_migration = True
         self._migration_scan_started = False
-        if self._worker is None:
+        if self._reading() is None:
             self._start_scan(show_progress=False)
-        # else: _finish_scan starts a fresh scan once the current one ends (post-install pattern)
+        # else: _start_waiting_read starts a fresh scan once the current read ends (post-install pattern)
 
     def _select_atomic_libraries(self, result: ScanResult) -> int:
         """Select every Atomic_ library of Custom so Generate Tables keeps them (D-24, P-01).
@@ -3742,9 +3994,9 @@ class MainWindow(QMainWindow):
             self._set_import_status("tables", "Updating...", Severity.INFO)
         else:
             self._set_import_status("tables", "Not needed: existing libraries", Severity.INFO)
-        if self._worker is None:
+        if self._reading() is None:
             self._start_scan(show_progress=False)
-        # else: _finish_scan starts the post-install scan when the running one ends
+        # else: _start_waiting_read starts the post-install scan when the running read ends
 
     def _log_issues(self, issues: list[Issue]):
         for issue in issues:
@@ -3991,7 +4243,7 @@ class MainWindow(QMainWindow):
         in a dialog; an offer that comes by itself asks only when a row would change and says only what follows
         its question.
         """
-        if self._path_var_busy:
+        if self._path_var_busy or self._closing:
             return
         self._path_var_busy = True
         self._path_var_origin = origin
@@ -4117,7 +4369,7 @@ class MainWindow(QMainWindow):
             self._refresh_library_actions()
             if self._catalog_finish_after_vars:
                 self._end_catalog_finishing()
-            if self._focus_after_scan and self._worker is None and not self._offer_from_switch:
+            if self._focus_after_scan and self._reading() is None and not self._offer_from_switch:
                 self._focus_after_scan = False
                 self._apply_focus()
         except BaseException:
@@ -4236,7 +4488,7 @@ class MainWindow(QMainWindow):
 
     def _start_pin_step(self, *, unpin: bool):
         """Offer to pin (or unpin) the Atomic_ libraries in KiCad: check for a running KiCad first, off the GUI thread."""
-        if self._chooser_busy:
+        if self._chooser_busy or self._closing:
             return
         # The box is resolved at the press (IN-04, A6): Pin needs a real KiCad project, and its Atomic_ names are
         # read from that project's lists. One stat and one scandir, user-initiated, like the pin action's own read
@@ -4341,9 +4593,9 @@ class MainWindow(QMainWindow):
         Deferred (not run here) while a scan runs or a migration rescan is still pending:
         running it against the old self._scan_result would drop the new Atomic_ libraries
         right back out (P-01). _on_scan_finished calls _run_migration_generate once the
-        scan that matters has ended.
+        scan that matters has ended (_finish_scan after any other read).
         """
-        if self._worker is not None or self._pending_migration:
+        if self._reading() is not None or self._pending_migration:
             self._generate_after_scan = True
             self._log.log("Generate Tables runs when the rescan finishes", "info")
             self._set_migration_status("Generate Tables runs when the rescan finishes", Severity.INFO)
@@ -4385,7 +4637,7 @@ class MainWindow(QMainWindow):
         if self._scan_result is not None:
             self._select_atomic_libraries(self._scan_result)
             self._populate_tree(self._scan_result)
-        issues = self._on_generate(origin=self._migration_dialog)
+        issues = self._generate(self._migration_dialog)  # _on_migration_generate waited for every read
         # The write moved the Destination to the top of the history; show it first, because a
         # changed folder clears the status line
         self._mirror_destination()
@@ -4417,8 +4669,10 @@ class MainWindow(QMainWindow):
         """The one dialog call of this module: an outcome of an action the user started, over its window.
 
         The caller has logged the same lines; background messages (the start, the automatic scans, the
-        update checks, the add-on folder read) never come here.
+        update checks, the add-on folder read) never come here. Nothing opens once the window has closed.
         """
+        if self._closing:
+            return
         notify.show_outcome(self._dialog_parent(origin), title, lines, level, done=done)
 
     def _notify_issues(self, title: str, issues, done_codes, quiet_codes, *, origin=None) -> None:
@@ -4443,6 +4697,13 @@ class MainWindow(QMainWindow):
             )
 
     def _on_generate(self, *, origin=None) -> list[Issue]:
+        """Generate Tables (the button, Ctrl+G, the catalog's result line); refused while the library is read or a Pull runs."""
+        refusal = self._read_refusal() if self._scan_result else None
+        if refusal is not None:
+            return self._generate_stop(Issue(Severity.INFO, "generate.busy", refusal), origin)
+        return self._generate(origin)
+
+    def _generate(self, origin=None) -> list[Issue]:
         if not self._scan_result:
             return self._generate_stop(
                 Issue(Severity.ERROR, "generate.no_scan", "No scan results available. Please wait for scan."),
@@ -4516,6 +4777,7 @@ class MainWindow(QMainWindow):
             self._remember_project(project)
             if project.file is not None:
                 self._ticks_for = os.path.normcase(str(project.file))
+                self._note_absent(self._scan_result, self._listed_rows(project.folder))
 
         # D-26: warn, never block -- the tables above are already written
         checkout = self._check_checkout("generate")
@@ -4548,9 +4810,7 @@ class MainWindow(QMainWindow):
         return [issue]
 
     def _on_rescan(self):
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_RESCAN_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._refuse_while_reading(_RESCAN_TITLE):
             return
         self._log.log("Rescanning repository...", "info")
         self._scan_title = _RESCAN_TITLE
@@ -4570,9 +4830,7 @@ class MainWindow(QMainWindow):
                 self._notify("Restore Backup", [*errors], "error")
 
     def _on_set_kicad_path(self):
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_KICAD_PATH_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._refuse_while_reading(_KICAD_PATH_TITLE):
             return
         current = str(self._kicad_fp_dir) if self._kicad_fp_dir else "C:/Program Files"
         folder = QFileDialog.getExistingDirectory(
@@ -4589,8 +4847,9 @@ class MainWindow(QMainWindow):
             if self._catalog is not None:
                 self._catalog.set_kicad_fp_dir(self._kicad_fp_dir)
             self._log.log("Rescanning with updated KiCad path...", "info")
-            self._scan_title = _KICAD_PATH_TITLE
-            self._start_scan()
+            if self._reading() is None:
+                self._scan_title = _KICAD_PATH_TITLE
+            self._scan_when_free()  # a catalog job can end and start its read while the folder is picked
 
     def _on_path_vars_requested(self):
         """Settings > KiCad Path Variables...: run the path-variable step on demand over this window (D-05, D-10).
@@ -4599,9 +4858,7 @@ class MainWindow(QMainWindow):
         stale shortcut) is refused: while a scan runs it says so, as Set KiCad Footprint Path... does; in any
         other busy state it does nothing.
         """
-        if self._worker is not None:
-            self._log.log(_SCAN_RUNNING_TEXT, "info")
-            self._notify(_PATH_VARS_TITLE, [_SCAN_RUNNING_TEXT], "info")
+        if self._refuse_while_reading(_PATH_VARS_TITLE):
             return
         if self._library_actions_busy():
             return
@@ -4905,6 +5162,10 @@ class MainWindow(QMainWindow):
     def _on_git_state(self, seq: int, state, tip: str | None = None):
         if seq != self._git_state_seq or self._closing:
             return
+        state = gitstate.keep_known(self._git_state, state)
+        if state is None:
+            self._on_git_state_failed(seq)  # nothing could be read: the button, the counts and the menu stay (WR-06)
+            return
         self._git_state_task = None
         self._git_state = state
         if self._sync_counts is not None and state.remote != self._sync_counts_remote:
@@ -4989,49 +5250,31 @@ class MainWindow(QMainWindow):
         if button is None:
             return
         state = self._git_state
-        item = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.COMMIT_CHANGES]
-        action = self._act_commit_changes
-        action.setText(item.text)
-        action.setEnabled(item.enabled)
-        action.setToolTip(item.tip)
-        action.setStatusTip(item.tip)
+        items = gitstate.menu_states(state, busy=self._git_busy_reason(), counts=self._sync_counts)
+        items[gitstate.PULL] = gitstate.pull_state(state, self._pull_busy_reason(), self._sync_counts)
+        for key, action in (
+            (gitstate.COMMIT_CHANGES, self._act_commit_changes), (gitstate.GIT_IDENTITY, self._act_git_identity),
+            (gitstate.REMOTE, self._act_remote), (gitstate.CHECK_REMOTE, self._act_check_remote),
+            (gitstate.PUSH, self._act_push), (gitstate.PULL, self._act_pull), (gitstate.HISTORY, self._act_history),
+        ):
+            self._show_git_item(action, items[key])
         # The button is hidden by rules 1 and 3 (and by nothing waiting), shown but disabled by rules 4 to 7
+        self._show_git_item(button, items[gitstate.COMMIT_CHANGES])
         button.setText(gitstate.commit_button_text(state))
         button.setVisible(gitstate.commit_button_shown(state))
-        button.setEnabled(item.enabled)
-        button.setToolTip(item.tip)
-        button.setStatusTip(item.tip)
-        identity = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.GIT_IDENTITY]
-        self._act_git_identity.setText(identity.text)
-        self._act_git_identity.setEnabled(identity.enabled)
-        self._act_git_identity.setToolTip(identity.tip)
-        self._act_git_identity.setStatusTip(identity.tip)
-        remote = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.REMOTE]
-        self._act_remote.setText(remote.text)
-        self._act_remote.setEnabled(remote.enabled)
-        self._act_remote.setToolTip(remote.tip)
-        self._act_remote.setStatusTip(remote.tip)
-        check = gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.CHECK_REMOTE]
-        self._act_check_remote.setText(check.text)
-        self._act_check_remote.setEnabled(check.enabled)
-        self._act_check_remote.setToolTip(check.tip)
-        self._act_check_remote.setStatusTip(check.tip)
-        push = gitstate.menu_states(state, busy=self._git_busy_reason(), counts=self._sync_counts)[gitstate.PUSH]
-        self._act_push.setText(push.text)
-        self._act_push.setEnabled(push.enabled)
-        self._act_push.setToolTip(push.tip)
-        self._act_push.setStatusTip(push.tip)
-        pull = gitstate.menu_states(state, busy=self._pull_busy_reason(), counts=self._sync_counts)[gitstate.PULL]
-        self._act_pull.setText(pull.text)
-        self._act_pull.setEnabled(pull.enabled)
-        self._act_pull.setToolTip(pull.tip)
-        self._act_pull.setStatusTip(pull.tip)
-        history =gitstate.menu_states(state, busy=self._git_busy_reason())[gitstate.HISTORY]
-        self._act_history.setText(history.text)
-        self._act_history.setEnabled(history.enabled)
-        self._act_history.setToolTip(history.tip)
-        self._act_history.setStatusTip(history.tip)
         self._refresh_delete_part_action()
+
+    @staticmethod
+    def _show_git_item(control, item: gitstate.ItemState):
+        """Put one item of the rule list on its action or button.
+
+        A tip can name the address stored in Custom's Git settings, which a collection can bring along: the tooltip shows
+        it as typed, never as markup (22-REVIEW-UI IN-01); the status bar draws plain text anyway.
+        """
+        control.setText(item.text)
+        control.setEnabled(item.enabled)
+        control.setToolTip(plain_tip(item.tip))
+        control.setStatusTip(item.tip)
 
     def _refresh_delete_part_action(self, *_args):
         """Libraries > Delete Part... and the entry of the right-click menu: the busy rules 4 to 7, then the selection.
@@ -5047,10 +5290,7 @@ class MainWindow(QMainWindow):
         item = gitstate.menu_states(self._git_state, busy=busy, part_selected=tree.selected_part() is not None)[
             gitstate.DELETE_PART
         ]
-        action.setText(item.text)
-        action.setEnabled(item.enabled)
-        action.setToolTip(item.tip)
-        action.setStatusTip(item.tip)
+        self._show_git_item(action, item)
         entry = gitstate.delete_part_state(busy, True)
         tree.set_delete_part_state(entry.enabled, entry.tip)
 
@@ -5149,7 +5389,7 @@ class MainWindow(QMainWindow):
         return catalog_manifest.path_vars(self._root, record.libraries) or {}
 
     def _refresh_catalog_block(self):
-        """Tell the catalog window why its actions wait: a scan, the import window or the migration window (D-16)."""
+        """Tell the catalog window why its actions wait: a scan, the import or migration window (D-16) or a running Pull."""
         dialog = self._catalog
         if dialog is None:
             return
@@ -5161,6 +5401,8 @@ class MainWindow(QMainWindow):
             reason = _CATALOG_WAIT_IMPORT
         elif self._migration_dialog is not None or self._pending_migration:
             reason = _CATALOG_WAIT_MIGRATION
+        elif self._pull_running():
+            reason = gitstate.BUSY_PULL  # the step window does not cover the catalog window (22-REVIEW-UI WR-03)
         else:
             reason = None
         if reason != self._catalog_block_sent:
@@ -5215,7 +5457,10 @@ class MainWindow(QMainWindow):
         )
         self._catalog_followup = followup
         self._catalog.set_finishing(True)
-        self._start_catalog_rescan(followup)
+        if self._reading() is None:
+            self._start_catalog_rescan(followup)
+        else:
+            followup.waiting = True  # _start_waiting_read starts it from the result of the read that runs now
         self._begin_refreshing(followup)
         return True
 
@@ -5242,8 +5487,9 @@ class MainWindow(QMainWindow):
         worker.setParent(self)
         # Finished threads are never deleteLater'd, same rule as the path-variable workers
         self._catalog_workers.append(worker)
-        worker.result.connect(self._on_catalog_rescanned)
-        worker.failed.connect(self._on_catalog_rescan_failed)
+        self._catalog_reader = worker
+        worker.result.connect(lambda value, w=worker: self._on_catalog_rescanned(value, w))
+        worker.failed.connect(lambda text, w=worker: self._on_catalog_rescan_failed(text, w))
         worker.progress.connect(self._refresh_overlay.set_progress)
         worker.finished.connect(self._on_catalog_worker_finished)
         worker.start()
@@ -5255,10 +5501,25 @@ class MainWindow(QMainWindow):
             if worker in self._catalog_workers and worker.isFinished():
                 self._catalog_workers.remove(worker)
 
-    def _on_catalog_rescanned(self, value):
-        followup = self._catalog_followup
-        if followup is None:
+    def _takes_catalog_answer(self, worker: CatalogRescanWorker) -> bool:
+        """Whether the answer of the read of one catalog library is used; see _takes_scan_answer for the three that are not."""
+        if worker is not self._catalog_reader:
+            return False
+        self._catalog_reader = None
+        if self._closing:
+            return False
+        if self._catalog_followup is None:
+            self._start_waiting_read()
+            return False
+        if worker.root == self._root:
+            return True
+        self._catalog_full_scan(self._catalog_followup)
+        return False
+
+    def _on_catalog_rescanned(self, value, worker: CatalogRescanWorker):
+        if not self._takes_catalog_answer(worker):
             return
+        followup = self._catalog_followup
         if isinstance(value, Issue):
             # Only a full scan is right (no earlier scan, or the folder is not as expected); the reason says so
             self._log.log_issue(value)
@@ -5296,11 +5557,12 @@ class MainWindow(QMainWindow):
             self._notify("Library Catalog", [line], "error", origin=self._catalog)
             self._catalog_followup = None
             self._end_catalog_finishing()
+        self._start_waiting_read()  # a Pull or a delete changed Custom meanwhile: it is read from this new result
 
-    def _on_catalog_rescan_failed(self, text: str):
-        followup = self._catalog_followup
-        if followup is None:
+    def _on_catalog_rescan_failed(self, text: str, worker: CatalogRescanWorker):
+        if not self._takes_catalog_answer(worker):
             return
+        followup = self._catalog_followup
         line = STEP_FAILED.format(text=text)
         self._log.log(line, "error")
         self._notify("Library Catalog", [line], "error", origin=self._catalog)
@@ -5347,6 +5609,8 @@ class MainWindow(QMainWindow):
                     ),
                     "warning",
                 )
+        if copy_ticks:
+            self._tick_listed(previous, result)
         self._log_issues(self._trim_collided_selection(result))
         if followup.kind == "update" and missing:
             self._log.log(

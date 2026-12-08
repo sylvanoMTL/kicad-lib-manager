@@ -69,11 +69,18 @@ class GitContext:
 
     whole_tree gives every call the time limit that ends the whole process tree; without it only the calls that can
     start programs of the user have it (a Pull asks for it: it must always end).
+    strict makes run_git raise GitNoAnswer for a call that did not end in time or could not start, for a caller whose
+    questions read a failure as "no" (the state of the Git menu).
     """
 
     exe: Path
     runner: Callable | None = None
     whole_tree: bool = False
+    strict: bool = False
+
+
+class GitNoAnswer(Exception):
+    """A git call of a strict context gave no answer at all (the time limit, or it could not start)."""
 
 
 @dataclass(frozen=True)
@@ -188,6 +195,12 @@ def _text(data) -> str:
     return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else str(data)
 
 
+def _no_answer(ctx: GitContext, code: str, text: str) -> Issue:
+    if ctx.strict:
+        raise GitNoAnswer(text)
+    return Issue(Severity.ERROR, code, text)
+
+
 def run_git(
     ctx: GitContext,
     repo: Path,
@@ -196,7 +209,8 @@ def run_git(
     timeout: float = DEFAULT_TIMEOUT,
     literal: bool = True,
 ) -> GitRun | Issue:
-    """Run one git command in repo; any exit code comes back as a GitRun, a timeout or OS error as an Issue.
+    """Run one git command in repo; any exit code comes back as a GitRun, a timeout or OS error as an Issue
+    (a strict context raises GitNoAnswer for those two).
 
     Pathspecs are literal unless literal is False; check-ignore rejects the literal magic, so it alone
     turns it off (it takes plain paths on stdin).
@@ -217,10 +231,10 @@ def run_git(
     except subprocess.TimeoutExpired:
         if ends_tree and args[0] in _STARTS_PROGRAMS:
             drop_own_locks(ctx, repo, started)
-        return Issue(Severity.ERROR, "git.timeout", f"git {args[0]} did not finish within {timeout:g} s")
+        return _no_answer(ctx, "git.timeout", f"git {args[0]} did not finish within {timeout:g} s")
     except OSError as e:
-        return Issue(Severity.ERROR, "git.not_run", f"Could not run git: {e.strerror or e}")
-    raw = done.stdout if isinstance(done.stdout, bytes) else _text(done.stdout).encode("utf-8")
+        return _no_answer(ctx, "git.not_run", f"Could not run git: {e.strerror or e}")
+    raw =done.stdout if isinstance(done.stdout, bytes) else _text(done.stdout).encode("utf-8")
     return GitRun(done.returncode, _text(done.stdout), _text(done.stderr), raw)
 
 

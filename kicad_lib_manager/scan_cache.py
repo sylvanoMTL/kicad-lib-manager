@@ -675,6 +675,53 @@ def update_library(
     return save(cache_file, repo_root, kicad_fp_dir, fp, result)
 
 
+def update_source(
+    cache_file: Path,
+    repo_root: Path,
+    kicad_fp_dir: Path | None,
+    fp: dict | None,
+    result: ScanResult,
+    folder: str,
+) -> Issue | None:
+    """Store result, in which only the source in `folder` (posix, below the library folder) was read again.
+
+    fp is the fingerprint taken before that read. Only its keys of the source are stored (with the Custom git part for
+    Custom, and the catalog record for a catalog library); every other key stays as saved. So a change of another source
+    that no scan has read still forces a full scan at the next start, instead of being taken for read (22-REVIEW-UI WR-03).
+    """
+    payload = _read_payload(cache_file)
+    code = _code_signature()
+    if (
+        isinstance(payload, Issue) or fp is None or fp.get("complete") is not True
+        or payload["format"] != FORMAT or not code or payload["code"] != code
+        or payload["repo_root"] != _repo_key(repo_root)
+        or payload["fingerprint"]["complete"] is not True
+    ):
+        return _info(
+            "cache.not_updated",
+            "The saved scan was not updated, so the next start scans the whole repository.",
+        )
+    prefix = folder.rstrip("/") + "/"
+    saved = payload["fingerprint"]
+
+    def in_source(key: str) -> bool:
+        return key.startswith(prefix) or (key == CATALOG_FILE and folder != OWN_DIR)
+
+    merged = {
+        "files": {
+            **{key: value for key, value in saved["files"].items() if not in_source(key)},
+            **{key: value for key, value in fp["files"].items() if in_source(key)},
+        },
+        "folders": sorted(
+            {key for key in saved["folders"] if not in_source(key)} | {key for key in fp["folders"] if in_source(key)}
+        ),
+        "custom_git": fp["custom_git"] if folder == OWN_DIR else saved["custom_git"],
+        "kicad": saved["kicad"],
+        "complete": True,
+    }
+    return save(cache_file, repo_root, kicad_fp_dir, merged, result)
+
+
 # ── KiCad's add-on folder read ───────────────────────────────────────
 
 ADDON_FORMAT = 1

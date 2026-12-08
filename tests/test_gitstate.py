@@ -298,8 +298,55 @@ def test_read_an_unfinished_step_is_found_but_not_counted(tmp_path):
 def test_read_never_raises(tmp_path):
     root = make_collection(tmp_path / "lib")
     ctx, _ = fake_git(root, crash=True)
-    got = gitstate.read_git_state(root, git=ctx)
-    assert isinstance(got, GitState) and (got.parts, got.other_files) == (None, None)
+    assert gitstate.read_git_state(root, git=ctx) is None  # "could not be read" is no answer (22-REVIEW-UI WR-06)
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired(["git"], 30), OSError("no memory")])
+def test_a_git_call_without_an_answer_never_reads_as_no(tmp_path, failure):
+    """A time limit is neither "no repository", "no branch", "no commit" nor "no remote" (22-REVIEW-UI WR-06)."""
+    root = make_collection(tmp_path / "lib")
+    ctx, calls = fake_git(root, remote_url="https://example.com/owner/repository.git")
+    good = gitstate.read_git_state(root, git=ctx)
+    assert good.is_repository and good.remote == "example.com/owner/repository" and good.remote_known
+    questions = [list(argv) for argv in calls]
+    seen = {"none": 0, "part": 0}
+    for broken in range(len(questions)):
+        count = iter(range(len(questions) + 20))
+
+        def runner(argv, **kwargs):
+            if next(count) == broken:
+                raise failure
+            return ctx.runner(argv, **kwargs)
+
+        got = gitstate.read_git_state(root, git=gitops.GitContext(ctx.exe, runner))
+        if got is None:
+            seen["none"] += 1
+            continue
+        seen["part"] += 1
+        # what it does answer is right, and what it could not read says so
+        assert got.is_repository and got.branch == good.branch and got.no_commits is good.no_commits
+        assert got.parts in (None, good.parts) and (got.parts is None or got.remote_known is False)
+        assert got.remote == good.remote or (got.remote is None and not got.remote_known)
+        assert gitstate.keep_known(good, got) == good
+    assert seen["none"] >= 4 and seen["part"] >= 2
+
+
+def test_keep_known_takes_every_real_answer_and_keeps_only_what_was_not_read():
+    old = GitState(True, (2, 49, 0), True, "main", False, 2, 1, "example.com/a/b", "example.com")
+    clean = GitState(True, (2, 49, 0), True, "main", False, 0, 0)
+    gone = GitState(True, (2, 49, 0), False, None, False, None, None)
+    assert gitstate.keep_known(old, clean) is clean and gitstate.keep_known(old, gone) is gone
+    assert gitstate.keep_known(old, None) is None and gitstate.keep_known(None, clean) is clean
+    not_counted = GitState(True, (2, 49, 0), True, "other", False, None, None, "example.com/a/c", "example.com")
+    kept = gitstate.keep_known(old, not_counted)
+    assert (kept.parts, kept.other_files, kept.branch, kept.remote) == (2, 1, "other", "example.com/a/c")
+    assert gitstate.keep_known(gone, not_counted) is not_counted
+
+
+def test_a_remote_that_is_not_known_never_says_that_none_is_set():
+    unknown = GitState(True, (2, 49, 0), True, "main", False, 0, 0, remote_known=False)
+    for item in (gitstate.check_remote_state(unknown), gitstate.push_state(unknown), gitstate.pull_state(unknown)):
+        assert item.enabled and item.tip != gitstate.NO_REMOTE_TIP
 
 
 def test_the_read_takes_no_optional_lock(tmp_path, monkeypatch):

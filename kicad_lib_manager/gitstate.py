@@ -10,13 +10,13 @@ A later plan adds its item by adding a key to the dict `menu_states` returns and
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import gitaddress, gitconfig, gitops
 from .collection import OWN_DIR
 from .counts import plural
-from .gitops import GitContext
+from .gitops import GitContext, GitNoAnswer
 from .importer import pending
 from .models import Issue
 
@@ -124,6 +124,8 @@ class GitState:
     # how many commits of Custom the remote's newest commit (the `tip` a read was asked with) does not hold, counted
     # from Custom's own history without the network; None when no tip was asked for or Git could not count
     ahead_of_tip: int | None = None
+    # False when Git could not be asked for the remote: remote None then means "not known", never "there is none"
+    remote_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -154,12 +156,30 @@ def _same_dir(a: Path, b: Path) -> bool:
     return os.path.normcase(str(a.resolve())) == os.path.normcase(str(b.resolve()))
 
 
-def _read_remote_text(ctx: GitContext, custom_dir: Path) -> tuple[str | None, str | None]:
-    """(address to show, host) of Custom's remote from its local settings, or (None, None). Local only: no network call."""
+def _read_remote_text(ctx: GitContext, custom_dir: Path) -> tuple[str | None, str | None, bool]:
+    """(address to show, host, known) of Custom's remote from its local settings; known is False when Git could not be
+    asked, and then nothing says that there is no remote. Local only: no network call."""
     found = gitconfig.read_remote(ctx, custom_dir)
     if not isinstance(found, gitconfig.Remote):
-        return None, None
-    return gitaddress.display(found.url), gitaddress.host_of(found.url) or None
+        return None, None, found is None
+    return gitaddress.display(found.url), gitaddress.host_of(found.url) or None, True
+
+
+def _read_counts(
+    ctx: GitContext, repo_root: Path, custom_dir: Path, tip: str | None, no_commits: bool
+) -> tuple[int | None, int | None, int | None]:
+    """(parts, other files, commits ahead of tip); None for what could not be counted."""
+    try:
+        changes = pending.read_pending(repo_root, git=ctx)
+    except GitNoAnswer:
+        changes = None
+    try:
+        ahead = _ahead_of(ctx, custom_dir, tip) if tip is not None and not no_commits else None
+    except GitNoAnswer:
+        ahead = None
+    if changes is None or isinstance(changes, Issue):
+        return None, None, ahead
+    return changes.count, len(changes.other_files), ahead
 
 
 def _ahead_of(ctx: GitContext, custom_dir: Path, tip: str) -> int | None:
@@ -171,8 +191,12 @@ def _ahead_of(ctx: GitContext, custom_dir: Path, tip: str) -> int | None:
     return gitops.count_commits(ctx, custom_dir, f"{tip}..HEAD")
 
 
-def read_git_state(repo_root: Path, *, git: GitContext | None = None, tip: str | None = None) -> GitState:
-    """Read what the Git menu needs from Custom of repo_root. Never raises; a call that fails reads as not known.
+def read_git_state(repo_root: Path, *, git: GitContext | None = None, tip: str | None = None) -> GitState | None:
+    """Read what the Git menu needs from Custom of repo_root. Never raises; None when it could not be read.
+
+    "Could not be read" is never told as "is not there" (22-REVIEW-UI WR-06): a Git call that did not end in time or could
+    not start, or a read that broke, gives None, and a count or a remote that could not be read is None in an answer that
+    says so (parts, remote_known). keep_known then keeps what the last answer knew.
 
     About ten Git processes (0.4 s on the reference machine): never call it on the GUI thread. `tip`, when given, is
     the remote's newest commit from the last Check Remote ("" for a remote without the branch): the answer then also
@@ -187,6 +211,7 @@ def read_git_state(repo_root: Path, *, git: GitContext | None = None, tip: str |
             ctx = GitContext(found)
         else:
             ctx = git
+        ctx = replace(ctx, strict=True)  # a call without an answer raises: it must not read as "no repository", "no commits"
         version = gitops.git_version(ctx)
         custom_dir = repo_root / OWN_DIR
         top = gitops.show_toplevel(ctx, custom_dir)
@@ -194,16 +219,26 @@ def read_git_state(repo_root: Path, *, git: GitContext | None = None, tip: str |
             return GitState(True, version, False, None, False, None, None)
         branch = gitops.current_branch(ctx, custom_dir)
         no_commits = gitops.head_commit(ctx, custom_dir) is None
-        remote, remote_host = _read_remote_text(ctx, custom_dir)
-        changes = pending.read_pending(repo_root, git=ctx)
-        ahead = _ahead_of(ctx, custom_dir, tip) if tip is not None and not no_commits else None
-        if isinstance(changes, Issue):
-            return GitState(True, version, True, branch, no_commits, None, None, remote, remote_host, ahead)
-        return GitState(
-            True, version, True, branch, no_commits, changes.count, len(changes.other_files), remote, remote_host, ahead
-        )
-    except Exception:  # a read for a button must never take the window down; the answer is "not known"
-        return GitState(True, None, True, None, False, None, None)
+        remote, remote_host, remote_known = _read_remote_text(ctx, custom_dir)
+        parts, other_files, ahead = _read_counts(ctx, repo_root, custom_dir, tip, no_commits)
+        return GitState(True, version, True, branch, no_commits, parts, other_files, remote, remote_host, ahead, remote_known)
+    except Exception:  # a read for a button must never take the window down
+        return None
+
+
+def keep_known(old: GitState | None, new: GitState | None) -> GitState | None:
+    """What the window goes on with after a read: the new answer, with the last answer's value for what it could not read.
+
+    None when the read failed as a whole: the window then keeps the last answer. old is an answer about the same folder (the
+    window forgets it at a switch). The contract: the button, the counts and the menu keep their last value when a read fails.
+    """
+    if new is None or old is None or not new.is_repository or not old.is_repository:
+        return new
+    if new.parts is None:
+        new = replace(new, parts=old.parts, other_files=old.other_files)
+    if not new.remote_known:
+        new = replace(new, remote=old.remote, remote_host=old.remote_host, remote_known=old.remote_known)
+    return new
 
 
 def version_text(version: tuple[int, ...]) -> str:
@@ -280,7 +315,7 @@ def check_remote_state(state: GitState | None) -> ItemState:
     refusal = _first_failing(state, NET_MIN_GIT)
     if refusal is not None:
         return ItemState(CHECK_REMOTE_ITEM_TEXT, False, refusal)
-    if state is not None and not state.remote:
+    if state is not None and state.remote_known and not state.remote:
         return ItemState(CHECK_REMOTE_ITEM_TEXT, False, NO_REMOTE_TIP)
     host = (state.remote_host if state is not None else None) or "the remote"
     return ItemState(CHECK_REMOTE_ITEM_TEXT, True, CHECK_REMOTE_TIP.format(host=host))
@@ -301,7 +336,7 @@ def push_state(state: GitState | None, counts: SyncCounts | None = None) -> Item
     refusal = _first_failing(state, NET_MIN_GIT)
     if refusal is not None:
         return ItemState(PUSH_ITEM_TEXT, False, refusal)
-    if state is not None and not state.remote:
+    if state is not None and state.remote_known and not state.remote:
         return ItemState(PUSH_ITEM_TEXT, False, NO_REMOTE_TIP)
     if state is not None and state.no_commits:
         return ItemState(PUSH_ITEM_TEXT, False, NO_COMMITS_TIP)
@@ -335,7 +370,7 @@ def pull_state(state: GitState | None, busy: str | None = None, counts: SyncCoun
         return ItemState(PULL_ITEM_TEXT, False, refusal)
     if busy is not None:
         return ItemState(PULL_ITEM_TEXT, False, busy)
-    if state is not None and not state.remote:
+    if state is not None and state.remote_known and not state.remote:
         return ItemState(PULL_ITEM_TEXT, False, NO_REMOTE_TIP)
     if state is not None and state.no_commits:
         return ItemState(PULL_ITEM_TEXT, False, NO_COMMITS_TIP)

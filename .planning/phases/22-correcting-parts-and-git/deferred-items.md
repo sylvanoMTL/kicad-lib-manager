@@ -59,3 +59,16 @@ All four are fixed in plan 22-25.
   moment before, and waits up to one second for a list that is held, without reading it again. A project open in KiCad is
   refused before, and a numbered backup is made first. `fsutil.atomic_write_text(guard=...)` would close it.
   status: open
+
+## Found in plan 22-29 (not fixed there)
+
+- **A row that comes into the project's lists after the ticks were read is still removed by Generate Tables** when its library was
+  already in the collection and is not ticked (the project was updated by another Git program while the app was open). The log names
+  it (`... because it is not ticked: ...`) and a numbered backup is made. Three tests pin this on purpose or by their set-up
+  (`test_rescan_keeps_selection_by_rel_path_and_ignores_tables`, `test_generate_names_removed_libraries`,
+  `test_generate_log_order`), so it needs a decision: ask again, or tick such rows as after a Pull.
+  status: open
+- **Most jobs of the migration window say nothing when they crash.** Its check, its inventory, the plan, the draft and the run connect
+  only `result` of their worker, not `failed`; an unexpected exception leaves the window as it is (a run keeps it busy). The two file
+  views say it since 22-29.
+  status: open
