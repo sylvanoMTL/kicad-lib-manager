@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QCheckBox, QHeaderView, QStyleOptionViewItem, QVBo
 from kicad_lib_manager.importer.plan import KeptFile
 from kicad_lib_manager.importer.replace import KEPT_TOOLTIP, Difference, ReplaceInfo, kept_lines
 from kicad_lib_manager.widgets.replace_box import (
-    ITEM_COLUMN_MAX_PX, KEEP_COLUMN_PX, KICAD_OPEN_TEXT, ROW_PX, TABLE_ROWS, ReplaceBox, plain_tip,
+    ITEM_COLUMN_MAX_PX, KEEP_COLUMN_PX, KICAD_OPEN_TEXT, MAX_VALUE_LINES, ROW_PX, TABLE_ROWS, ReplaceBox, plain_tip,
+    wrap_text,
 )
 
 ROOT = Path("collection")
@@ -83,7 +84,7 @@ def test_the_table_has_four_columns_of_the_contract(box):
     ticked(box)
     table = box.table()
     assert [table.horizontalHeaderItem(c).text() for c in range(4)] == ["Item", "Installed", "New package", "Keep mine"]
-    assert table.columnWidth(3) == KEEP_COLUMN_PX == 96
+    assert table.columnWidth(3) == KEEP_COLUMN_PX
     assert table.columnWidth(0) <= ITEM_COLUMN_MAX_PX
     header = table.horizontalHeader()
     assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.Stretch and header.sectionResizeMode(2) == QHeaderView.ResizeMode.Stretch
@@ -173,6 +174,55 @@ def test_at_most_six_rows_are_shown_then_the_table_scrolls(box):
     assert not table.horizontalScrollBar().isVisible()
     box.show_info(info(differences=rows[:2]))
     assert table.height() == ROW_PX * 3 + 2 * table.frameWidth()
+
+
+# -- plan 22-22, nit 5: the values wrap to three lines instead of being cut to ten characters -----------------------------
+
+
+def test_the_item_and_the_keep_mine_columns_are_narrow_so_the_two_values_get_the_room():
+    assert KEEP_COLUMN_PX <= 80 and ITEM_COLUMN_MAX_PX <= 96 and MAX_VALUE_LINES == 3
+
+
+def test_wrap_text_gives_at_most_three_lines_and_cuts_only_the_end(qapp):
+    font = qapp.font()
+    lines, cut = wrap_text(font, "word " * 60, 120)
+    assert len(lines) == 3 and cut and lines[-1].endswith("…")
+    assert wrap_text(font, "Quad op amp", 600) == (["Quad op amp"], False)
+    assert wrap_text(font, "", 100) == ([""], False)
+    lines, cut = wrap_text(font, "X" * 150, 100)  # no space to break at: it breaks anywhere, still three lines
+    assert len(lines) == 3 and cut
+    lines, cut = wrap_text(font, "alpha beta gamma delta", 10_000)
+    assert lines == ["alpha beta gamma delta"] and not cut
+    first, _ = wrap_text(font, "alpha beta gamma delta epsilon zeta eta theta iota kappa", 100)
+    assert first[0].startswith("alpha")  # the words keep their order
+
+
+def test_a_long_value_makes_its_row_taller_up_to_three_lines_and_a_short_one_stays_one_row(qtbot, box):
+    long_text = "Quad operational amplifier, 3 V to 32 V (my note) " * 3
+    box.show_info(info(differences=[
+        whole("Pins", "a", "b"),
+        field("Description", long_text, long_text + "x", key="description"),
+    ]))
+    ticked(box)
+    box.resize(420, 600)
+    qtbot.wait(50)
+    table = box.table()
+    assert table.rowHeight(0) == ROW_PX
+    assert ROW_PX < table.rowHeight(1) <= ROW_PX + 2 * table.fontMetrics().lineSpacing() + 12
+    assert table.cellWidget(1, 3) is not None  # the tick stays in its row, which is now taller
+
+
+def test_the_table_keeps_its_height_of_six_ordinary_rows_when_the_rows_grow(qtbot, box):
+    long_text = "word " * 40
+    rows = [field(f"Field {n}", long_text, long_text + "x", key=f"field:{n}") for n in range(9)]
+    box.show_info(info(differences=rows))
+    ticked(box)
+    box.resize(420, 900)
+    qtbot.wait(50)
+    table = box.table()
+    assert table.height() == ROW_PX * (1 + TABLE_ROWS) + 2 * table.frameWidth()
+    assert table.verticalScrollBar().maximum() > 0 and not table.horizontalScrollBar().isVisible()
+    assert box.keep_box("field:8") is not None  # the form below is still reachable: the table scrolls on its own
 
 
 def test_the_table_is_hidden_when_nothing_differs_and_the_line_says_so(box):

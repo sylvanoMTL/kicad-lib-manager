@@ -902,6 +902,56 @@ def test_the_table_shows_both_values_and_keep_mine_keeps_the_hand_corrected_desc
     assert fields["House PN"] == "HP-1" and fields["Footprint"] == f"{SHARED}:SOIC-14"
 
 
+@pytest.fixture
+def segoe_ui(qapp):
+    """Segoe UI 9, the font of the owner's screen, for a test of what fits in a cell (the offscreen stand-in is twice as wide)."""
+    import os
+
+    from PySide6.QtGui import QFont, QFontDatabase
+
+    path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
+    if not path.is_file():
+        pytest.skip("Segoe UI is not installed on this machine, so what fits in a cell cannot be measured")
+    font_id = QFontDatabase.addApplicationFont(str(path))
+    old = qapp.font()
+    qapp.setFont(QFont("Segoe UI", 9))
+    yield
+    qapp.setFont(old)
+    QFontDatabase.removeApplicationFont(font_id)
+
+
+def test_two_descriptions_of_fifty_characters_can_be_read_and_compared_at_the_first_size(
+    qtbot, make_dialog, packages, atomic_custom, tmp_path, segoe_ui
+):
+    """The owner's complaint (plan 22-22): the values were cut to ten characters, so Keep mine was a guess."""
+    from kicad_lib_manager.widgets.import_dialog import _EDIT_SIZE
+    from kicad_lib_manager.widgets.replace_box import CELL_PAD_X, wrap_text
+
+    old_text = "Quad op amp, 3 V to 32 V, low power (my note)"
+    new_text = "Quad operational amplifier, 3 V to 32 V (TI spec)"
+    assert 44 <= len(old_text) <= 52 and 44 <= len(new_text) <= 52
+    install_wrong_part(qtbot, make_dialog, packages)
+    path = library_file(atomic_custom)
+    path.write_bytes(path.read_bytes().decode("utf-8").replace('"Test part"', f'"{old_text}"').encode("utf-8"))
+    corrected = package(
+        tmp_path / "downloads4", "long.zip", units=2, footprint="SOIC-14", pads=("1", "2", "3", "4"), step=NEW_STEP,
+        props={**ATOMIC_PROPS, "Description": new_text},
+    )
+    dialog = make_dialog(corrected)
+    dialog.resize(_EDIT_SIZE)  # the size the edit step opens at
+    tick_replace(qtbot, dialog)
+    qtbot.wait(100)
+    table = dialog._replace_box.table()
+    row = next(r for r in range(table.rowCount()) if table.item(r, 0).text() == "Description")
+    for column, text in ((1, old_text), (2, new_text)):
+        assert table.item(row, column).text() == text
+        lines, cut = wrap_text(table.font(), text, table.columnWidth(column) - 2 * CELL_PAD_X)
+        assert not cut, f"column {column} cuts {text!r}: {lines}"
+        assert " ".join(lines) == text
+    assert table.rowHeight(row) >= 2 * table.fontMetrics().lineSpacing()  # the row grew to hold the lines
+    assert not table.horizontalScrollBar().isVisible()
+
+
 def test_without_keep_mine_the_package_value_is_written_and_the_hand_field_stays_without_a_click(
     qtbot, make_dialog, corrected_props, atomic_custom
 ):

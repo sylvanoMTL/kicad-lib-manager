@@ -16,11 +16,11 @@ field called `R&D <note>` shows as typed, and a long one is cut in the middle wi
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPalette, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem,
-    QSizePolicy, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem,
+    QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..importer import delete_part
@@ -46,10 +46,13 @@ KICAD_OPEN_TEXT = (
     "⚠ KiCad is open and may hold an old copy of this library. Close its Symbol Editor first, or it can write the old "
     "part back."
 )
-ROW_PX = 28  # a row of the table
-TABLE_ROWS = 6  # rows shown before the table scrolls
-KEEP_COLUMN_PX = 96
-ITEM_COLUMN_MAX_PX = 160
+ROW_PX = 28  # a row of the table with one line in it
+TABLE_ROWS = 6  # ordinary rows' height shown before the table scrolls
+MAX_VALUE_LINES = 3  # a value wraps to this many lines (the row grows with it); the rest is cut at the end
+CELL_PAD_X = 4
+CELL_PAD_Y = 4
+KEEP_COLUMN_PX = 76  # the tick and its header: narrow, so the two values get the room (plan 22-22)
+ITEM_COLUMN_MAX_PX = 92  # the longest word of an item name decides, up to this
 LIST_ROWS = 6  # rows of the removed list shown before it scrolls
 _COLUMNS = ("Item", "Installed", "New package", KEEP_HEADER)
 _MONO_ITEMS = ("Footprint", "3D model")  # rows whose values are file or library names
@@ -63,6 +66,35 @@ def plain_tip(text: str) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def wrap_text(font: QFont, text: str, width: int, max_lines: int = MAX_VALUE_LINES) -> tuple[list[str], bool]:
+    """text broken into at most max_lines lines of `width` pixels, and whether the end had to be cut.
+
+    A line breaks at a space; a word that is longer than a line breaks anywhere. When the text needs more lines than
+    max_lines the last line holds the rest of the text cut at its end with an ellipsis, so only the end is lost.
+    """
+    if not text:
+        return [""], False
+    layout = QTextLayout(text, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    spans: list[tuple[int, int]] = []
+    layout.beginLayout()
+    while True:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(max(width, 12))
+        spans.append((line.textStart(), line.textLength()))
+    layout.endLayout()
+    lines = [text[start:start + length].rstrip() for start, length in spans]
+    if len(lines) <= max_lines:
+        return lines, False
+    rest = text[spans[max_lines - 1][0]:]
+    shown = lines[:max_lines - 1] + [QFontMetrics(font).elidedText(rest.rstrip(), Qt.TextElideMode.ElideRight, max(width, 12))]
+    return shown, True
 
 
 def _shown_values(diff: Difference) -> tuple[str, str]:
@@ -80,17 +112,86 @@ def _shown_values(diff: Difference) -> tuple[str, str]:
     return installed, new
 
 
+class _WrapDelegate(QStyledItemDelegate):
+    """Draws a value on up to MAX_VALUE_LINES lines inside its cell (see wrap_text); the style draws the cell itself."""
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text, opt.text = opt.text, ""
+        style = opt.widget.style() if opt.widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        rect = opt.rect.adjusted(CELL_PAD_X, CELL_PAD_Y, -CELL_PAD_X, -CELL_PAD_Y)
+        lines, _cut = wrap_text(opt.font, text, rect.width())
+        spacing = QFontMetrics(opt.font).lineSpacing()
+        brush = index.data(Qt.ItemDataRole.ForegroundRole)
+        color = brush.color() if isinstance(brush, QBrush) else opt.palette.color(QPalette.ColorRole.Text)
+        top = opt.rect.top() + max((opt.rect.height() - spacing * len(lines)) // 2, CELL_PAD_Y // 2)
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(color)
+        for number, line in enumerate(lines):
+            painter.drawText(QRect(rect.left(), top + number * spacing, rect.width(), spacing),
+                             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), line)
+        painter.restore()
+
+
 class _DiffTable(QTableWidget):
-    """The What differs table: it never asks for width (a long value is cut in its cell) and shows `rows` rows at most."""
+    """The What differs table: it never asks for width, its rows grow to hold up to three lines of a value, and it shows the
+    height of TABLE_ROWS ordinary rows at most before it scrolls on its own."""
 
     def __init__(self, parent=None):
         super().__init__(0, len(_COLUMNS), parent)
         self._height = ROW_PX * 2
+        self._fitting = False
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        wrapper = _WrapDelegate(self)
+        for column in (0, 1, 2):
+            self.setItemDelegateForColumn(column, wrapper)
 
-    def set_visible_rows(self, rows: int):
-        self._height = ROW_PX * (1 + min(max(rows, 1), TABLE_ROWS)) + 2 * self.frameWidth()
-        self.setFixedHeight(self._height)
+    def _row_needs(self, row: int) -> int:
+        """The height row `row` needs: its tallest cell of the three text columns, never under one ordinary row."""
+        need = ROW_PX
+        for column in (0, 1, 2):
+            item = self.item(row, column)
+            if item is None:
+                continue
+            font = item.font()
+            lines, _cut = wrap_text(font, item.text(), self.columnWidth(column) - 2 * CELL_PAD_X)
+            need = max(need, len(lines) * QFontMetrics(font).lineSpacing() + 2 * CELL_PAD_Y)
+        return need
+
+    def fit_rows(self):
+        """Set every row to the height its values need and the table to the height of at most TABLE_ROWS ordinary rows."""
+        if self._fitting:
+            return
+        self._fitting = True
+        try:
+            for _pass in range(3):  # a taller row can bring the scrollbar, which narrows the columns once more
+                total = 0
+                changed = False
+                for row in range(self.rowCount()):
+                    need = self._row_needs(row)
+                    total += need
+                    if self.rowHeight(row) != need:
+                        self.setRowHeight(row, need)
+                        changed = True
+                shown = min(max(total, ROW_PX), ROW_PX * TABLE_ROWS)
+                self._height = ROW_PX + shown + 2 * self.frameWidth()
+                self.setFixedHeight(self._height)
+                if not changed:
+                    break
+        finally:
+            self._fitting = False
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_rows()
+
+    def updateGeometries(self):
+        super().updateGeometries()  # also runs when the scrollbar comes or goes, which narrows the two value columns
+        if getattr(self, "_fitting", True) is False:
+            self.fit_rows()
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, self._height)
@@ -217,6 +318,7 @@ class ReplaceBox(QFrame):
         table.verticalHeader().setDefaultSectionSize(ROW_PX)
         header = table.horizontalHeader()
         header.setMinimumSectionSize(40)
+        header.sectionResized.connect(lambda *_: table.fit_rows())
         header.setFixedHeight(ROW_PX)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -224,7 +326,6 @@ class ReplaceBox(QFrame):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         table.setColumnWidth(3, KEEP_COLUMN_PX)
         table.horizontalHeaderItem(3).setToolTip(KEEP_TIP)
-        table.set_visible_rows(1)
         lay.addWidget(table)
         return box, title, table
 
@@ -354,15 +455,14 @@ class ReplaceBox(QFrame):
                     if diff.item in _MONO_ITEMS:
                         cell.setFont(mono)
                     table.setItem(row, column, cell)
-                table.setRowHeight(row, ROW_PX)
                 if diff.keepable:
                     table.setCellWidget(row, 3, self._keep_cell(diff))
                     self._key_rows[diff.key] = row
                     self._style_new(row, diff.kept)
             width = QFontMetrics(table.font()).horizontalAdvance
-            wanted = max((width(_one_line(d.item)) for d in differences), default=0) + 24
-            table.setColumnWidth(0, min(max(wanted, 64), ITEM_COLUMN_MAX_PX))
-            table.set_visible_rows(len(differences))
+            wanted = max((width(_one_line(d.item)) for d in differences), default=0)  # a longer name wraps in its cell
+            table.setColumnWidth(0, min(max(wanted + 2 * CELL_PAD_X + 4, 56), ITEM_COLUMN_MAX_PX))
+            table.fit_rows()
         finally:
             table.setUpdatesEnabled(True)
         table.verticalScrollBar().setValue(scroll)
