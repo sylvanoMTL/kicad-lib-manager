@@ -548,7 +548,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
 | 21. Windows Installer and Release | v3.0 | 14/15 | In Progress | - |
-| 22. Correcting Parts and Git | v3.0 | 25/26 | In Progress | - |
+| 22. Correcting Parts and Git | v3.0 | 25/29 | In Progress | - |
 
 ## Backlog
 
@@ -577,7 +577,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 25/26 plans executed
+**Plans:** 25/29 plans executed
 
 Plans:
 **Wave 1**
@@ -646,4 +646,13 @@ Plans:
 - [x] 22-26-PLAN.md — The missing guide pictures (import form, preview and result, migration, catalog Add preview) and the ones that mislead
 
 **Wave 21** *(blocked on Wave 20 completion)*
+- [ ] 22-27-PLAN.md — Review findings: no delete or replace takes a file a part needs; the commit after a correction works
+
+**Wave 22** *(blocked on Wave 21 completion)*
+- [ ] 22-28-PLAN.md — Review findings: a Pull never touches what the user saved; true counts and answers of the Git menu
+
+**Wave 23** *(blocked on Wave 22 completion)*
+- [ ] 22-29-PLAN.md — Review findings: the ticks are what is committed; one rule for a library that is being read
+
+**Wave 24** *(blocked on Wave 23 completion)*
 - [ ] 22-23-PLAN.md — Gate: full suite, skip budget, scans, one local build; the owner checks the sign-in, Push, Pull, the forgotten parts, replace and delete (blocking checkpoint)
