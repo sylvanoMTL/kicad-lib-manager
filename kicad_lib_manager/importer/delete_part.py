@@ -38,8 +38,13 @@ _NAMES_SHOWN = 3
 
 PLACED_PARTS_TEXT = "Parts already placed from this library in your KiCad projects will show a missing symbol."
 BACKUP_NOTE = "The files are copied to a backup folder first."
-COMMITTED_NOTE = "If this part was committed, Git history keeps it too."
+# The app knows whether the part is in the last commit, so each case has its own sentence (plan 22-19)
+COMMITTED_NOTE = "The files are copied to a backup folder first, and Git history keeps this part too."
 NOT_COMMITTED_NOTE = "This part is not committed yet, so only the backup keeps it."
+NOT_COMMITTED_LOG = (
+    "Not committed yet: the deleted part stays as an uncommitted change in Custom. "
+    "Use Git > Commit Changes... to commit it."
+)
 STATUS_DELETING = "Deleting {part}..."
 
 
@@ -461,9 +466,8 @@ def plan_delete(layout: RepoLayout, rel_path: str, part: str, *, git: GitContext
                 rows.append(DeleteRow("3D model", _shown(layout.repo_root, model), model))
                 models_gone.append(model.name)
     if last_part:
-        rows.append(
-            DeleteRow("Library file", f"{_shown(layout.repo_root, lib_path)} (it will be empty, so it is deleted too)", lib_path)
-        )
+        # only the path: the sentence under the table says that the library file goes with its last part
+        rows.append(DeleteRow("Library file", _shown(layout.repo_root, lib_path), lib_path))
 
     block = kicad_files.block_text(loaded.source.text, ref.node)
     uncommitted = not is_committed(git_context(layout, git), layout, rel, part, block)

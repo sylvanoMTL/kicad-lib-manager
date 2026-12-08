@@ -331,6 +331,18 @@ def wrong_checkout_warning(m: CheckoutMismatch) -> str:
     )
 
 
+def wrong_checkout_delete_warning(m: CheckoutMismatch) -> str:
+    """The same warning for Delete Part (D-26): a delete in the app's folder does not reach the folder KiCad reads,
+    so the part stays visible in KiCad until it is deleted there too."""
+    return (
+        f"KiCad reads its libraries from {m.kicad_folder}, but this app is working on "
+        f"{m.library_folder}. KiCad still shows this part until it is deleted from "
+        f"{m.kicad_folder} too. Switch with "
+        f"Settings > Library Folder > Use KiCad's Folder, or let the app point KiCad at "
+        f"this folder when Generate Tables offers to."
+    )
+
+
 CHECKOUT_MISMATCH = "checkout.mismatch"
 
 

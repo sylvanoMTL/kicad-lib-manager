@@ -11,7 +11,7 @@ path, part name or library name is elided in the middle (the full text is the to
 never widens the window and never brings a horizontal scroll bar. Every string that comes from a file is plain text.
 """
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QHeaderView, QLabel, QPushButton, QSizePolicy, QTableWidget,
@@ -22,7 +22,7 @@ from ..importer import delete_part
 from ..importer.delete_part import DeletePlan
 from . import theme
 from .catalog_pages import destructive_button_qss
-from .import_result import ElidedLabel
+from .import_result import ElidedLabel, WrappedLabel
 
 WINDOW_TITLE = "Delete Part?"
 DELETE_TEXT = "Delete Part"
@@ -40,22 +40,13 @@ MIN_WIDTH = 560
 OPEN_WIDTH = 640
 
 
-class _Wrapped(QLabel):
-    """A wrapped plain-text line that never widens its window: a word that does not fit is clipped, the tooltip has it all."""
+class _Wrapped(WrappedLabel):
+    """A wrapped plain-text line that never widens its window: a word that does not fit is cut in the middle, the tooltip has it all."""
 
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setWordWrap(True)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(text)
-
-    def setText(self, text: str):  # the full text is the tooltip
-        super().setText(text)
-        self.setToolTip(text)
-
-    def minimumSizeHint(self) -> QSize:
-        return QSize(0, super().minimumSizeHint().height())
 
 
 class DeletePartDialog(QDialog):
@@ -106,13 +97,14 @@ class DeletePartDialog(QDialog):
         for label in self._consequences:
             outer.addWidget(label)
 
-        # Notes: the backup (and, for a committed part, what Git keeps) in muted text; the amber lines follow
+        # Notes: a committed part has one muted sentence (the backup, and Git keeps the part); an uncommitted one has the
+        # muted backup sentence and the amber line that only the backup keeps it
         self._notes: list[QLabel] = []
         if plan.uncommitted:
             self._add_note(delete_part.BACKUP_NOTE, muted=True, outer=outer)
             self._add_note(f"⚠ {delete_part.NOT_COMMITTED_NOTE}", muted=False, outer=outer)
         else:
-            self._add_note(f"{delete_part.BACKUP_NOTE} {delete_part.COMMITTED_NOTE}", muted=True, outer=outer)
+            self._add_note(delete_part.COMMITTED_NOTE, muted=True, outer=outer)
         if checkout_text:
             self._add_note(f"⚠ {checkout_text}", muted=False, outer=outer)
         self._kicad_note: QLabel | None = None

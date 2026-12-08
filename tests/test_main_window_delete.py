@@ -29,6 +29,10 @@ SHARED_LIB = "Atomic_Shared"
 NESTED = "Atomic_Nested"
 SELECT_TIP = "Select one part of Custom in the Symbols list first."
 DELETE_TIP = "Delete the selected part from its library in Custom. You are asked first."
+NOT_COMMITTED = (
+    "Not committed yet: the deleted part stays as an uncommitted change in Custom. "
+    "Use Git > Commit Changes... to commit it."
+)
 
 
 @pytest.fixture(autouse=True)
@@ -568,15 +572,20 @@ def test_the_wrong_checkout_sentence_is_in_the_question_the_result_and_the_log_o
 
     mismatch = CheckoutMismatch(kicad_folder="OtherFolder", library_folder=str(layout.repo_root))
     monkeypatch.setattr(main_window, "checkout_mismatch", lambda root, config_base=None: mismatch)
-    sentence = main_window.wrong_checkout_warning(mismatch)
+    sentence = main_window.wrong_checkout_delete_warning(mismatch)
+    # a delete says what is true here: the part stays visible in KiCad until it is deleted there too (never "new parts")
+    assert sentence != main_window.wrong_checkout_warning(mismatch)
+    assert "KiCad still shows this part until it is deleted from OtherFolder too." in sentence
+    assert "new libraries or parts" not in sentence
+    assert "OtherFolder" in sentence and str(layout.repo_root) in sentence  # both folders are named
 
     dialog = open_question(qtbot, window, LIB, "LM324N")
     assert f"⚠ {sentence}" in dialog.note_texts()
     assert log_lines(window).count(sentence) == 0  # asking logs nothing
     press_delete(qtbot, dialog)
     result_window = wait_result(qtbot, window)
-    assert result_window.result_view().status_text("checkout_hint") == sentence
-    assert log_lines(window).count(sentence) == 1
+    assert result_window.result_view().status_text("checkout_hint") == sentence  # the same sentence in the result
+    assert log_lines(window).count(sentence) == 1  # and in the log, once
 
 
 # -- real Git (slow): the tracer ----------------------------------------------------------------------------------------
@@ -601,7 +610,7 @@ def test_tracer_right_click_lm324n_delete_part_and_commit_the_removal(qtbot, mak
     qtbot.waitUntil(lambda: window._delete_dialog is not None, timeout=30000)
     dialog = window._delete_dialog
     assert dialog.plan().uncommitted is False  # the part is in the last commit: Git history keeps it too
-    assert dialog.note_texts() == [f"{delete_part.BACKUP_NOTE} {delete_part.COMMITTED_NOTE}"]
+    assert dialog.note_texts() == [delete_part.COMMITTED_NOTE]
     press_delete(qtbot, dialog)
     result_window = wait_result(qtbot, window)
 
@@ -651,6 +660,75 @@ def test_skipping_the_commit_leaves_the_deletion_for_commit_changes(qtbot, make_
     qtbot.waitUntil(lambda: window._deleted_dialog is None, timeout=5000)
     assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == head  # nothing was committed
     qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (1)", timeout=30000)
+    # closing without a commit says so once in the log, as a warning (plan 22-19)
+    assert log_lines(window).count(NOT_COMMITTED) == 1
+
+
+def commit_all_in_commit_changes(qtbot, window):
+    """Open Commit Changes from the action-bar button and commit everything ticked, then close the window."""
+    qtbot.mouseClick(window._commit_changes_btn, Qt.MouseButton.LeftButton)
+    dialog = window._commit_changes_dialog
+    assert dialog is not None
+    qtbot.waitUntil(lambda: dialog._panel.state() == "ready" and dialog._commit_button.isEnabled(), timeout=60000)
+    rows = [(dialog._tree.topLevelItem(i).text(0), dialog._tree.topLevelItem(i).text(2)) for i in range(dialog._tree.topLevelItemCount())]
+    qtbot.mouseClick(dialog._commit_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(dialog._panel.committed, timeout=60000)
+    qtbot.mouseClick(dialog._close_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: window._commit_changes_dialog is None, timeout=10000)
+    return rows
+
+
+@pytest.mark.slow
+def test_acceptance_a_wrong_part_in_deleted_and_committed_without_a_terminal(qtbot, make_window, tmp_path, real_git_state, dialogs):
+    """The phase's acceptance line through the real windows on a scratch collection: LM324N and MCP1703T were imported and
+    forgotten (the owner's case), they are committed in Commit Changes, then LM324N is deleted from the tree, the Commit step
+    of the Part Deleted window is skipped, and Commit Changes lists the removal as Removed and commits it."""
+    repos, root = make_new_collection(tmp_path / "git_scene")
+    window = make_window(root=root)
+    qtbot.waitUntil(lambda: window._git_state is not None and not window._commit_changes_btn.isHidden(), timeout=30000)
+    assert window._commit_changes_btn.text() == "Commit Changes (2)"
+    first = commit_all_in_commit_changes(qtbot, window)  # the wrong part is in, and committed
+    assert ("LM324N", "Added") in first
+    qtbot.waitUntil(window._commit_changes_btn.isHidden, timeout=30000)
+    assert repos.git(repos.custom, "status", "--porcelain").strip() == ""
+    committed_head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+
+    # deleted from the tree; the Commit step of the result is skipped
+    dialog = open_question(qtbot, window, "Atomic_Amplifier_Operational", "LM324N")
+    assert dialog.plan().uncommitted is False
+    press_delete(qtbot, dialog)
+    result_window = wait_result(qtbot, window)
+    qtbot.waitUntil(lambda: result_window.commit_panel().state() == "ready", timeout=60000)
+    result_window.result_view().close_button.click()
+    qtbot.waitUntil(lambda: window._deleted_dialog is None, timeout=5000)
+    assert repos.git(repos.custom, "rev-parse", "HEAD").strip() == committed_head  # nothing was committed
+    assert not (repos.custom / "3DModels" / "LM324N.step").exists()
+    qtbot.waitUntil(lambda: window._commit_changes_btn.text() == "Commit Changes (1)", timeout=30000)
+
+    # Commit Changes lists the removal, and committing it leaves nothing waiting
+    qtbot.mouseClick(window._commit_changes_btn, Qt.MouseButton.LeftButton)
+    changes = window._commit_changes_dialog
+    qtbot.waitUntil(lambda: changes._panel.state() == "ready" and changes._commit_button.isEnabled(), timeout=60000)
+    top = changes._tree.topLevelItem(0)
+    assert [top.text(0), top.text(2)] == ["LM324N", "Removed"]
+    assert sorted((top.child(i).text(0), top.child(i).text(2)) for i in range(top.childCount())) == [
+        ("Custom/3DModels/LM324N.step", "Removed"),
+        ("Custom/Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod", "Removed"),
+        ("Custom/Symbols/Atomic_Amplifier_Operational.kicad_sym", "Changed"),  # the library file keeps its other part
+    ]
+    qtbot.mouseClick(changes._close_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: window._commit_changes_dialog is None, timeout=10000)
+    commit_all_in_commit_changes(qtbot, window)
+    qtbot.waitUntil(window._commit_changes_btn.isHidden, timeout=30000)
+    assert repos.git(repos.custom, "status", "--porcelain").strip() == ""
+    assert repos.git(repos.custom, "log", "-1", "--format=%s").strip().startswith("Remove LM324N")
+    names = repos.git(repos.custom, "diff-tree", "--no-commit-id", "--name-status", "-r", "HEAD").splitlines()
+    assert sorted(line.split("	") for line in names) == sorted([
+        ["M", "Symbols/Atomic_Amplifier_Operational.kicad_sym"],
+        ["D", "Footprints/Atomic_Footprints.pretty/LM324N.kicad_mod"],
+        ["D", "3DModels/LM324N.step"],
+    ])
+    assert dialogs.calls == []
 
 
 # -- the crash paths: one error dialog, the same line in the log ----------------------------------------------------
@@ -795,3 +873,60 @@ def test_the_result_lists_what_went_what_stays_and_always_names_the_backup(qtbot
     assert view.status_text("checkout_hint") == "KiCad reads another folder."
     assert view._warnings_summary.text() == "No warnings."
     window.commit_panel()  # the panel exists whatever the probe says
+
+
+# -- Generate Tables after the last part of a library (D-15) ------------------------------------------------------------
+
+
+def _sym_row(name: str, rel: str) -> str:
+    return f'  (lib (name "{name}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/{rel}")(options "")(descr ""))\n'
+
+
+def test_generate_tables_drops_the_row_of_a_library_that_went_with_its_last_part_and_touches_no_other_row(
+    qtbot, make_window, make_project, tmp_path
+):
+    layout = build_scene(tmp_path / "scene")
+    project = make_project(tmp_path / "board", "board")
+    user_row = '  (lib (name "Local")(type "KiCad")(uri "${KIPRJMOD}/local.kicad_sym")(options "")(descr "mine"))\n'
+    pcm_row = (
+        '  (lib (name "PCM_Foo")(type "KiCad")(uri "${KICAD10_3RD_PARTY}/symbols/foo/Foo.kicad_sym")'
+        '(options "")(descr "from KiCad"))\n'
+    )
+    fp_rows = f'  (lib (name "{SHARED}")(type "KiCad")(uri "${{KICAD_LIB_GITHUB}}/Custom/Footprints/{SHARED}.pretty")(options "")(descr ""))\n'
+    (project / "sym-lib-table").write_bytes((
+        "(sym_lib_table\n  (version 7)\n" + user_row + _sym_row(LIB, f"Custom/Symbols/{LIB}.kicad_sym")
+        + pcm_row + _sym_row(LONE, f"Custom/Symbols/{LONE}.kicad_sym") + ")\n"
+    ).encode("utf-8"))
+    (project / "fp-lib-table").write_bytes(("(fp_lib_table\n  (version 7)\n" + fp_rows + ")\n").encode("utf-8"))
+
+    window = make_window(layout)
+    qtbot.waitUntil(lambda: window._ticks_for is not None and not window._ticks_pending, timeout=30000)  # the ticks are read
+    select(window, part_row(window, LONE, "LONE"))
+    window._act_delete_part.trigger()
+    qtbot.waitUntil(lambda: window._delete_dialog is not None, timeout=20000)
+    press_delete(qtbot, window._delete_dialog)
+    result_window = wait_result(qtbot, window)
+    wait_free(qtbot, window)
+    result_window.result_view().close_button.click()
+    qtbot.waitUntil(lambda: window._deleted_dialog is None, timeout=5000)
+    assert not (layout.symbols_dir / f"{LONE}.kicad_sym").exists()
+    before_sym = (project / "sym-lib-table").read_text(encoding="utf-8")
+    assert f"{LONE}.kicad_sym" in before_sym  # the project still names the library: nothing wrote the lists yet
+
+    window._on_generate()
+    qtbot.waitUntil(lambda: not window._path_var_busy, timeout=30000)
+    wait_free(qtbot, window)
+
+    text = (project / "sym-lib-table").read_text(encoding="utf-8")
+    assert f"{LONE}.kicad_sym" not in text  # the row of the emptied library is gone
+    lines = text.splitlines(keepends=True)
+    assert [line for line in lines if line in (user_row, pcm_row)] == [user_row, pcm_row]  # the other rows: byte for byte, in order
+    assert f'(name "{LIB}")' in text and f"Custom/Symbols/{LIB}.kicad_sym" in text  # the library that stays keeps its row
+    assert len([line for line in lines if "(lib " in line]) == 3  # Local, PCM_Foo and the one library of the collection
+    gone = (
+        f"Removed 1 symbol library from the library lists of board because it is no longer in your collection: {LONE}. "
+        "Parts from it stop loading in this project."
+    )
+    assert gone in log_lines(window)  # the existing line of a library that left the collection
+    assert (project / "sym-lib-table_backup_1").read_text(encoding="utf-8") == before_sym  # the old lists are backed up
+    assert LIB in text and SHARED in (project / "fp-lib-table").read_text(encoding="utf-8")

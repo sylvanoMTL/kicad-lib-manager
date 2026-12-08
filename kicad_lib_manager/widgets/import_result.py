@@ -6,7 +6,7 @@ Every string that comes from a package or an Issue is shown as plain text, never
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeyEvent, QResizeEvent
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeyEvent, QPainter, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget,
@@ -77,6 +77,53 @@ class ElidedLabel(QLabel):
         shown = self._full if width < 40 else self.fontMetrics().elidedText(self._full, self._mode, width)
         if self.text() != shown:
             self.setText(shown)
+
+
+class WrappedLabel(QLabel):
+    """A wrapped plain-text label that never widens its column (plan 22-19).
+
+    A word that is wider than the label (a long path, part or library name has no space to break at) is cut in the
+    middle where it is shown and the whole text is the tooltip; text() always returns the whole text, so a caller
+    never sees the cut. Text that fits is shown as it is. Its minimum width is 0, so the column sets the width.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self._full = ""
+
+    def setText(self, text: str):
+        self._full = text
+        self._refresh()
+
+    def text(self) -> str:
+        return self._full
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: QResizeEvent):
+        super().resizeEvent(event)
+        self._refresh()
+
+    def _refresh(self):
+        width = self.contentsRect().width()
+        shown = self._full
+        # width < 40: not laid out yet; show everything and cut on the first real resize
+        if width >= 40:
+            metrics = self.fontMetrics()
+            room = width - 8  # a little less than the line, so a cut word is never wrapped again
+            # three dots, not the one-character ellipsis: a line may break after that character, in the middle of the word
+            shown = " ".join(
+                metrics.elidedText(word, Qt.TextElideMode.ElideMiddle, room).replace("…", "...")
+                if metrics.horizontalAdvance(word) > width
+                else word
+                for word in self._full.split(" ")
+            )
+        self.setToolTip(self._full if shown != self._full else "")
+        if QLabel.text(self) != shown:
+            super().setText(shown)
 
 
 class _FilesList(QListWidget):
@@ -183,9 +230,11 @@ def _heading(text: str) -> QLabel:
 
 
 def _plain_label(*, wrap: bool = True) -> QLabel:
+    if wrap:
+        return WrappedLabel()
     label = QLabel()
     label.setTextFormat(Qt.TextFormat.PlainText)
-    label.setWordWrap(wrap)
+    label.setWordWrap(False)
     return label
 
 
@@ -193,8 +242,9 @@ class _BannerLabel(QLabel):
     """The success line: one plain-text line that asks for its whole width and never widens the window.
 
     A word-wrap label would hint at a squarish block and wrap a short line in a wide row, and its wrapped
-    height is not part of a window's minimum size. This one keeps one line and is cut off at the right
-    edge when the row is too narrow; the full text is the tooltip.
+    height is not part of a window's minimum size. This one keeps one line and, when the row is too narrow,
+    shows the line cut in the middle (a long part or library name keeps its start and its end); text() and
+    the tooltip hold the whole line.
     """
 
     def __init__(self, parent=None):
@@ -203,6 +253,16 @@ class _BannerLabel(QLabel):
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event):
+        rect = self.contentsRect()
+        metrics = self.fontMetrics()
+        if metrics.horizontalAdvance(self.text()) <= rect.width():
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(rect, int(self.alignment()), metrics.elidedText(self.text(), Qt.TextElideMode.ElideMiddle, rect.width()))
 
 
 class ImportResultView(QWidget):

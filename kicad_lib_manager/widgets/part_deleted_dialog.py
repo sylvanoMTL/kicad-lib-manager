@@ -18,8 +18,8 @@ from PySide6.QtWidgets import QDialog, QStyle, QVBoxLayout
 
 from ..importer.commit_step import changed_diff, pre_import_diff, probe_commit, recheck_commit, run_commit, switch_to_main
 from ..importer.content import ContentText
-from ..importer.delete_part import DeleteResult, delete_commit_plan
-from ..models import Severity
+from ..importer.delete_part import NOT_COMMITTED_LOG, DeleteResult, delete_commit_plan
+from ..models import Issue, Severity
 from . import notify, theme
 from .commit_host import CommitStepHost
 from .commit_panel import CommitPanel
@@ -77,6 +77,7 @@ class PartDeletedDialog(QDialog):
         self._workers: list[TaskWorker] = []
         self._content_views: list[ContentViewDialog] = []
         self._closing = False
+        self._not_committed_logged = False  # the closing line is logged once per window
         self._pending_result: int | None = None
         self._commit_panel: CommitPanel | None = None
         self._commit_host: CommitStepHost | None = None
@@ -164,6 +165,21 @@ class PartDeletedDialog(QDialog):
         host, self._commit_host = self._commit_host, None
         if host is not None:
             host.shutdown()
+
+    def _log_not_committed(self):
+        """The window closes with the removal not committed: one warning in the log, no question asked (D-16, T-22-58).
+
+        Nothing is said when the removal was committed, when Custom already holds every file as it is (nothing is left
+        to commit) or when Git cannot commit at all (the Commit step already says so in the window).
+        """
+        panel = self._commit_panel
+        if panel is None or self._not_committed_logged or panel.committed():
+            return
+        probe = self._commit_host.probe if self._commit_host is not None else None
+        if probe is not None and (probe.all_identical or probe.state == "unavailable"):
+            return
+        self._not_committed_logged = True
+        self.issues_logged.emit([Issue(Severity.WARNING, "commit.not_committed", NOT_COMMITTED_LOG)])
 
     def _sync_close_button(self, *_args):
         """Close waits while a commit or a switch runs (the window would not close then anyway)."""
@@ -262,6 +278,7 @@ class PartDeletedDialog(QDialog):
     def done(self, r: int):
         if self.is_committing() or self._closing:
             return
+        self._log_not_committed()
         self._fit_timer.stop()
         host = self._commit_host
         if host is not None:

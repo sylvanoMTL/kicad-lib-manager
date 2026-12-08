@@ -182,7 +182,7 @@ def test_deleting_the_only_part_deletes_the_library_file_too(layout, tmp_path):
 
     assert plan.last_part and plan.remaining == 0
     assert [row.what for row in plan.rows] == ["Symbol", "Footprint", "3D model", "Library file"]
-    assert plan.rows[-1].where == f"Custom/Symbols/{LIB}.kicad_sym (it will be empty, so it is deleted too)"
+    assert plan.rows[-1].where == f"Custom/Symbols/{LIB}.kicad_sym"  # only the path: the sentence under the table says the rest
 
     result = apply_delete(plan, backup_root=tmp_path / "bk")
 

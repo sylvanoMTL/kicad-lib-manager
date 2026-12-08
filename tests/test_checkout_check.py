@@ -134,6 +134,25 @@ def test_warning_text(tmp_path):
     assert "pull" not in text
 
 
+def test_delete_warning_text(tmp_path):
+    """Delete Part says what is true: the part stays visible in KiCad until it is deleted from the folder KiCad reads."""
+    repo = tmp_path / "repo"
+    other = tmp_path / "other"
+    mismatch = kicad_setup.wrong_checkout(repo, str(other))
+
+    text = kicad_setup.wrong_checkout_delete_warning(mismatch)
+
+    other_text = str(other).replace("\\", "/")
+    assert str(repo).replace("\\", "/") in text
+    assert other_text in text
+    assert "this app is working on" in text
+    assert f"KiCad still shows this part until it is deleted from {other_text} too." in text
+    assert "new libraries or parts" not in text  # that sentence is for a write, not for a delete
+    assert "Settings > Library Folder > Use KiCad's Folder" in text
+    assert "push" not in text
+    assert "pull" not in text
+
+
 def test_refusal_text(tmp_path):
     repo = tmp_path / "repo"
     other = tmp_path / "other"

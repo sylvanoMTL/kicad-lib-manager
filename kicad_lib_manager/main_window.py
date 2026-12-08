@@ -39,7 +39,7 @@ from .importer.migration.inventory import migration_reason
 from .kicad_process import kicad_running
 from .kicad_setup import (
     CHECKOUT_MISMATCH, PIN_ACTION_TEXT, atomic_libraries_pinned, checkout_mismatch, configured_library_folder,
-    sync_kicad_chooser, wrong_checkout_warning,
+    sync_kicad_chooser, wrong_checkout_delete_warning, wrong_checkout_warning,
 )
 from .library_scanner import (
     AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_config_dir, find_kicad_footprint_dir,
@@ -3129,7 +3129,7 @@ class MainWindow(QMainWindow):
             checkout = None
             if not isinstance(plan, Issue):
                 mismatch = checkout_mismatch(root, config_base=config_base)
-                checkout = wrong_checkout_warning(mismatch) if mismatch is not None else None
+                checkout = wrong_checkout_delete_warning(mismatch) if mismatch is not None else None
             return plan, checkout
 
         self._delete_task = run_in_background(
@@ -3250,7 +3250,7 @@ class MainWindow(QMainWindow):
             self._close_after_delete = False
             QTimer.singleShot(0, self.close)
             return
-        text = self._check_checkout("install")  # D-26: logs the sentence itself; the result shows it too
+        text = self._check_checkout("delete")  # D-26: logs the sentence itself; the result shows it too
         dialog = PartDeletedDialog(
             result, self._kicad_fp_dir, core=DELETE_CORE, identity_core=IDENTITY_CORE, show_guide=self.show_guide,
             checkout_text=text, parent=self,
@@ -3777,18 +3777,20 @@ class MainWindow(QMainWindow):
     def _check_checkout(self, after: str) -> str | None:
         """D-26: compare the library folder with the folder KiCad's KICAD_LIB_GITHUB names.
 
-        `after` is "generate" or "install"; a mismatch never blocks either one -- the
-        write already happened. Returns the warning text, or None when there is
+        `after` is "generate", "install" or "delete"; a mismatch never blocks any of them --
+        the write already happened. Returns the warning text, or None when there is
         nothing to compare (no variable, no config, or an unreadable config). Logged
         once as a WARNING either way; only "generate" shows or hides the banner above
-        the library tree, since Install Part has its own Result-view row for it.
+        the library tree, since Install Part and Delete Part have their own result rows
+        for it. "delete" has its own sentence: a delete here does not reach the folder
+        KiCad reads, so the part stays visible in KiCad.
         """
         mismatch = checkout_mismatch(self._root, config_base=CHECKOUT_CONFIG_BASE)
         if mismatch is None:
             if after == "generate":
                 self._checkout_banner.hide()
             return None
-        text = wrong_checkout_warning(mismatch)
+        text = wrong_checkout_delete_warning(mismatch) if after == "delete" else wrong_checkout_warning(mismatch)
         self._log_issues([Issue(Severity.WARNING, CHECKOUT_MISMATCH, text)])
         if after == "generate":
             self._checkout_label.setText(text)

@@ -33,7 +33,7 @@ created: "2026-12-07"
 | Git Name and Email | Writes for `Custom` only by default; a tick sets it for the Windows account; a different existing account-wide identity is replaced only with that tick and a visible `⚠` line. | Git Name and Email |
 | Replace: how it is offered | A box at the top of the import window's left column with a tick `Replace the installed part`, **never pre-ticked**; the primary button is called `Replace Part` while it is ticked. Identical package: nothing to replace. | Replace view |
 | Delete question and result | A window-modal question with `Keep Part` as default (Esc), and a result window that is the Import Result view's layout with a Commit step. | Delete Part |
-| Wrong checkout (D-26) | It never disables a Git item. Pull, Replace and Delete write library files, so they show the existing amber sentence naming both folders, as Install Part does. Commit, Push, Remote, History and Name never mention it. | Git menu, Replace, Delete |
+| Wrong checkout (D-26) | It never disables a Git item. Pull and Replace write library files, so they show the existing amber sentence naming both folders, as Install Part does; Delete Part shows its own sentence naming both folders (the part stays visible in KiCad until it is deleted there too, section 8). Commit, Push, Remote, History and Name never mention it. | Git menu, Replace, Delete |
 | Count wording (nit) | One helper, the number's form, applied to every count the app prints. | Nits |
 
 ---
@@ -272,7 +272,7 @@ Nothing here is checked by itself: no timer, no start-up network call (D-08). A 
 
 ### Wrong checkout (D-26)
 
-When KiCad's `KICAD_LIB_GITHUB` names another folder than the library folder, **Pull** (when it changes files), **Replace** and **Delete Part** end with the existing amber sentence of Install Part naming both folders (KiCad will not see the changed parts until they exist in the folder KiCad reads), in their result and in their log. No Git item is refused for it, and Commit, Push, Remote..., History... and Git Name and Email... never mention it.
+When KiCad's `KICAD_LIB_GITHUB` names another folder than the library folder, **Pull** (when it changes files) and **Replace** end with the existing amber sentence of Install Part naming both folders (KiCad will not see the changed parts until they exist in the folder KiCad reads), in their result and in their log; **Delete Part** ends with its own amber sentence naming both folders (section 8: the part stays visible in KiCad until it is deleted there too), in its question, its result and its log. No Git item is refused for it, and Commit, Push, Remote..., History... and Git Name and Email... never mention it.
 
 ---
 
@@ -716,8 +716,8 @@ Title `Delete Part?`. A window-modal `QDialog` over the main window (like `PathV
 │ The footprint SOIC-8_... stays: LM358N also uses it.                        │
 │ Parts already placed from this library in your KiCad projects will show a   │
 │ missing symbol.                                                             │
-│ The files are copied to a backup folder first. If this part was committed,  │
-│ Git history keeps it too.                                         (muted)   │
+│ The files are copied to a backup folder first, and Git history keeps this   │
+│ part too.                                                         (muted)   │
 │                                         [ Delete Part ]  [ Keep Part ]      │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -725,12 +725,12 @@ Title `Delete Part?`. A window-modal `QDialog` over the main window (like `PathV
 Top to bottom, margins 16, spacing 8:
 
 1. **Lead** (Heading, wrapped, plain text): `Delete {part} from {library}?`
-2. **`What will be deleted`** (Body, bold by the table header only): a read-only 2-column table `What | Where`, 28 px rows, at most 6 rows then it scrolls, cells elided in the middle with the full text as tooltip, `Where` in Mono. Rows, in this order, only those that apply: `Symbol` (`{part} in {library file path}`), `Footprint` and `3D model` (their file paths) **only when no other part uses them**, and `Library file` (`{path} (it will be empty, so it is deleted too)`) only when this is the library's last part (D-15).
+2. **`What will be deleted`** (Body, bold by the table header only): a read-only 2-column table `What | Where`, 28 px rows, at most 6 rows then it scrolls, cells elided in the middle with the full text as tooltip, `Where` in Mono. Rows, in this order, only those that apply: `Symbol` (`{part} in {library file path}`), `Footprint` and `3D model` (their file paths) **only when no other part uses them**, and `Library file` (the path alone; the sentence under the table says that the library file is deleted too) only when this is the library's last part (D-15). *(changed after 22-18, 2026-12-08: the note behind the path was cut off with the path, so the row shows only the path.)*
 3. **`Files that stay`** (only when any): one Body line per file, at most 3 then `and {k} more`: `The footprint {name} stays: {part}, {part} also use it.` / `The 3D model {file} stays: {part} also uses it.` (Mono for names).
 4. **Consequence lines**, Body, wrapped, default text colour:
    - always: `Parts already placed from this library in your KiCad projects will show a missing symbol.`
    - the library's last part: `This is the last part of {library}, so the library file is deleted too. The next Generate Tables removes its row from the library lists of your KiCad project.`
-5. **Notes**, Body `MUTED`: `The files are copied to a backup folder first. If this part was committed, Git history keeps it too.` An uncommitted part replaces the second sentence with the amber `⚠ This part is not committed yet, so only the backup keeps it.` The wrong-checkout amber sentence (D-26) follows when it applies.
+5. **Notes** *(changed after 22-18, 2026-12-08: the app knows whether the part is committed, so it never says "if")*: a **committed** part has one Body `MUTED` sentence, `The files are copied to a backup folder first, and Git history keeps this part too.`; an **uncommitted** part (or one Git cannot judge) has the `MUTED` line `The files are copied to a backup folder first.` and the amber `⚠ This part is not committed yet, so only the backup keeps it.` The wrong-checkout amber sentence (D-26) follows when it applies, and is **its own sentence for a delete**: `KiCad reads its libraries from {kicad_folder}, but this app is working on {library_folder}. KiCad still shows this part until it is deleted from {kicad_folder} too. Switch with Settings > Library Folder > Use KiCad's Folder, or let the app point KiCad at this folder when Generate Tables offers to.` (both folders named as in the other D-26 sentences; the sentence of an install, `KiCad will not see new libraries or parts until they exist there`, is about new parts and is never used for a delete). The same sentence is the question's amber note, the Part Deleted window's status row and the one log line.
 6. **Focal point of the question:** the `What will be deleted` table, read right after the bold lead (the only 10pt text); the only coloured element is the `Delete Part` button, which is deliberately not the default, and `Keep Part` holds the focus.
 7. **Buttons**, right-aligned, 8 px apart: **`Delete Part`** (the catalog's destructive confirm button: fill `ERROR`, white text, never the default, never triggered by Enter, `Ctrl+Return` or Space on the dialog, no mnemonic) and **`Keep Part`** (plain, **the default button, the first focus, the answer of Esc and the close box**). Only a click on `Delete Part` (or Tab to it and Space) deletes.
 
@@ -752,7 +752,7 @@ Footprint: Atomic_Footprints:SOIC-8_3.9x4.9mm_P1.27mm
 3D model: LM324N.step
 ```
 
-(the `Footprint:` and `3D model:` lines only for files that went; a last part adds `Library: Atomic_Amplifier_Operational (deleted)`.) The message box, branch line, parent option and gate behave as in the import's Commit step; removed files are rows marked `(deleted)` exactly as the migration's are. **Bottom bar:** `Commit` and `Close`. Skipping the commit leaves the deletion in `Custom` and the `Commit Changes (n)` button shows it (D-16).
+(the `Footprint:` and `3D model:` lines only for files that went; a last part adds `Library: Atomic_Amplifier_Operational (deleted)`.) The message box, branch line, parent option and gate behave as in the import's Commit step; removed files are rows marked `(deleted)` exactly as the migration's are. **Bottom bar:** `Commit` and `Close`. Skipping the commit leaves the deletion in `Custom` and the `Commit Changes (n)` button shows it (D-16); Commit Changes lists the part as `Removed`. Closing the window without a commit logs one warning, once (no question is asked): `Not committed yet: the deleted part stays as an uncommitted change in Custom. Use Git > Commit Changes... to commit it.` It is not logged after a commit, when Custom already holds every file as it is, or when Git cannot commit (the Commit step already says so). The banner, when it does not fit, and the Library list row, when one name does not fit, show the long name cut in the middle (the whole text is the tooltip); no list or row scrolls sideways and no name widens the window. Help (`F1`) opens the User Guide on `Deleting a part` of the Library Tree page.
 
 **Focal point of the Part Deleted window:** the banner line (the only 12pt bold text, success colour), then the left column's `Files deleted` list, then `Commit`, the one accent button in the bottom bar.
 
@@ -820,7 +820,7 @@ Rule of this phase: **each failure appears on exactly one surface, and the log k
 | Replace Part: success | the Result view | none | `Replaced {part} in {library}` (success; the banner is the same sentence), then `{n} files written, {k} removed. Backup: {folder}` (info, the left column's rows); `Removed unused files: {list}` (info, when any); the wrong-checkout sentence and the KiCad-open warning as for Install Part (warning) |
 | Delete Part: refused (busy, part no longer there, wrong source) | one box over the main window | `Delete Part` | the sentence of the refusal, with its next step (warning) |
 | Delete Part: failed | one box over the main window; the files are restored from the backup | `Delete Part` | `{part} could not be deleted: {reason}. Nothing was changed. Close any program that has these files open, then try Delete Part again.` (error) |
-| Delete Part: success | the Part Deleted window | none | `Deleted {part} from {library}` (success; the banner is the same sentence), then `{n} files deleted, {k} kept for other parts. Backup: {folder}` (info, the window's rows); for a last part the status row `{library} was deleted because this was its last part. Press Generate Tables to remove it from the library lists of your KiCad project.` and the log line (warning, the same sentence; the Part Deleted window is the surface, no extra box) |
+| Delete Part: success | the Part Deleted window | none | `Deleted {part} from {library}` (success; the banner is the same sentence), then `{n} files deleted, {k} kept for other parts. Backup: {folder}` (info, the window's rows); for a last part the status row `{library} was deleted because this was its last part. Press Generate Tables to remove it from the library lists of your KiCad project.` and the log line (warning, the same sentence; the Part Deleted window is the surface, no extra box); the wrong-checkout sentence of section 8 (warning) in the question, the status row and the log once; closing without a commit: `Not committed yet: the deleted part stays as an uncommitted change in Custom. Use Git > Commit Changes... to commit it.` (warning, logged once) |
 | Commit Changes count | the action bar button | none | none (never logged) |
 | The wrong-checkout sentence | result block / Result window / log | as its action | the existing sentence of Install Part (warning) |
 

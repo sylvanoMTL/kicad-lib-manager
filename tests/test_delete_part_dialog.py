@@ -26,7 +26,7 @@ LAST = (
     "The next Generate Tables removes its row from the library lists of your KiCad project."
 )
 BACKUP = "The files are copied to a backup folder first."
-COMMITTED = "If this part was committed, Git history keeps it too."
+COMMITTED = "The files are copied to a backup folder first, and Git history keeps this part too."
 NOT_COMMITTED = "⚠ This part is not committed yet, so only the backup keeps it."
 KICAD_LINE = f"⚠ {KICAD_OPEN_TEXT}"
 
@@ -120,7 +120,7 @@ def test_the_last_part_adds_the_library_file_row_and_the_consequence_line(show, 
     dialog = show(plan_of(layout, library, "LM324N"))
 
     assert [what for what, _where in dialog.rows()] == ["Symbol", "Footprint", "3D model", "Library file"]
-    assert dialog.rows()[-1][1].endswith("kicad_sym (it will be empty, so it is deleted too)")
+    assert dialog.rows()[-1][1] == f"Custom/Symbols/{LIB}.kicad_sym"  # the path alone: no note behind it that could be cut off
     assert dialog.consequence_texts() == [PLACED, LAST.format(lib=LIB)]
 
 
@@ -138,7 +138,7 @@ def test_a_committed_part_gets_the_committed_note_and_an_uncommitted_one_the_amb
     library = write_library(layout, LIB, part("LM324N"), part("LM358N"))
     committed = show(plan_of(layout, library, "LM324N", git=committed_git(layout, library)))
     assert committed.plan().uncommitted is False
-    assert committed.note_texts() == [f"{BACKUP} {COMMITTED}"]
+    assert committed.note_texts() == [COMMITTED]
 
     uncommitted = show(plan_of(layout, library, "LM324N"))
     assert uncommitted.plan().uncommitted is True

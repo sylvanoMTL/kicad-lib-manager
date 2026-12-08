@@ -88,7 +88,7 @@ def synthetic_plan(
     if rows is None:
         rows = [DeleteRow("Symbol", f"{part} in {shown}", lib_path)]
         if last_part:
-            rows.append(DeleteRow("Library file", f"{shown} (it will be empty, so it is deleted too)", lib_path))
+            rows.append(DeleteRow("Library file", shown, lib_path))
     return DeletePlan(
         layout=layout, library=library, rel_path=f"Symbols/{library}.kicad_sym", part=part, ops=(), rows=tuple(rows),
         kept=tuple(kept), last_part=last_part, remaining=0 if last_part else 1, uncommitted=uncommitted,
