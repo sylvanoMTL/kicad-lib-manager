@@ -6,16 +6,16 @@ current_phase: 22
 current_phase_name: Correcting Parts and Git
 current_plan: 23
 status: executing
-stopped_at: Completed 22-29-PLAN.md; next 22-23 again (owner check)
-last_updated: "2026-12-08T14:01:37.521Z"
+stopped_at: Completed 22-30-PLAN.md; next 22-23 again (its Task 1 on the final code, then the owner check)
+last_updated: "2026-12-08T15:56:01.776Z"
 last_activity: 2026-12-08
-last_activity_desc: Completed plan 22-29 (review findings in the windows; the library is read by one rule)
-state_head: b2e50036cbf11d4fc512364211e85576612a5da7
+last_activity_desc: Completed plan 22-30 (second review: a Pull after a cut-off goes on; Pull is never greyed out by an old answer)
+state_head: ace8d8b4d92b721a912edea8ff4470f131824a5c
 progress:
   total_phases: 9
   completed_phases: 7
   total_plans: 170
-  completed_plans: 168
+  completed_plans: 169
   percent: 78
 ---
 
@@ -31,10 +31,10 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 22-23 again (22-29 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
+Current Plan: 22-23 again (22-30 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
 Total Plans in Phase: 30
 Status: Ready to execute
-Last activity: 2026-12-08 — Completed plan 22-29
+Last activity: 2026-12-08 — Completed plan 22-30
 
 Progress: [████████░░] 78%
 
@@ -211,6 +211,7 @@ Progress: [████████░░] 78%
 | Phase 22 P27 | 64min | 2 tasks | 29 files |
 | Phase 22 P28 | 181min | 2 tasks | 41 files |
 | Phase 22 P29 | 85 min | 2 tasks | 20 files |
+| Phase 22 P30 | 85min | 2 tasks | 28 files |
 
 ## Accumulated Context
 
@@ -420,6 +421,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: Plan 22-29: the ticks of Commit Changes are locked while Git works, and the press of Commit compares the plan and the message with the tree
 - [Phase 22]: Plan 22-29: MainWindow._reading() is the one answer to whether the library is being read; two reads never overlap, the second waits
 - [Phase 22]: Plan 22-29: a library a Pull brings and the project's lists name is ticked; a Rescan ignores rows that came into the lists after the ticks were read
+- [Phase 22]: A Pull that was cut off is finished by the next one without a note: files that hold the incoming version get the incoming entry in Git's list; a lock Git left behind is cleared only when it is 3 minutes old, unchanged, open in no program and no older git.exe runs
 
 ### Pending Todos
 
@@ -482,8 +484,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T14:01:35.087Z
-Stopped at: Completed 22-29-PLAN.md; next 22-23 again (owner check, dist/OWNER-CHECK.md)
+Last session: 2026-12-08T15:55:58.750Z
+Stopped at: Completed 22-30-PLAN.md; next 22-23 again (its Task 1 on the final code, then the owner check)
 Resume file: None
 
 ## Operator Next Steps
