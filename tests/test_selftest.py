@@ -395,3 +395,15 @@ def test_sys_frozen_alone_does_not_switch_the_selftest(qapp, selftest_env, monke
     monkeypatch.setattr(running_marker, "held", lambda: False)
     assert selftest.run(_argv(selftest_env)) == 0
     assert _count(selftest_env) == 9
+
+
+def test_a_missing_guide_picture_is_reported(qapp, selftest_env, monkeypatch, tmp_path):
+    from kicad_lib_manager.widgets import pic_browser
+
+    empty = tmp_path / "no_pictures"
+    empty.mkdir()
+    monkeypatch.setattr(pic_browser, "GUIDE_DIR", empty)
+    assert selftest.run(_argv(selftest_env)) == 1
+    line = selftest_env.report.read_text(encoding="utf-8").splitlines()[0]
+    assert line.startswith("selftest failed: guide: the picture "), line
+    assert "is missing from" in line, line

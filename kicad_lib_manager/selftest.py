@@ -189,7 +189,7 @@ def _check_icon() -> None:
 
 
 def _check_guide(window) -> None:
-    """The User Guide opens and shows real text (it is the second window of the pass, closed again here)."""
+    """The User Guide opens, shows real text and every picture its pages name draws (the second window of the pass, closed again here)."""
     window.show_guide()
     guide = window._guide
     try:
@@ -198,6 +198,24 @@ def _check_guide(window) -> None:
         guide.close()
     if length <= GUIDE_MIN_CHARS:
         raise CheckFailed("guide", f"the User Guide shows {length} characters, expected more than {GUIDE_MIN_CHARS}")
+    _check_guide_pictures()
+
+
+def _check_guide_pictures() -> None:
+    """Every picture a page of the guide names is in the guide folder of this installation, reads, and draws something."""
+    from .widgets import help_dialog, pic_browser
+
+    pages = "".join(help_dialog.HELP_PAGES.values())
+    names = sorted(set(re.findall(r'src="(' + pic_browser.PICTURE_NAME + ')"', pages)))
+    if not names:
+        raise CheckFailed("guide", "no page of the User Guide shows a picture")
+    for name in names:
+        picture = pic_browser.load_picture(name, pic_browser.GUIDE_DIR)
+        if picture is None:
+            raise CheckFailed("guide", f"the picture {name} is missing from {pic_browser.GUIDE_DIR} or cannot be read")
+        image = pic_browser.render_picture(picture, 120, 1.0)
+        if image is None or image.isNull() or not any(bytes(image.constBits())):
+            raise CheckFailed("guide", f"the picture {name} draws nothing")
 
 
 def _check_git(collection: Path, expect_no_git: bool) -> None:

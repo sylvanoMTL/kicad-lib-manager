@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass
 
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser,
+    QDialog, QDialogButtonBox, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -18,6 +18,7 @@ from .migration_dialog import (
     BROWSE_TEXT, CHOOSER_TEXT, DESTINATION_LABEL, FILES_TAB_TEXT, GENERATE_TEXT, GUESS_MARK, LEFTOVERS_TEXT,
     MOVE_FOOTPRINT_TEXT, OPEN_MAP_TEXT, RUN_TEXT, SUGGESTED_MARK,
 )
+from .pic_browser import PictureBrowser
 from .theme import (
     ACCENT, AMBER, AMBER_TINT, BORDER, DISPLAY_PT, HEADING_PT, LINK, MONO_FAMILY, MONO_PT,
     SP_MD, SP_SM, SP_XS, SURFACE, SURFACE_BASE, SURFACE_HEADER,
@@ -66,6 +67,26 @@ class _MenuSelectionDelegate(QStyledItemDelegate):
 
 def _wrap(body: str) -> str:
     return f"<html><head><style>{CSS}</style></head><body>{body}</body></html>"
+
+
+def _figure(picture: str, alt: str, width: int, rows: list[tuple[str, str]]) -> str:
+    """A picture of the guide folder (see pic_browser) and the table under it: one row for each numbered circle.
+
+    A row is the control's own label, as the window shows it, and one plain sentence of what it does. The numbers of the
+    table are the numbers of the picture's circles, in the same order. `width` is the widest the picture is shown; the
+    browser cuts it down to its pane.
+    """
+    cells = []
+    for number, (name, text) in enumerate(rows, 1):
+        cells.append(
+            f'<tr><td width="26" align="center" bgcolor="{ACCENT}">'
+            f'<span style="color:{SURFACE_BASE};font-weight:bold">{number}</span></td>'
+            f"<td width=\"28%\"><b>{name}</b></td><td>{text}</td></tr>"
+        )
+    return (
+        f'<p style="line-height:100%"><img src="{picture}" width="{width}" alt="{html.escape(alt, quote=True)}"></p>'
+        f'<table class="callouts" width="100%">{"".join(cells)}</table>'
+    )
 
 
 # ── Help pages ────────────────────────────────────────────────────────
@@ -332,11 +353,27 @@ HELP_PAGES["repo_scan"] = _wrap(
 
 HELP_PAGES["library_tree"] = _wrap(
     "<h2>Library Tree</h2>"
-    "<p>The main area is split into two side-by-side panels:</p>"
-    "<table>"
-    "<tr><th>Left panel</th><th>Right panel</th></tr>"
-    "<tr><td>Symbol libraries</td><td>Footprint libraries</td></tr>"
-    "</table>"
+    "<p>Everything you do with the libraries starts in the main window. The top of it holds the folder the app "
+    "works on, the KiCad project, and the buttons that act on them:</p>"
+    + _figure("main-window-top.pic", "The top of the main window, with its controls numbered", 690, [
+        ("Library collection", "The folder the app works on: the folder that holds your <code>Custom</code> libraries. "
+         "A grey line under it says where the folder came from, when that tells you something."),
+        ("KiCad project", "The KiCad project that receives the library lists. Pick it from the list or paste its folder."),
+        ("Browse...", "Opens a window to pick the project file of a KiCad project."),
+        ("Generate Tables", "Writes the library lists of the ticked libraries into the picked project."),
+        ("+ Import Part into Custom...", "Starts the import of a vendor package into <code>Custom</code>."),
+        ("Rescan", "Reads the library folder again."),
+        ("Commit Changes (2)", "Shows how many parts wait for a commit and opens the window that commits them. "
+         "It appears only while something is waiting."),
+    ]) +
+    "<p>Below the buttons the main area is split into two side-by-side panels: the symbol libraries on the left, "
+    "the footprint libraries on the right. The left panel looks like this:</p>"
+    + _figure("main-window-trees.pic", "The symbol panel of the main window, with its controls numbered", 546, [
+        ("Select All", "Ticks every symbol library, and the footprint libraries they link to."),
+        ("Deselect All", "Removes every tick."),
+        ("Symbols", "The symbol libraries, grouped by source. Tick the ones your project uses; the footprint panel "
+         "follows your ticks, and you can still change it by hand."),
+    ]) +
     "<p>Each panel groups libraries by <b>source</b> (Custom, then each catalog library, "
     "for example WurthElektronik). Source headers are bold and collapsible.</p>"
     "<p>The last group of both panels, <b>KiCad add-ons</b>, shows the libraries installed in KiCad's add-on "
@@ -1622,7 +1659,8 @@ class HelpDialog(QDialog):
         splitter.addWidget(self._toc)
 
         # Right: content browser
-        self._browser = QTextBrowser()
+        self._browser = PictureBrowser()
+        self._browser.setObjectName("guideBrowser")
         self._browser.setOpenExternalLinks(True)
         splitter.addWidget(self._browser)
 

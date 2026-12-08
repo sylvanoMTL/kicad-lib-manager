@@ -1,0 +1,21 @@
+{
+  "pictures": [
+    {
+      "name": "main-window-top.pic",
+      "surface": "main-window",
+      "margin": 4,
+      "group": ["collectionBox", "projectBox", "actionBar"],
+      "controls": ["libraryFolder", "projectCombo", "browseProjectButton", "generateTablesButton", "importPartButton", "rescanButton", "commitChangesButton"],
+      "labels": ["Library collection", "KiCad project", "Browse...", "Generate Tables", "+ Import Part into Custom...", "Rescan", "Commit Changes (2)"]
+    },
+    {
+      "name": "main-window-trees.pic",
+      "surface": "main-window-wide",
+      "margin": 4,
+      "group": ["selectAllButton", "deselectAllButton", "symbolsHeading", "symbolTree"],
+      "controls": ["selectAllButton", "deselectAllButton", "symbolTree"],
+      "labels": ["Select All", "Deselect All", "Symbols"]
+    }
+  ],
+  "readme": {}
+}

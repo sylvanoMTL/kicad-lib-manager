@@ -44,6 +44,7 @@ EMPHASIS = {
     "KiCad's add-ons stay in KiCad's global lists.", "failure strip", "Select All / Deselect All",
     "Replacing a part that is already installed",  # the heading of a page of this guide
     "Download Version X.Y.Z...", "Library Catalog... (2 updates)", "Skip WurthElektronik",  # the app builds these from a name
+    "Commit Changes (2)",  # the button as the picture of the main window shows it, with the count of its sample
     "Settings > Apps > Installed apps",  # Windows' own settings
     "Cross-reference", "auto-detect", "false warnings", "driven by symbols", "scoped per source",
 }

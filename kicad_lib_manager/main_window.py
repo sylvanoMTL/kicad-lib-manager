@@ -65,6 +65,7 @@ from .settings import (
 from .widgets import notify
 from .widgets.library_table import LibraryTableWidget
 from .widgets.log_panel import LogPanel
+from .widgets.object_names import named_widgets
 from .widgets.refresh_overlay import RefreshOverlay
 from .widgets.scan_progress import ScanProgressDialog
 from .widgets.atomic_check_dialog import AtomicCheckDialog
@@ -604,6 +605,27 @@ class CatalogRescanWorker(QThread):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
+@named_widgets(
+    "mainWindow",
+    {
+        "_collection_box": "collectionBox",
+        "_root_path": "libraryFolder",
+        "_project_box": "projectBox",
+        "_dest_combo": "projectCombo",
+        "_browse_btn": "browseProjectButton",
+        "_generate_btn": "generateTablesButton",
+        "_project_folder": "projectFolder",
+        "_project_state": "projectState",
+        "_model_line": "projectNote",
+        "_action_bar": "actionBar",
+        "_import_bar_button": "importPartButton",
+        "_rescan_btn": "rescanButton",
+        "_select_all_btn": "selectAllButton",
+        "_deselect_all_btn": "deselectAllButton",
+        "_tree": "libraryTree",
+        "_log": "logPanel",
+    },
+)
 class MainWindow(QMainWindow):
     def __init__(
         self,

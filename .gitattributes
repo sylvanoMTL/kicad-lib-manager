@@ -1,2 +1,4 @@
 tests/fixtures/** -text
 .githooks/* text eol=lf
+kicad_lib_manager/resources/guide/*.pic binary
+docs/images/*.png binary
