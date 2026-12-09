@@ -4,6 +4,7 @@ parent ref, through the unchanged Phase 11 commit step (MIG-01, MIG-04). One thr
 superproject per test (gitfixtures.make_superproject); the live Custom/ is never touched.
 """
 
+import time
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from installfixtures import V10_VERSION, vendor_footprint
 from migrationfixtures import _tab_lib, _tab_symbol
 from zipfixtures import STEP_BYTES
 
+from kicad_lib_manager import gitsync, gitundo
 from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.importer import commit_step
 from kicad_lib_manager.importer.layout import RepoLayout
@@ -22,7 +24,7 @@ from kicad_lib_manager.importer.migration.commitplan import MIGRATION_SUBJECT, b
 from kicad_lib_manager.importer.migration.inventory import read_inventory
 from kicad_lib_manager.importer.migration.plan import MigrationChoices, PartChoice
 from kicad_lib_manager.importer.migration.planner import build_migration_plan, prepare_context
-from kicad_lib_manager.importer.migration.precheck import PRE_ATOMIC_TAG, ensure_tag
+from kicad_lib_manager.importer.migration.precheck import PRE_ATOMIC_TAG, check_custom, ensure_tag
 from kicad_lib_manager.importer.plan import MODEL_DIR_VAR, ToolContext
 
 TODAY = "2026-11-11"
@@ -157,6 +159,45 @@ def test_migration_commit_end_to_end(tmp_path):
 
     parent_log = repos.git(repos.parent, "log", "-1", "--format=%s").strip()
     assert "Custom" in parent_log
+
+
+@pytest.mark.slow
+@requires_git
+def test_libraries_with_other_line_ends_are_migrated_committed_and_come_back(tmp_path):
+    """22-REVIEW-3 WR-06: the migration asked for a commit of a file Git itself would not commit, or for its deletion."""
+    repos = make_superproject(tmp_path / "git", populate=_populate, autocrlf=True)
+    custom, git_ctx = repos.custom, GitContext(Path(GIT))
+    moved, stays = custom / "Symbols" / f"{LIBRARY}.kicad_sym", custom / "3DModels" / "other.step"
+    commit_file(repos, custom, "3DModels/other.step", STEP_BYTES, "A model the migration leaves alone")
+    time.sleep(1.1)  # Git notes the length of a file only when it was not written in the same moment
+    repos.git(custom, "update-index", "-q", "--refresh", check=False)
+    library = moved.read_bytes()
+    both, unix = library.replace(b"\r\n", b"\n", 3), library.replace(b"\r\n", b"\n")
+    moved.write_bytes(both.replace(b"MAX17048G", b"MAX17048H", 1))
+    refused = check_custom(custom, repos.parent, git=git_ctx)  # a real edit is still named
+    assert not refused.ok and refused.issues[0].text.endswith(f"again:\nSymbols/{LIBRARY}.kicad_sym")
+    moved.write_bytes(both)
+    stays.write_bytes(STEP_BYTES.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n", 1))
+    listed = repos.git(custom, "status", "--porcelain")
+    assert LIBRARY in listed and "other.step" in listed
+    assert check_custom(custom, repos.parent, git=git_ctx).ok
+
+    key = (f"Custom/Symbols/{LIBRARY}.kicad_sym", PART)
+    _inventory, plan = _plan_for(RepoLayout.for_repo(repos.parent), MigrationChoices(parts={key: PartChoice(library=TARGET)}))
+    result = apply_migration(
+        plan, backup_root=tmp_path / "backups", tools=_tools(),
+        before_first_write=lambda: ensure_tag(custom, repos.parent, git=git_ctx),
+    )
+    assert result.ok, result.issues
+    cplan = build_migration_commit_plan(result, plan, today=TODAY)
+    assert commit_step.probe_commit(cplan, git=git_ctx).other_changes == 0
+    outcome = commit_step.run_commit(cplan, cplan.message, False, git=git_ctx)
+    assert outcome.committed and not outcome.failed, outcome.issues
+    assert not moved.exists() and (custom / "Symbols" / f"{TARGET}.kicad_sym").exists()
+
+    undone = gitundo.undo_commit(repos.parent, repos.git(custom, "rev-parse", "HEAD").strip())
+    assert undone.kind == gitsync.UNDONE, (undone.text, undone.output)
+    assert moved.read_bytes().replace(b"\r\n", b"\n") == unix
 
 
 @pytest.mark.slow

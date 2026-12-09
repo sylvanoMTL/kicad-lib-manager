@@ -7,6 +7,7 @@ left to commit. After a refusal: HEAD, Git's list of files and every file are as
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import gitfixtures
@@ -188,6 +189,22 @@ def test_with_windows_line_ends_the_part_comes_back_too(tmp_path, tmp_path_facto
     now = scene.files()
     assert now.keys() == there.keys()
     assert all(now[rel].replace(b"\r\n", b"\n") == there[rel].replace(b"\r\n", b"\n") for rel in there)
+
+
+@pytest.mark.parametrize("autocrlf", ["true", "input"])
+def test_a_library_that_only_has_other_line_ends_stops_no_undo_and_a_real_edit_does(scene, autocrlf):
+    scene.git("config", "core.autocrlf", autocrlf)
+    deleted = scene.delete("LM324N")
+    time.sleep(1.1)  # Git notes the length of a file only when it was not written in the same moment
+    scene.repos.git(scene.custom, "update-index", "-q", "--refresh", check=False)
+    both = (scene.custom / AMPLIFIER).read_bytes().replace(b"\n", b"\r\n", 3)
+    edited = both.replace(b"LM358", b"LM359", 1)
+    (scene.custom / AMPLIFIER).write_bytes(edited)
+    assert AMPLIFIER in refused(scene, deleted, gitsync.UNCOMMITTED)
+    (scene.custom / AMPLIFIER).write_bytes(both)
+    assert read_pending(scene.root).parts == () and AMPLIFIER in scene.git("status", "--porcelain")
+    plan, _ = scene.undo(deleted)
+    assert effects(plan) == [("LM324N comes back", AMPLIFIER_LIBRARY)]
 
 
 def test_a_replace_and_an_import_are_undone(scene):

@@ -6,11 +6,13 @@ the file clean; the app compared only with the CRLF form and called the part "no
 here builds a real git repository (autocrlf false and true), so each is marked slow.
 
 T-22-65: only byte equality with a form of the committed file counts, so a real edit, with LF or with CRLF line
-ends, is still found, and so is a file whose line ends are mixed (Git does not convert such a file either, so both call it changed).
+ends, is still found. Whether a file Git lists holds anything to commit is another question, and Git itself answers it
+(gitops.same_as_last_commit, plan 22-32): what it would store again unchanged, also with both kinds of line ends, stops no step.
 """
 
 import hashlib
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from customfixtures import ATOMIC_FOOTPRINTS
 from gitfixtures import (
     AMPLIFIER_LIBRARY,
     GIT,
+    git_path,
     import_files,
     make_new_collection,
     make_superproject,
@@ -30,6 +33,7 @@ from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.importer import commit_step
 from kicad_lib_manager.importer.delete_part import plan_delete
 from kicad_lib_manager.importer.layout import RepoLayout
+from kicad_lib_manager.importer.pending import pending_commit_plan, read_pending
 from kicad_lib_manager.models import Issue
 
 pytestmark = [pytest.mark.slow, requires_git]
@@ -128,8 +132,8 @@ def test_a_file_the_commit_lacks_matches_nothing(tmp_path):
     assert gitops.head_blob_like(ctx, repos.custom, "Symbols/nothing.kicad_sym", b"x") is None
 
 
-def test_mixed_line_ends_are_changed_for_git_and_for_the_app(tmp_path):
-    # Git never converts a file that mixes CRLF and LF (it would damage it), so it calls the file modified as well
+def test_mixed_line_ends_are_no_form_of_the_committed_file(tmp_path):
+    # Git lists the file, because its length is another one, although it would store it unchanged
     repos = make_superproject(tmp_path / "git", autocrlf=True)
     lines = (repos.custom / SYM).read_bytes().replace(CRLF, LF).split(LF)
     mixed = CRLF.join(lines[:3]) + LF + LF.join(lines[3:])
@@ -173,6 +177,92 @@ def test_the_form_for_a_diff_has_the_line_ends_of_the_file(tmp_path, autocrlf):
     if autocrlf:
         assert b"\r\n" in gitops.head_blob_like(ctx, repos.custom, SYM, _with_crlf(stored) + b"; edited\n")
         assert gitops.head_blob_like(ctx, repos.custom, SYM, _with_crlf(stored)) == gitops.head_blob(ctx, repos.custom, SYM)
+
+
+# -- Git itself says which listed files hold something to commit (plan 22-32, T-22-79) ---------------------
+
+TEXT = b"one\ntwo\nthree\nlast\n"
+# what the last commit holds (the first value) and what was saved since
+SAVED = {
+    "windows": (TEXT, _with_crlf(TEXT)),
+    "both": (TEXT, TEXT.replace(LF, CRLF, 2)),
+    "unix": (_with_crlf(TEXT), TEXT),
+    "edited": (TEXT, TEXT.replace(b"two", b"TWO")),
+    "edited_windows": (TEXT, _with_crlf(TEXT).replace(b"two", b"TWO")),
+    "edited_both": (TEXT, TEXT.replace(LF, CRLF, 2).replace(b"last", b"LAST")),
+    "as_long_as_windows": (TEXT, TEXT + b"new\n"),  # four more bytes: a length cannot tell it from other line ends
+    "no_last_line_end": (TEXT, _with_crlf(TEXT[:-1])),
+    "single_return": (TEXT, TEXT.replace(LF, b"\r", 1)),
+    "binary": (b"\0" + TEXT, b"\0" + _with_crlf(TEXT)),
+}
+
+
+@pytest.mark.parametrize("autocrlf, attributes, nothing_new", [
+    ("true", "", {"windows", "both"}),
+    ("input", "", {"windows", "both"}),
+    ("true", "* text=auto eol=lf\n", {"windows", "both", "unix"}),
+    ("false", "* text=auto eol=lf\n", {"windows", "both", "unix"}),
+    ("false", "", set()),
+    ("true", "* -text\n", set()),
+])
+def test_only_what_git_would_store_unchanged_is_left_out(tmp_path, autocrlf, attributes, nothing_new):
+    repos = make_superproject(tmp_path / "git")
+    custom = repos.custom
+    repos.git(custom, "config", "core.autocrlf", "false")
+    for name, (committed, _saved) in SAVED.items():
+        (custom / f"{name}.step").write_bytes(committed)
+    (custom / ".gitattributes").write_text(attributes, encoding="ascii", newline="\n")
+    repos.git(custom, "add", "-A")
+    repos.git(custom, "commit", "-q", "-m", "files")
+    repos.git(custom, "config", "core.autocrlf", autocrlf)
+    time.sleep(1.1)  # Git notes the length of a file only when it was not written in the same moment
+    repos.git(custom, "update-index", "-q", "--refresh", check=False)
+    for name, (_committed, saved) in SAVED.items():
+        (custom / f"{name}.step").write_bytes(saved)
+    index = git_path(repos, custom, "index")
+    before = index.read_bytes()
+
+    entries = gitops.status_changes(_ctx(), custom)
+    kept = {entry.path for entry in gitops.without_empty_entries(_ctx(), custom, entries)}
+
+    assert index.read_bytes() == before
+    listed = {entry.path for entry in entries}
+    assert {f"{name}.step" for name in nothing_new} == listed - kept
+    repos.git(custom, "add", "-A")
+    assert kept == set(repos.git(custom, "diff", "--cached", "--name-only").split())  # exactly what a commit would hold
+
+
+def test_a_file_a_filter_program_works_on_starts_no_program_and_stays_listed(tmp_path):
+    repos = make_superproject(tmp_path / "git", autocrlf=True)
+    custom, trace = repos.custom, tmp_path / "started"
+    (custom / SYM).write_bytes((custom / SYM).read_bytes().replace(CRLF, LF))
+    entries = gitops.status_changes(_ctx(), custom)
+    assert gitops.same_as_last_commit(_ctx(), custom, [SYM]) == {SYM.casefold()}
+    (custom / ".gitattributes").write_bytes(b"*.kicad_sym filter=mine\n")
+    repos.git(custom, "config", "filter.mine.clean", f"touch '{trace.as_posix()}'; cat")
+
+    assert gitops.same_as_last_commit(_ctx(), custom, [SYM]) == set()
+    assert gitops.without_empty_entries(_ctx(), custom, entries) == entries and not trace.exists()
+
+
+def test_a_commit_of_a_part_beside_a_library_with_other_line_ends_shows_no_error(tmp_path):
+    repos = make_superproject(tmp_path / "git")
+    custom = repos.custom
+    repos.git(custom, "config", "core.autocrlf", "input")
+    data = (custom / SYM).read_bytes().replace(CRLF, LF)
+    (custom / SYM).write_bytes(data)
+    repos.git(custom, "add", "--", SYM)
+    repos.git(custom, "commit", "-q", "--allow-empty", "-m", "Unix line ends")
+    (custom / SYM).write_bytes(_with_crlf(data))
+    (custom / "notes.txt").write_bytes(b"mine\n")
+
+    changes = read_pending(repos.parent)
+    plan = pending_commit_plan(changes, [part.key for part in changes.parts], True)
+    assert [file.rel for file in plan.files] == ["notes.txt"]
+    assert commit_step.probe_commit(plan, git=_ctx()).other_changes == 0
+    outcome = commit_step.run_commit(plan, "Add my notes", False, git=_ctx())
+    assert outcome.committed and not outcome.failed, outcome.issues
+    assert (custom / SYM).read_bytes() == _with_crlf(data)
 
 
 # -- the Commit step of an import -----------------------------------------------------------------------

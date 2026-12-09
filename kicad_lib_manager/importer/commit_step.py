@@ -284,13 +284,14 @@ def _identical_to_head(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[
     what is known once cancelled() is True.
 
     A plan built from `git status` (cplan.pending) reads the status once instead: a planned path that
-    status does not list equals HEAD, and every listed one differs, so no file costs a git process of its own.
+    status does not list equals HEAD, and every listed one differs (but for gitops.without_empty_entries), so no file
+    costs a git process of its own.
     """
     if cplan.pending:
         entries = gitops.status_changes(ctx, cplan.custom_dir)  # both names of a rename, as the plan lists them
         if isinstance(entries, Issue):
             return frozenset()  # unknown: nothing is claimed identical, so nothing is skipped
-        listed = {entry.path.casefold() for entry in entries}
+        listed = {entry.path.casefold() for entry in gitops.without_empty_entries(ctx, cplan.custom_dir, entries)}
         return frozenset(file.rel for file in cplan.files if file.rel.casefold() not in listed)
     found = set()
     for file in cplan.files:
@@ -341,15 +342,16 @@ def _dirty_before(ctx: GitContext, cplan: CommitPlan, cancelled: Callable[[], bo
 
 
 def _other_changes(ctx: GitContext, cplan: CommitPlan) -> tuple[int, tuple[Issue, ...]]:
-    """How many changed or untracked files in Custom are not part of the commit (D-10)."""
-    entries = gitops.status_entries(ctx, cplan.custom_dir)
+    """How many changed or untracked files in Custom are not part of the commit (D-10), as Commit Changes counts them."""
+    entries = gitops.status_changes(ctx, cplan.custom_dir)
     if isinstance(entries, Issue):
         text = f"Could not count the other changes in Custom: {entries.text}"
         return 0, (Issue(Severity.WARNING, "commit.status_failed", text),)
     # a removed file Git never had can still be in its list (`AD`): it is this step's own, not another change
     touched = {file.rel.casefold() for file in cplan.files}
     touched |= {rel.casefold() for rel in cplan.never_committed if not (cplan.custom_dir / rel).exists()}
-    return sum(1 for path in entries if path.casefold() not in touched), ()
+    others = [entry for entry in entries if entry.path.casefold() not in touched]
+    return len({entry.path.casefold() for entry in gitops.without_empty_entries(ctx, cplan.custom_dir, others)}), ()
 
 
 def _earlier(

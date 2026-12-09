@@ -35,10 +35,11 @@ PACKAGE = Path(gitops.__file__).resolve().parent
 # "init" added by plan 15-02 (ROOT-06): gitops.init_repository only, a new collection's Custom repo,
 # never a clone, never a remote.
 # "check-attr" added by plan 22-28 (WR-05): gitops.lfs_files only, it reads which files the LFS filter covers.
+# "hash-object" added by plan 22-32 (WR-01): gitops.same_as_last_commit only, never with -w, so it writes nothing.
 EXPECTED_ALLOWED = {
     "--version", "rev-parse", "symbolic-ref", "status", "merge-base", "rev-list", "log", "ls-tree",
     "cat-file", "var", "add", "reset", "switch", "commit", "ls-files", "diff-tree", "check-ignore",
-    "tag", "init", "check-attr",
+    "tag", "init", "check-attr", "hash-object",
 }
 # Subcommands that talk to a remote, rewrite history, move refs or discard work
 FORBIDDEN_SUBCOMMANDS = (

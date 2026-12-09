@@ -1634,7 +1634,7 @@ HELP_PAGES["migrating"] = _wrap(
     "<code>Atomic_...</code>, or a leftover <code>.bak</code> file; once everything is "
     "already <code>Atomic_</code>, the menu item is greyed out and says so.</p>"
     "<p>Custom must hold no uncommitted files when the window opens. If it does, the "
-    "window lists them and asks you to commit or delete them first, then open the "
+    "window lists them and asks you to commit them first (<b>Git &rarr; Commit Changes...</b>), then open the "
     "migration again.</p>"
     "<p>Close KiCad before you run the migration: a locked file stops it. The migration "
     "window checks for KiCad again right before it writes anything.</p>"

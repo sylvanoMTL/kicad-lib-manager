@@ -231,10 +231,9 @@ class UpdateFiles:
         `git merge --ff-only` leaves a file as it is when Git's list holds the new version for it, whatever is on the disk,
         and refuses a file that is only on the disk. So a file that holds the new version gets the new entry and is kept as
         it is; one that holds the old version (or that nobody has) gets the old entry and is written as usual, also when it
-        has that entry already and only its line ends are others (gitops.other_line_ends): Git reads the file once the entry is
-        new. Content that
-        is neither version stays in the way, unless Git's list already holds the new version: then the update has nothing
-        to write there and the content stays as a change on top of it. An entry that is neither version is somebody's own
+        has that entry already and only its line ends are others (_same_for_git): Git reads the file once the entry is new.
+        Content that is neither version stays in the way, unless Git's list already holds the new version: then the update has
+        nothing to write there and the content stays as a change on top of it. An entry that is neither version is somebody's own
         mark for a commit and is left alone, unless the file itself is as it was before the update (the mark was undone).
         cut_off says a step of Git was ended while it wrote (it left its lock): only then a file that is missing or holds
         only the beginning of the new version is that step's own unfinished write.
@@ -248,9 +247,7 @@ class UpdateFiles:
         if isinstance(ids, Issue):
             return Arrived()  # nothing is known: every file is in the way, as it is
         free, redo, taken, entries = set(), set(), set(), []
-        ours = {key for item in found for key in self._keys(item)}
-        marked = [entry.path for entry in status if entry.code == " M" and entry.path.casefold() in ours]
-        same = gitops.other_line_ends(self._ctx, self._custom, marked)
+        same = self._same_for_git(found, {entry.path for entry in status if entry.code in (" M", "MM")})
         for item in found:
             before = {} if item.old is None else {item.old.path: (item.old.old_mode, item.old.old_id)}
             after = {} if item.new is None else {item.new.path: (item.new.new_mode, item.new.new_id)}
@@ -274,7 +271,7 @@ class UpdateFiles:
                 wanted = after
             elif state is State.OLD and not has_old:
                 wanted = before
-            elif state is State.OLD and item.old is not None and item.old.path.casefold() in same:
+            elif state is State.OLD and item.old is not None and item.old.path in same:
                 wanted = before
                 entries.append((*before[item.old.path], item.old.path))
             else:
@@ -287,6 +284,29 @@ class UpdateFiles:
                     entries.append(("0", "0" * len(ids[path]), path))
         entries.sort(key=lambda entry: entry[0] != "0")  # first what goes: a file can become a folder
         return Arrived(frozenset(free), tuple(entries), frozenset(redo), frozenset(taken))
+
+    def _same_for_git(self, items: list[UpdateFile], changed: set[str]) -> set[str]:
+        """The old paths among changed whose file Git itself calls the old version (gitops.same_as_last_commit: other line ends).
+
+        That content counts as the old version from here on. The file is read before and after Git is asked, so a save in
+        between is never taken for what Git judged.
+        """
+
+        def digest(item: UpdateFile) -> str | None:
+            try:
+                data = self._read(item)
+            except OSError:
+                return None
+            return None if data is None else hashlib.sha256(data).hexdigest()
+
+        asked = {item.old.path: (item, digest(item)) for item in items if item.old is not None and item.old.path in changed}
+        same = gitops.same_as_last_commit(self._ctx, self._custom, list(asked))
+        found = set()
+        for path, (item, seen) in asked.items():
+            if path.casefold() in same and seen is not None and digest(item) == seen:
+                item.known_old.add(seen)
+                found.add(path)
+        return found
 
     @staticmethod
     def _keys(item: UpdateFile) -> set[str]:

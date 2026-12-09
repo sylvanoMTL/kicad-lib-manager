@@ -402,29 +402,35 @@ def test_the_same_when_a_commit_comes_before_the_next_pull(tmp_path, tmp_path_fa
     assert world.status() == {"notes/kept.txt"} and world.files_of_the_update() == new_files(world)
 
 
-@pytest.mark.parametrize("now", ["windows", "unix"])
+@pytest.mark.parametrize("now", ["windows", "unix", "both", "input", "eol=lf"])
 def test_a_file_that_differs_only_in_its_line_ends_stops_nothing(tmp_path, tmp_path_factory, now):
-    """However it came to be (another program saved it again): Git lists it, and refuses a commit of it."""
+    """However it came to be (another program saved it again): Git lists it, and refuses a commit of it (22-REVIEW-3 WR-01)."""
     world = unix_world(tmp_path, tmp_path_factory)
     unix = world.old_files[CHANGED]
     windows = unix.replace(b"\n", b"\r\n")
+    both = unix.replace(b"\n", b"\r\n", 1)
+    if now == "input":
+        world.repos.git(world.custom, "config", "core.autocrlf", "input")
+    if now == "eol=lf":
+        git_path(world.repos, world.custom, "info").mkdir(exist_ok=True)
+        git_path(world.repos, world.custom, "info/attributes").write_bytes(b"* text=auto eol=lf\n")
     if now == "unix":  # Git knows the file with Windows line ends, as after a checkout
         (world.custom / CHANGED).write_bytes(windows)
         world.repos.git(world.custom, "add", "--", CHANGED)
         time.sleep(1.1)
         world.repos.git(world.custom, "update-index", "-q", "--refresh", check=False)
-    (world.custom / CHANGED).write_bytes(windows if now == "windows" else unix)
+    (world.custom / CHANGED).write_bytes({"unix": unix, "both": both}.get(now, windows))
     assert CHANGED in world.status()
     listed = read_pending(world.repos.parent)
     assert {file.rel for file in listed.other_files} == OWN and not listed.parts
     check_finished(world, pull(world))
 
 
-@pytest.mark.parametrize("edit", ["a real change", "line ends Git keeps"])
+@pytest.mark.parametrize("edit", ["a real change", "a real change with both", "line ends Git keeps"])
 def test_other_line_ends_hide_no_work_of_the_user(tmp_path, tmp_path_factory, edit):
     world = unix_world(tmp_path, tmp_path_factory)
-    saved = world.old_files[CHANGED].replace(b"\n", b"\r\n")
-    if edit == "a real change":
+    saved = world.old_files[CHANGED].replace(b"\n", b"\r\n", 1 if edit.endswith("both") else -1)
+    if edit != "line ends Git keeps":
         saved = saved.replace(b"kicad_symbol_lib", b"kicad_symbol_LIB", 1)  # the same length as with line ends alone
     else:
         world.repos.git(world.custom, "config", "core.autocrlf", "false")  # now they are a change for Git too

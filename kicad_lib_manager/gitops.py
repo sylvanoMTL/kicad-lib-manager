@@ -25,6 +25,7 @@ ALLOWED_SUBCOMMANDS = frozenset({
     "--version", "rev-parse", "symbolic-ref", "status", "merge-base", "rev-list", "log", "ls-tree",
     "cat-file", "var", "add", "reset", "switch", "commit", "ls-files", "diff-tree", "check-ignore",
     "check-attr",  # Phase 22-28: which files of an update Git LFS keeps; it reads only
+    "hash-object",  # Phase 22-32: same_as_last_commit only, never with -w, so nothing is written
     "tag",  # Phase 13 MIG-01: the pre-atomic recovery tag only, a lightweight tag the code names, never -f/--force
     "init",  # Phase 15 ROOT-06: a new collection's Custom repo only, never a clone, never a remote
 })
@@ -739,51 +740,74 @@ def without_empty_entries(ctx: GitContext, repo: Path, entries: list[StatusEntry
     Left out: a file that was marked for a commit and then deleted (`AD`: neither the last commit nor the folder has it),
     and a file that holds exactly what the last commit holds while only git's list says otherwise: it was taken out of the
     list (`D ` and `??`), a change was marked for a commit and then undone in the folder (`MM`), or only its line ends are
-    others than those git noted (` M`, other_line_ends; git itself refuses a commit of it).
+    others than those git noted (` M`; git itself refuses a commit of it). same_as_last_commit says which files these are.
     Commit Changes does not list them, so no other step may ask for a commit of them.
     """
     by_path: dict[str, list[StatusEntry]] = {}
     for entry in entries:
         by_path.setdefault(entry.path.casefold(), []).append(entry)
-    empty = other_line_ends(ctx, repo, [entry.path for entry in entries if entry.code == " M"])
+    empty, asked = set(), {}
     for folded, found in by_path.items():
         if all(entry.code == "AD" for entry in found):
             empty.add(folded)
             continue
         known = next((entry.path for entry in found if "D" in entry.code and "A" not in entry.code), None)
-        if found[0].code == "MM":
-            known = found[0].path
-        elif known is None or not any(entry.code == "??" for entry in found):
-            continue
-        try:
-            data = (Path(repo) / known).read_bytes()
-        except OSError:
-            continue
-        if head_matches(ctx, repo, known, data):
-            empty.add(folded)
+        if found[0].code in (" M", "MM"):
+            asked[folded] = found[0].path
+        elif known is not None and any(entry.code == "??" for entry in found):
+            asked[folded] = known
+    same = same_as_last_commit(ctx, repo, list(asked.values()))
+    for folded, known in asked.items():
+        if folded not in same and by_path[folded][0].code != " M":  # git's list does not name the committed file: its bytes count too
+            try:
+                if not head_matches(ctx, repo, known, (Path(repo) / known).read_bytes()):
+                    continue
+            except OSError:
+                continue
+            same.add(folded)
+    empty |= same
     return [entry for entry in entries if entry.path.casefold() not in empty] if empty else entries
 
 
-def other_line_ends(ctx: GitContext, repo: Path, rels: list[str]) -> set[str]:
-    """Which of rels (changed files, nothing marked for a commit) hold what the last commit holds, casefolded.
+def same_as_last_commit(ctx: GitContext, repo: Path, rels: list[str]) -> set[str]:
+    """Which of rels (files git lists as changed) a commit would find nothing new in, casefolded: git itself is asked.
 
-    Under core.autocrlf=true git calls a file unchanged with Windows and with Unix line ends, but it notes the length the
-    file had, and it lists a file of another length as changed without reading it. So a library that a program saved again
-    with the other line ends is listed and cannot be committed. The length tells which files can be such a case, with one
-    git process for all; only those are compared with the last commit.
+    Git notes the length a file had and lists a file of another length as changed without reading it. Its settings
+    (core.autocrlf, .gitattributes) can store that file exactly as before: a library a program saved again with other line
+    ends, or with both kinds in one file. Such a file is listed, and a commit of it fails. So git is asked for the id it would
+    store the file under (`hash-object`, which writes nothing and takes no lock), and only the id of the last commit counts: a
+    real edit has another one. A file a filter program works on is never called the same, so that no program starts here;
+    nor is a link, or a file whose right to be run changed. Nothing is the same when git gives no answer.
     """
-    sizes = listed_sizes(ctx, repo) if rels else {}
-    found = set()
-    for rel in rels:
-        size = sizes.get(rel, ("", 0))[1]
-        try:
-            data = (Path(repo) / rel).read_bytes() if size else b""
-        except OSError:
-            continue
-        unix = len(data) - data.count(b"\r\n")
-        if {len(data), size} == {unix, unix + data.count(b"\n")} and len(data) != size and head_matches(ctx, repo, rel, data):
-            found.add(rel.casefold())
-    return found
+    rels = [rel for rel in rels if not rel.startswith('"') and "\n" not in rel]  # hash-object reads one path from each line
+    filters = _filters(ctx, repo, rels) if rels else {}
+    if isinstance(filters, Issue):
+        return set()
+    asked = [rel for rel in rels if filters.get(rel) == "unspecified" and _is_plain_file(Path(repo) / rel)]
+    if not asked:
+        return set()
+    tree = run_git(ctx, repo, "ls-tree", "-r", "-z", "HEAD")
+    now = run_git(ctx, repo, "hash-object", "--stdin-paths", stdin_data=b"".join(rel.encode("utf-8") + b"\n" for rel in asked))
+    ids = now.stdout.split() if _ok(now) else []
+    if not _ok(tree) or len(ids) != len(asked):
+        return set()
+    known = {}
+    for entry in tree.raw.decode("utf-8", errors="replace").split("\0"):
+        meta, tab, path = entry.partition("\t")  # `<mode> <type> <id>\t<path>`
+        if tab and meta.startswith("100"):
+            known[path] = meta.split()
+    return {
+        rel.casefold() for rel, blob in zip(asked, ids)
+        if rel in known and known[rel][2] == blob and _same_right_to_run(Path(repo) / rel, known[rel][0])
+    }
+
+
+def _is_plain_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def _same_right_to_run(path: Path, mode: str) -> bool:
+    return sys.platform == "win32" or os.access(path, os.X_OK) == (mode == "100755")
 
 
 def drop_empty_entries(ctx: GitContext, repo: Path, rels) -> None:
@@ -917,18 +941,10 @@ def lfs_files(ctx: GitContext, repo: Path, changes) -> list[str] | Issue:
     changes = list(changes)
     if not changes:
         return []
-    found = set()
-    run = run_git(
-        ctx, repo, "check-attr", "-z", "--stdin", "filter", stdin_data=_nul_paths(change.path for change in changes), literal=False
-    )
-    if isinstance(run, Issue):
-        return run
-    if run.returncode != 0:
-        return Issue(Severity.ERROR, "git.failed", f"git check-attr failed (git exit {run.returncode})\n{run.output}")
-    fields = run.raw.decode("utf-8", errors="replace").split("\0")
-    for index in range(0, len(fields) - 2, 3):  # the path, `filter`, the value
-        if fields[index + 2] == "lfs":
-            found.add(fields[index])
+    filters = _filters(ctx, repo, [change.path for change in changes])
+    if isinstance(filters, Issue):
+        return filters
+    found = {path for path, name in filters.items() if name == "lfs"}
     ids = {
         blob: None for change in changes for blob, mode in ((change.old_id, change.old_mode), (change.new_id, change.new_mode))
         if blob and mode != "160000"
@@ -959,6 +975,17 @@ def lfs_files(ctx: GitContext, repo: Path, changes) -> list[str] | Issue:
             rest = rest[size + 1:]
         found |= {change.path for change in changes if pointers & {change.old_id, change.new_id}}
     return sorted(found, key=str.casefold)
+
+
+def _filters(ctx: GitContext, repo: Path, rels: list[str]) -> dict[str, str] | Issue:
+    """{path: the filter program the settings name for it, "unspecified" for none}, from `check-attr`, which starts none of them."""
+    run = run_git(ctx, repo, "check-attr", "-z", "--stdin", "filter", stdin_data=_nul_paths(rels), literal=False)
+    if isinstance(run, Issue):
+        return run
+    if run.returncode != 0:
+        return Issue(Severity.ERROR, "git.failed", f"git check-attr failed (git exit {run.returncode})\n{run.output}")
+    fields = run.raw.decode("utf-8", errors="replace").split("\0")
+    return {fields[index]: fields[index + 2] for index in range(0, len(fields) - 2, 3)}  # the path, `filter`, the value
 
 
 def _lines(items) -> bytes:

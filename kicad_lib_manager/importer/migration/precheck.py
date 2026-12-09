@@ -24,8 +24,9 @@ from ...gitops import (
     identity_known,
     short_hash,
     show_toplevel,
-    status_entries,
+    status_changes,
     tag_commit,
+    without_empty_entries,
 )
 from ...models import Issue, Severity
 
@@ -87,13 +88,14 @@ def check_custom(custom_dir: Path, repo_root: Path, *, git: GitContext | None = 
     if branch is None:
         return _refuse("migration.detached", gittexts.MIGRATION_NOT_ON_A_BRANCH, head, None)
 
-    changed = status_entries(ctx, custom_dir)
+    changed = status_changes(ctx, custom_dir)
     if isinstance(changed, Issue):
         return Precheck(False, (changed,), head, branch, "")
+    changed = without_empty_entries(ctx, custom_dir, changed)  # the rule of Commit Changes, which the sentence sends the user to
     if changed:
-        listing = "\n".join(sorted(changed))
+        listing = "\n".join(sorted({entry.path for entry in changed}))
         text = (
-            "Custom has uncommitted changes. Commit or delete them first, then open the migration again:\n"
+            "Custom has uncommitted changes. Commit them first (Git > Commit Changes...), then open the migration again:\n"
             + listing
         )
         return Precheck(False, (Issue(Severity.ERROR, "migration.uncommitted", _CANNOT_START + text),), head, branch, "")
