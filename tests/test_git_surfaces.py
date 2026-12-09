@@ -313,6 +313,7 @@ def error_sentences() -> list[tuple[str, str]]:
     add("gittexts.push_unknown", gittexts.push_unknown("github.com"))
     add("gittexts.push_cancelled_unknown", gittexts.push_cancelled_unknown("github.com"))
     add("gittexts.pull_uncommitted", gittexts.pull_uncommitted(["a.kicad_sym"]))
+    add("gittexts.pull_hidden", gittexts.pull_hidden(["a.kicad_sym"]))
     add("gittexts.pull_in_use.one", gittexts.pull_in_use(["a.kicad_sym"]))
     add("gittexts.pull_in_use.many", gittexts.pull_in_use(["a.kicad_sym", "b.kicad_mod"]))
     add("gittexts.pull_same_file", gittexts.pull_same_file("github.com", ["a.kicad_sym"]))

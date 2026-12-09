@@ -34,7 +34,7 @@ import threading
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import kicad_files
@@ -73,10 +73,14 @@ class LinkScan:
 
 @dataclass(frozen=True)
 class FileUsers:
-    """The users of one file: the names to show (parts, or `the footprint X`) and what could not be read."""
+    """The users of one file: the names to show (parts, or `the footprint X`) and what could not be read.
+
+    refs are the parts behind the first names, in the same order, with their libraries.
+    """
 
     parts: tuple[str, ...] = ()
     unread: tuple[str, ...] = ()
+    refs: tuple[PartRef, ...] = field(default=(), compare=False)
 
     @property
     def in_use(self) -> bool:
@@ -592,7 +596,8 @@ def users_after(
     for path in files:
         link = _footprint_link(layout, path)
         if link is not None:
-            result[path] = FileUsers(tuple(_display(_users_of_link(libraries, link, skip))), symbol_unread)
+            found = _users_of_link(libraries, link, skip)
+            result[path] = FileUsers(tuple(_display(found)), symbol_unread, tuple(found))
             continue
         model = _relative_to_models(layout, path)
         if model is None:
@@ -608,7 +613,7 @@ def users_after(
                 bare.append(sanitize_line(f"the footprint {fp.label}"))
             refs.extend(ref for ref in _users_of_link(libraries, link, skip) if ref not in refs)
         unread = tuple(dict.fromkeys((*symbol_unread, *_unread_footprints(footprints, tree))))
-        result[path] = FileUsers((*_display(refs), *bare), unread)
+        result[path] = FileUsers((*_display(refs), *bare), unread, tuple(refs))
     return result
 
 

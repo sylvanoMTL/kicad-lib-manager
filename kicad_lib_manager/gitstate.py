@@ -69,6 +69,7 @@ NOT_A_REPOSITORY_TIP = (
     "or open one whose Custom is set up for Git."
 )
 NOTHING_TO_COMMIT_TIP = "Nothing to commit: every file in Custom is already committed."
+NO_BRANCH_TIP = "Custom is not on a branch. This window offers to switch it to main (Ctrl+Shift+C)."  # enabled, also with nothing to commit
 
 # The tips of an enabled Commit Changes item
 PARTS_TIP = "{count} in Custom {verb} not committed. Review them and commit the ones you want (Ctrl+Shift+C)."
@@ -271,13 +272,19 @@ def _commit_tip(state: GitState | None) -> str:
 
 
 def commit_changes_state(state: GitState | None, busy: str | None = None) -> ItemState:
-    """Git > Commit Changes...: rules 1 to 3, then the busy rules 4 to 7, then rule 8 (nothing to commit, known)."""
+    """Git > Commit Changes...: rules 1 to 3, then the busy rules 4 to 7, then rule 8 (nothing to commit, known).
+
+    Rule 8 does not hold while Custom is on no branch: the window offers Switch to main, and Push, Pull and the undo send the
+    user there (22-REVIEW-3 WR-05).
+    """
     refusal = _first_failing(state, LOCAL_MIN_GIT)
     if refusal is not None:
         return ItemState(COMMIT_ITEM_TEXT, False, refusal)
     if busy is not None:
         return ItemState(COMMIT_ITEM_TEXT, False, busy)
     if state is not None and state.parts == 0 and state.other_files == 0:
+        if state.branch is None:
+            return ItemState(COMMIT_ITEM_TEXT, True, NO_BRANCH_TIP)
         return ItemState(COMMIT_ITEM_TEXT, False, NOTHING_TO_COMMIT_TIP)
     return ItemState(COMMIT_ITEM_TEXT, True, _commit_tip(state))
 

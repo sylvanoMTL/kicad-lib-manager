@@ -10,7 +10,7 @@ from customfixtures import ATOMIC_FOOTPRINTS, atomic_lib, atomic_part
 from gitfixtures import make_new_collection
 from PySide6.QtCore import Qt
 
-from kicad_lib_manager import main_window
+from kicad_lib_manager import gitstate, gittexts, gitundo, main_window
 from kicad_lib_manager.collection import Source
 from kicad_lib_manager.models import ScanResult
 
@@ -118,6 +118,32 @@ def test_forgotten_parts_are_committed_from_the_git_menu(qtbot, make_window):
     assert [row[0] for row in rows(dialog)] == ["Other files"]
     assert any(line.startswith("✓ Committed ") for line in dialog._panel.outcome_lines())
     assert "Committed: LM324N, MCP1703T-1202E_CB (6 files)." in "\n".join(dialog._panel.outcome_lines())
+
+
+def test_a_custom_on_no_branch_with_nothing_to_commit_can_be_switched_to_main(qtbot, make_window, tmp_path):
+    """22-REVIEW-3 WR-05: the state `git submodule update` leaves; the undo, Push and Pull send the user to this window."""
+    repos, root, window = make_window()
+    repos.git(repos.custom, "add", "-A")
+    repos.git(repos.custom, "commit", "-q", "-m", "Everything")
+    head = repos.git(repos.custom, "rev-parse", "HEAD").strip()
+    repos.git(repos.custom, "switch", "-q", "--detach")
+    refused = gitundo.plan_undo(root, head)
+    assert refused.text == gittexts.UNDO_NOT_ON_A_BRANCH and "Git > Commit Changes... offers it" in refused.text
+    window._refresh_git_state()
+    qtbot.waitUntil(lambda: window._act_commit_changes.toolTip() == gitstate.NO_BRANCH_TIP, timeout=30000)
+
+    window._act_commit_changes.trigger()
+    dialog = window._commit_changes_dialog
+    button = dialog._panel._switch_button
+    qtbot.waitUntil(lambda: dialog._panel.state() == "offer_switch", timeout=60000)
+    assert button.isVisibleTo(dialog) and dialog._stack.currentIndex() == 1 and not dialog._commit_button.isVisibleTo(dialog)
+    button.click()
+    qtbot.waitUntil(lambda: dialog._changes is not None and not dialog._changes.no_branch, timeout=60000)
+    assert repos.git(repos.custom, "symbolic-ref", "--short", "HEAD").strip() == "main"
+    assert dialog._panel.state() == "idle" and not button.isVisibleTo(dialog)
+    dialog.reject()
+    qtbot.waitUntil(lambda: window._act_commit_changes.toolTip() == gitstate.NOTHING_TO_COMMIT_TIP, timeout=30000)
+    assert isinstance(gitundo.plan_undo(root, head), gitundo.UndoPlan)
 
 
 def test_the_window_commits_nothing_by_itself(qtbot, make_window):

@@ -99,9 +99,12 @@ def what_where_table(rows, visible_rows: int, *, share_width: bool = False) -> Q
     },
 )
 class DeletePartDialog(QDialog):
-    """The question: what goes, what stays, and two buttons whose safe one is the default."""
+    """The question: what goes, what stays, and two buttons whose safe one is the default.
 
-    def __init__(self, plan: DeletePlan, *, checkout_text: str | None = None, parent=None):
+    can_undo says that Undo This Commit can be used here: only then the note promises it.
+    """
+
+    def __init__(self, plan: DeletePlan, *, checkout_text: str | None = None, can_undo: bool = True, parent=None):
         super().__init__(parent)
         self._plan = plan
         self._checkout_text = checkout_text
@@ -153,7 +156,8 @@ class DeletePartDialog(QDialog):
             self._add_note(delete_part.BACKUP_NOTE, muted=True, outer=outer)
             self._add_note(f"⚠ {delete_part.NOT_COMMITTED_NOTE}", muted=False, outer=outer)
         else:
-            self._add_note(delete_part.COMMITTED_NOTE, muted=True, outer=outer)
+            note = delete_part.COMMITTED_NOTE if can_undo else delete_part.COMMITTED_NO_UNDO_NOTE
+            self._add_note(note, muted=True, outer=outer)
         if checkout_text:
             self._add_note(f"⚠ {checkout_text}", muted=False, outer=outer)
         self._kicad_note: QLabel | None = None

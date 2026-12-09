@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import gitops, gitsync, gittexts, pullfiles
 from .collection import OWN_DIR
-from .counts import plural
+from .counts import names, plural
 from .gitops import FileChange, StatusEntry
 from .gitsync import Prepared, SyncGit, SyncOutcome
 from .importer import pending, usage
@@ -34,10 +34,12 @@ from .models import Issue, Severity
 # the kinds of refusal only an undo knows; the others are those of a Pull
 CHANGED_LATER = "changed_later"
 STILL_USED = "still_used"
-NO_EARLIER_VERSION = "no_earlier_version"  # the first commit, a combining commit, a commit without files
+ALREADY_UNDONE = "already_undone"
+NO_EARLIER_VERSION = "no_earlier_version"  # the oldest commit, a combining commit, a commit without files
 NOT_IN_HISTORY = "not_in_history"
 NOT_A_REPOSITORY = "not_a_repository"
 
+_FOOTPRINT, _MODEL = "footprint", "3D model"
 _LETTERS = {"A": "D", "D": "A"}  # what undoing a change does; M and T stay
 _CODES = {"A": "??", "D": " D"}  # the same as a line of git status, for pending.classify
 _WHAT = {
@@ -45,19 +47,29 @@ _WHAT = {
     pending.CHANGED: "{name} goes back to its earlier version",
     pending.REMOVED: "{name} is removed",
 }
+SHARED = "shared"  # a part the commit does not hold, which uses a footprint or 3D model that goes back (22-REVIEW-3 WR-04)
+UNREAD = "unread"  # a library or footprint that cannot be read: a part in it may be such a one
 
 
 @dataclass(frozen=True)
 class Effect:
-    """What the undo does to one part (where: its library), or to one file that belongs to no part (where: its path)."""
+    """What the undo does to one part (where: its library), or to one file that belongs to no part (where: its path).
+
+    For SHARED and UNREAD where is the path of the file that goes back, and gets says what kind of file it is.
+    """
 
     name: str
     where: str
-    status: str  # pending.ADDED (it comes back), CHANGED or REMOVED
+    status: str  # pending.ADDED (it comes back), CHANGED or REMOVED; SHARED or UNREAD
     is_part: bool = True
+    gets: str = ""
 
     @property
     def what(self) -> str:
+        if self.status == SHARED:
+            return f"{self.name} gets the earlier {self.gets}"
+        if self.status == UNREAD:
+            return f"{self.name} could not be read: a part in it may get the earlier {self.gets}"
         return _WHAT[self.status].format(name=self.name)
 
     @property
@@ -88,13 +100,19 @@ class UndoPlan:
     @property
     def done_text(self) -> str:
         """`Undone: Remove LM324N from Atomic_X. LM324N is back in Atomic_X.`"""
-        parts = [effect for effect in self.effects if effect.is_part]
+        others = [effect for effect in self.effects if effect.status in (SHARED, UNREAD)]
+        parts = [effect for effect in self.effects if effect.is_part and effect not in others]
         if not parts:
             lines = [f"{plural(len({change.path.casefold() for change in self.changes}), 'file')} changed."]
         elif len(parts) > gittexts.UNDO_NAMES:
             lines = [f"{plural(len(parts), 'part')} changed."]
         else:
             lines = [effect.done for effect in parts]
+        for status, said in ((SHARED, "got the earlier"), (UNREAD, "could not be read: a part in it may have got the earlier")):
+            for gets in (_FOOTPRINT, _MODEL):
+                found = [effect.name for effect in others if (effect.status, effect.gets) == (status, gets)]
+                if found:
+                    lines.append(f"{names(found, gittexts.UNDO_NAMES)} {said} {gets}.")
         return gittexts.undone(self.subject, lines)
 
 
@@ -166,9 +184,12 @@ def _check(root: Path, git: SyncGit, commit: str) -> _Ready | SyncOutcome:
         return _failed(next(found for found in (undone, later, status) if isinstance(found, Issue)))
     if not undone:
         return _refuse(NO_EARLIER_VERSION, gittexts.UNDO_NO_FILES)
-    names = gitsync.overlap(gitsync.pairs(undone), gitsync.pairs(later))
-    if names:
-        return _refuse(CHANGED_LATER, gittexts.undo_changed_later(names), names)
+    again = gitsync.overlap(gitsync.pairs(undone), gitsync.pairs(later))
+    if again:
+        paths, now = {change.path for change in undone}, gitops.changed_files(ctx, custom, earlier, before)
+        if not isinstance(now, Issue) and not any(change.path in paths for change in now):
+            return SyncOutcome(ALREADY_UNDONE, Severity.INFO, gittexts.UNDO_NOTHING_LEFT)
+        return _refuse(CHANGED_LATER, gittexts.undo_changed_later(again), again)
     changes = tuple(_reversed(change) for change in undone)
     elsewhere = gitops.lfs_files(ctx, custom, changes)
     if isinstance(elsewhere, Issue):
@@ -181,15 +202,16 @@ def _check(root: Path, git: SyncGit, commit: str) -> _Ready | SyncOutcome:
     folded = {path.casefold() for path in begun}
     status = [item for item in status if item.path.casefold() not in folded]
     refusal = _folder_refusal(prepared, pullfiles.UpdateFiles(ctx, custom, before, earlier, changes), status, left_over)
+    users = _users(root, prepared, changes, earlier, before, begun) if refusal is None else {}
     if refusal is None:
-        refusal = _still_used(root, prepared, changes, earlier, before, begun)
+        refusal = _still_used(changes, users)
     if refusal is None and not gitops.identity_known(ctx, custom):
         refusal = _refuse(gitsync.NO_IDENTITY, gittexts.UNDO_NO_IDENTITY)
     if refusal is not None:
         return refusal
     subject = sanitize_line(entry.subject)
     message = gittexts.undo_message(subject, entry.body, gitops.short_hash(ctx, custom, commit) or commit[:7])
-    plan = UndoPlan(commit, subject, message, before, changes, _effects(prepared, changes, earlier, before))
+    plan = UndoPlan(commit, subject, message, before, changes, _effects(prepared, changes, earlier, before, users))
     return _Ready(plan, prepared, locks, cut_off)
 
 
@@ -200,7 +222,7 @@ def _folder_refusal(prepared: Prepared, files: pullfiles.UpdateFiles, status, le
     arrived = files.arrived(status, cut_off=left_over)  # files an undo that was cut off already brought
     in_the_way = gitsync.uncommitted_in_the_way(custom, status, wanted, arrived.free)
     if in_the_way:
-        return _refuse(gitsync.UNCOMMITTED, gittexts.undo_uncommitted(in_the_way), in_the_way)
+        return gitsync.uncommitted(prepared, (), in_the_way, status)
     marked = gitsync.staged_paths(gitops.without_empty_entries(ctx, custom, status))
     waiting = [path for path in marked if path.casefold() not in arrived.free]
     if waiting:
@@ -209,18 +231,21 @@ def _folder_refusal(prepared: Prepared, files: pullfiles.UpdateFiles, status, le
     return _refuse(gitsync.FILES_IN_USE, gittexts.undo_in_use(held), held) if held else None
 
 
-def _still_used(root: Path, prepared: Prepared, changes, earlier: str, before: str, begun) -> SyncOutcome | None:
-    """A footprint or 3D model that would go is used by a part that stays; what cannot be read counts as a user (T-22-77).
+def _users(root: Path, prepared: Prepared, changes, earlier: str, before: str, begun) -> dict[str, usage.FileUsers]:
+    """Who uses the footprints and 3D models that go or get their earlier content, by path; a file that comes back has no entry.
 
     The users are asked about the folder as it will be: the files of the undo in their earlier version, the files a cut-off
     step had only begun as they were, and every other file as it is now, committed or not.
     """
     ctx, custom = prepared.ctx, prepared.custom
     stays = {change.path.casefold() for change in changes if change.letter != "D"}  # also a file that changes only its letter case
-    going = [change.path for change in changes if change.letter == "D" and change.path.casefold() not in stays]
-    going = [path for path in going if kind_of(path) in ("footprint", "model")]
-    if not going:
-        return None
+    asked = [
+        change.path for change in changes
+        if change.letter != "A" and not (change.letter == "D" and change.path.casefold() in stays)
+        and change.old_id != change.new_id and kind_of(change.path) in ("footprint", "model")
+    ]
+    if not asked:
+        return {}
     overrides: dict[Path, bytes | None] = {
         custom / path: gitops.head_blob(ctx, custom, path, before) for path in begun if usage.holds_links(path)
     }
@@ -228,15 +253,36 @@ def _still_used(root: Path, prepared: Prepared, changes, earlier: str, before: s
         if usage.holds_links(change.path):
             gone = change.letter == "D"
             overrides[custom / change.path] = None if gone else gitops.head_blob(ctx, custom, change.path, earlier)
-    found = usage.users_after(RepoLayout.for_repo(Path(root)), [custom / path for path in going], overrides)
-    for path in going:
-        users = found[custom / path]
-        if users.in_use:
-            return _refuse(STILL_USED, gittexts.undo_still_used(path, users.parts, users.unread), [path])
+    found = usage.users_after(RepoLayout.for_repo(Path(root)), [custom / path for path in asked], overrides)
+    return {path: found[custom / path] for path in asked}
+
+
+def _still_used(changes, users: dict[str, usage.FileUsers]) -> SyncOutcome | None:
+    """A footprint or 3D model that would go is used by a part that stays; what cannot be read counts as a user (T-22-77)."""
+    for change in changes:
+        who = users.get(change.path) if change.letter == "D" else None
+        if who is not None and who.in_use:
+            return _refuse(STILL_USED, gittexts.undo_still_used(change.path, who.parts, who.unread), [change.path])
     return None
 
 
-def _effects(prepared: Prepared, changes, earlier: str, before: str) -> tuple[Effect, ...]:
+def _shared(changes, users: dict[str, usage.FileUsers], own: set[tuple[str, str]]) -> list[Effect]:
+    """The parts that are not in the commit (own: library and name of those that are) and get an earlier footprint or 3D model."""
+    found: dict[tuple[str, str, str], Effect] = {}
+    for change in changes:
+        who = users.get(change.path) if change.letter != "D" else None
+        if who is None:
+            continue
+        gets = _FOOTPRINT if kind_of(change.path) == "footprint" else _MODEL
+        parts = [name for ref, name in zip(who.refs, who.parts) if (ref.library, ref.part) not in own]
+        for status, labels in ((SHARED, parts), (UNREAD, who.unread)):
+            for name in labels:
+                effect = Effect(sanitize_line(name), f"{OWN_DIR}/{change.path}", status, gets=gets)
+                found.setdefault((status, effect.name, gets), effect)
+    return sorted(found.values(), key=lambda effect: effect.status == UNREAD)
+
+
+def _effects(prepared: Prepared, changes, earlier: str, before: str, users: dict[str, usage.FileUsers]) -> tuple[Effect, ...]:
     """What happens to which part, by the rule of Commit Changes: the undo is read as a change of the last commit."""
     ctx, custom = prepared.ctx, prepared.custom
     found = pending.classify(
@@ -247,7 +293,8 @@ def _effects(prepared: Prepared, changes, earlier: str, before: str) -> tuple[Ef
     )
     parts = [Effect(sanitize_line(part.name), sanitize_line(part.library), part.status) for part in found.parts]
     files = [Effect(file.path.name, file.display, file.status, is_part=False) for file in found.other_files]
-    return (*parts, *files)
+    own = {(part.library, part.name) for part in found.parts}
+    return (*parts, *_shared(changes, users, own), *files)
 
 
 def plan_undo(root: Path, commit: str, *, git: SyncGit | None = None) -> UndoPlan | SyncOutcome:

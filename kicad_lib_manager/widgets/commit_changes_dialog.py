@@ -607,7 +607,9 @@ class CommitChangesDialog(QDialog):
             self._select_all.setEnabled(False)
             self._deselect_all.setEnabled(False)
             self._probe_timer.stop()
-            self._host.replace_plan(None, keep_outcome=self._outcome_kept)
+            # on no branch the plan without files is judged, so that the strip offers Switch to main
+            plan = self._core.pending_commit_plan(changes, set(), False) if changes.no_branch else None
+            self._host.replace_plan(plan, keep_outcome=self._outcome_kept)
             if self._outcome_kept:
                 self._commit_button.setText("Committed")  # nothing is left: the (hidden) button says so
             self._set_locked(False)
@@ -1062,7 +1064,8 @@ class CommitChangesDialog(QDialog):
     def _on_git_step_ended(self):
         """Switch to main or a commit ended, well or not: the ticks are live again, and a read that came too early is made again."""
         self._sync_lock()
-        if self._read_late:
+        switched = self._changes is not None and self._changes.no_branch and self._panel.state() != "offer_switch"
+        if self._read_late or switched:
             self._load()
 
     def _on_commit_finished(self, outcome):

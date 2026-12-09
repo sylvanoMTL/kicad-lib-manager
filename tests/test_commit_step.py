@@ -50,7 +50,8 @@ SYM_FFC = f"Symbols/{FFC_LIB}.kicad_sym"
 SYM_USB = f"Symbols/{USB_LIB}.kicad_sym"
 STALE_REASON = (
     "Your main is behind the remote's main and does not contain the commit Custom is on ({short}). "
-    "Nothing was switched or committed. Use Git > Pull to bring main up to date, then try again."
+    "Nothing was switched or committed. "
+    "Switch Custom to main and pull with a Git tool outside this app (for example GitHub Desktop), then try again."
 )
 
 

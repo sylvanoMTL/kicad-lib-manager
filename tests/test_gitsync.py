@@ -1619,6 +1619,20 @@ def test_a_file_that_exists_on_the_disk_where_the_update_adds_one_counts_althoug
     (tmp_path / "x").mkdir()
     (tmp_path / "x" / "hidden.bak").write_text("mine\n", encoding="utf-8")
     assert gitsync.uncommitted_in_the_way(tmp_path, [], [("A", "x/hidden.bak"), ("A", "x/other.txt")]) == ["x/hidden.bak"]
+    # what has to move is named: the file that stands where a folder is wanted, not the file that would lie in it
+    assert gitsync.uncommitted_in_the_way(tmp_path, [], [("A", "x/hidden.bak/new.txt")]) == ["x/hidden.bak"]
+
+
+def test_a_hidden_file_in_the_way_of_a_pull_is_not_sent_to_commit_changes():
+    """22-REVIEW-3 IN-02: Commit Changes does not list it. A file that can be committed comes first."""
+    prepared = gitsync.Prepared(Path("Custom"), None, "", "github.com", "main")
+    found = gitsync.uncommitted(prepared, (), ["3DModels/a.step"], entries((" M", "b.txt")))
+    assert found.text == (
+        "Nothing was changed. The update would overwrite 3DModels/a.step, and Git does not list it because of a .gitignore rule. "
+        "Move or rename it, then pull."
+    )
+    found = gitsync.uncommitted(prepared, (), ["3DModels/a.step", "b.txt"], entries((" M", "b.txt")))
+    assert found.files == ("b.txt",) and found.text.endswith("b.txt. Commit them first (Git > Commit Changes...), then pull.")
 
 
 def test_locked_files_leaves_out_what_does_not_exist_what_is_added_and_what_can_be_written(tmp_path):

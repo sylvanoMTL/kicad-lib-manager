@@ -14,7 +14,7 @@ gate does that (D-02).
 
 import os
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 
@@ -78,6 +78,7 @@ class PendingChanges:
     parts: tuple[PendingPart, ...]
     other_files: tuple[PendingFile, ...]
     problems: tuple[str, ...] = ()
+    no_branch: bool = False  # nothing waits and Custom is on no branch: the window still offers Switch to main (22-REVIEW-3 WR-05)
 
     @property
     def count(self) -> int:
@@ -421,7 +422,10 @@ def read_pending(
     def digest(rel: str) -> str:
         return file_sha256(custom_dir / rel) or ""
 
-    return classify(entries, _work_reader(custom_dir), head, custom_dir, repo_root, digest)
+    changes = classify(entries, _work_reader(custom_dir), head, custom_dir, repo_root, digest)
+    if changes.is_empty and gitops.current_branch(ctx, custom_dir) is None:
+        return replace(changes, no_branch=True)
+    return changes
 
 
 # -- where the gate's sentences are shown ---------------------------------------------------------------------
@@ -603,12 +607,14 @@ def pending_commit_plan(
 ) -> CommitPlan | None:
     """The CommitPlan of the ticked parts' files plus the other files when other is True; None when nothing is ticked.
 
+    When Custom is on no branch and nothing waits, the plan has no files: it only serves the offer to switch to main.
+
     Each path is listed once, a removed file is marked deleted, and the plan is `pending`: the commit step
     then reads git status once instead of asking Git about every file. The message is the proposed one unless given.
     """
     wanted = set(keys)
     ticked = [part for part in changes.parts if part.key in wanted]
-    if not ticked and not (other and changes.other_files):
+    if not ticked and not (other and changes.other_files) and not changes.no_branch:
         return None
     chosen: dict[str, PendingFile] = {}
     for part in ticked:

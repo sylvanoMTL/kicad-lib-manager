@@ -3483,7 +3483,8 @@ class MainWindow(QMainWindow):
             self._finish_delete_step()
             return
         self._set_delete_phase("question")
-        dialog = DeletePartDialog(plan, checkout_text=checkout, parent=self)
+        can_undo = gitstate.undo_refusal(self._git_state) is None
+        dialog = DeletePartDialog(plan, checkout_text=checkout, can_undo=can_undo, parent=self)
         self._delete_dialog = dialog
         dialog.finished.connect(lambda _result, d=dialog: self._on_delete_answered(d))
         centre_window(dialog, self)

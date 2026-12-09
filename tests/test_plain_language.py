@@ -183,7 +183,8 @@ def test_shared_sentences_use_plain_words():
         gittexts.REMOTE_UNREADABLE.format(reason="x"),
         # plan 22-28: what a Pull says about a file somebody saved meanwhile, and about files Git LFS keeps elsewhere
         *(sentence for make in (
-            gittexts.undo_changed_later, gittexts.undo_uncommitted, gittexts.undo_waiting_for_a_commit, gittexts.undo_in_use,
+            gittexts.undo_changed_later, gittexts.undo_uncommitted, gittexts.undo_hidden, gittexts.pull_hidden,
+            gittexts.undo_waiting_for_a_commit, gittexts.undo_in_use,
             gittexts.undo_lfs, gittexts.undo_put_back_in_use, gittexts.undo_put_back_kept, gittexts.undo_halfway,
             gittexts.undo_kept_meanwhile,
         ) for sentence in (make(["a.kicad_sym"]), make(["a", "b", "c", "d"]))),

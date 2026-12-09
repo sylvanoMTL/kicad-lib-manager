@@ -44,6 +44,8 @@ BACKUP_NOTE = "The files are copied to a backup folder first."
 COMMITTED_NOTE = (
     "The files are copied to a backup folder first. After you commit the delete, Git > History... can undo it."
 )
+# the same where the undo cannot be used (it needs a newer Git than a commit does)
+COMMITTED_NO_UNDO_NOTE = "The files are copied to a backup folder first, and Git history keeps this part too."
 NOT_COMMITTED_NOTE = "This part is not committed yet, so only the backup keeps it."
 NOT_COMMITTED_LOG = (
     "Not committed yet: the deleted part stays as an uncommitted change in Custom. "

@@ -140,6 +140,8 @@ def test_a_committed_part_gets_the_committed_note_and_an_uncommitted_one_the_amb
     committed = show(plan_of(layout, library, "LM324N", git=committed_git(layout, library)))
     assert committed.plan().uncommitted is False
     assert committed.note_texts() == [COMMITTED]
+    no_undo = show(plan_of(layout, library, "LM324N", git=committed_git(layout, library)), can_undo=False)
+    assert no_undo.note_texts() == ["The files are copied to a backup folder first, and Git history keeps this part too."]
 
     uncommitted = show(plan_of(layout, library, "LM324N"))
     assert uncommitted.plan().uncommitted is True

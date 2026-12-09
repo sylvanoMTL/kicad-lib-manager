@@ -93,7 +93,8 @@ def detached_offer(short: str, ahead: int, creates_main: bool) -> str:
 def detached_behind(short: str) -> str:
     return (
         f"Your main is behind the remote's main and does not contain the commit Custom is on ({short}). "
-        "Nothing was switched or committed. Use Git > Pull to bring main up to date, then try again."
+        "Nothing was switched or committed. "
+        "Switch Custom to main and pull with a Git tool outside this app (for example GitHub Desktop), then try again."
     )
 
 
@@ -361,6 +362,19 @@ def pull_uncommitted(files) -> str:
     )
 
 
+def _hidden(files: list[str], shown: int, step: str, then: str) -> str:
+    """Files the ignore rules hide lie where the step writes: Commit Changes does not list them, so they have to move."""
+    them = "it" if len(files) == 1 else "them"
+    return (
+        f"Nothing was changed. {step} would overwrite {names(files, shown)}, and Git does not list {them} because of a .gitignore "
+        f"rule. Move or rename {them}, then {then}."
+    )
+
+
+def pull_hidden(files) -> str:
+    return _hidden(list(files), FILES_SHOWN, "The update", "pull")
+
+
 def pull_in_use(files) -> str:
     """A file the update has to replace is held open by another program (checked before anything is written)."""
     files = list(files)
@@ -521,6 +535,7 @@ class MoveTexts:
     """
 
     uncommitted: Callable  # files that are not committed lie where the move writes
+    hidden: Callable  # the same, for files the ignore rules hide: no commit can take them
     in_use: Callable  # a file the move replaces is held open (found before anything is written)
     failed: str  # Git did not finish, and nothing differs from before
     put_back: str  # Git stopped halfway, and every file was put back
@@ -534,8 +549,8 @@ class MoveTexts:
 
 
 PULL_TEXTS = MoveTexts(
-    pull_uncommitted, pull_in_use, PULL_FAILED_UNCHANGED, PULL_UNDONE, update_undone_in_use, update_undone_kept, update_halfway,
-    kept_meanwhile, UPDATE_MOVED_ELSEWHERE, UPDATE_WARNING, changed_since_the_update,
+    pull_uncommitted, pull_hidden, pull_in_use, PULL_FAILED_UNCHANGED, PULL_UNDONE, update_undone_in_use, update_undone_kept,
+    update_halfway, kept_meanwhile, UPDATE_MOVED_ELSEWHERE, UPDATE_WARNING, changed_since_the_update,
 )
 
 
@@ -544,9 +559,10 @@ PULL_TEXTS = MoveTexts(
 UNDO_NAMES = 3  # a sentence names at most this many files or parts
 UNDO_CHECKING = "Checking what would change..."
 UNDO_RUNNING = "Undoing the commit..."
-UNDO_FIRST_COMMIT = "This is the first commit, so there is no earlier version to go back to."
+UNDO_FIRST_COMMIT = "This is the oldest commit here, so there is no earlier version to go back to."  # a clone can lack older ones
 UNDO_COMBINING = "This commit combined your changes with those of another computer. Undo the single commits instead."
 UNDO_NO_FILES = "This commit changed no files, so there is nothing to undo."
+UNDO_NOTHING_LEFT = "Nothing to undo: the files already have their earlier version."
 UNDO_NOT_IN_HISTORY = (
     "Nothing was changed. This commit is not in the history of the branch Custom is on now. "
     "Close this window, then open Git > History... again."
@@ -557,7 +573,10 @@ UNDO_NOT_ON_A_BRANCH = (
 )
 UNDO_NO_IDENTITY = "Nothing was changed. " + IDENTITY_UNKNOWN
 UNDO_FAILED = "Git could not undo the commit. Nothing was changed. Press Show to see what Git said, then try again."
-UNDO_FAILED_SILENT = "Git could not undo the commit. Nothing was changed. Close other programs that use Custom, then try again."
+UNDO_FAILED_SILENT = (
+    "Git could not undo the commit and gave no reason. Nothing was changed. Close other programs that use Custom, then try again. "
+    "If that does not help, a script that checks commits in Custom may have refused it."
+)
 UNDO_OTHER_COMMIT = "The new commit did not hold exactly the earlier files (a script for commits may have changed it), so it was not used."
 UNDO_PUT_BACK = (
     "Git could not finish the undo, so every file was put back and nothing was changed. "
@@ -577,11 +596,18 @@ def _undo_names(files) -> str:
     return names(list(files), UNDO_NAMES)
 
 
+# The way that loses nothing, named first: undoing later commits takes back what they added too (22-REVIEW-3 WR-03)
+_ONE_PART = (
+    "To get a deleted part back, import it again (File > Import Part...). "
+    "To take an imported part out, delete it (Libraries > Delete Part...)."
+)
+
+
 def undo_changed_later(files) -> str:
-    """A later commit changed files of this one: whole files go back, so the later ones go first (D-07, D-17)."""
+    """A later commit changed files of this one: whole files go back, so the later ones would have to go first (D-07, D-17)."""
     return (
         f"Nothing was changed. {_undo_names(files)} changed again in later commits, so this commit cannot be undone by itself. "
-        "Undo those commits first, the newest one first."
+        f"{_ONE_PART} You can also undo those commits first, the newest one first, but what they added goes away too."
     )
 
 
@@ -589,9 +615,13 @@ def undo_uncommitted(files) -> str:
     """Work that is not committed lies where the undo writes. Committing it makes it a later commit, which has to go first."""
     return (
         "Nothing was changed. These files have changes that are not committed, and the undo would overwrite them: "
-        f"{_undo_names(files)}. To go back before those changes too, commit them (Git > Commit Changes...), "
-        "then undo the commits one by one, the newest one first."
+        f"{_undo_names(files)}. {_ONE_PART} You can also commit the changes (Git > Commit Changes...) "
+        "and undo the commits one by one, the newest one first, but what they added goes away too."
     )
+
+
+def undo_hidden(files) -> str:
+    return _hidden(list(files), UNDO_NAMES, "The undo", "try again")
 
 
 def undo_waiting_for_a_commit(files) -> str:
@@ -682,7 +712,7 @@ def undo_changed_since(_host: str, files) -> str:
 
 
 UNDO_TEXTS = MoveTexts(
-    undo_uncommitted, undo_in_use, UNDO_FAILED, UNDO_PUT_BACK, undo_put_back_in_use, undo_put_back_kept, undo_halfway,
+    undo_uncommitted, undo_hidden, undo_in_use, UNDO_FAILED, UNDO_PUT_BACK, undo_put_back_in_use, undo_put_back_kept, undo_halfway,
     undo_kept_meanwhile, UNDO_MOVED_ELSEWHERE, UNDO_COMPLETE_BUT, undo_changed_since,
 )
 

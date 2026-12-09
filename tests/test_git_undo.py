@@ -22,6 +22,7 @@ from test_pull_user_files import ADDED, CHANGED, DELETED, SAVED, World
 from zipfixtures import STEP_BYTES, make_zip
 
 from kicad_lib_manager import gitops, gitsync, gittexts, gitundo
+from kicad_lib_manager.collection import check_folder
 from kicad_lib_manager.gitops import GitContext
 from kicad_lib_manager.importer import commit_step
 from kicad_lib_manager.importer.applier import apply_plan
@@ -32,8 +33,10 @@ from kicad_lib_manager.importer.layout import RepoLayout
 from kicad_lib_manager.importer.package import open_package
 from kicad_lib_manager.importer.pending import pending_commit_plan, read_pending
 from kicad_lib_manager.importer.plan import InstallOptions, ToolContext
+from kicad_lib_manager.importer.planner import build_plan
 from kicad_lib_manager.importer.replace import build_replace_plan
-from kicad_lib_manager.models import Issue
+from kicad_lib_manager.library_scanner import scan_all
+from kicad_lib_manager.models import Issue, Severity
 
 pytestmark = [pytest.mark.slow, requires_git]
 
@@ -107,6 +110,20 @@ class Scene:
             result = apply_plan(rp.plan, backup_root=self.backups)
             assert result.ok, result.issues
             return self.commit(build_commit_plan(result, rp.plan, vendor_label="Ultra Librarian"))
+
+    def import_part(self, part: str, library: str) -> bool:
+        """Import a package of the part into the library, which need not exist."""
+        members = [
+            (f"{part}.kicad_sym", vendor_symbol_lib(part, version=20251024, units=2, props=ATOMIC_PROPS)),
+            ("SOIC-14.kicad_mod", vendor_footprint("SOIC-14", pads=("1", "2", "3", "4"))),
+            (f"{part}.step", STEP_BYTES),
+        ]
+        with open_package(make_zip(self.repos.root / f"{part}.zip", members), REPO_ROOT) as package:
+            candidate, _ = detect_candidate(package)
+            plan = build_plan(candidate, InstallOptions(library=library), RepoLayout.for_repo(self.root), ToolContext())
+            result = apply_plan(plan, backup_root=self.backups)
+            assert result.ok, (plan.issues, result.issues)
+            return result.ok
 
     def files(self) -> dict[str, bytes]:
         """Every file of Custom but Git's own folder."""
@@ -277,11 +294,73 @@ def test_a_commit_whose_files_changed_again_needs_the_newer_ones_undone_first(sc
     added = scene.commit_all()
     assert refused(scene, deleted, gitundo.CHANGED_LATER) == (
         f"Nothing was changed. {AMPLIFIER} changed again in later commits, so this commit cannot be undone by itself. "
-        "Undo those commits first, the newest one first."
+        "To get a deleted part back, import it again (File > Import Part...). "
+        "To take an imported part out, delete it (Libraries > Delete Part...). "
+        "You can also undo those commits first, the newest one first, but what they added goes away too."
     )
-    scene.undo(added)  # what the sentence says works
+    scene.undo(added)  # what the sentence says works, and it says that OPA2134 goes
     scene.undo(deleted)
     assert scene.files() == there
+
+
+def test_a_commit_that_is_already_undone_is_not_sent_round_in_circles(scene):
+    """22-REVIEW-3 WR-02: the only later commit is the undo, and undoing that one would bring the mistake back."""
+    deleted = scene.delete("LM324N")
+    scene.undo(deleted)
+    assert refused(scene, deleted, gitundo.ALREADY_UNDONE) == "Nothing to undo: the files already have their earlier version."
+    assert scene.plan(deleted).level is Severity.INFO
+    write_atomic_part(scene.custom, AMPLIFIER_LIBRARY, "OPA2134", others=("LM358N_NOPB", "LM324N"))
+    scene.commit_all()
+    refused(scene, deleted, gitundo.CHANGED_LATER)  # one of its files has another content by now
+
+
+def test_a_part_that_only_shares_a_footprint_or_model_is_named(scene):
+    """22-REVIEW-3 WR-04: the commit does not hold OTHER, but OTHER gets the earlier footprint and 3D model with it."""
+    for rel in LM324N[1:]:
+        (scene.custom / rel).write_bytes((scene.custom / rel).read_bytes() + b"\n")
+    corrected = scene.commit_all("Correct LM324N")
+    user = atomic_lib((atomic_part("OTHER", replace={"Footprint": f"{ATOMIC_FOOTPRINTS}:LM324N"}),))
+    (scene.custom / REGULATOR).write_bytes(user)
+    scene.commit_all()
+    footprint, model = f"Custom/{LM324N[1]}", f"Custom/{LM324N[2]}"
+    (scene.custom / "Symbols/Atomic_Damaged.kicad_sym").write_bytes(b"(kicad_symbol_lib (damaged")
+    assert effects(scene.plan(corrected)) == [
+        ("LM324N gets the earlier 3D model", model),
+        ("OTHER gets the earlier 3D model", model),
+        ("LM324N gets the earlier footprint", footprint),
+        ("OTHER gets the earlier footprint", footprint),
+        ("Atomic_Damaged could not be read: a part in it may get the earlier 3D model", model),
+        ("Atomic_Damaged could not be read: a part in it may get the earlier footprint", footprint),
+        ("LM324N.step goes back to its earlier version", model),
+        ("LM324N.kicad_mod goes back to its earlier version", footprint),
+    ]
+    (scene.custom / "Symbols/Atomic_Damaged.kicad_sym").unlink()
+    _plan, outcome = scene.undo(corrected)
+    assert outcome.text == (
+        "Undone: Correct LM324N. 2 files changed. LM324N, OTHER got the earlier footprint. LM324N, OTHER got the earlier 3D model."
+    )
+
+
+def test_a_custom_without_parts_after_an_undo_is_still_opened_and_takes_parts(scene):
+    """22-REVIEW-3 WR-07: Git removes the folders that become empty, in a Custom made without the app's starter files."""
+    (scene.custom / ".git").rename(scene.repos.root / "other.git")
+    files = scene.files()
+    for path in list(scene.custom.iterdir()):
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    scene.git("init", "-q", "-b", "main")
+    gitfixtures._local_config(scene.repos, scene.custom, False)
+    commit_file(scene.repos, scene.custom, "README.md", b"mine\n", "First")
+    for rel in (AMPLIFIER, *LM324N[1:]):
+        (scene.custom / rel).parent.mkdir(parents=True, exist_ok=True)
+        (scene.custom / rel).write_bytes(files[rel])
+    scene.git("add", "-A")
+    scene.git("commit", "-q", "-m", "The first parts")
+    scene.undo(scene.head())
+    assert set(scene.files()) == {"README.md"}
+    assert check_folder(scene.root).usable
+    assert scan_all(scene.root).symbol_libs == []
+    assert scene.import_part("LM324N", AMPLIFIER_LIBRARY)
+    assert (scene.custom / AMPLIFIER).is_file()
 
 
 def test_the_first_commit_a_combining_commit_and_one_of_another_branch(scene):
@@ -311,7 +390,8 @@ def test_work_that_is_not_committed_is_never_overwritten(scene):
             exclude.parent.mkdir(exist_ok=True)
             exclude.write_text("*.step\n", encoding="utf-8")
         (scene.custom / rel).write_bytes(SAVED)
-        assert rel in refused(scene, deleted, gitsync.UNCOMMITTED)
+        text = refused(scene, deleted, gitsync.UNCOMMITTED)
+        assert rel in text and ("Move or rename it, then try again." in text) is ignored  # Commit Changes does not list that one
         (scene.custom / rel).unlink()
     (scene.custom / "marked.txt").write_bytes(b"mine\n")
     scene.git("add", "marked.txt")
@@ -367,6 +447,9 @@ def test_a_script_of_the_user_can_refuse_the_commit_and_never_changes_what_it_ho
     write_hook(scene.repos, scene.custom, "pre-commit", f'#!/bin/sh\ntest -f "{LM324N[1]}" && echo "not today" >&2\nexit 1\n')
     outcome = gitundo.undo_commit(scene.root, deleted)
     assert (outcome.kind, outcome.text, outcome.output) == (gitsync.UPDATE_FAILED, gittexts.UNDO_FAILED, ("not today",))
+    write_hook(scene.repos, scene.custom, "pre-commit", "#!/bin/sh\nexit 1\n")  # it says nothing: no word of Git to show
+    outcome = gitundo.undo_commit(scene.root, deleted)
+    assert outcome.text == gittexts.UNDO_FAILED_SILENT and "a script that checks commits" in outcome.text and not outcome.output
     write_hook(scene.repos, scene.custom, "pre-commit", "#!/bin/sh\necho more > more.txt\ngit add more.txt\n")
     outcome = gitundo.undo_commit(scene.root, deleted)
     assert outcome.text == gittexts.UNDO_FAILED and outcome.output == (gittexts.UNDO_OTHER_COMMIT,)

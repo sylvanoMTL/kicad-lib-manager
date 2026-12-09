@@ -89,7 +89,7 @@ def test_git_goes_on_alone_and_the_undo_is_complete(world):
     cut.cut_off(world, WHILE_GIT_REPLACES, tree=False)
     assert world.files_of_the_update() == world.earlier_files and world.status() == OWN
     assert world.head() != world.before and note(world).exists()
-    assert gitundo.plan_undo(world.repos.parent, world.news).kind == gitundo.CHANGED_LATER
+    assert gitundo.plan_undo(world.repos.parent, world.news).kind == gitundo.ALREADY_UNDONE
     again = gitundo.undo_commit(world.repos.parent, world.head(), git=gitfixtures.sync_git())
     assert again.kind == gitsync.UNDONE
     assert world.files_of_the_update() == world.old_files

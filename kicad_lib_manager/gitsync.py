@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import gitaddress, gitconfig, gitops, gittexts, procs, pullfiles
-from .collection import OWN_DIR
+from .collection import FOOTPRINTS_DIR, OWN_DIR, SYMBOLS_DIR
 from .gitops import GitContext
 from .models import Issue, Severity
 
@@ -1001,8 +1001,9 @@ def uncommitted_in_the_way(custom: Path, status, changes, free=frozenset()) -> l
 
 def _stands_in_the_way(custom: Path, path: str, deleted: Mapping[str, str]) -> list[str]:
     """What is on the disk where the update adds `path` and does not go with the same update (deleted: folded path -> path)."""
-    if any((custom / folder).is_file() and folder.casefold() not in deleted for folder in _ancestors(path)):
-        return [path]
+    blocked = [folder for folder in _ancestors(path) if (custom / folder).is_file() and folder.casefold() not in deleted]
+    if blocked:
+        return blocked
     target = custom / path
     if not os.path.lexists(target):
         return []
@@ -1187,7 +1188,7 @@ def _update(
     arrived = pullfiles.UpdateFiles(ctx, custom, before, tip, changes).arrived(status, cut_off=cut_off)
     in_the_way = uncommitted_in_the_way(custom, status, theirs, arrived.free)
     if in_the_way:
-        return _uncommitted(prepared, kept, in_the_way)
+        return uncommitted(prepared, kept, in_the_way, status)
     if ahead:
         waiting = [  # the combining commit must not stand between a file marked for a commit and its commit
             path for path in staged_paths(gitops.without_empty_entries(ctx, custom, status)) if path.casefold() not in arrived.free
@@ -1234,9 +1235,12 @@ def move_to(
     told right before the first write. No file somebody saved meanwhile is touched, a move that stopped halfway is put back
     file by file, and one that was cut off is finished or put right by the next step (pullfiles). Moved, or why not, in the
     words of prepared.texts; kept goes into that answer (the counts of a Pull).
+    Git removes a folder with its last file. Symbols and Footprints come back empty: without them the app takes the folder for
+    no collection at the next start, and the parts in its history could not be reached (22-REVIEW-3 WR-07).
     """
     ctx, custom = prepared.ctx, prepared.custom
     record = _Record(before, target, prepared.branch, tuple(changes), pullfiles.UpdateFiles(ctx, custom, before, target, changes))
+    folders = [custom / name for name in (SYMBOLS_DIR, FOOTPRINTS_DIR) if (custom / name).is_dir()]
     if begin is not None:
         begin()
     refused = _take_over(git, prepared, record, kept, locks)
@@ -1248,7 +1252,14 @@ def move_to(
         run = _apply(git, "merge", ["--ff-only", "--no-overwrite-ignore", target], repo=custom)
     if _was_ended(run):
         gitops.drop_own_locks(ctx, custom, started)
-    return _after_update(git, prepared, record, run, kept, placed)
+    moved = _after_update(git, prepared, record, run, kept, placed)
+    if isinstance(moved, Moved):
+        for folder in folders:
+            try:
+                folder.mkdir(exist_ok=True)
+            except OSError:
+                pass  # the new commit has a file of that name
+    return moved
 
 
 # -- the files the update adds, written first (plan 22-28) ------------------------------------------------------------------
@@ -1318,9 +1329,12 @@ def _own_index(git: SyncGit, sub: str, args, custom: Path, index: Path, data: by
     return _run_local(git, _local_argv(git, sub, args, custom), sub, None, data, more_env={"GIT_INDEX_FILE": str(index)})
 
 
-def _uncommitted(prepared: Prepared, kept, names) -> SyncOutcome:
-    return SyncOutcome(UNCOMMITTED, Severity.ERROR, prepared.texts.uncommitted(names), prepared.host, prepared.branch, *kept,
-                       files=tuple(names))
+def uncommitted(prepared: Prepared, kept, names, status=None) -> SyncOutcome:
+    """Files in the way. Those Git does not list (status) are named only when no other is: a commit cannot take them."""
+    listed = None if status is None else {entry.path.casefold() for entry in status}
+    known = [name for name in names if listed is None or name.casefold() in listed]
+    text = prepared.texts.uncommitted(known) if known else prepared.texts.hidden(names)
+    return SyncOutcome(UNCOMMITTED, Severity.ERROR, text, prepared.host, prepared.branch, *kept, files=tuple(known or names))
 
 
 def _in_use(prepared: Prepared, kept, names) -> SyncOutcome:
@@ -1357,11 +1371,11 @@ def _take_over(git: SyncGit, prepared: Prepared, rec: _Record, kept, locks: gito
     arrived = rec.files.arrived(status, cut_off=locks.state == gitops.LEFT_OVER)
     in_the_way = uncommitted_in_the_way(custom, status, rec.pairs, arrived.free)
     if in_the_way:
-        return _uncommitted(prepared, kept, in_the_way)
+        return uncommitted(prepared, kept, in_the_way, status)
     if arrived.redo:
         back = rec.files.redo(arrived.redo)
         if back.kept:
-            return _uncommitted(prepared, kept, back.kept)
+            return uncommitted(prepared, kept, back.kept)
         if back.left:
             return _in_use(prepared, kept, back.left)
     if not gitops.drop_left_over(locks):
@@ -1612,7 +1626,7 @@ def _after_update(
     if refused or (not written and not _index_back(git, prepared, rec)):
         # Git replaced nothing: nothing is undone there, whatever the files hold now is somebody's own
         if theirs:
-            return _uncommitted(prepared, kept, theirs)
+            return uncommitted(prepared, kept, theirs)
         held = locked_files(custom, rec.pairs)
         if held:
             return _in_use(prepared, kept, held)

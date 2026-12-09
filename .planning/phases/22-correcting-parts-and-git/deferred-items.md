@@ -99,4 +99,22 @@ All four are fixed in plan 22-25.
   list). Its precheck reads `gitops.status_entries`, while Commit Changes and Pull leave such files out
   (`gitops.without_empty_entries`), so it asks for a commit that cannot be made. Seen in the code, not played; it matters only for a
   collection that still has old-style libraries.
+  status: resolved
+  **Fixed in:** 22-32
+
+## Found in the third review (22-REVIEW-3), not fixed in plan 22-32
+
+- **IN-01: an undo can bring back a link to a 3D model that is gone**, and only the result says so (the part no longer passes the atomic rule); the question gives no hint.
+  status: open
+- **IN-04: an undo (and a Pull) is not recorded in the parent repository**, and the app offers no step for it until the next commit.
+  status: open
+
+## Found in plan 22-32
+
+- **Custom on no branch while its main is behind the remote's main** (a second computer after `git submodule update`): the app still
+  refuses to switch, because main would go back to older files (D-15 of Phase 6). Its sentence sent the user to Pull, which needs a
+  branch; it names a Git tool outside the app now. A way inside the app would move main forward and switch in one step.
+  status: open
+- **After Switch to main in the Commit Changes window the trees show the old commit's parts** until a Rescan, when main is ahead of it.
+  Read in the code; the import window's Commit step has the same.
   status: open

@@ -1387,6 +1387,8 @@ HELP_PAGES["git"] = _wrap(
     "except while a commit or <b>Switch to main</b> runs. The ticks cannot be changed then, so the commit holds "
     "what you see ticked. After a commit the committed parts leave the list, the parts you left unticked "
     "stay, and the window says what was committed. When nothing is left it shows <i>Nothing to commit</i>. "
+    "While Custom is not on a branch the window opens also with nothing to commit, because it offers "
+    "<b>Switch to main</b>, which Push, Pull and an undo need first. "
     "A file that changes after the window read it (edited in KiCad, for example) is marked "
     "<i>changed since this window read it</i> and keeps <b>Commit</b> off until you press <b>Check again</b>. "
     "<b>Help</b> (<code>F1</code>) opens this page.</p>"
@@ -1479,7 +1481,8 @@ HELP_PAGES["git"] = _wrap(
     "whose names differ only by capital letters, a file and a folder of the same name, and a file one side "
     "deleted that the other side changed count as the same file.</p>"
     "<p>A file with changes that are not committed stops a pull before anything is written when the update would "
-    "overwrite it: the window names it and says to commit first (<b>Git &rarr; Commit Changes...</b>). A file "
+    "overwrite it: the window names it and says to commit first (<b>Git &rarr; Commit Changes...</b>). A file that a "
+    "<code>.gitignore</code> rule hides cannot be committed, so move or rename that one. A file "
     "that another program has open (KiCad, for example) stops it too: close that program, then pull again.</p>"
     "<p>What you save is kept, also when you save a file in KiCad while the pull works. If you save it before the update reaches it, nothing is changed and the window names the file, as above. If "
     "you save it after the update has written it, the update stays and so does your version, as a change that is "
@@ -1531,7 +1534,7 @@ HELP_PAGES["git"] = _wrap(
          "parts you imported later. A commit with more than 200 files shows the first 200 and says how many more "
          "there are. For a commit that joined two lines of work the list shows what it brought in."),
         ("Undo This Commit...", "Gives the files of the selected commit their earlier version again. You are asked "
-         "first. It is greyed out, and its tip says why, for the first commit, for a commit that combined your "
+         "first. It is greyed out, and its tip says why, for the oldest commit, for a commit that combined your "
          "changes with those of another computer, and while the app is busy."),
         ("Close", "Closes the window."),
     ]) +
@@ -1542,8 +1545,9 @@ HELP_PAGES["git"] = _wrap(
     "<p>To take back what a commit changed, for example to get a deleted part back, select the commit and press "
     "<b>Undo This Commit...</b> The app first checks what would change and then asks.</p>"
     + _figure("undo-commit.pic", "The question of Undo This Commit, with its controls numbered", 736, [
-        ("What", "Each part the undo brings back, changes or removes, with its library. Files that belong to no part "
-         "follow with their path."),
+        ("What", "Each part the undo brings back, changes or removes, with its library. A part that only uses a footprint "
+         "or a 3D model that goes back to its earlier version is named too: check it afterwards. Files that belong to no "
+         "part follow with their path."),
         ("Undo Commit", "Only a click on <b>Undo Commit</b> changes anything: Enter does not."),
         ("Keep Commit", "Goes back to the list and changes nothing. It has the focus, and Enter, Esc and the close box "
          "all choose it."),
@@ -1554,11 +1558,15 @@ HELP_PAGES["git"] = _wrap(
     "again and your ticks stay. A library that comes back, and that your KiCad project's library lists still name, is "
     "ticked for you.</p>"
     "<p>An undo works on whole files, and a library file holds all its parts. So it works only while no later commit "
-    "changed the same files: if you deleted LM324N and then imported another part into the same library, undo that "
-    "import first, then the delete. The window names the files. The app also says no, and changes nothing, when "
+    "changed the same files; the window names them. If you deleted LM324N and then imported another part into the same "
+    "library, the way that loses nothing is to import LM324N again (<b>File &rarr; Import Part...</b>). You can also undo "
+    "that later import first and then the delete, but the part it added goes away too, and you have to import it again. "
+    "To take an imported part out, use <b>Libraries &rarr; Delete Part...</b>: it needs no undo.</p>"
+    "<p>The app also says no, and changes nothing, when "
     "one of the files has changes that are not committed, when another program has it open, and when a footprint or a "
     "3D model would go that another part uses now. What you save while the undo runs is kept.</p>"
-    "<p>If an undo is cut off (the app or the computer stops while it works), undo the same commit again. If the window "
+    "<p>If an undo is cut off (the app or the computer stops while it works), undo the same commit again. If it answers "
+    "<i>Nothing to undo</i>, the undo was already complete. If the window "
     "says that another program is using Custom, wait a few minutes first.</p>"
     "<p>Nothing else in this window changes anything, and it has no right-click menu. Names, messages and file names "
     "are shown exactly as they were written, whatever characters they hold. <b>Close</b> (or Esc) closes the window; "

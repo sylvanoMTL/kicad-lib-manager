@@ -112,6 +112,14 @@ def test_rule_8_nothing_to_commit_is_known():
     )
 
 
+def test_nothing_to_commit_but_custom_on_no_branch_keeps_the_way_to_switch_open():
+    """22-REVIEW-3 WR-05: Push, Pull and the undo send the user to this window, which offers Switch to main."""
+    detached = GitState(True, CHECKED, True, None, False, 0, 0)
+    assert item(detached) == gitstate.ItemState("&Commit Changes...", True, gitstate.NO_BRANCH_TIP)
+    assert item(detached, gitstate.BUSY_SCAN).tip == gitstate.BUSY_SCAN
+    assert not gitstate.commit_button_shown(detached)  # nothing waits: no reminder
+
+
 def test_the_first_failing_rule_wins_in_order():
     everything = GitState(False, (2, 1), False, None, False, 0, 0)
     assert item(everything, gitstate.BUSY_SCAN).tip == gitstate.GIT_MISSING_TIP
