@@ -72,3 +72,15 @@ All four are fixed in plan 22-25.
   only `result` of their worker, not `failed`; an unexpected exception leaves the window as it is (a run keeps it busy). The two file
   views say it since 22-29.
   status: open
+
+## Found in the first hand test (2026-12-08)
+
+- **Undo This Commit works on whole files (22-31).** A part deleted from a library that later commits changed again cannot be brought
+  back alone; those commits are undone first, or the part is imported again. Bringing back one part of a library would need a
+  part-by-part version of the undo.
+  status: open
+- **The app keeps no log file.** The log is on the screen only, so after a hand test nothing can be looked up but Git's own record.
+  status: open
+- **Test builds of one version look the same.** The first hand test was made with the superseded installer: same file name, same version
+  in About.
+  status: open

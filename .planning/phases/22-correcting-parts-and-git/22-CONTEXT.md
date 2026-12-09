@@ -44,9 +44,12 @@ The phase works on the user's own libraries in `Custom/` only. Catalog libraries
 - **D-15:** Deleting the last part of a library deletes the empty library file too. The next Generate Tables drops its row from the project's library lists, as TBL-05 already does for a library that left the collection.
 - **D-16:** The result of a delete or replace offers the same Commit step as an import (message `Remove LM324N from Atomic_Amplifier_Operational` / `Replace ...`). If it is skipped, the Commit Changes (n) button reminds the user.
 
+### Undo a commit (added 2026-12-09, after the first hand test)
+- **D-17:** Git > History... gets **Undo This Commit**. The owner deleted a part, committed, and tried Pull to get it back; they asked for the undo in v3.0.0. An undo adds one new commit that gives the files of the chosen commit their earlier version again. No commit is ever removed or changed. It works on whole files and only while no later commit changed them, so two versions of a library file are never mixed (D-07); otherwise it says which files and what to do. It is asked first, and **Keep Commit** is the default. It replaces "No checkout, revert or reset" of the History item below: there is still no checkout and no reset. — **Reversibility:** reversible (an undo can be undone)
+
 ### Claude's Discretion
 - **Git menu placement and items:** a new top-level menu **Git** between Libraries and KiCad (it extends Phase 19's D-01 menu bar; the owner asked for a menu to control Git). Order: Commit Changes..., separator, Check Remote, Push, Pull, Remote..., separator, History..., Git Name and Email.... Pick a free shortcut for Commit Changes... only; every existing shortcut stays (MENU-03).
-- **History...:** a read-only list of `Custom`'s commits (date, message, files of the selected commit). No checkout, revert or reset.
+- **History...:** a read-only list of `Custom`'s commits (date, message, files of the selected commit). No checkout or reset; the undo of one commit is D-17.
 - **Git Name and Email...:** shows the name and email Git uses for `Custom`, and where they come from. It writes them for this `Custom` repository only by default, with an option to set them for all repositories of the Windows account. An existing global identity is never overwritten without that option.
 - **Two parts in one library file:** a commit should contain exactly the ticked parts. When the changes of two parts cannot be separated in one `.kicad_sym` safely, they are ticked together and the window says why.
 - **Parent repository:** the existing "Also commit the Custom ref in the parent repo" option applies in Commit Changes as in the import, with the same rules.

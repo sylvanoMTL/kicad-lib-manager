@@ -83,7 +83,7 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 - [ ] **GIT-01**: Commit Changes... lists every uncommitted change of `Custom` by part (also files left from earlier imports), with a tick per part, an editable message built from the parts and the atomic check that blocks a failing part
 - [ ] **GIT-02**: A Commit Changes (n) button in the action bar shows while something in `Custom` is not committed
 - [ ] **GIT-03**: The user can set, change and remove the remote of `Custom` by its https address, check it on request, and Push and Pull with Git's own sign-in; Pull never leaves a conflict in a library file
-- [ ] **GIT-04**: The user can see the history of `Custom` and set the name and email Git signs commits with
+- [ ] **GIT-04**: The user can see the history of `Custom`, undo one commit of it as a new commit, and set the name and email Git signs commits with
 
 ### Correcting parts (PART)
 

@@ -566,7 +566,7 @@ After a Pull that changed files the main window rescans `Custom` quietly (the pe
 
 ## 5. The History... window
 
-Title `History - KiCad Library Manager`. Window-modal over the main window, 900 x 560, minimum 720 x 440. Read-only: **no** checkout, revert, reset, amend or copy-to-working-tree control, no context menu.
+Title `History - KiCad Library Manager`. Window-modal over the main window, 900 x 560, minimum 720 x 440. **No** checkout, reset, amend or copy-to-working-tree control, no context menu; the one action is Undo This Commit (section 5b, added in 22-31).
 
 ```
 ┌ History - KiCad Library Manager ─────────────────────────────────────────────┐
@@ -593,7 +593,44 @@ Title `History - KiCad Library Manager`. Window-modal over the main window, 900 
 - **Empty state:** the list area shows centred `No commits yet.` in Heading and, muted, `Commit your parts with Git > Commit Changes... and they show up here.`; the detail pane is hidden.
 - **Unreadable:** one surface, the window's own `ERROR` row where the list is (no dialog, no second line): `✖ The history of Custom could not be read: {reason}. Close this window, make sure no other program is using Custom, then open History... again.` The log line is the same sentence without the glyph.
 - **Focal point:** the commit list (the largest block and the only white surface; the detail pane is the tinted secondary block; the window has no accent button). The first row is selected and the list has the first focus.
-- Buttons: `Close` only (plain, default, Esc). Tab order: the list, the detail's file list, `Help`, `Close`.
+- Buttons: `Undo This Commit...` (left, section 5b) and `Close` (plain, default, Esc). Tab order: the list, the detail's file list, `Undo This Commit...`, `Help`, `Close`.
+
+## 5b. Undo This Commit (added in 22-31, D-17)
+
+**The button** `Undo This Commit...` sits at the left of the History window's button bar, plain, never default, no shortcut. It acts on the selected commit. Tip: `Give the files of this commit their earlier version again. You are asked first, and the history stays complete.`
+
+It is disabled, with the reason as its tip, when: no commit is selected or the list is not read yet (no tip needed); Git is older than 2.32 (the sentence Pull uses); a busy rule of Pull holds (the same tips); the selected commit is the first one (`This is the first commit, so there is no earlier version to go back to.`); it is a combining commit (`This commit combined your changes with those of another computer. Undo the single commits instead.`). Everything else is found out after the press.
+
+**After the press** the window checks off the GUI thread (muted line beside the button: `Checking what would change...`). A refusal is one row above the buttons (the window's own surface, no dialog; the log has the same sentence without the glyph). It goes when another commit is selected.
+
+| Case | Sentence |
+|---|---|
+| later commits changed the files | `Nothing was changed. {files} changed again in later commits, so this commit cannot be undone by itself. Undo the newer commits first, the newest one first.` |
+| not committed changes in the way | `Nothing was changed. These files have changes that are not committed, and the undo would overwrite them: {files}. Commit them first (Git > Commit Changes...), then try again.` |
+| other files marked for a commit | the sentence of Pull, with `then try again` |
+| a file is held open | `Nothing was changed. {files} is in use by another program. Close KiCad, then try again.` |
+| a file that would go is still used | `Nothing was changed. The undo would delete {file}, but {parts} still uses it. Delete that part first (Libraries > Delete Part...), or keep this commit.` |
+| no name and email | `Nothing was changed.` and the existing identity sentence |
+| Git LFS, unfinished step, lock, no branch | the existing sentences, with `the undo` where they say `the update` or `pull` |
+| a script refused, or Git failed | `Git could not undo the commit. Nothing was changed. Press Show to see what Git said, then try again.` with the **Show** box of the step window |
+
+`{files}`: at most 3 names, then `and {k} more`; the verb follows the number.
+
+**The question** is a second page of the same window (as in the Remote window), heading `Undo this commit?`:
+- the commit: its first line, and muted `{date} · {author} · {short id}`;
+- `What will change` as a table What | Where, the parts first and then the files that belong to no part: `{part} comes back`, `{part} goes back to its earlier version`, `{part} is removed`; Where is the library, or the path of a file. More than 8 rows scroll;
+- Body: `The undo is saved as a new commit, so the history stays complete and you can undo it again. It is not sent anywhere until you press Git > Push.` (without a remote: the first sentence only);
+- when a part is removed: `KiCad projects that use {part} will show a missing symbol.`; when KiCad runs: the amber line of Delete Part;
+- the wrong-checkout sentence (D-26) in amber when it applies; nothing is refused for it;
+- buttons: **Undo Commit** (plain, never default) and **Keep Commit** (default, first focus, Esc and the close box go back to the list). `Ctrl+Return` and Enter never undo.
+
+**While it runs** the page shows `Undoing the commit...` with an indeterminate bar, both buttons are off and the window cannot be closed (it takes a moment).
+
+**The result** is one row above the buttons of the list page: `✓ Undone: {first line of the commit}. {LM324N is back in Atomic_Amplifier_Operational.}` The second sentence names the parts (`LM324N is back in {library}`, `... went back to its earlier version`, `... was removed`; more than 3 parts: `5 parts changed.`; no part: `3 files changed.`). The list is read again and the new commit is selected. The log has the same sentence. The lines that can follow a Pull (parts that no longer pass the atomic rule, files saved meanwhile, the wrong checkout) follow here too, with `undo` for `update`.
+
+**The commit message:** `Undo "{first line}"`, an empty line, `Undoes commit {short id}.` Undoing an undo reads `Redo "{first line}"`.
+
+**Changed elsewhere:** the Delete Part question for a committed part says `The files are copied to a backup folder first. After you commit the delete, Git > History... can undo it.` User Guide: Git, History, Deleting a part, Correcting a part.
 
 ---
 
