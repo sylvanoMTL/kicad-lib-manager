@@ -6,6 +6,9 @@ the migration's refusal line, the Commit Changes window and the log all read the
 sentence has one source. Qt-free and free of Git calls: pure text (it imports only the counting helper).
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from .counts import names, plural
 
 IDENTITY_UNKNOWN = (
@@ -141,6 +144,7 @@ STEP_CHECK = "check"  # Git > Check Remote
 STEP_PUSH = "push"
 STEP_PULL = "pull"
 STEP_ADDRESS = "address"  # Check Address in the Remote window: nothing of Custom is involved
+STEP_UNDO = "undo"  # Undo This Commit in the History window: no network step, but it moves Custom forward as a Pull does
 
 # The keys of a network failure, in the fixed order of research A3 (gitsync.classify returns one of them)
 NOT_REACHABLE = "not_reachable"
@@ -162,6 +166,7 @@ _NOTHING = {  # Check Remote's own sentences say it in their own words ("so noth
     STEP_PUSH: "Nothing was sent.",
     STEP_PULL: "Nothing was changed.",
     STEP_ADDRESS: "",
+    STEP_UNDO: "Nothing was changed.",
 }
 
 CHECK_CANCELLED = "Cancelled. Nothing was changed."
@@ -267,6 +272,8 @@ def network_failure(key: str, step: str, host: str, branch: str = "") -> str:
         )
     if step == STEP_ADDRESS:
         return f"Git could not check {host}. Check the address, then press Check Address again."
+    if step == STEP_UNDO:
+        return UNDO_FAILED
     closing = nothing or "Nothing was changed."
     return f"Git could not finish with {host}. {closing} Press Show to see what Git said, then try again."
 
@@ -392,8 +399,13 @@ def commit_locked(left_behind: bool) -> str:
     return "Another program is using Custom right now. Nothing was committed. Close it (or wait a few minutes), then try again."
 
 
-def commit_cut_off(files) -> str:
-    """A Pull was cut off while it wrote files of this commit: they are not the user's work and not whole."""
+def commit_cut_off(files, *, undo: bool = False) -> str:
+    """A Pull (or the undo of a commit) was cut off while it wrote files of this commit: not the user's work and not whole."""
+    if undo:
+        return (
+            f"Not committed: the undo of a commit was cut off while it wrote {names(list(files), FILES_SHOWN)}. "
+            "Open Git > History... and undo that commit again, or commit without these files."
+        )
     return (
         f"Not committed: a Pull was cut off while it wrote {names(list(files), FILES_SHOWN)}. "
         "Press Git > Pull to finish it first, or commit without these files."
@@ -491,13 +503,203 @@ def kept_meanwhile(files) -> str:
     return f"{_changed_meanwhile(files)}. Your version stays and is not committed yet. Open Git > Commit Changes... to see it."
 
 
-def parts_no_longer_pass(count: int, parts) -> str:
-    """The line after an update that left parts failing the atomic rule (UI-SPEC section 4b)."""
+def parts_no_longer_pass(count: int, parts, *, after: str = "update") -> str:
+    """The line after an update (or an undo) that left parts failing the atomic rule (UI-SPEC section 4b)."""
     verb = "part no longer passes" if count == 1 else "parts no longer pass"
     return (
-        f"After this update {count} {verb} the atomic rule: {names(list(parts), FILES_SHOWN)}. "
+        f"After this {after} {count} {verb} the atomic rule: {names(list(parts), FILES_SHOWN)}. "
         "Open Libraries > Check Atomic Parts... to see why."
     )
+
+
+@dataclass(frozen=True)
+class MoveTexts:
+    """What is said when Custom moves forward to a new commit: one set for a Pull and one for the undo of a commit.
+
+    The move itself is one piece of code (gitsync.move_to). Each function takes the files it names; changed_since takes the
+    host too.
+    """
+
+    uncommitted: Callable  # files that are not committed lie where the move writes
+    in_use: Callable  # a file the move replaces is held open (found before anything is written)
+    failed: str  # Git did not finish, and nothing differs from before
+    put_back: str  # Git stopped halfway, and every file was put back
+    put_back_in_use: Callable  # the same, because files could not be replaced
+    put_back_kept: Callable  # the same, and a file somebody saved meanwhile stays
+    halfway: Callable  # files could not be put back
+    kept_meanwhile: Callable  # the second line of it, about files somebody saved meanwhile
+    moved_elsewhere: str  # another program moved Custom
+    complete_but: str  # the move is complete, and Git ended badly after it
+    changed_since: Callable  # the second line of a complete move when somebody saved a file of it since
+
+
+PULL_TEXTS = MoveTexts(
+    pull_uncommitted, pull_in_use, PULL_FAILED_UNCHANGED, PULL_UNDONE, update_undone_in_use, update_undone_kept, update_halfway,
+    kept_meanwhile, UPDATE_MOVED_ELSEWHERE, UPDATE_WARNING, changed_since_the_update,
+)
+
+
+# Undo This Commit (plan 22-31, D-17, UI-SPEC section 5b). `undo` stands only for what the user pressed: files that go back
+# after a failure are `put back`, so no sentence speaks of an undo that was undone
+UNDO_NAMES = 3  # a sentence names at most this many files or parts
+UNDO_CHECKING = "Checking what would change..."
+UNDO_RUNNING = "Undoing the commit..."
+UNDO_FIRST_COMMIT = "This is the first commit, so there is no earlier version to go back to."
+UNDO_COMBINING = "This commit combined your changes with those of another computer. Undo the single commits instead."
+UNDO_NO_FILES = "This commit changed no files, so there is nothing to undo."
+UNDO_NOT_IN_HISTORY = (
+    "Nothing was changed. This commit is not in the history of the branch Custom is on now. "
+    "Close this window, then open Git > History... again."
+)
+UNDO_NOT_ON_A_BRANCH = (
+    "Nothing was changed. Custom is not on a branch, and an undo needs one. "
+    "Switch Custom to main (Git > Commit Changes... offers it), then try again."
+)
+UNDO_NO_IDENTITY = "Nothing was changed. " + IDENTITY_UNKNOWN
+UNDO_FAILED = "Git could not undo the commit. Nothing was changed. Press Show to see what Git said, then try again."
+UNDO_FAILED_SILENT = "Git could not undo the commit. Nothing was changed. Close other programs that use Custom, then try again."
+UNDO_OTHER_COMMIT = "The new commit did not hold exactly the earlier files (a script for commits may have changed it), so it was not used."
+UNDO_PUT_BACK = (
+    "Git could not finish the undo, so every file was put back and nothing was changed. "
+    "Press Show to see what Git said, then try again."
+)
+UNDO_COMPLETE_BUT = "The undo is complete, but Git did not end normally afterwards. Press Show to see what it said."
+UNDO_MOVED_ELSEWHERE = (
+    "The undo did not finish, and another program moved Custom to another commit or branch meanwhile, so the app left all "
+    "files as they are. Close any other Git program that uses Custom, "
+    "then look at Git > Commit Changes... and Git > History... before you go on."
+)
+UNDO_SAVED_AS_COMMIT = "The undo is saved as a new commit, so the history stays complete and you can undo it again."
+UNDO_NOT_SENT = "It is not sent anywhere until you press Git > Push."
+
+
+def _undo_names(files) -> str:
+    return names(list(files), UNDO_NAMES)
+
+
+def undo_changed_later(files) -> str:
+    """A later commit changed files of this one: whole files go back, so the later ones go first (D-07, D-17)."""
+    return (
+        f"Nothing was changed. {_undo_names(files)} changed again in later commits, so this commit cannot be undone by itself. "
+        "Undo those commits first, the newest one first."
+    )
+
+
+def undo_uncommitted(files) -> str:
+    """Work that is not committed lies where the undo writes. Committing it makes it a later commit, which has to go first."""
+    return (
+        "Nothing was changed. These files have changes that are not committed, and the undo would overwrite them: "
+        f"{_undo_names(files)}. To go back before those changes too, commit them (Git > Commit Changes...), "
+        "then undo the commits one by one, the newest one first."
+    )
+
+
+def undo_waiting_for_a_commit(files) -> str:
+    return (
+        "Nothing was changed. These files are waiting for a commit, and the app cannot undo a commit while they are: "
+        f"{_undo_names(files)}. Commit them first (Git > Commit Changes...), then try again."
+    )
+
+
+def undo_in_use(files) -> str:
+    files = list(files)
+    if len(files) == 1:
+        return (
+            f"Nothing was changed. {files[0]} is in use by another program, so the undo cannot replace it. "
+            "Close the program that has it open (KiCad, for example), then try again."
+        )
+    return (
+        "Nothing was changed. These files are in use by another program, so the undo cannot replace them: "
+        f"{_undo_names(files)}. Close the programs that have them open (KiCad, for example), then try again."
+    )
+
+
+def undo_still_used(file: str, users, unread) -> str:
+    """The undo would delete a footprint or 3D model that is used after it, or that may be (a library cannot be read)."""
+    users, unread = list(users), list(unread)
+    if not users:
+        them = "it" if len(unread) == 1 else "them"
+        return (
+            f"Nothing was changed. The undo would delete {file}, but {_undo_names(unread)} could not be read, so a part in {them} "
+            f"may still use it. Repair {_undo_names(unread)}, then try again."
+        )
+    verb = "uses" if len(users) == 1 else "use"
+    start = f"Nothing was changed. The undo would delete {file}, but {_undo_names(users)} still {verb} it"
+    if any(name.startswith("the footprint ") for name in users):  # a footprint of no part: Delete Part cannot help
+        return f"{start}, so this commit cannot be undone."
+    which = "that part" if len(users) == 1 else "those parts"
+    return f"{start}. Delete {which} first (Libraries > Delete Part...) and commit that, or keep this commit."
+
+
+def undo_lfs(files) -> str:
+    return (
+        "Nothing was changed. The undo would change files that Git LFS (Git's storage for large files) keeps elsewhere, and this "
+        f"app cannot download them: {_undo_names(files)}. "
+        "Undo the commit with a Git tool outside this app (for example GitHub Desktop)."
+    )
+
+
+def undo_put_back_in_use(files) -> str:
+    files = list(files)
+    if len(files) == 1:
+        return (
+            f"{files[0]} is in use, so every file was put back and nothing was changed. "
+            "Close the program that has it open, then try again."
+        )
+    return (
+        f"These files are in use, so every file was put back and nothing was changed: {_undo_names(files)}. "
+        "Close the programs that have them open, then try again."
+    )
+
+
+def _saved_during_the_undo(files) -> str:
+    return f"{_undo_names(files)} changed on this computer while the undo ran"
+
+
+def undo_put_back_kept(files) -> str:
+    return (
+        f"Git could not finish the undo, so the other files were put back. {_saved_during_the_undo(files)}, so your version "
+        "stays. Open Git > Commit Changes... to see it."
+    )
+
+
+def undo_halfway(files) -> str:
+    return (
+        f"The undo stopped halfway and these files could not be put back: {_undo_names(files)}. "
+        "Close the programs that use them, then undo the commit again."
+    )
+
+
+def undo_kept_meanwhile(files) -> str:
+    return f"{_saved_during_the_undo(files)}. Your version stays and is not committed yet. Open Git > Commit Changes... to see it."
+
+
+def undo_changed_since(_host: str, files) -> str:
+    return (
+        f"{_saved_during_the_undo(files)}. Your version stays and is not committed yet. It may miss what the undo brought back. "
+        "Check it before you commit it (Git > Commit Changes...)."
+    )
+
+
+UNDO_TEXTS = MoveTexts(
+    undo_uncommitted, undo_in_use, UNDO_FAILED, UNDO_PUT_BACK, undo_put_back_in_use, undo_put_back_kept, undo_halfway,
+    undo_kept_meanwhile, UNDO_MOVED_ELSEWHERE, UNDO_COMPLETE_BUT, undo_changed_since,
+)
+
+
+def undo_message(subject: str, body: str, short: str) -> str:
+    """The message of the new commit; the undo of an undo reads `Redo`, and the undo of that `Undo` again."""
+    word = "Undo"
+    for known, other in (("Undo", "Redo"), ("Redo", "Undo")):
+        if subject.startswith(f'{known} "') and subject.endswith('"') and body.startswith("Undoes commit "):
+            word, subject = other, subject[len(known) + 2:-1]
+            break
+    return f'{word} "{subject}"\n\nUndoes commit {short}.\n'
+
+
+def undone(subject: str, changes) -> str:
+    """`Undone: Remove LM324N from Atomic_X. LM324N is back in Atomic_X.`; changes are the sentences about the parts."""
+    return " ".join([f"Undone: {subject.rstrip('. ')}.", *changes])
 
 
 # The network check row of the Remote window (Check Address)

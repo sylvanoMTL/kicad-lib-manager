@@ -1080,7 +1080,7 @@ def written_calls(local):
 
 def test_the_apply_lists_are_exact_and_anything_else_raises_before_a_start():
     assert gitsync.APPLY_SUBCOMMANDS == {"merge", "reset", "update-index", "update-ref", "read-tree", "worktree"}
-    assert gitsync.ASIDE_SUBCOMMANDS == {"read-tree", "checkout-index", "merge"}
+    assert gitsync.ASIDE_SUBCOMMANDS == {"read-tree", "update-index", "checkout-index", "merge", "commit"}
     assert gitsync.OWN_INDEX_SUBCOMMANDS == {"read-tree", "update-index", "write-tree"}
     local = Local()
     for sub in ("pull", "clean", "stash", "rebase", "commit", "fetch", "push", "add", "branch", "restore", "rm", "checkout",
@@ -1138,11 +1138,30 @@ def test_only_the_forms_a_pull_uses_are_started(sub, args, paths):
     ("read-tree", ["--reset", OTHER_SHA], "aside"),
     ("checkout-index", ["--all", "--force"], "aside"),
     ("reset", ["-q", OTHER_SHA, *gitsync._PATHS_FROM_STDIN], "aside"),
+    ("commit", ["-F", "-"], "aside"),  # no message
+    ("update-index", ["-z", "--index-info"], "aside"),  # nothing named
 ])
 def test_only_the_forms_a_combine_uses_are_started_and_never_in_custom(sub, args, folder):
     local = Local()
     with pytest.raises(ValueError):
         gitsync._aside(sync_git(Recorder(), local), sub, args, folder=ROOT / folder, custom=ROOT / OWN_DIR)
+    assert local.calls == []
+
+
+@pytest.mark.parametrize("sub, args, folder", [
+    ("commit", ["-F", "-"], OWN_DIR),  # never in Custom itself: the undo of a commit is made aside too (plan 22-31)
+    ("commit", ["--amend", "-F", "-"], "aside"),
+    ("commit", ["--no-verify", "-F", "-"], "aside"),
+    ("commit", ["-a", "-F", "-"], "aside"),
+    ("update-index", ["-z", "--index-info"], OWN_DIR),
+    ("update-index", ["--refresh"], "aside"),
+    ("read-tree", [OTHER_SHA], "aside"),  # it takes no input
+])
+def test_only_the_forms_an_undo_uses_are_started_with_input_and_never_in_custom(sub, args, folder):
+    local = Local()
+    git = sync_git(Recorder(), local)
+    with pytest.raises(ValueError):
+        gitsync._aside(git, sub, args, folder=ROOT / folder, custom=ROOT / OWN_DIR, data=b"x")
     assert local.calls == []
 
 

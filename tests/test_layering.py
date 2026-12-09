@@ -39,6 +39,8 @@ ALLOWED = {
     "gitsync": {"collection", "counts", "gitaddress", "gitconfig", "gitops", "gittexts", "models", "procs", "pullfiles"},
     # Phase 22-28: whose content a file holds during a Pull, and the undo; reads Git and the disk, no network
     "pullfiles": {"fsutil", "gitops", "models"},
+    # Phase 22-31: the undo of a commit; it uses gitsync's move forward, so the commit path never imports it either
+    "gitundo": {"collection", "counts", "gitops", "gitsync", "gittexts", "importer", "models", "pullfiles"},
     # the scratch folder for owner checks (Phase 17, D-35); a stdlib-only leaf
     "userdirs": set(),
     "fsutil": {"models", "userdirs"},
@@ -87,7 +89,7 @@ import kicad_lib_manager.userdirs, kicad_lib_manager.kicad_project
 import kicad_lib_manager._version, kicad_lib_manager.notices, kicad_lib_manager.running_marker
 import kicad_lib_manager.release_check, kicad_lib_manager.gittexts, kicad_lib_manager.counts
 import kicad_lib_manager.gitstate, kicad_lib_manager.gitconfig, kicad_lib_manager.gitaddress
-import kicad_lib_manager.gitsync
+import kicad_lib_manager.gitsync, kicad_lib_manager.gitundo
 for name in sorted(sys.modules):
     if name.split(".")[0] in ("PySide6", "shiboken6"):
         print(name)

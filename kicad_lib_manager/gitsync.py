@@ -12,7 +12,8 @@ connection ends and Cancel ends the whole process tree this app started (procs).
 policy (catalog.gitnet clears the sign-in helper); this module imports nothing of the catalog, and tests/
 test_catalog_layering.py keeps the commit path from ever reaching it (NETWORK_MODULES). The local reads (the branch,
 the commit counts, the stored remote) go through gitops and gitconfig; only SYNC_SUBCOMMANDS touch the network. A Pull
-also changes files of Custom, and for that alone (never the network) it starts the few APPLY_SUBCOMMANDS itself.
+also changes files of Custom, and for that alone (never the network) it starts the few APPLY_SUBCOMMANDS itself. That part
+(commit_aside and move_to) is shared with the undo of a commit (gitundo), which never contacts the remote.
 Qt-free; imports only models, procs, collection, gitops, gitaddress, gitconfig, gittexts, pullfiles.
 """
 
@@ -41,8 +42,9 @@ SYNC_SUBCOMMANDS = frozenset({"ls-remote", "fetch", "push"})
 # raises before a start.
 APPLY_SUBCOMMANDS = frozenset({"merge", "reset", "update-index", "update-ref", "read-tree", "worktree"})
 # What is started in that folder outside Custom, and never in Custom: Git's own combine undoes a failure with a reset of
-# every file (plan 22-28), which would take the saves of the user with it.
-ASIDE_SUBCOMMANDS = frozenset({"read-tree", "checkout-index", "merge"})
+# every file (plan 22-28), which would take the saves of the user with it. `update-index` and `commit` make the new commit of
+# an undo (plan 22-31).
+ASIDE_SUBCOMMANDS = frozenset({"read-tree", "update-index", "checkout-index", "merge", "commit"})
 # What is started with a list of files of its own (a temporary file), never with the one of Custom: it writes no file.
 OWN_INDEX_SUBCOMMANDS = frozenset({"read-tree", "update-index", "write-tree"})
 
@@ -118,6 +120,8 @@ FILES_IN_USE = "files_in_use"  # another program holds a file the update has to 
 LFS_FILES = "lfs_files"  # the update holds files Git LFS keeps elsewhere: this app cannot download them
 UPDATE_FAILED = "update_failed"  # the update did not end well; Custom is as it was before it (nothing written, or undone)
 UPDATE_HALFWAY = "update_halfway"  # the update did not end well and the undo could not finish: files are named
+UNDONE = "undone"  # gitundo: the undo of a commit is complete
+_OK_KINDS = _OK_KINDS | {UNDONE}
 PULL_KINDS = frozenset({
     PULLED, NOTHING_TO_PULL, SAME_FILE, NO_IDENTITY, UNCOMMITTED, FILES_IN_USE, LFS_FILES, UPDATE_FAILED, UPDATE_HALFWAY,
 })
@@ -206,13 +210,18 @@ class SyncOutcome:
 
 @dataclass(frozen=True)
 class Prepared:
-    """What a network step needs once every refusal that needs no network has passed."""
+    """What a step needs once every refusal that needs no network has passed (url and host are "" for an undo)."""
 
     custom: Path
     ctx: GitContext
     url: str
     host: str
     branch: str
+    step: str = gittexts.STEP_PULL
+
+    @property
+    def texts(self) -> gittexts.MoveTexts:
+        return gittexts.UNDO_TEXTS if self.step == gittexts.STEP_UNDO else gittexts.PULL_TEXTS
 
 
 # -- the argv and the environment ---------------------------------------------------------------------------------------
@@ -453,7 +462,7 @@ def preflight(root: Path, git: SyncGit, *, step: str = gittexts.STEP_CHECK) -> P
         return _refuse(NO_HELPER, gittexts.no_sign_in_helper(host), host, branch)
     if gitops.head_commit(ctx, custom) is None:
         return _refuse(NO_COMMITS, gittexts.NO_COMMITS, host, branch)
-    return Prepared(custom, ctx, url, host, branch)
+    return Prepared(custom, ctx, url, host, branch, step)
 
 
 # -- Check Remote ----------------------------------------------------------------------------------------------------------
@@ -760,6 +769,7 @@ def _push_result(
 
 _PATHS_FROM_STDIN = ["--pathspec-from-file=-", "--pathspec-file-nul"]
 _ENTRIES_FROM_STDIN = ["-z", "--index-info"]  # `<mode> <id>\t<path>`, NUL-separated
+_MESSAGE_FROM_STDIN = ["-F", "-"]
 _TRACKING_PREFIX = f"refs/remotes/{_REMOTE}/"
 _UNLINK_RE = re.compile(r"unable to unlink old '(.+?)'")
 # Git checked the files first and wrote nothing: what it says then (its texts are English, LC_ALL=C)
@@ -767,7 +777,8 @@ _REFUSED = ("would be overwritten by", "would be removed by", "would lose untrac
 _NOT_WRITTEN = ("unable to write", "unable to create file", "no space left", "write error")
 _ASIDE_PREFIX = "kicad-library-manager-pull-"  # the app's own temporary folders
 _ASIDE_MAX_AGE = 24 * 3600.0  # seconds: a combine that began longer ago does not run any more
-_COMMIT_SCRIPTS = ("pre-merge-commit", "prepare-commit-msg", "commit-msg")
+_COMBINE_SCRIPTS = ("pre-merge-commit", "prepare-commit-msg", "commit-msg")
+_COMMIT_SCRIPTS = ("pre-commit", "prepare-commit-msg", "commit-msg")
 
 
 def _full_id(text) -> bool:
@@ -811,8 +822,12 @@ def _check_apply_args(sub: str, args, paths) -> None:
         raise ValueError(f"git {sub} {' '.join(args)} is not a form a pull uses")
 
 
-def _check_aside_args(sub: str, args) -> None:
-    """The same for the folder outside Custom where a combining commit is made."""
+def _check_aside_args(sub: str, args, data: bytes | None = None) -> None:
+    """The same for the folder outside Custom where a commit is made: the one that combines both sides, or an undo.
+
+    commit: what that folder's own list of files holds, with the message from stdin; no form that changes an existing commit
+    or passes over a script of the user.
+    """
     args = list(args)
     ok = False
     if sub == "read-tree":
@@ -824,8 +839,12 @@ def _check_aside_args(sub: str, args) -> None:
             len(args) == 7 and args[:5] == ["--no-ff", "--no-edit", "-X", "no-renames", "-m"] and bool(args[5])
             and not args[5].startswith("-") and _full_id(args[6])
         )
-    if not ok:
-        raise ValueError(f"git {sub} {' '.join(args)} is not a form a combine uses")
+    elif sub == "update-index":
+        ok = args == _ENTRIES_FROM_STDIN and bool(data)
+    elif sub == "commit":
+        ok = args == _MESSAGE_FROM_STDIN and bool(data)
+    if not ok or (data is not None and sub not in ("update-index", "commit")):
+        raise ValueError(f"git {sub} {' '.join(args)} is not a form used there")
 
 
 def _local_argv(git: SyncGit, sub: str, args, repo: Path, config=()) -> list[str]:
@@ -1098,15 +1117,24 @@ class _Record:
     target: str  # the commit Custom moves forward to: the remote's, or the one that combines both sides
     branch: str
     changes: tuple  # gitops.FileChange of every path the update writes or deletes
-    combine: bool
     files: pullfiles.UpdateFiles
 
     @property
     def pairs(self) -> list[tuple[str, str]]:
-        return _pairs(self.changes)
+        return pairs(self.changes)
 
 
-def _pairs(changes) -> list[tuple[str, str]]:
+@dataclass(frozen=True)
+class Moved:
+    """A complete move forward: the commit Custom is on now, the files it changed, and a second line when there is one to say."""
+
+    head: str
+    files: tuple[str, ...]
+    output: tuple[str, ...] = ()
+    note: str = ""
+
+
+def pairs(changes) -> list[tuple[str, str]]:
     return [(change.letter, change.path) for change in changes]
 
 
@@ -1134,7 +1162,7 @@ def _update(
         if isinstance(mine, Issue):
             return _other(host, gittexts.STEP_PULL)
         mine, changes = _not_the_same_on_both(mine, changes)
-        same = overlap(_pairs(mine), _pairs(changes))
+        same = overlap(pairs(mine), pairs(changes))
         if same:  # both sides changed the same file: nothing is written, no library file ever holds two versions
             return SyncOutcome(SAME_FILE, Severity.ERROR, gittexts.pull_same_file(host, same), host, branch, *kept,
                                files=tuple(same))
@@ -1145,11 +1173,17 @@ def _update(
         return SyncOutcome(LFS_FILES, Severity.ERROR, gittexts.pull_lfs(elsewhere), host, branch, *kept, files=tuple(elsewhere))
     if ahead and not gitops.identity_known(ctx, custom):  # the combining commit needs a name and email
         return SyncOutcome(NO_IDENTITY, Severity.ERROR, gittexts.PULL_NO_IDENTITY, host, branch, *kept)
-    theirs = _pairs(changes)
+    theirs = pairs(changes)
     locks = gitops.look_at_locks(ctx, custom)
     if locks.state in (gitops.IN_USE, gitops.HELD):
-        return _locked(prepared, kept, locks.state)
+        return locked(prepared, kept, locks.state)
     cut_off = locks.state == gitops.LEFT_OVER  # Git was ended here: what it had begun to write is told by content
+    undo = pullfiles.cut_off_undo(ctx, custom, locks) if cut_off else None
+    if undo is not None:  # it was the undo of a commit, whose files this update need not know (plan 22-31)
+        left = undo.put_back()
+        status = gitops.status_changes(ctx, custom)
+        if left or isinstance(status, Issue):
+            return _in_use(prepared, kept, left) if left else _other(host, gittexts.STEP_PULL)
     arrived = pullfiles.UpdateFiles(ctx, custom, before, tip, changes).arrived(status, cut_off=cut_off)
     in_the_way = uncommitted_in_the_way(custom, status, theirs, arrived.free)
     if in_the_way:
@@ -1163,7 +1197,7 @@ def _update(
                                *kept, files=tuple(waiting))
     held = locked_files(custom, theirs)
     if held:
-        return SyncOutcome(FILES_IN_USE, Severity.ERROR, gittexts.pull_in_use(held), host, branch, *kept, files=tuple(held))
+        return _in_use(prepared, kept, held)
     if gitops.busy_operation(ctx, custom) is not None:
         return _refuse(UNFINISHED, gittexts.UNFINISHED_STEP, host, branch)
     if stop is not None and stop():
@@ -1176,17 +1210,35 @@ def _update(
             return SyncOutcome(CANCELLED, Severity.INFO, gittexts.PULL_CANCELLED, host, branch)
         if not isinstance(made, str):  # a script of the user said no, or Git could not: Custom was not touched at all
             return SyncOutcome(UPDATE_FAILED, Severity.ERROR, gittexts.PULL_FAILED_UNCHANGED, host, branch, *kept,
-                               output=_output_lines(made))
+                               output=output_lines(made))
         target = made
         changes = gitops.changed_files(ctx, custom, before, target)
         if isinstance(changes, Issue):
             return _other(host, gittexts.STEP_PULL)
-    record = _Record(
-        before, target, branch, tuple(changes), bool(ahead), pullfiles.UpdateFiles(ctx, custom, before, target, changes)
-    )
-    step(gittexts.PULL_UPDATING)
-    if on_apply is not None:
-        on_apply()  # Cancel ends here: the files are written now
+
+    def begin() -> None:
+        step(gittexts.PULL_UPDATING)
+        if on_apply is not None:
+            on_apply()  # Cancel ends here: the files are written now
+
+    moved = move_to(git, prepared, before, target, changes, locks, kept=kept, begin=begin)
+    return _pulled(prepared, tip, moved, ahead, behind) if isinstance(moved, Moved) else moved
+
+
+def move_to(
+    git: SyncGit, prepared: Prepared, before: str, target: str, changes, locks: gitops.Locks, *, kept=(), begin=None
+) -> Moved | SyncOutcome:
+    """Move Custom forward from the commit `before` to its successor `target` (changes: gitops.changed_files of the two).
+
+    The one write of a Pull and of the undo of a commit; the caller has made its checks (look_at_locks gave locks). begin is
+    told right before the first write. No file somebody saved meanwhile is touched, a move that stopped halfway is put back
+    file by file, and one that was cut off is finished or put right by the next step (pullfiles). Moved, or why not, in the
+    words of prepared.texts; kept goes into that answer (the counts of a Pull).
+    """
+    ctx, custom = prepared.ctx, prepared.custom
+    record = _Record(before, target, prepared.branch, tuple(changes), pullfiles.UpdateFiles(ctx, custom, before, target, changes))
+    if begin is not None:
+        begin()
     refused = _take_over(git, prepared, record, kept, locks)
     if refused is not None:
         return refused
@@ -1196,7 +1248,7 @@ def _update(
         run = _apply(git, "merge", ["--ff-only", "--no-overwrite-ignore", target], repo=custom)
     if _was_ended(run):
         gitops.drop_own_locks(ctx, custom, started)
-    return _after_update(git, prepared, tip, record, run, ahead, behind, placed)
+    return _after_update(git, prepared, record, run, kept, placed)
 
 
 # -- the files the update adds, written first (plan 22-28) ------------------------------------------------------------------
@@ -1267,13 +1319,18 @@ def _own_index(git: SyncGit, sub: str, args, custom: Path, index: Path, data: by
 
 
 def _uncommitted(prepared: Prepared, kept, names) -> SyncOutcome:
-    return SyncOutcome(UNCOMMITTED, Severity.ERROR, gittexts.pull_uncommitted(names), prepared.host, prepared.branch, *kept,
+    return SyncOutcome(UNCOMMITTED, Severity.ERROR, prepared.texts.uncommitted(names), prepared.host, prepared.branch, *kept,
                        files=tuple(names))
 
 
-def _locked(prepared: Prepared, kept, state: str) -> SyncOutcome:
+def _in_use(prepared: Prepared, kept, names) -> SyncOutcome:
+    return SyncOutcome(FILES_IN_USE, Severity.ERROR, prepared.texts.in_use(names), prepared.host, prepared.branch, *kept,
+                       files=tuple(names))
+
+
+def locked(prepared: Prepared, kept, state: str) -> SyncOutcome:
     """Custom is locked and the lock stays: another program works in it, or an earlier step was cut off and cannot be cleared."""
-    text = gittexts.network_failure(gittexts.IN_USE, gittexts.STEP_PULL, prepared.host)
+    text = gittexts.network_failure(gittexts.IN_USE, prepared.step, prepared.host)
     if state == gitops.HELD:
         text = gittexts.lock_left_behind("Nothing was changed.")
     return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, prepared.host, prepared.branch, *kept)
@@ -1293,10 +1350,10 @@ def _take_over(git: SyncGit, prepared: Prepared, rec: _Record, kept, locks: gito
     """
     ctx, custom = prepared.ctx, prepared.custom
     if gitops.current_branch(ctx, custom) != rec.branch or gitops.head_commit(ctx, custom) != rec.before:
-        return _locked(prepared, (), gitops.IN_USE)
+        return locked(prepared, (), gitops.IN_USE)
     status = gitops.status_changes(ctx, custom)
     if isinstance(status, Issue):
-        return _other(prepared.host, gittexts.STEP_PULL)
+        return _other(prepared.host, prepared.step)
     arrived = rec.files.arrived(status, cut_off=locks.state == gitops.LEFT_OVER)
     in_the_way = uncommitted_in_the_way(custom, status, rec.pairs, arrived.free)
     if in_the_way:
@@ -1306,21 +1363,20 @@ def _take_over(git: SyncGit, prepared: Prepared, rec: _Record, kept, locks: gito
         if back.kept:
             return _uncommitted(prepared, kept, back.kept)
         if back.left:
-            return SyncOutcome(FILES_IN_USE, Severity.ERROR, gittexts.pull_in_use(back.left), prepared.host, prepared.branch, *kept,
-                               files=back.left)
+            return _in_use(prepared, kept, back.left)
     if not gitops.drop_left_over(locks):
-        return _locked(prepared, kept, gitops.IN_USE)
+        return locked(prepared, kept, gitops.IN_USE)
     rec.files.taken = arrived.taken
     if arrived.entries:
         entries = [f"{mode} {blob}\t{path}" for mode, blob, path in arrived.entries]
         run = _apply(git, "update-index", _ENTRIES_FROM_STDIN, repo=custom, paths=entries)
         if not _good(run):
-            return SyncOutcome(UPDATE_FAILED, Severity.ERROR, gittexts.PULL_FAILED_UNCHANGED, prepared.host, prepared.branch, *kept,
-                               output=_output_lines(run))
+            return SyncOutcome(UPDATE_FAILED, Severity.ERROR, prepared.texts.failed, prepared.host, prepared.branch, *kept,
+                               output=output_lines(run))
     return None
 
 
-def _parents(ctx: GitContext, repo: Path, commit: str) -> list[str] | None:
+def parents(ctx: GitContext, repo: Path, commit: str) -> list[str] | None:
     run = gitops.run_git(ctx, repo, "rev-list", "--parents", "-n", "1", commit)
     if not _good(run):
         return None
@@ -1348,6 +1404,30 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
     script of the user runs twice, here and after the move forward: Git has no switch for that one script, and a copy of the
     scripts folder without it would break scripts that call each other.
     """
+    message = gittexts.COMBINE_MESSAGE.format(host=prepared.host)
+    last = ("merge", ["--no-ff", "--no-edit", "-X", "no-renames", "-m", message, tip], None)
+    return commit_aside(git, prepared, before, [before, tip], (), last, scripts=_COMBINE_SCRIPTS, stop=stop)
+
+
+def commit_undo(git: SyncGit, prepared: Prepared, before: str, changes, message: str) -> "str | gitops.GitRun | Issue":
+    """Make the new commit of an undo in such a folder: `before` with the new entries of exactly the files of `changes`."""
+    entries = []
+    for change in sorted(changes, key=lambda change: change.letter != "D"):  # first what goes: a file can become a folder
+        mode, blob = (change.new_mode, change.new_id) if change.letter != "D" else ("0", "0" * len(before))
+        entries.append(f"{mode} {blob}\t{change.path}".encode("utf-8") + b"\0")
+    first = ("update-index", _ENTRIES_FROM_STDIN, b"".join(entries))
+    last = ("commit", _MESSAGE_FROM_STDIN, message.encode("utf-8"))
+    return commit_aside(git, prepared, before, [before], (first,), last, scripts=_COMMIT_SCRIPTS)
+
+
+def commit_aside(
+    git: SyncGit, prepared: Prepared, before: str, wanted: list[str], first, last, *, scripts, stop=None
+) -> "str | gitops.GitRun | Issue":
+    """Make one commit in a folder of its own (see _combine); its full id, or how it failed.
+
+    first and last are calls (subcommand, arguments, input): first prepares that folder's list of files, last makes the
+    commit. A commit with other parents than `wanted` is no answer. scripts names the user's scripts that call would start.
+    """
     ctx, custom = prepared.ctx, prepared.custom
     _drop_old_asides(ctx, custom)
     try:
@@ -1355,37 +1435,38 @@ def _combine(git: SyncGit, prepared: Prepared, before: str, tip: str, stop) -> "
     except OSError as e:
         return Issue(Severity.ERROR, "git.not_run", f"Could not make a temporary folder: {e.strerror or e}")
     folder = holder / OWN_DIR
-    scripts = _scripts_folder(ctx, custom)
-    told = [f"safe.directory={folder.as_posix()}"] + ([f"core.hooksPath={scripts.as_posix()}"] if scripts is not None else [])
+    place = _scripts_folder(ctx, custom)
+    told = [f"safe.directory={folder.as_posix()}"] + ([f"core.hooksPath={place.as_posix()}"] if place is not None else [])
     ctx = replace(ctx, config=tuple(told))
     try:
         run = _apply(git, "worktree", ["add", "--detach", "--no-checkout", str(folder), before], repo=custom)
         if not _good(run):
             return run
-        calls = [("read-tree", [before])]
-        if _has_commit_scripts(prepared.ctx, custom, scripts):
-            calls.append(("checkout-index", ["--all", "--quiet"]))
-        for sub, args in calls:
-            run = _aside(git, sub, args, folder=folder, custom=custom, stop=stop, config=told)
+        calls = [("read-tree", [before], None), *first]
+        if _has_scripts(prepared.ctx, custom, place, scripts):
+            calls.append(("checkout-index", ["--all", "--quiet"], None))
+        for sub, args, data in calls:
+            run = _aside(git, sub, args, folder=folder, custom=custom, stop=stop, config=told, data=data)
             if not _good(run):
                 return run
-        message = gittexts.COMBINE_MESSAGE.format(host=prepared.host)
-        args = ["--no-ff", "--no-edit", "-X", "no-renames", "-m", message, tip]
-        run = _aside(git, "merge", args, folder=folder, custom=custom, stop=stop, config=told)
+        sub, args, data = last
+        run = _aside(git, sub, args, folder=folder, custom=custom, stop=stop, config=told, data=data)
         if isinstance(run, Issue) and run.code == "git.stopped":
             return run
         made = gitops.head_commit(ctx, folder)  # judged from what is there, not from the exit code
-        return made if made is not None and _parents(ctx, folder, made) == [before, tip] else run
+        return made if made is not None and parents(ctx, folder, made) == wanted else run
     finally:
         _drop_aside(git, prepared, ctx, holder, folder)
 
 
-def _aside(git: SyncGit, sub: str, args, *, folder: Path, custom: Path, stop=None, config=()) -> gitops.GitRun | Issue:
-    """Run one ASIDE_SUBCOMMANDS call in the folder of a combine; raises ValueError for Custom itself and for any other form."""
+def _aside(
+    git: SyncGit, sub: str, args, *, folder: Path, custom: Path, stop=None, config=(), data: bytes | None = None
+) -> gitops.GitRun | Issue:
+    """Run one ASIDE_SUBCOMMANDS call in the folder of a new commit; raises ValueError for Custom itself and for any other form."""
     if sub not in ASIDE_SUBCOMMANDS or Path(folder) == Path(custom) or Path(custom) in Path(folder).parents:
         raise ValueError(f"git {sub} is not allowed here")
-    _check_aside_args(sub, args)
-    return _run_local(git, _local_argv(git, sub, args, folder, config), sub, None, stop=stop)
+    _check_aside_args(sub, args, data)
+    return _run_local(git, _local_argv(git, sub, args, folder, config), sub, None, data, stop=stop)
 
 
 def _scripts_folder(ctx: GitContext, custom: Path) -> Path | None:
@@ -1396,9 +1477,9 @@ def _scripts_folder(ctx: GitContext, custom: Path) -> Path | None:
     return Path(os.path.abspath(custom / found.stdout.strip()))  # an absolute answer stays as it is
 
 
-def _has_commit_scripts(ctx: GitContext, custom: Path, folder: Path | None) -> bool:
-    """True when Git would start a script of the user for the combining commit (also when that cannot be told)."""
-    if folder is None or any((folder / name).exists() for name in _COMMIT_SCRIPTS):
+def _has_scripts(ctx: GitContext, custom: Path, folder: Path | None, names) -> bool:
+    """True when Git would start one of these scripts of the user for the new commit (also when that cannot be told)."""
+    if folder is None or any((folder / name).exists() for name in names):
         return True
     named = gitconfig.run_config(ctx, custom, "config", "--get-regexp", r"^hook\.")  # scripts named in the settings (newer Git)
     return not isinstance(named, gitops.GitRun) or bool(named.stdout.strip())
@@ -1479,7 +1560,7 @@ def _index_back(git: SyncGit, prepared: Prepared, rec: _Record) -> list[str]:
     return left
 
 
-def _output_lines(run) -> tuple[str, ...]:
+def output_lines(run) -> tuple[str, ...]:
     if isinstance(run, gitops.GitRun):
         return _clean_lines(run.output.splitlines(), OUTPUT_LINES)
     return _clean_lines([run.text], OUTPUT_LINES)
@@ -1493,8 +1574,8 @@ def _was_ended(run) -> bool:
 
 
 def _after_update(
-    git: SyncGit, prepared: Prepared, tip: str, rec: _Record, run, ahead: int, behind: int, placed: frozenset[str] = frozenset()
-) -> SyncOutcome:
+    git: SyncGit, prepared: Prepared, rec: _Record, run, kept=(), placed: frozenset[str] = frozenset()
+) -> Moved | SyncOutcome:
     """Judge a finished update from what Custom is now, never from Git's exit code (T-22-39, T-22-69).
 
     Git moves the branch only when every file and its list of files are written. So with the branch on the new commit the
@@ -1505,14 +1586,14 @@ def _after_update(
     added files a step before the move forward wrote: they go again also when Git then refused to replace the others.
     """
     host, branch, ctx, custom = prepared.host, prepared.branch, prepared.ctx, prepared.custom
-    output = _output_lines(run)
+    texts = prepared.texts
+    output = output_lines(run)
     ended_well = _good(run)
-    kept = (ahead, behind, tip)
     head = gitops.head_commit(ctx, custom) if gitops.current_branch(ctx, custom) == rec.branch else None
     if head == rec.target or (head not in (None, rec.before) and gitops.is_ancestor(ctx, custom, rec.target, head)):
-        return _finished(prepared, tip, rec, head, ended_well, output, ahead, behind)
+        return _finished(prepared, rec, head, ended_well, output)
     if head != rec.before:
-        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.UPDATE_MOVED_ELSEWHERE, host, branch, *kept, output=output)
+        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, texts.moved_elsewhere, host, branch, *kept, output=output)
     said = run.output.lower() if isinstance(run, gitops.GitRun) else ""
     unfinished = not isinstance(run, gitops.GitRun) or _was_ended(run) or any(word in said for word in _NOT_WRITTEN)
     states = [(item, rec.files.look(item, unfinished=unfinished)) for item in rec.files.files
@@ -1521,12 +1602,12 @@ def _after_update(
     written = any(state in (pullfiles.State.NEW, pullfiles.State.GONE) for _item, state in states)
     refused = any(word in said for word in _REFUSED)
     custom_in_use = isinstance(run, gitops.GitRun) and classify(_CallView(run)) == gittexts.IN_USE
-    in_use_text = gittexts.network_failure(gittexts.IN_USE, gittexts.STEP_PULL, host)
+    in_use_text = gittexts.network_failure(gittexts.IN_USE, prepared.step, host)
     if refused and placed:
         not_listed = _index_back(git, prepared, rec)
         left = sorted({*rec.files.put_back(only=placed).left, *not_listed}, key=str.casefold)
         if left:
-            return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.update_halfway(left), host, branch, *kept,
+            return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, texts.halfway(left), host, branch, *kept,
                                files=tuple(left), output=output)
     if refused or (not written and not _index_back(git, prepared, rec)):
         # Git replaced nothing: nothing is undone there, whatever the files hold now is somebody's own
@@ -1534,53 +1615,57 @@ def _after_update(
             return _uncommitted(prepared, kept, theirs)
         held = locked_files(custom, rec.pairs)
         if held:
-            return SyncOutcome(FILES_IN_USE, Severity.ERROR, gittexts.pull_in_use(held), host, branch, *kept, files=tuple(held))
-        text = in_use_text if custom_in_use else gittexts.PULL_FAILED_UNCHANGED
+            return _in_use(prepared, kept, held)
+        text = in_use_text if custom_in_use else texts.failed
         return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, host, branch, *kept, output=output)
     not_listed = _index_back(git, prepared, rec)
     done = rec.files.put_back(unfinished=unfinished)
     left = sorted({*done.left, *not_listed}, key=str.casefold)
     if left:
-        note = gittexts.kept_meanwhile(done.kept) if done.kept else ""
-        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, gittexts.update_halfway(left), host, branch, *kept,
+        note = texts.kept_meanwhile(done.kept) if done.kept else ""
+        return SyncOutcome(UPDATE_HALFWAY, Severity.ERROR, texts.halfway(left), host, branch, *kept,
                            files=tuple(left), output=output, note=note)
     if done.kept:
-        return SyncOutcome(UPDATE_FAILED, Severity.ERROR, gittexts.update_undone_kept(done.kept), host, branch, *kept,
+        return SyncOutcome(UPDATE_FAILED, Severity.ERROR, texts.put_back_kept(done.kept), host, branch, *kept,
                            files=done.kept, output=output)
     named = {path for path in _unlink_names(run) if path.casefold() in {p.casefold() for _l, p in rec.pairs}}
     in_use = sorted(named | set(locked_files(custom, rec.pairs)), key=str.casefold)
     if in_use:
-        return SyncOutcome(UPDATE_FAILED, Severity.ERROR, gittexts.update_undone_in_use(in_use), host, branch, *kept,
+        return SyncOutcome(UPDATE_FAILED, Severity.ERROR, texts.put_back_in_use(in_use), host, branch, *kept,
                            files=tuple(in_use), output=output)
-    text = in_use_text if custom_in_use else gittexts.PULL_UNDONE
+    text = in_use_text if custom_in_use else texts.put_back
     return SyncOutcome(UPDATE_FAILED, Severity.ERROR, text, host, branch, *kept, output=output)
 
 
-def _finished(
-    prepared: Prepared, tip: str, rec: _Record, head: str, ended_well: bool, output, ahead: int, behind: int
-) -> SyncOutcome:
-    """The outcome of a complete update: what was pulled, and what somebody changed in its files since."""
-    host, ctx, custom = prepared.host, prepared.ctx, prepared.custom
-    files = tuple(sorted({path for _letter, path in rec.pairs}, key=str.casefold))
-    if rec.combine:
-        text = gittexts.pulled_combined(host, behind, ahead, len(files))
-    else:
-        text = gittexts.pulled(host, behind, len(files))
-    counts = (0, 0)
-    if head != tip:
-        now = gitops.ahead_behind(ctx, custom, "HEAD", tip)
-        counts = (now[0], 0) if now is not None and now[1] == 0 else (ahead + 1, 0)
-    notes = [] if ended_well else [gittexts.UPDATE_WARNING]
-    status = gitops.status_changes(ctx, custom)
+def _finished(prepared: Prepared, rec: _Record, head: str, ended_well: bool, output) -> Moved:
+    """A complete move forward: what it changed, and what somebody changed in its files since."""
+    texts = prepared.texts
+    notes = [] if ended_well else [texts.complete_but]
+    status = gitops.status_changes(prepared.ctx, prepared.custom)
     listed = None  # git cannot say what changed: every file of the update is read
     if not isinstance(status, Issue):
         listed = {entry.path.casefold() for entry in status}
         listed |= {folder for path in listed for folder in _ancestors(path)}
     changed = rec.files.not_the_update(listed)
     if changed:
-        notes.append(gittexts.changed_since_the_update(host, changed))
-    return SyncOutcome(PULLED, Severity.SUCCESS, text, host, prepared.branch, *counts, tip, files=files,
-                       output=() if ended_well else output, note=" ".join(notes))
+        notes.append(texts.changed_since(prepared.host, changed))
+    files = tuple(sorted({path for _letter, path in rec.pairs}, key=str.casefold))
+    return Moved(head, files, () if ended_well else output, " ".join(notes))
+
+
+def _pulled(prepared: Prepared, tip: str, moved: Moved, ahead: int, behind: int) -> SyncOutcome:
+    """The outcome of a complete Pull (ahead: how many commits of the user it was combined with)."""
+    host = prepared.host
+    if ahead:
+        text = gittexts.pulled_combined(host, behind, ahead, len(moved.files))
+    else:
+        text = gittexts.pulled(host, behind, len(moved.files))
+    counts = (0, 0)
+    if moved.head != tip:
+        now = gitops.ahead_behind(prepared.ctx, prepared.custom, "HEAD", tip)
+        counts = (now[0], 0) if now is not None and now[1] == 0 else (ahead + 1, 0)
+    return SyncOutcome(PULLED, Severity.SUCCESS, text, host, prepared.branch, *counts, tip, files=moved.files,
+                       output=moved.output, note=moved.note)
 
 
 def _unlink_names(run) -> list[str]:

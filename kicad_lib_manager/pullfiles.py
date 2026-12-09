@@ -13,10 +13,15 @@ deleted, so what is left to chance is the one system call after that read (a fra
 
 Two names that differ only by letter case are one file where the disk says so: a rename of that kind is one file with an
 old and a new spelling (WR-04). Qt-free; imports only models, fsutil, gitops.
+
+The undo of a commit (gitundo, plan 22-31) moves Custom forward in the same way and by the same rule. Its new commit is known
+to nobody when the app is ended right then: no branch and no remote names it. So its id is noted in Git's own folder for as
+long as the undo writes (note_undo), and the next Pull, commit or undo can tell a file Git had only begun from one of the user.
 """
 
 import hashlib
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -320,6 +325,19 @@ class UpdateFiles:
                 left.append(item.path)
         return PutBack(tuple(sorted(left, key=sort_key)), tuple(sorted(kept, key=sort_key)))
 
+    def sizes_from_the_list(self) -> None:
+        """Take the length each file had from Git's list: after a cut-off the disk does not tell it any more."""
+        known = gitops.listed_sizes(self._ctx, self._custom)
+        for item in self.files:
+            if item.old is not None:
+                blob, size = known.get(item.old.path, ("", 0))
+                item.size = size if blob == item.old.old_id else None
+
+    def clear_entries(self, paths) -> None:
+        """Give these paths the entry of the last commit in Git's list again where the file holds nothing else; best effort."""
+        named = {side.path for item in self.files if item.path in paths for side in (item.old, item.new) if side is not None}
+        gitops.drop_empty_entries(self._ctx, self._custom, named)
+
     def _remove(self, item: UpdateFile) -> None:
         """Delete a file the update added, read again directly before; a held file is tried again for about a second."""
         target = self._custom / item.path
@@ -375,23 +393,115 @@ class UpdateFiles:
             pass  # the look after the undo names the file
 
 
-def cut_off_files(ctx: GitContext, custom: Path) -> tuple[UpdateFiles, frozenset[str]] | None:
-    """The files a Pull that was cut off left unfinished or missing, for a commit that comes before the next Pull.
+# -- what a step that was cut off left unfinished ---------------------------------------------------------------------------
 
-    Call it only when Git left its lock behind (gitops.LEFT_OVER). The update is the one to the newest commit of the remote
-    that is known here (the tracking branch). None when there is no such update.
+_UNDO_NOTE = "kicad-library-manager-undo"  # in Git's folder of Custom: the full id of the new commit of a running undo
+_UNDO_TIME = 900.0  # seconds: an undo writes in two steps of Git of at most 300 each
+_NOTE_RE = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?\n")
+
+
+@dataclass(frozen=True)
+class CutOff:
+    """One Pull or undo that was cut off, and the files that have to go back before its lock goes (never content of the user).
+
+    A Pull: the files it left unfinished or missing; the next Pull recognises the others. An undo: also the files it had
+    already replaced or deleted, because the next step need not be the same undo, and half an undo leaves parts without their
+    footprint. Whole files it brought back stay: they replace nothing, and a part may use them by now.
     """
+
+    files: UpdateFiles
+    redo: frozenset[str]
+    undo: bool = False
+
+    def put_back(self) -> tuple[str, ...]:
+        """Give those files their old version again; the ones that could not be written. Do it before the lock goes."""
+        left = self.files.put_back(unfinished=True, only=self.redo).left
+        if self.undo:
+            self.files.clear_entries(self.redo)
+        return left
+
+
+def _undo_note(ctx: GitContext, custom: Path) -> Path | None:
+    found = gitops.run_git(ctx, custom, "rev-parse", "--git-path", _UNDO_NOTE)
+    ok = isinstance(found, gitops.GitRun) and found.returncode == 0 and found.stdout.strip()
+    return custom / found.stdout.strip() if ok else None  # an absolute answer stays as it is
+
+
+def note_undo(ctx: GitContext, custom: Path, commit: str) -> Issue | None:
+    """Write down the commit an undo is about to move Custom to; an Issue when that is not possible."""
+    note = _undo_note(ctx, custom)
+    if note is None:
+        return Issue(Severity.ERROR, "git.failed", "Git did not say where its folder is")
+    return fsutil.atomic_write_bytes(note, commit.encode("ascii") + b"\n")
+
+
+def forget_undo(ctx: GitContext, custom: Path) -> None:
+    """The undo has ended, one way or the other. Best effort: a note that stays says nothing once Custom moved on."""
+    note = _undo_note(ctx, custom)
+    if note is not None:
+        try:
+            note.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def cut_off_undo(ctx: GitContext, custom: Path, locks: gitops.Locks) -> CutOff | None:
+    """What an undo that was cut off left unfinished; None when there is none, or nothing is unfinished.
+
+    Call it only when Git left its lock behind (locks.state is LEFT_OVER). The note counts only while Custom is on the commit
+    the noted one was made from, so an undo that came to its end and any later commit make it worthless. And a lock much
+    younger than the note belongs to a later step: what the files hold by then can be the user's own work.
+    """
+    note = _undo_note(ctx, custom)
+    try:
+        if note is None or min((stamp for _path, stamp in locks.stamps), default=0) / 1e9 > note.stat().st_mtime + _UNDO_TIME:
+            return None
+        data = note.read_bytes()
+    except OSError:
+        return None
+    head = gitops.head_commit(ctx, custom)
+    if head is None or not _NOTE_RE.fullmatch(data):
+        return None
+    commit = data.decode("ascii").strip()
+    run = gitops.run_git(ctx, custom, "rev-list", "--parents", "-n", "1", commit)  # fails when the commit is gone
+    if not isinstance(run, gitops.GitRun) or run.returncode != 0 or run.stdout.split() != [commit, head]:
+        return None
+    found = _unfinished(ctx, custom, head, commit, gitops.changed_files(ctx, custom, head, commit))
+    if found is None:
+        return None
+    files = found.files
+    files.sizes_from_the_list()  # the files on the disk are no longer the old ones
+    replaced = {
+        item.path for item in files.files
+        if item.old is not None and files.look(item, unfinished=True) in (State.NEW, State.GONE)
+    }
+    redo = found.redo | replaced
+    return CutOff(files, redo, undo=True) if redo else None
+
+
+def cut_off_pull(ctx: GitContext, custom: Path) -> CutOff | None:
+    """The same for a Pull: the update is the one to the newest commit of the remote known here (the tracking branch)."""
     branch, head = gitops.current_branch(ctx, custom), gitops.head_commit(ctx, custom)
     tip = f"refs/remotes/origin/{branch}"
     if branch is None or head is None or not gitops.has_ref(ctx, custom, tip):
         return None
     base = gitops.merge_base(ctx, custom, head, tip)
     changes = gitops.changed_files(ctx, custom, base, tip) if isinstance(base, str) else []
+    found = _unfinished(ctx, custom, head, tip, changes)
+    return found if found is not None and found.redo else None
+
+
+def cut_off_steps(ctx: GitContext, custom: Path, locks: gitops.Locks) -> list[CutOff]:
+    """Both of them, for a step that comes before the next Pull. The lock does not say whose it was, so both are asked."""
+    return [found for found in (cut_off_undo(ctx, custom, locks), cut_off_pull(ctx, custom)) if found is not None]
+
+
+def _unfinished(ctx: GitContext, custom: Path, head: str, target: str, changes) -> CutOff | None:
     status = gitops.status_changes(ctx, custom)
     if not changes or isinstance(changes, Issue) or isinstance(status, Issue):
         return None
-    files = UpdateFiles(ctx, custom, head, tip, changes)
-    return files, files.arrived(status, cut_off=True).redo
+    files = UpdateFiles(ctx, custom, head, target, changes)
+    return CutOff(files, files.arrived(status, cut_off=True).redo)
 
 
 def ancestors(path: str) -> list[str]:

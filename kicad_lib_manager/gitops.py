@@ -586,16 +586,21 @@ def commit_files(ctx: GitContext, repo: Path, rev: str = "HEAD") -> list[str] | 
 
 @dataclass(frozen=True)
 class LogEntry:
-    """One commit of the history: the full id, the commit time (seconds since 1970), author name, subject and the rest of the message."""
+    """One commit of the history: the full id, the commit time (seconds since 1970), author name, subject and the rest of the message.
+
+    parents are the full ids of the commits it follows: none for the first commit, two for a combining one; None when not read.
+    """
 
     sha: str
     time: int
     author: str
     subject: str
     body: str
+    parents: tuple[str, ...] | None = None
 
 
-_LOG_FORMAT = "--format=%H%x1f%ct%x1f%an%x1f%s%x1f%b"  # NUL ends each commit (-z); a unit separator ends each field
+# the id with the ids of the parents; NUL ends each commit (-z); a unit separator ends each field
+_LOG_FORMAT = "--format=%H %P%x1f%ct%x1f%an%x1f%s%x1f%b"
 _SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # a full SHA-1 or SHA-256 id, as git itself prints it
 
 
@@ -617,20 +622,37 @@ def commit_log(ctx: GitContext, repo: Path, limit: int = 500) -> tuple[list[LogE
         return run
     if run.returncode != 0:
         return Issue(Severity.ERROR, "git.failed", f"git log failed (git exit {run.returncode})\n{run.output}")
+    entries = _log_entries(run)
+    return entries[:limit], len(entries) > limit
+
+
+def _log_entries(run: GitRun) -> list[LogEntry]:
     entries = []
     for record in run.raw.decode("utf-8", errors="replace").split("\0"):
         record = record.lstrip("\n")  # a log without -z would put a line break between commits; harmless to drop
         if not record:
             continue
         fields = record.split("\x1f", 4)
-        if len(fields) < 5 or not _SHA_RE.fullmatch(fields[0]):
+        ids = fields[0].split()
+        if len(fields) < 5 or not ids or not all(_SHA_RE.fullmatch(found) for found in ids):
             continue  # a field that holds a unit separator of its own: the record is not trusted
         try:
             when = int(fields[1])
         except ValueError:
             when = 0
-        entries.append(LogEntry(fields[0], when, fields[2], fields[3], fields[4].rstrip("\n")))
-    return entries[:limit], len(entries) > limit
+        entries.append(LogEntry(ids[0], when, fields[2], fields[3], fields[4].rstrip("\n"), tuple(ids[1:])))
+    return entries
+
+
+def commit_entry(ctx: GitContext, repo: Path, sha: str) -> LogEntry | None:
+    """One commit by its full id, as commit_log lists it; None when there is no such commit (or sha is no full id)."""
+    if not _SHA_RE.fullmatch(sha):
+        return None
+    run = run_git(
+        ctx, repo, "log", "-n", "1", "-z", "--no-color", "--no-show-signature", "--encoding=UTF-8", _LOG_FORMAT, sha, "--"
+    )
+    entries = _log_entries(run) if _ok(run) else []
+    return entries[0] if entries and entries[0].sha == sha else None
 
 
 _STATUS_WORDS = {"A": "Added", "D": "Removed"}  # every other letter (M, T, ...) reads as Changed
@@ -934,6 +956,24 @@ def index_ids(ctx: GitContext, repo: Path) -> dict[str, str] | Issue:
         if tab and path and len(parts) == 3:
             ids[path] = parts[1] if parts[2] == "0" else ""
     return ids
+
+
+_DEBUG_ENTRY_RE = re.compile(rb"\d{6} ([0-9a-f]+) 0\t([^\0]*)\0(?:  [^\n]*\n)*?  size: (\d+)\t")
+
+
+def listed_sizes(ctx: GitContext, repo: Path) -> dict[str, tuple[str, int]]:
+    """{path: (blob id, length of the file on disk when git last knew it to be that blob)}, from `ls-files -s --debug`.
+
+    Git takes a file of another length for a change without reading it, so a file that goes back to what git's list holds
+    must have this length (it tells Windows from Unix line ends). Empty when git gives no answer in this form.
+    """
+    run = run_git(ctx, repo, "ls-files", "-s", "--debug", "-z")
+    if not _ok(run):
+        return {}
+    return {
+        path.decode("utf-8", errors="replace"): (blob.decode("ascii"), int(size))
+        for blob, path, size in _DEBUG_ENTRY_RE.findall(run.raw)
+    }
 
 
 def unmerged_paths(ctx: GitContext, repo: Path) -> list[str] | Issue:

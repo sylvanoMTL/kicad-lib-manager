@@ -34,6 +34,7 @@ SCANNED = (
     "gitconfig.py",
     "gitaddress.py",
     "gitsync.py",
+    "gitundo.py",
     "importer/pending.py",
     "importer/usage.py",
     "importer/delete_part.py",
@@ -180,6 +181,14 @@ def test_shared_sentences_use_plain_words():
         gittexts.STILL_WAITING.format(host="github.com"), gittexts.STEP_STOPPED.format(reason="x"),
         gittexts.REMOTE_UNREADABLE.format(reason="x"),
         # plan 22-28: what a Pull says about a file somebody saved meanwhile, and about files Git LFS keeps elsewhere
+        *(sentence for make in (
+            gittexts.undo_changed_later, gittexts.undo_uncommitted, gittexts.undo_waiting_for_a_commit, gittexts.undo_in_use,
+            gittexts.undo_lfs, gittexts.undo_put_back_in_use, gittexts.undo_put_back_kept, gittexts.undo_halfway,
+            gittexts.undo_kept_meanwhile,
+        ) for sentence in (make(["a.kicad_sym"]), make(["a", "b", "c", "d"]))),
+        gittexts.undo_changed_since("", ["a"]), gittexts.undo_still_used("a.kicad_mod", ["LM324N"], []),
+        gittexts.undo_still_used("a.step", ["the footprint X"], []), gittexts.undo_still_used("a.step", [], ["Atomic_X"]),
+        gittexts.commit_cut_off(["a.kicad_sym"], undo=True), gittexts.parts_no_longer_pass(1, ["LM324N"], after="undo"),
         gittexts.pull_lfs(["3DModels/big.step"]), gittexts.update_undone_kept(["a.kicad_sym"]),
         gittexts.changed_since_the_update("github.com", ["a.kicad_sym"]), gittexts.kept_meanwhile(["a.kicad_sym"]),
     ]

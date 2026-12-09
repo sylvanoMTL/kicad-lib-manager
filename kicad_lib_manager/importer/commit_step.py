@@ -701,17 +701,20 @@ def _precheck(
     return None
 
 
-def _lock_refusal(cplan: CommitPlan, locks: gitops.Locks, cut_off) -> Issue | None:
+def _lock_refusal(cplan: CommitPlan, locks: gitops.Locks, cut_off: list[pullfiles.CutOff]) -> Issue | None:
     """Why a lock in Custom stops this commit, or None: there is none, or it is left over and goes before the first write.
 
-    A left-over lock says Git was ended while it wrote. The files a Pull had only begun are not the user's work (cut_off,
-    pullfiles.cut_off_files): they are never committed, and a commit without them puts them back (22-REVIEW-2 WR-06).
+    A left-over lock says Git was ended while it wrote. The files a Pull or an undo had only begun are not the user's work
+    (cut_off, pullfiles.cut_off_steps): they are never committed, and a commit without them puts them back (22-REVIEW-2 WR-06).
     """
     if locks.state in (gitops.IN_USE, gitops.HELD):
         return Issue(Severity.ERROR, "commit.locked", gittexts.commit_locked(locks.state == gitops.HELD))
-    unfinished = {path.casefold() for path in cut_off[1]} if cut_off is not None else set()
-    named = [f.display for f in cplan.files if f.rel.casefold() in unfinished]
-    return Issue(Severity.ERROR, "commit.cut_off", gittexts.commit_cut_off(named)) if named else None
+    for found in cut_off:
+        unfinished = {path.casefold() for path in found.redo}
+        named = [f.display for f in cplan.files if f.rel.casefold() in unfinished]
+        if named:
+            return Issue(Severity.ERROR, "commit.cut_off", gittexts.commit_cut_off(named, undo=found.undo))
+    return None
 
 
 def _custom_failure(run: GitRun | Issue, *, committing: bool) -> CommitOutcome:
@@ -1051,7 +1054,7 @@ def run_commit(
     if listed:
         cplan = found
     locks = gitops.look_at_locks(ctx, custom)
-    cut_off = pullfiles.cut_off_files(ctx, custom) if locks.state == gitops.LEFT_OVER else None
+    cut_off = pullfiles.cut_off_steps(ctx, custom, locks) if locks.state == gitops.LEFT_OVER else []
     refusal = _lock_refusal(cplan, locks, cut_off) or _precheck(ctx, cplan, expected_branch, bump_parent, kicad_fp_dir)
     if refusal is not None:
         return CommitOutcome(issues=(refusal,))
@@ -1067,7 +1070,7 @@ def run_commit(
         return _parent_step(ctx, cplan, message, [held], {}, step=step, short="", parent_only=True)
     step("Committing in Custom...", 0, 2)
     # in this order: while the lock is there, an app that ends right here leaves what the next commit or Pull can put right
-    unfinished = cut_off[0].put_back(unfinished=True, only=cut_off[1]).left if cut_off is not None else ()
+    unfinished = [path for found in cut_off for path in found.put_back()]
     if unfinished or not gitops.drop_left_over(locks):
         return _failed("commit.locked", gittexts.commit_locked(False))
     rels = [f.git_rel for f in cplan.files]
