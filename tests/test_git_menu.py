@@ -404,7 +404,7 @@ def test_the_history_item_has_no_busy_rule(make_window, monkeypatch, busy):
         assert window._git_busy_reason() is not None
         item = window._act_history
         assert item.isEnabled()
-        assert item.toolTip() == item.statusTip() == "Look at the commits of Custom. Nothing can be changed there."
+        assert item.toolTip() == item.statusTip() == "Look at the commits of Custom, and undo one if you need to."
     finally:
         if busy == "scan":
             make_window.release(window)

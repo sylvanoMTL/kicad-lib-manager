@@ -353,18 +353,31 @@ def history_collection() -> Path:
 def history_dialog():
     """The History window on five commits, the newest one selected with its files."""
     prepare()
+    from kicad_lib_manager import gitundo
     from kicad_lib_manager.widgets.history_dialog import HistoryDialog
+    from kicad_lib_manager.widgets.undo_commit_page import UndoCore
 
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLabel
 
-    dialog = HistoryDialog(history_collection())
+    dialog = HistoryDialog(history_collection(), undo=UndoCore(gitundo.plan_undo, gitundo.undo_commit, has_remote=lambda: True))
     dialog.resize(760, 440)
     dialog.show()
     heading = dialog.findChild(QLabel, "filesHeading")
     _wait_until(lambda: heading.isVisible() and "(3)" in heading.text(), "the History window reading the newest commit", 60.0)
     QTest.qWait(500)
     _KEEP.append(dialog)
+    return dialog
+
+
+def undo_question():
+    """The question of Undo This Commit for the newest commit, which removed LM1117-3.3: the part comes back."""
+    from PySide6.QtTest import QTest
+
+    dialog = history_dialog()
+    dialog._undo_button.click()
+    _wait_until(dialog.is_asking, "the question of Undo This Commit", 60.0)
+    QTest.qWait(500)
     return dialog
 
 
@@ -1103,6 +1116,7 @@ SURFACES = {
     "remote": remote_dialog,
     "step-push": step_dialog,
     "history": history_dialog,
+    "undo-question": undo_question,
     "identity": identity_dialog,
     "replace-box": replace_box,
     "delete-question": delete_question,

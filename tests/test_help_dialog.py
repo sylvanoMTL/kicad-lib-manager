@@ -1935,7 +1935,7 @@ def test_the_git_page_says_when_nothing_needs_saving_and_what_the_box_reaches():
         assert text in section, text
 
 
-def test_the_git_page_has_a_history_section_before_git_name_and_email_that_says_what_it_shows_and_that_it_changes_nothing():
+def test_the_git_page_has_a_history_section_before_git_name_and_email_that_says_what_it_shows_and_how_to_undo():
     """Plan 22-12: the section stands between Committing your changes and Git name and email (plan 22-13 adds Remote before it)."""
     labels = [label for _anchor, label in help_dialog.page_sections("git")]
     assert labels.index("Committing your changes") < labels.index("History") < labels.index("Git name and email")
@@ -1943,10 +1943,14 @@ def test_the_git_page_has_a_history_section_before_git_name_and_email_that_says_
     for text in (
         "Git → History...", "Reading the history of Custom...", "newest commits first", "7-character id",
         "Showing the newest 500 commits.", "Files changed", "which parts a commit held", "more than 200 files",
-        "No commits yet.", "Git → Commit Changes...", "no way to undo, rewrite or check out", "no right-click menu",
-        "exactly as they were written", "Close", "F1",
+        "No commits yet.", "Git → Commit Changes...", "no right-click menu", "exactly as they were written", "Close", "F1",
+        # plan 22-31 (D-17): the undo, what it needs and what it never does
+        "Undo This Commit...", "Keep Commit", "No commit is removed from the history", "while no later commit changed the same files",
     ):
         assert text in section, text
+    assert "Pull does not bring back what you deleted." in _section_text("git", "Remote, push and pull")
+    for page, heading in (("git", "Correcting a part"), ("library_tree", "Deleting a part")):
+        assert "Undo This Commit..." in _section_text(page, heading)
     table = _page_text("git")
     table = table[table.index("The Git menu"):table.index("Committing your changes")]
     assert "History..." in table and "never waits either" in table

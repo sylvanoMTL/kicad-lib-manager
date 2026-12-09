@@ -686,7 +686,7 @@ def test_docs_name_no_pyinstaller():
 # ── Phase 22, plan 22-22: the Git menu and correcting a part ────────────────
 
 _PHASE_22_MODULES = (
-    "counts.py", "gittexts.py", "gitops.py", "gitstate.py", "gitconfig.py", "gitaddress.py", "gitsync.py",
+    "counts.py", "gittexts.py", "gitops.py", "gitstate.py", "gitconfig.py", "gitaddress.py", "gitsync.py", "gitundo.py",
     "pending.py", "usage.py", "delete_part.py", "replace.py",
     "commit_host.py", "commit_changes_dialog.py", "git_identity_dialog.py", "history_dialog.py", "remote_dialog.py",
     "git_step_dialog.py", "delete_part_dialog.py", "part_deleted_dialog.py", "replace_box.py", "path_text.py",

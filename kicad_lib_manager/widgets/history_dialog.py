@@ -1,9 +1,13 @@
-"""The History window: what each commit of Custom held, read-only (Phase 22, GIT-04).
+"""The History window: what each commit of Custom held, and the undo of one of them (Phase 22, GIT-04, D-17).
 
 Git > History... lists the newest 500 commits of Custom, newest first as Git lists them, with the date, the first line
 of the message and the 7-character id, and shows the whole message and the files of the selected commit. The newest
 commit is selected when the window opens, so the question "which parts did my last commit hold?" is answered at once.
-The window holds no control that changes anything: no checkout, revert, reset or copy, and no context menu.
+
+**Undo This Commit...** is the one control that can change something (plan 22-31). It is there only when the main window gives
+the window an UndoCore. A press checks off the GUI thread what would change; the question is a second page of this window
+(undo_commit_page), and only its button Undo Commit starts the undo. While that runs the window cannot be left. Every answer is
+a row above the buttons: this window is the one surface of an undo. No checkout, no reset and no context menu.
 
 Both Git reads (the list, and the files of the selected commit) run off the GUI thread on a daemon task, so the window
 opens at once on a new collection with no commit yet and on a history of thousands of commits (only 500 are read). A
@@ -28,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from .. import gitops
+from .. import gitops, gittexts
 from ..collection import OWN_DIR
 from ..models import Issue, Severity
 from . import theme
@@ -36,6 +40,7 @@ from .background import BackgroundTask, run_in_background
 from .import_result import ElidedLabel, _heading
 from .object_names import named_widgets
 from .path_text import elide_path
+from .undo_commit_page import ResultRows, UndoCore, UndoPage
 
 WINDOW_TITLE = "History"
 WINDOW_CAPTION = "History - KiCad Library Manager"
@@ -43,6 +48,8 @@ HELP_TOPIC = "git"
 HELP_TEXT = "Help"
 _HELP_TIP = "Open the User Guide on the Git page (F1). This window stays open."
 CLOSE_TEXT = "Close"
+UNDO_TEXT = "Undo This Commit..."
+UNDO_TIP = "Give the files of this commit their earlier version again. You are asked first, and the history stays complete."
 HEADING_TEXT = "History of Custom"
 BRANCH_TEXT = "Commits on branch {branch}"
 BRANCH_EMPTY_TEXT = "Commits on branch {branch} (no commits yet)"
@@ -78,6 +85,8 @@ DATE_WIDTH = 140
 COMMIT_WIDTH = 80
 STATUS_WIDTH = 80
 MIN_PANE = 110  # the least height of the list and of the detail
+FRAME_HEIGHT = 130  # the header, the button bar, the margins and the gaps of the window
+RESULT_LEAST = 90  # the answer of an undo: two or three lines, and more of it scrolls
 LIST_MAX = 220  # the most height the list is given when the window opens
 SHORT_ID = 7
 _FILES_QUIET_MS = 50  # a selection that moves on within this time never starts a read of its own
@@ -307,28 +316,42 @@ class _CommitList(QTreeWidget):
         "_splitter": "mainSplitter", "_tree": "commitList", "_cap_note": "capNote", "_detail": "detailFrame",
         "_d_title": "commitTitle", "_d_meta": "commitMeta", "_d_body": "commitMessage",
         "_d_files_heading": "filesHeading", "_files_note": "filesNote", "_files": "filesTree",
-        "_unreadable": "unreadableRow", "_close_button": "closeButton"
+        "_unreadable": "unreadableRow", "_close_button": "closeButton", "_pages": "windowPages", "_undo_button": "undoButton",
+        "_undo_note": "undoNote", "_results": "undoResults", "_results.toggle": "showUndoOutput", "_results.output": "undoOutput",
+        "_question": "undoQuestion", "_question.progress": "undoProgress",
+        "_question.undo_button": "undoCommitButton", "_question.keep_button": "keepCommitButton",
     },
 )
 class HistoryDialog(QDialog):
     """Window-modal History window (over the window that opened it).
 
-    issues_logged(list[Issue]) carries the one sentence of a failed read for the log; the window's own row is the one
-    surface of that failure, so no dialog opens.
+    issues_logged(list[Issue]) carries the one sentence of a failed read, or of a commit that cannot be undone, for the log;
+    the window's own row is the one surface of that failure, so no dialog opens.
+    undo_started() is emitted right before an undo begins, undo_ended(outcome) when it has ended, after the window shows it:
+    a gitsync.SyncOutcome, or None when the step broke and nobody knows what it did.
     """
 
     issues_logged = Signal(list)
+    undo_started = Signal()
+    undo_ended = Signal(object)
 
     def __init__(
         self,
         root: Path,
         *,
         core: HistoryCore | None = None,
+        undo: UndoCore | None = None,
         show_guide: Callable[[str], None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
+        self._root = Path(root)
         self._custom = Path(root) / OWN_DIR
+        self._undo = undo
+        self._plan_task: BackgroundTask | None = None
+        self._undo_task: BackgroundTask | None = None
+        self._kicad_task: BackgroundTask | None = None
+        self._undo_plan = None
         self._core = core or HistoryCore()
         self._show_guide = show_guide
         self._help_dialog = None
@@ -376,27 +399,59 @@ class HistoryDialog(QDialog):
         head.addWidget(self._help_button, 0, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(head)
 
+        self._pages = QStackedWidget()  # the history, and the question of an undo
+        outer.addWidget(self._pages, 1)
+        history = QWidget()
+        self._pages.addWidget(history)
+        outer = QVBoxLayout(history)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(theme.SP_SM)
         self._stack = QStackedWidget()
         self._stack.addWidget(self._build_loading_page())
         self._stack.addWidget(self._build_list_page())
         self._stack.addWidget(self._build_empty_page())
         self._stack.addWidget(self._build_unreadable_page())
         outer.addWidget(self._stack, 1)
+        self._results = ResultRows()
+        outer.addWidget(self._results)
 
         bar = QHBoxLayout()
         bar.setSpacing(theme.SP_SM)
+        self._undo_button = QPushButton(UNDO_TEXT)
+        self._undo_button.setAutoDefault(False)
+        self._undo_button.setMinimumHeight(28)
+        if self._undo is None:
+            self._undo_button.hide()
+        self._undo_button.clicked.connect(self._on_undo_pressed)
+        bar.addWidget(self._undo_button)
+        self._undo_note = QLabel(gittexts.UNDO_CHECKING)
+        self._undo_note.setTextFormat(Qt.TextFormat.PlainText)
+        self._undo_note.setStyleSheet(f"color: {theme.MUTED};")
+        self._undo_note.hide()
+        bar.addWidget(self._undo_note)
         bar.addStretch(1)
         self._close_button = QPushButton(CLOSE_TEXT)
         self._close_button.setAutoDefault(True)
-        self._close_button.setDefault(True)  # the one button, and the answer of Esc and the close box
+        self._close_button.setDefault(True)  # and the answer of Esc and the close box
         self._close_button.setMinimumHeight(28)
         self._close_button.clicked.connect(self.reject)
         bar.addWidget(self._close_button)
         outer.addLayout(bar)
 
+        self._question = UndoPage()
+        self._question.undo_button.clicked.connect(self._on_undo_confirmed)
+        self._question.keep_button.clicked.connect(self._back_to_the_list)
+        self._pages.addWidget(self._question)
+
         QWidget.setTabOrder(self._tree, self._files)
-        QWidget.setTabOrder(self._files, self._help_button)
+        QWidget.setTabOrder(self._files, self._undo_button)
+        QWidget.setTabOrder(self._undo_button, self._help_button)
         QWidget.setTabOrder(self._help_button, self._close_button)
+        self.refresh_undo()
+
+    def resizeEvent(self, event: QResizeEvent):
+        super().resizeEvent(event)
+        self._results.set_room(max(self.height() - FRAME_HEIGHT - 2 * MIN_PANE, RESULT_LEAST))
 
     def _build_loading_page(self) -> QWidget:
         page = QWidget()
@@ -542,6 +597,7 @@ class HistoryDialog(QDialog):
             return
         if isinstance(result, Issue):
             self._show_unreadable(result.text)
+            self.refresh_undo()
             return
         self._read = result
         self._show_branch(result)
@@ -551,7 +607,10 @@ class HistoryDialog(QDialog):
         self._fill_list(result)
         self._stack.setCurrentIndex(1)
         self._fit_splitter(len(result.entries))
+        self._tree.blockSignals(True)
         self._tree.setCurrentItem(self._tree.topLevelItem(0))  # the newest commit, so its files are read at once
+        self._tree.blockSignals(False)
+        self._show_commit(result.entries[0])  # not through the signal: the result of an undo stays until the user moves on
         self._tree.setFocus()
 
     def _on_read_failed(self, text: str):
@@ -569,7 +628,7 @@ class HistoryDialog(QDialog):
         top = max(MIN_PANE, min(LIST_MAX, wanted))
         total = self._splitter.height()
         if total < 2 * MIN_PANE:  # not laid out yet: the contract's window height less the header, the bar and the margins
-            total = WINDOW_SIZE[1] - 130
+            total = WINDOW_SIZE[1] - FRAME_HEIGHT
         self._splitter.setSizes([top, max(total - top, MIN_PANE)])
 
     def _show_branch(self, read: HistoryRead):
@@ -620,6 +679,8 @@ class HistoryDialog(QDialog):
         entry = self._entries.get(current.data(0, Qt.ItemDataRole.UserRole))
         if entry is None:
             return
+        self._drop_undo_check()
+        self._results.clear()
         self._show_commit(entry)
 
     def _show_commit(self, entry: gitops.LogEntry):
@@ -630,6 +691,7 @@ class HistoryDialog(QDialog):
         body = _BODY_CONTROL_RE.sub(" ", entry.body).strip("\r\n")
         self._d_body.set_text(body)
         self._d_body.setVisible(bool(body.strip()))
+        self.refresh_undo()
         self._files_gen += 1  # an answer for an older selection is dropped
         if self._files_task is not None:
             self._files_task.cancel()
@@ -727,6 +789,156 @@ class HistoryDialog(QDialog):
             Qt.ScrollBarPolicy.ScrollBarAsNeeded if count > MAX_FILE_ROWS else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
+    # -- Undo This Commit (plan 22-31, UI-SPEC section 5b) ---------------------------------------------------------
+
+    def _selected(self) -> gitops.LogEntry | None:
+        return self._entries.get(self.selected_sha()) if self.shown_state() == "list" else None
+
+    def refresh_undo(self):
+        """Enable Undo This Commit for what is selected and what the app does right now; the host calls it when that changes."""
+        if self._undo is None or self._closing:
+            return
+        entry = self._selected()
+        reason = None
+        if entry is not None:
+            reason = self._undo.refusal()
+            if reason is None and entry.parents is not None and len(entry.parents) != 1:
+                reason = gittexts.UNDO_COMBINING if entry.parents else gittexts.UNDO_FIRST_COMMIT
+        idle = self._plan_task is None and self._undo_task is None
+        self._undo_button.setEnabled(entry is not None and reason is None and idle)
+        tip = (reason or UNDO_TIP) if entry is not None else ""
+        self._undo_button.setToolTip(tip)
+        self._undo_button.setStatusTip(tip)
+
+    def _drop_undo_check(self):
+        """The check of another commit is no longer wanted: its answer is dropped (it only reads)."""
+        if self._plan_task is not None:
+            self._plan_task.cancel()
+            self._plan_task = None
+        self._undo_note.hide()
+
+    def _on_undo_pressed(self):
+        entry, core, root = self._selected(), self._undo, self._root
+        if entry is None or core is None or self._plan_task is not None or self._undo_task is not None:
+            return
+        self._results.clear()
+
+        def work():
+            return core.plan(root, entry.sha), core.checkout_text()
+
+        self._plan_task = self._spawn(
+            work, lambda found: self._on_undo_planned(entry, *found), lambda text: self._on_undo_plan_failed(text), "git-undo-plan"
+        )
+        self._undo_note.show()
+        self.refresh_undo()
+
+    def _on_undo_planned(self, entry: gitops.LogEntry, plan, checkout: str | None):
+        if not isValid(self) or self._closing:
+            return
+        self._plan_task = None
+        self._undo_note.hide()
+        refusal = self._undo.refusal()  # something else may have begun while the check ran
+        self.refresh_undo()
+        if refusal is not None:
+            self._refuse_undo(refusal, Severity.INFO)
+        elif not hasattr(plan, "effects"):  # a refusal in words (gitsync.SyncOutcome)
+            self._refuse_undo(plan.text, plan.level, plan.output)
+        else:
+            self._ask(entry, plan, checkout)
+
+    def _on_undo_plan_failed(self, text: str):
+        if not isValid(self) or self._closing:
+            return
+        self._plan_task = None
+        self._undo_note.hide()
+        self.refresh_undo()
+        self._refuse_undo(gittexts.STEP_STOPPED.format(reason=one_line(text)[:_REASON_CHARS]), Severity.ERROR)
+
+    def _refuse_undo(self, text: str, level: Severity, output=()):
+        self._results.show_result(text, level, output)
+        self.issues_logged.emit([Issue(level, "history.undo_refused", text)])
+
+    def _ask(self, entry: gitops.LogEntry, plan, checkout: str | None):
+        self._undo_plan = plan
+        meta = " · ".join(part for part in (time_text(entry.time), one_line(entry.author), short_id(entry.sha)) if part)
+        self._question.ask(plan, one_line(entry.subject), meta, has_remote=self._undo.has_remote(), checkout=checkout)
+        self._pages.setCurrentIndex(1)
+        self._question.keep_button.setAutoDefault(True)
+        self._question.keep_button.setDefault(True)
+        self._question.keep_button.setFocus()
+        self._kicad_task = self._spawn(
+            self._undo.kicad_running, self._on_kicad_checked, lambda _text: self._on_kicad_checked(False), "undo-kicad-check"
+        )
+
+    def _on_kicad_checked(self, running):
+        self._kicad_task = None
+        if running and isValid(self) and self.is_asking():
+            self._question.set_kicad_open()
+
+    def _back_to_the_list(self):
+        """Keep Commit, Esc and the close box: nothing was changed, and the same commit is still selected."""
+        if self._undo_task is not None:
+            return
+        if self._kicad_task is not None:
+            self._kicad_task.cancel()
+            self._kicad_task = None
+        self._undo_plan = None
+        self._pages.setCurrentIndex(0)
+        self._close_button.setDefault(True)
+        self._tree.setFocus()
+        self.refresh_undo()
+
+    def _on_undo_confirmed(self):
+        plan, core, root = self._undo_plan, self._undo, self._root
+        if plan is None or self._undo_task is not None:
+            return
+        refusal = core.refusal()
+        if refusal is not None:  # nothing can begin under this window, but a read of the libraries may still run
+            self._back_to_the_list()
+            self._refuse_undo(refusal, Severity.INFO)
+            return
+        self._question.set_running(True)
+        self._undo_task = self._spawn(
+            lambda: core.undo(root, plan.commit), self._on_undone, self._on_undo_failed, "git-undo"
+        )
+        self.undo_started.emit()
+
+    def _on_undone(self, outcome):
+        if not isValid(self):
+            return
+        self._end_undo(outcome.text, outcome.level, outcome.output)
+        if outcome.note:
+            self._results.add_row(outcome.note, Severity.WARNING)
+        if outcome.ok:
+            self._load()  # the new commit is the newest one: it is selected when the list is there
+        self.undo_ended.emit(outcome)
+
+    def _on_undo_failed(self, text: str):
+        if not isValid(self):
+            return
+        sentence = gittexts.STEP_CRASHED.format(reason=one_line(text)[:_REASON_CHARS])
+        self._end_undo(sentence, Severity.ERROR)
+        self.issues_logged.emit([Issue(Severity.ERROR, "history.undo_crashed", sentence)])
+        self.undo_ended.emit(None)
+
+    def _end_undo(self, text: str, level: Severity, output=()):
+        self._undo_task = None
+        self._question.set_running(False)
+        self._back_to_the_list()
+        self._results.show_result(text, level, output)
+
+    def add_result_line(self, text: str, level: Severity = Severity.WARNING):
+        """One more row under the result of an undo (the host logs the same sentence)."""
+        self._results.add_row(text, level)
+
+    def is_asking(self) -> bool:
+        """True while the question is on show."""
+        return self._pages.currentIndex() == 1
+
+    def is_undoing(self) -> bool:
+        """True from Undo Commit until its result: the files of Custom can change at any moment, and the window stays."""
+        return self._undo_task is not None
+
     # -- help, state for the host and tests, closing ------------------------------------------------------------
 
     def _on_help(self):
@@ -748,7 +960,10 @@ class HistoryDialog(QDialog):
 
     def is_busy(self) -> bool:
         """True while a read is outstanding."""
-        return self._read_task is not None or self._files_task is not None or self._files_timer.isActive()
+        return (
+            self._read_task is not None or self._files_task is not None or self._files_timer.isActive()
+            or self._plan_task is not None or self._undo_task is not None
+        )
 
     def shown_state(self) -> str:
         """Which page shows: loading, list, empty or unreadable."""
@@ -758,16 +973,26 @@ class HistoryDialog(QDialog):
         item = self._tree.currentItem()
         return item.data(0, Qt.ItemDataRole.UserRole) if item is not None else ""
 
+    def reject(self):
+        """Esc and the close box: back to the list from the question, nothing while an undo runs, else the window closes."""
+        if self.is_asking():
+            self._back_to_the_list()
+            return
+        super().reject()
+
+    def close_now(self):
+        """Close the window, also from the question: the main window closes. Never while an undo runs (is_undoing)."""
+        self.done(int(QDialog.DialogCode.Rejected))
+
     def done(self, r: int):
-        if self._closing:
+        if self._closing or self.is_undoing():
             return
         self._closing = True
         self._files_timer.stop()
-        for task in (self._read_task, self._files_task):
+        for task in (self._read_task, self._files_task, self._plan_task, self._kicad_task):
             if task is not None:
                 task.cancel()
-        self._read_task = None
-        self._files_task = None
+        self._read_task = self._files_task = self._plan_task = self._kicad_task = None
         super().done(r)
 
 
@@ -776,6 +1001,7 @@ def open_history_window(
     parent,
     *,
     core: HistoryCore | None = None,
+    undo: UndoCore | None = None,
     show_guide: Callable[[str], None] | None = None,
     on_log: Callable[[list], None] | None = None,
     on_closed: Callable[[], None] | None = None,
@@ -783,7 +1009,7 @@ def open_history_window(
     """Open the window over `parent` (window-modal), centred on it; on_closed runs when it is closed."""
     from .import_dialog import centre_window  # the import window imports the panel; keep this module a leaf of the widgets
 
-    dialog = HistoryDialog(root, core=core, show_guide=show_guide, parent=parent)
+    dialog = HistoryDialog(root, core=core, undo=undo, show_guide=show_guide, parent=parent)
     if on_log is not None:
         dialog.issues_logged.connect(on_log)
     if on_closed is not None:

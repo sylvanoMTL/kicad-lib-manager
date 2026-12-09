@@ -51,6 +51,46 @@ class _Wrapped(WrappedLabel):
         self.setText(text)
 
 
+def what_where_table(rows, visible_rows: int, *, share_width: bool = False) -> QTableWidget:
+    """The What | Where table of a question (Delete Part, Undo This Commit): rows have `what` and `where`.
+
+    As tall as its rows up to visible_rows, then it scrolls. The Where column gets the room What leaves; with share_width both
+    get half of it, for a What that can be long.
+    """
+    table = QTableWidget(len(rows), 2)
+    table.setHorizontalHeaderLabels(["What", "Where"])
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    table.setWordWrap(False)
+    table.setShowGrid(False)
+    table.setSortingEnabled(False)
+    table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(ROW_PX)
+    header = table.horizontalHeader()
+    header.setSectionsClickable(False)
+    header.setHighlightSections(False)
+    header.setFixedHeight(ROW_PX)
+    header.setSectionResizeMode(
+        0, QHeaderView.ResizeMode.Stretch if share_width else QHeaderView.ResizeMode.ResizeToContents
+    )
+    header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+    for row, item in enumerate(rows):
+        for column, (text, mono) in enumerate(((item.what, False), (item.where, True))):
+            cell = QTableWidgetItem(text)
+            cell.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            cell.setToolTip(plain_tip(text))
+            if mono:
+                cell.setFont(QFont(theme.MONO_FAMILY, theme.MONO_PT))
+            table.setItem(row, column, cell)
+    table.setFixedHeight(ROW_PX + min(len(rows), visible_rows) * ROW_PX + 2 * table.frameWidth())
+    return table
+
+
 @named_widgets(
     "deletePartDialog",
     {
@@ -83,7 +123,7 @@ class DeletePartDialog(QDialog):
 
         self._deleted_heading = QLabel(DELETED_HEADING)
         outer.addWidget(self._deleted_heading)
-        self._table = self._build_table(plan)
+        self._table = what_where_table(plan.rows, VISIBLE_ROWS)
         outer.addWidget(self._table)
 
         self._kept_heading: QLabel | None = None
@@ -215,40 +255,3 @@ class DeletePartDialog(QDialog):
             label.show()  # a widget added to a shown window is only shown on the next turn; the height is read now
         self._notes.append(label)
         return label
-
-    @staticmethod
-    def _mono_font() -> QFont:
-        return QFont(theme.MONO_FAMILY, theme.MONO_PT)
-
-    def _build_table(self, plan: DeletePlan) -> QTableWidget:
-        rows = plan.rows
-        table = QTableWidget(len(rows), 2)
-        table.setHorizontalHeaderLabels(["What", "Where"])
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        table.setWordWrap(False)
-        table.setShowGrid(False)
-        table.setSortingEnabled(False)
-        table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        table.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(ROW_PX)
-        header = table.horizontalHeader()
-        header.setSectionsClickable(False)
-        header.setHighlightSections(False)
-        header.setFixedHeight(ROW_PX)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for row, item in enumerate(rows):
-            for column, (text, mono) in enumerate(((item.what, False), (item.where, True))):
-                cell = QTableWidgetItem(text)
-                cell.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                cell.setToolTip(plain_tip(text))
-                if mono:
-                    cell.setFont(self._mono_font())
-                table.setItem(row, column, cell)
-        table.setFixedHeight(ROW_PX + min(len(rows), VISIBLE_ROWS) * ROW_PX + 2 * table.frameWidth())
-        return table

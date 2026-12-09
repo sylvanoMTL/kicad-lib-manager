@@ -213,7 +213,7 @@ def test_the_delete_question_shows_a_part_and_a_library_named_like_markup_as_typ
 _TIP_MODULES = (
     "widgets/commit_changes_dialog.py", "widgets/delete_part_dialog.py", "widgets/part_deleted_dialog.py",
     "widgets/git_step_dialog.py", "widgets/remote_dialog.py", "widgets/git_identity_dialog.py", "widgets/history_dialog.py",
-    "widgets/replace_box.py", "widgets/preview_tree.py", "widgets/import_result.py",
+    "widgets/replace_box.py", "widgets/preview_tree.py", "widgets/import_result.py", "widgets/undo_commit_page.py",
 )
 
 

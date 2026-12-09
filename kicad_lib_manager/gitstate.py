@@ -44,6 +44,8 @@ BUSY_PULL = "Wait for the pull to finish."
 BUSY_COMMIT = "Close the Commit Changes window first."
 # And one that only Delete Part knows (plan 22-18): a delete is being planned, asked or done
 BUSY_DELETE = "Wait for the delete to finish."
+# While a commit is being undone (plan 22-31) everything that waits for a pull waits for that
+BUSY_UNDO = "Wait for the undo to finish."
 
 COMMIT_ITEM_TEXT = "&Commit Changes..."
 HISTORY_ITEM_TEXT = "&History..."
@@ -74,7 +76,7 @@ OTHER_FILES_TIP = "Files in Custom are not committed. Review them and commit the
 NOT_KNOWN_TIP = "Review what is not committed in Custom and commit it (Ctrl+Shift+C)."
 
 # The tip of an enabled History item
-HISTORY_TIP = "Look at the commits of Custom. Nothing can be changed there."
+HISTORY_TIP = "Look at the commits of Custom, and undo one if you need to."
 
 # The tip of an enabled Git Name and Email item
 IDENTITY_TIP = "See and set the name and email Git puts on your commits."
@@ -281,11 +283,19 @@ def commit_changes_state(state: GitState | None, busy: str | None = None) -> Ite
 
 
 def history_state(state: GitState | None) -> ItemState:
-    """Git > History...: rules 1 to 3 only. It reads the commits of Custom and writes nothing, so no busy rule."""
+    """Git > History...: rules 1 to 3 only. The window opens at any time; its Undo This Commit follows undo_refusal."""
     refusal = _first_failing(state, LOCAL_MIN_GIT)
     if refusal is not None:
         return ItemState(HISTORY_ITEM_TEXT, False, refusal)
     return ItemState(HISTORY_ITEM_TEXT, True, HISTORY_TIP)
+
+
+def undo_refusal(state: GitState | None, busy: str | None = None) -> str | None:
+    """Why no commit can be undone right now (the tip of Undo This Commit), or None: the rules of Pull without its remote.
+
+    An undo writes files of Custom the way a Pull does, so it needs the same Git and waits for the same things.
+    """
+    return _first_failing(state, NET_MIN_GIT) or busy
 
 
 def git_identity_state(state: GitState | None) -> ItemState:

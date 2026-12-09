@@ -137,7 +137,7 @@ def history(given, busy=None):
 
 
 def test_the_history_item_is_enabled_with_its_tip_before_any_answer_and_for_every_ready_custom():
-    expected = gitstate.ItemState("&History...", True, "Look at the commits of Custom. Nothing can be changed there.")
+    expected = gitstate.ItemState("&History...", True, "Look at the commits of Custom, and undo one if you need to.")
     assert history(None) == expected
     assert history(state(1)) == expected
     assert history(state(0, 0)) == expected  # nothing to commit does not matter: the history of a clean Custom is there to read

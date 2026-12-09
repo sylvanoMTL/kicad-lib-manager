@@ -108,6 +108,8 @@ class _Strings:
 # Quotes the app builds from several variables, so no one text of the code holds them whole; each is checked by its pieces.
 COMPOSED = {
     "Changed · 2 rules": ("Changed", " rules"),  # the status word of the library tree, a middle dot and the rule count
+    # the message of an undo: one of two words and the first line of the undone commit
+    'Undo "Remove LM324N from Atomic_Amplifier_Operational"': ("Undo", "Redo", "Remove LM324N from Atomic_Amplifier_Operational"),
 }
 
 

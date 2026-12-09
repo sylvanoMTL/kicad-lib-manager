@@ -486,6 +486,8 @@ HELP_PAGES["library_tree"] = _wrap(
     "<i>Removed</i> whenever you want to commit it. Deleting a part that was never "
     "committed leaves nothing about it to commit: <b>Commit</b> is off and the Commit step says <i>Nothing to "
     "commit</i>; the backup is then the only copy.</p>"
+    "<p>To get a deleted part back after you committed the delete, open <b>Git &rarr; History...</b>, select that "
+    "commit and press <b>Undo This Commit...</b></p>"
     + _figure("part-deleted-result.pic", "The result of Delete Part, with its controls numbered", 430, [
         ("Deleted NE555P", "What was deleted, and a count of warnings next to it."),
         ("Files deleted", "The files that went. A library's last part takes its library file with it."),
@@ -1325,13 +1327,14 @@ HELP_PAGES["git"] = _wrap(
         ("Remote...", "Links Custom to a copy of it on GitHub by its web address, and changes or "
          "removes the link. Nothing is sent.", "none"),
         ("History...", "Lists the commits of Custom, newest first, and shows the message and the "
-         "files of the one you select. Nothing can be changed there.", "none"),
+         "files of the one you select. A commit can be undone there.", "none"),
         ("Git Name and Email...", "Shows the name and email Git puts on your commits and lets "
          "you change them.", "none"),
     ]) +
     "<p>Commit Changes... waits the way Import Part does: while a scan runs, while the import window or the "
     "migration window is open and while the library catalog works on the collection. Git Name and Email... "
-    "never waits: it only reads and writes settings. History... never waits either: it only reads. Remote... "
+    "never waits: it only reads and writes settings. History... never waits either; only its button <b>Undo This "
+    "Commit...</b> waits, for the same things as Pull. Remote... "
     "never waits: it only writes a setting of Custom and contacts nobody. Check Remote never waits either, and it "
     "contacts GitHub only when you press it. Push never waits either: it sends commits only when you press "
     "it. Pull waits like Commit Changes... and also while another pull runs and while the Commit Changes window "
@@ -1463,6 +1466,9 @@ HELP_PAGES["git"] = _wrap(
     "The result reads, for example, <i>Pulled 1 commit from github.com. 3 files changed in Custom.</i> After "
     "<b>Check Remote</b> the item reads <i>Pull (1 commit)</i>. You can press it at any time: it asks GitHub anew, and "
     "says <i>Nothing to pull: Custom already has everything from github.com.</i> when there is nothing new.</p>"
+    "<p><b>Pull does not bring back what you deleted.</b> It only brings what is new on GitHub, and your deletion is "
+    "newer than what GitHub holds. To get a deleted part back after you committed the delete, use <b>Git &rarr; "
+    "History...</b> and <b>Undo This Commit...</b> (see History below).</p>"
     "<p>When you and GitHub both have new commits and changed different files, the app combines them in one new "
     "commit named <i>Combine changes from github.com</i>. That commit needs your name and email: open <b>Git "
     "&rarr; Git Name and Email...</b> first, or the pull says so and changes nothing. Your own commits are never "
@@ -1524,16 +1530,39 @@ HELP_PAGES["git"] = _wrap(
          "library, its footprint and its 3D model, so the commit of one part lists those files and nothing of the "
          "parts you imported later. A commit with more than 200 files shows the first 200 and says how many more "
          "there are. For a commit that joined two lines of work the list shows what it brought in."),
-        ("Close", "Closes the window. Nothing in it can change anything."),
+        ("Undo This Commit...", "Gives the files of the selected commit their earlier version again. You are asked "
+         "first. It is greyed out, and its tip says why, for the first commit, for a commit that combined your "
+         "changes with those of another computer, and while the app is busy."),
+        ("Close", "Closes the window."),
     ]) +
     "<p>Above <b>Files changed</b> the window shows the whole message of the selected commit.</p>"
     "<p>A new collection has no commit yet. The window then says <i>No commits yet.</i> and tells you to commit "
     "your parts with Git &rarr; Commit Changes... first. If the history cannot be read, one red line says why and "
     "what to do next.</p>"
-    "<p>Nothing in this window changes anything: there is no way to undo, rewrite or check out a commit from it, "
-    "and it has no right-click menu. Names, messages and file names are shown exactly as they were written, "
-    "whatever characters they hold. <b>Close</b> (or Esc) closes the window; <b>Help</b> (<code>F1</code>) opens "
-    "this page.</p>"
+    "<p>To take back what a commit changed, for example to get a deleted part back, select the commit and press "
+    "<b>Undo This Commit...</b> The app first checks what would change and then asks.</p>"
+    + _figure("undo-commit.pic", "The question of Undo This Commit, with its controls numbered", 736, [
+        ("What", "Each part the undo brings back, changes or removes, with its library. Files that belong to no part "
+         "follow with their path."),
+        ("Undo Commit", "Only a click on <b>Undo Commit</b> changes anything: Enter does not."),
+        ("Keep Commit", "Goes back to the list and changes nothing. It has the focus, and Enter, Esc and the close box "
+         "all choose it."),
+    ]) +
+    "<p>The undo is a new commit, named for example <i>Undo \"Remove LM324N from Atomic_Amplifier_Operational\"</i>. "
+    "No commit is removed from the history, so you can undo the undo in the same way, and <b>Git &rarr; Push</b> sends "
+    "it like any other commit. It works without a remote too. Afterwards the new commit is selected, Custom is read "
+    "again and your ticks stay. A library that comes back, and that your KiCad project's library lists still name, is "
+    "ticked for you.</p>"
+    "<p>An undo works on whole files, and a library file holds all its parts. So it works only while no later commit "
+    "changed the same files: if you deleted LM324N and then imported another part into the same library, undo that "
+    "import first, then the delete. The window names the files. The app also says no, and changes nothing, when "
+    "one of the files has changes that are not committed, when another program has it open, and when a footprint or a "
+    "3D model would go that another part uses now. What you save while the undo runs is kept.</p>"
+    "<p>If an undo is cut off (the app or the computer stops while it works), undo the same commit again. If the window "
+    "says that another program is using Custom, wait a few minutes first.</p>"
+    "<p>Nothing else in this window changes anything, and it has no right-click menu. Names, messages and file names "
+    "are shown exactly as they were written, whatever characters they hold. <b>Close</b> (or Esc) closes the window; "
+    "<b>Help</b> (<code>F1</code>) opens this page.</p>"
     "<h3>Git name and email</h3>"
     "<p>Git puts a name and an email on every commit. If it does not know yours, a commit cannot be made: the "
     "Commit step says so and offers <b>Git Name and Email...</b> beside <b>Check again</b>. You can also open "
@@ -1581,6 +1610,9 @@ HELP_PAGES["git"] = _wrap(
     "commit that added the part and the commit that removed it, and the commit that removed it names the files "
     "that went. If you already sent your commits with <b>Git &rarr; Push</b>, push again to send the removal "
     "too.</p>"
+    "<p>If the delete was the mistake, select its commit there and press <b>Undo This Commit...</b>: the part comes "
+    "back with its footprint, its 3D model and every field as it was. The commit of an import or a replace is undone "
+    "in the same way (see History above).</p>"
     "<p>A part that was imported wrong, or from a package that lacked something, is corrected the other way: "
     "import the corrected package again. The import window sees that the part is already in the library and "
     "offers <b>Replace the installed part</b> (the Importing Parts page, <b>Replacing a part that is already "

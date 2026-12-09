@@ -343,6 +343,16 @@ def wrong_checkout_delete_warning(m: CheckoutMismatch) -> str:
     )
 
 
+def wrong_checkout_undo_warning(m: CheckoutMismatch) -> str:
+    """The same for Undo This Commit (D-26, plan 22-31): parts can come back, change or go, so it speaks of the undo."""
+    return (
+        f"KiCad reads its libraries from {m.kicad_folder}, but this app is working on "
+        f"{m.library_folder}. KiCad does not see this undo until {m.kicad_folder} holds it too. Switch with "
+        f"Settings > Library Folder > Use KiCad's Folder, or let the app point KiCad at "
+        f"this folder when Generate Tables offers to."
+    )
+
+
 CHECKOUT_MISMATCH = "checkout.mismatch"
 
 

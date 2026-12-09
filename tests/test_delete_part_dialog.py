@@ -27,7 +27,7 @@ LAST = (
     "The next Generate Tables removes its row from the library lists of your KiCad project."
 )
 BACKUP = "The files are copied to a backup folder first."
-COMMITTED = "The files are copied to a backup folder first, and Git history keeps this part too."
+COMMITTED = "The files are copied to a backup folder first. After you commit the delete, Git > History... can undo it."
 NOT_COMMITTED = "⚠ This part is not committed yet, so only the backup keeps it."
 KICAD_LINE = f"⚠ {KICAD_OPEN_TEXT}"
 

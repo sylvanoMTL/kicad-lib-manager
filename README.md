@@ -81,7 +81,7 @@ You commit and save a collection from the **Git** menu, without a terminal. It n
 - **Git > Commit Changes...** (`Ctrl+Shift+C`) lists what is waiting in `Custom` part by part, with every part ticked, and commits the parts you leave ticked. After an import the Result view has the same Commit step, and **Commit Changes (n)** in the action bar counts the parts that still wait. Nothing is committed until you press **Commit**: Enter and Esc never commit.
 - **Git > Remote...** links `Custom` to an empty repository that you created on GitHub, by its https address (**Save Remote**). Nothing is sent by it.
 - **Git > Push** sends the commits of `Custom` to that repository, all of them or nothing. **Git > Check Remote** says first what is waiting there. **Git > Pull** brings in the commits that GitHub holds and you do not, only when that is a clean update: when you and GitHub changed the same file, nothing is changed, the app names the files and never mixes two versions of a KiCad library file.
-- **Git > History...** lists the commits of `Custom` and the files of each, and changes nothing.
+- **Git > History...** lists the commits of `Custom` and the files of each. **Undo This Commit...** gives the files of the selected commit their earlier version again, for example to get back a part whose delete you committed. The app asks first and adds the undo as a new commit, so nothing leaves the history.
 - **Git > Git Name and Email...** sets the name and email Git puts on your commits.
 
 When GitHub asks you to sign in, Git opens a browser window: the app never sees, asks for or stores your password or an access key, and it never accepts an address that holds one. The app does not create or delete a repository on GitHub, and the Git menu contacts GitHub only when you press Check Remote, Push or Pull (or Check Address in the Remote window).
@@ -89,7 +89,7 @@ When GitHub asks you to sign in, Git opens a browser window: the app never sees,
 ## Correcting a part
 
 - A part that was imported wrong is corrected by importing the corrected package again. The import window sees that the part is already in the library and offers the box **Replace the installed part**, never ticked by itself. Ticked, it shows **What differs** (a long value wraps over up to three lines), a **Keep mine** tick on every field (a value you corrected by hand stays when you tick it, and a field you added yourself stays unless you untick it), the old files that go and the files kept for other parts. **Replace Part** makes a backup and replaces the part in one step, and the Result view proposes the commit.
-- **Delete Part...** (right-click a part of `Custom` in the Symbols list, or Libraries > Delete Part...) removes one part at a time. The question lists the files, **Keep Part** is its safe default, and files that another part uses stay. Parts already placed from that library in your KiCad projects then show a missing symbol.
+- **Delete Part...** (right-click a part of `Custom` in the Symbols list, or Libraries > Delete Part...) removes one part at a time. The question lists the files, **Keep Part** is its safe default, and files that another part uses stay. Parts already placed from that library in your KiCad projects then show a missing symbol. To get a part back after you committed its delete, use **Undo This Commit...** in Git > History... (Pull does not bring it back).
 
 The User Guide (`F1`), page **Git**, explains each window.
 

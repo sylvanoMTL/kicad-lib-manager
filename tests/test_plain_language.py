@@ -29,6 +29,7 @@ SCANNED = (
     "widgets/commit_changes_dialog.py",
     "widgets/git_identity_dialog.py",
     "widgets/history_dialog.py",
+    "widgets/undo_commit_page.py",
     "widgets/remote_dialog.py",
     "widgets/git_step_dialog.py",
     "gitconfig.py",

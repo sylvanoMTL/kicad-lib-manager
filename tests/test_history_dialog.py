@@ -338,7 +338,8 @@ def test_closing_while_the_read_runs_drops_its_answer(qtbot, make_dialog):
 
 def test_the_only_buttons_are_close_and_help_and_close_is_the_default(qtbot, make_dialog):
     dialog = make_dialog()
-    buttons = [b for b in dialog.findChildren(QAbstractButton)]
+    # the window without the undo the main window gives it (tests/test_history_undo.py has that)
+    buttons = [b for b in dialog.findChildren(QAbstractButton) if b.isVisible()]
     assert sorted(b.text() for b in buttons) == ["Close", "Help"]
     close = next(b for b in buttons if isinstance(b, QPushButton))
     assert close.isDefault() and close.text() == "Close"

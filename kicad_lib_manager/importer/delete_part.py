@@ -41,7 +41,9 @@ _NAMES_SHOWN = 3
 PLACED_PARTS_TEXT = "Parts already placed from this library in your KiCad projects will show a missing symbol."
 BACKUP_NOTE = "The files are copied to a backup folder first."
 # The app knows whether the part is in the last commit, so each case has its own sentence (plan 22-19)
-COMMITTED_NOTE = "The files are copied to a backup folder first, and Git history keeps this part too."
+COMMITTED_NOTE = (
+    "The files are copied to a backup folder first. After you commit the delete, Git > History... can undo it."
+)
 NOT_COMMITTED_NOTE = "This part is not committed yet, so only the backup keeps it."
 NOT_COMMITTED_LOG = (
     "Not committed yet: the deleted part stays as an uncommitted change in Custom. "

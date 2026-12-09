@@ -187,17 +187,39 @@
       "group": [
         "branchLine",
         "pages",
+        "undoButton",
         "closeButton"
       ],
       "controls": [
         "commitList",
         "filesTree",
+        "undoButton",
         "closeButton"
       ],
       "labels": [
         "Date",
         "Files changed",
+        "Undo This Commit...",
         "Close"
+      ]
+    },
+    {
+      "name": "undo-commit.pic",
+      "surface": "undo-question",
+      "margin": 18,
+      "group": [
+        "branchLine",
+        "undoQuestion"
+      ],
+      "controls": [
+        "undoTable",
+        "undoCommitButton",
+        "keepCommitButton"
+      ],
+      "labels": [
+        "What",
+        "Undo Commit",
+        "Keep Commit"
       ]
     },
     {

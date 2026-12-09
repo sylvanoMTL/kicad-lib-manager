@@ -19,7 +19,7 @@ from PySide6.QtGui import (
 import PySide6
 import shiboken6
 
-from . import counts, gitstate, gitsync, gittexts, kicad_project, release_check, scan_cache
+from . import counts, gitstate, gitsync, gittexts, gitundo, kicad_project, release_check, scan_cache
 from ._version import __version__
 from .atomic_check import is_atomic
 from .catalog import addons as catalog_addons
@@ -41,7 +41,7 @@ from .importer.replace import replaced_text
 from .kicad_process import kicad_running
 from .kicad_setup import (
     CHECKOUT_MISMATCH, PIN_ACTION_TEXT, atomic_libraries_pinned, checkout_mismatch, configured_library_folder,
-    sync_kicad_chooser, wrong_checkout_delete_warning, wrong_checkout_warning,
+    sync_kicad_chooser, wrong_checkout_delete_warning, wrong_checkout_undo_warning, wrong_checkout_warning,
 )
 from .library_scanner import (
     AddonReadCache, ConfirmAnswer, LibraryRescan, find_kicad_config_dir, find_kicad_footprint_dir,
@@ -83,6 +83,7 @@ from .widgets.part_deleted_dialog import DeleteCore, PartDeletedDialog
 from .widgets.commit_changes_dialog import CommitChangesCore, CommitChangesDialog
 from .widgets.git_identity_dialog import GitIdentityDialog, IdentityCore, open_identity_window
 from .widgets.history_dialog import HistoryCore, HistoryDialog, open_history_window
+from .widgets.undo_commit_page import UndoCore
 from .widgets.remote_dialog import RemoteCore, RemoteDialog, open_remote_window
 from .widgets.git_step_dialog import ACTIONS as STEP_NAMES
 from .widgets.git_step_dialog import GitStepDialog, SyncCore, open_step_window
@@ -759,6 +760,7 @@ class MainWindow(QMainWindow):
         self._close_after_dialog = False  # the import dialog is finishing: close this window after it
         self._close_after_migration = False  # same, for the migration window (D-17)
         self._close_after_commit_changes = False  # same, for the Commit Changes window
+        self._close_after_undo = False  # same, for the undo of a commit (the History window)
         # Folder checks of the one-click switches run off the GUI thread; only the newest request may
         # switch (T-15-24). The checks run on daemon threads (widgets/background), never on a QThread: a
         # check blocked on a dead drive is abandoned at exit instead of aborting the process. closeEvent
@@ -2120,9 +2122,15 @@ class MainWindow(QMainWindow):
         return "catalog" if self._catalog_reader is not None else None
 
     def _pull_running(self) -> bool:
-        """True from the press of Pull until its result: the files of Custom can change at any moment."""
-        sync = self._sync_dialog
-        return sync is not None and sync.action == gittexts.STEP_PULL and sync.is_running()
+        """True while a Pull or the undo of a commit runs: the files of Custom can change at any moment."""
+        return self._moving_custom() is not None
+
+    def _moving_custom(self) -> str | None:
+        """The busy sentence of a running Pull (from its press) or undo of a commit (from its answer), or None."""
+        sync, history = self._sync_dialog, self._history_dialog
+        if sync is not None and sync.action == gittexts.STEP_PULL and sync.is_running():
+            return gitstate.BUSY_PULL
+        return gitstate.BUSY_UNDO if history is not None and history.is_undoing() else None
 
     def _read_refusal(self) -> str | None:
         """Why an action that a running scan blocks is refused right now, for the log and its dialog; None when it may run.
@@ -2135,7 +2143,7 @@ class MainWindow(QMainWindow):
         reading = self._reading()
         if reading is not None:
             return _SCAN_RUNNING_TEXT if reading == "scan" else _WAIT_FOR_CATALOG
-        return gitstate.BUSY_PULL if self._pull_running() else None
+        return self._moving_custom()
 
     def _refuse_while_reading(self, title: str) -> bool:
         """Say why the action named `title` cannot run now (the log and one dialog); False when it can."""
@@ -2154,7 +2162,8 @@ class MainWindow(QMainWindow):
         self._refresh_catalog_block()
 
     def _refresh_after_step(self):
-        """A step of the Git menu started or ended: a Pull blocks what a running scan blocks, the catalog window included."""
+        """A step of the Git menu or the undo of a commit started or ended: a Pull and an undo block what a running scan
+        blocks, the catalog window included."""
         self._refresh_busy_controls()
         self._refresh_library_actions()
         self._refresh_catalog_block()
@@ -3235,7 +3244,7 @@ class MainWindow(QMainWindow):
         ):
             return _DROP_BUSY_TEXT
         if self._pull_running():
-            return gitstate.BUSY_PULL
+            return self._moving_custom()
         if self._commit_changes_dialog is not None:
             return gitstate.BUSY_COMMIT
         return _DROP_DELETED_TEXT if self._deleted_dialog is not None else None
@@ -3609,7 +3618,7 @@ class MainWindow(QMainWindow):
             return gitstate.BUSY_MIGRATION
         if reading == "catalog" or self._catalog_busy():
             return gitstate.BUSY_CATALOG
-        return gitstate.BUSY_PULL if self._pull_running() else None  # the files of Custom are being brought up to date
+        return self._moving_custom()  # the files of Custom are being brought to another version
 
     def _pull_busy_reason(self) -> str | None:
         """Why Pull must wait: the four busy sentences, a running pull, or the Commit Changes window being open."""
@@ -3789,10 +3798,11 @@ class MainWindow(QMainWindow):
             if outcome.ok:
                 self.statusBar().showMessage(outcome.text, 5000)
         if is_pull:
-            self._after_pull(outcome)
+            self._after_pull(outcome, sync)
 
-    def _after_pull(self, outcome):
-        """A Pull ended, whatever its outcome (UI-SPEC section 2): read again what Custom holds that is not committed.
+    def _after_pull(self, outcome, dialog):
+        """A Pull (or the undo of a commit) ended, whatever its outcome (UI-SPEC section 2): read again what Custom holds
+        that is not committed. dialog is the window that shows the result.
 
         When files of Custom changed (a good update, or one that stopped halfway with files it could not put back) Custom is
         read again quietly first, so the trees show the new parts with the ticks kept; its end counts again, and then the
@@ -3800,9 +3810,8 @@ class MainWindow(QMainWindow):
         is read again for a refusal, a failure that was undone or an update that wrote nothing, but the count is read
         again for every one of them, and nothing here contacts the remote.
         """
-        if outcome.kind == gitsync.UPDATE_HALFWAY or (outcome.kind == gitsync.PULLED and outcome.files):
+        if outcome.kind == gitsync.UPDATE_HALFWAY or (outcome.kind in (gitsync.PULLED, gitsync.UNDONE) and outcome.files):
             before = self._failing_parts()
-            dialog = self._sync_dialog
             self._pull_brought = True  # until this read has ended, a new library the project's lists name is ticked
             self._rescan_own(on_done=lambda: self._add_lines_after_pull(outcome, before, dialog))
         else:
@@ -3822,19 +3831,20 @@ class MainWindow(QMainWindow):
         """After the read of Custom that follows an update: the parts that fail the atomic rule now and did not before (a
         footprint or 3D model the other side deleted while a part still uses it), then the wrong-checkout sentence (D-26).
 
-        Nothing is undone for them. The lines go to the log and, while the step window of this Pull is still open, under
+        Nothing is undone for them. The lines go to the log and, while the window of this Pull or undo is still open, under
         its result; a window that was closed gets the log only.
         """
         after = self._failing_parts()
         names = sorted({name for key, name in after.items() if key not in before}, key=str.casefold)
-        shown = dialog if dialog is not None and self._sync_dialog is dialog else None
+        undo = outcome.kind == gitsync.UNDONE
+        shown = dialog if dialog is not None and dialog in (self._sync_dialog, self._history_dialog) else None
         if names:
-            text = gittexts.parts_no_longer_pass(len(names), names)
+            text = gittexts.parts_no_longer_pass(len(names), names, after="undo" if undo else "update")
             self._log.log(text, "warning")
             if shown is not None:
                 shown.add_result_line(text, Severity.WARNING)
-        if outcome.kind == gitsync.PULLED:
-            text = self._check_checkout("install")  # logs the sentence itself
+        if undo or outcome.kind == gitsync.PULLED:
+            text = self._check_checkout("undo" if undo else "install")  # logs the sentence itself
             if text and shown is not None:
                 shown.add_result_line(text, Severity.WARNING)
 
@@ -3852,13 +3862,50 @@ class MainWindow(QMainWindow):
             self._history_dialog.raise_()
             self._history_dialog.activateWindow()
             return
+        root, config_base = self._root, CHECKOUT_CONFIG_BASE
+
+        def checkout_text() -> str | None:
+            mismatch = checkout_mismatch(root, config_base=config_base)
+            return wrong_checkout_undo_warning(mismatch) if mismatch is not None else None
+
+        undo = UndoCore(
+            plan=lambda folder, commit: gitundo.plan_undo(folder, commit),
+            undo=lambda folder, commit: gitundo.undo_commit(folder, commit),
+            refusal=lambda: gitstate.undo_refusal(self._git_state, self._pull_busy_reason()),
+            has_remote=lambda: self._git_state is not None and bool(self._git_state.remote),
+            checkout_text=checkout_text,
+            kicad_running=lambda: kicad_running(),
+        )
         self._history_dialog = open_history_window(
-            self._root, self, core=HISTORY_CORE, show_guide=self.show_guide,
+            self._root, self, core=HISTORY_CORE, undo=undo, show_guide=self.show_guide,
             on_log=self._log_issues, on_closed=self._on_history_closed,
         )
+        self._history_dialog.undo_started.connect(self._refresh_after_step)  # the app is locked as for a Pull
+        self._history_dialog.undo_ended.connect(self._on_undo_ended)
+
+    def _on_undo_ended(self, outcome):
+        """The undo of a commit ended (plan 22-31): the window shows the result; the log, the trees and the counts follow.
+
+        What comes after a Pull that changed files comes here too, by the same code. outcome is None when the step broke: what
+        it did is not known, so Custom is read again (the window has logged its sentence).
+        """
+        if self._closing:
+            return
+        self._refresh_after_step()
+        if outcome is not None:
+            self._log_issues([Issue(outcome.level, "git.undo", outcome.text)])
+            if outcome.note:
+                self._log_issues([Issue(Severity.WARNING, "git.undo_note", outcome.note)])
+        if self._close_after_undo:  # the window was asked to close meanwhile: the next start reads the files
+            self._close_after_undo = False
+            QTimer.singleShot(0, self.close)
+        elif outcome is None:
+            self._rescan_own()
+        else:
+            self._after_pull(outcome, self._history_dialog)
 
     def _on_history_closed(self):
-        self._history_dialog = None  # it reads only: nothing in Custom changed, so no count is read again
+        self._history_dialog = None  # an undo has had its counts read again when it ended
 
     def _open_migration(self):
         """Open the migration window, refusing while busy or with nothing to migrate (D-13)."""
@@ -4107,20 +4154,21 @@ class MainWindow(QMainWindow):
     def _check_checkout(self, after: str) -> str | None:
         """D-26: compare the library folder with the folder KiCad's KICAD_LIB_GITHUB names.
 
-        `after` is "generate", "install" or "delete"; a mismatch never blocks any of them --
+        `after` is "generate", "install", "delete" or "undo"; a mismatch never blocks any of them --
         the write already happened. Returns the warning text, or None when there is
         nothing to compare (no variable, no config, or an unreadable config). Logged
         once as a WARNING either way; only "generate" shows or hides the banner above
         the library tree, since Install Part and Delete Part have their own result rows
         for it. "delete" has its own sentence: a delete here does not reach the folder
-        KiCad reads, so the part stays visible in KiCad.
+        KiCad reads, so the part stays visible in KiCad. So has "undo" (the undo of a commit).
         """
         mismatch = checkout_mismatch(self._root, config_base=CHECKOUT_CONFIG_BASE)
         if mismatch is None:
             if after == "generate":
                 self._checkout_banner.hide()
             return None
-        text = wrong_checkout_delete_warning(mismatch) if after == "delete" else wrong_checkout_warning(mismatch)
+        sentences = {"delete": wrong_checkout_delete_warning, "undo": wrong_checkout_undo_warning}
+        text = sentences.get(after, wrong_checkout_warning)(mismatch)
         self._log_issues([Issue(Severity.WARNING, CHECKOUT_MISMATCH, text)])
         if after == "generate":
             self._checkout_label.setText(text)
@@ -5279,6 +5327,8 @@ class MainWindow(QMainWindow):
         button.setText(gitstate.commit_button_text(state))
         button.setVisible(gitstate.commit_button_shown(state))
         self._refresh_delete_part_action()
+        if self._history_dialog is not None:
+            self._history_dialog.refresh_undo()  # Undo This Commit waits for what Pull waits for
 
     @staticmethod
     def _show_git_item(control, item: gitstate.ItemState):
@@ -5417,10 +5467,8 @@ class MainWindow(QMainWindow):
             reason = _CATALOG_WAIT_IMPORT
         elif self._migration_dialog is not None or self._pending_migration:
             reason = _CATALOG_WAIT_MIGRATION
-        elif self._pull_running():
-            reason = gitstate.BUSY_PULL  # the step window does not cover the catalog window (22-REVIEW-UI WR-03)
         else:
-            reason = None
+            reason = self._moving_custom()  # the step window does not cover the catalog window (22-REVIEW-UI WR-03)
         if reason != self._catalog_block_sent:
             self._catalog_block_sent = reason
             dialog.set_blocked(reason)
@@ -5835,10 +5883,15 @@ class MainWindow(QMainWindow):
                 sync.request_cancel()
                 sync.wait_for_end()
             sync.close_now()
-        # The History window only reads: it closes with the main window and drops its reads
+        # The undo of a commit cannot be stopped halfway: this window closes when it has ended. Otherwise the History window
+        # only reads: it closes with the main window and drops its reads and its question
         history = self._history_dialog
         if history is not None:
-            history.reject()
+            if history.is_undoing():
+                self._close_after_undo = True
+                event.ignore()
+                return
+            history.close_now()
         # A migration run or commit cannot be interrupted either (MIG-01, MIG-04)
         migration = self._migration_dialog
         if migration is not None:

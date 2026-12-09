@@ -1,4 +1,5 @@
-"""The owner's hand test of the Git menu, steps 5 to 12 of plan 22-23, in one go (plan 22-30).
+"""The owner's hand test of the Git menu, steps 5 to 12 of plan 22-23, in one go (plan 22-30), and the undo that follows
+the delete (plan 22-31): the owner pressed Pull to get the part back, which cannot work.
 
 The real main window, its real windows and scans and real git, against a local bare repository. Each step presses what the
 owner is told to press, so an item that is greyed out when the owner gets there fails here first. What this cannot play is
@@ -138,6 +139,9 @@ def test_the_steps_5_to_12_of_the_owner_can_be_followed_as_written(qtbot, real_w
     assert repos.git(custom, "rev-parse", "HEAD").strip() == tip
 
     # 12. Delete a part: first no, then yes
+    there = {path: path.read_bytes() for path in custom.rglob(f"*{PART}*")}
+    there[custom / f"Symbols/{REGULATOR}.kicad_sym"] = (custom / f"Symbols/{REGULATOR}.kicad_sym").read_bytes()
+    assert len(there) == 3
     for answer in ("_keep", "_delete"):
         qtbot.waitUntil(idle, timeout=60000)
         select(window, part_row(window, REGULATOR, PART))
@@ -153,4 +157,27 @@ def test_the_steps_5_to_12_of_the_owner_can_be_followed_as_written(qtbot, real_w
     click(deleted._view.close_button)
     qtbot.waitUntil(idle, timeout=60000)
     assert repos.git(custom, "log", "-1", "--format=%s").strip() == f"Remove {PART} from {REGULATOR}"
+    assert not any(path.exists() for path in there)
+    assert step(window._act_push) == "Pushed 1 commit to example.invalid (branch main)."
+    assert step(window._act_pull) == "Nothing to pull: Custom already has everything from example.invalid."  # not the way back
+
+    # Then undo it: the part is there again, and Push sends the undo
+    press(window._act_history)
+    history = window._history_dialog
+    qtbot.waitUntil(lambda: history.shown_state() == "list" and not history.is_busy(), timeout=30000)
+    assert history._undo_button.isEnabled(), history._undo_button.toolTip()
+    click(history._undo_button)
+    qtbot.waitUntil(history.is_asking, timeout=60000)
+    assert history._question.rows() == [(f"{PART} comes back", REGULATOR)]
+    click(history._question.undo_button)
+    qtbot.waitUntil(lambda: not history.is_undoing() and not history.is_busy(), timeout=60000)
+    assert history._results.texts() == [f"✓ Undone: Remove {PART} from {REGULATOR}. {PART} is back in {REGULATOR}."]
+    assert history._d_title.toPlainText() == f'Undo "Remove {PART} from {REGULATOR}"'  # the new commit is selected
+    click(history._close_button)
+    qtbot.waitUntil(idle, timeout=60000)
+    assert {path: path.read_bytes() for path in there} == there
+    assert part_row(window, REGULATOR, PART) is not None
+    assert repos.git(custom, "status", "--porcelain").strip() == ""
+    assert step(window._act_push) == "Pushed 1 commit to example.invalid (branch main)."
+    assert repos.git(bare, "rev-parse", "main").strip() == repos.git(custom, "rev-parse", "HEAD").strip()
     assert dialogs.calls == []
