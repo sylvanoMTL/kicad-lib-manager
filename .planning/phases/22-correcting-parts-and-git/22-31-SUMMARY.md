@@ -220,7 +220,7 @@ The note is `kicad-library-manager-undo` in Git's folder of Custom. It counts on
 
 ## Issues Encountered
 
-**A fault of Pull itself, found and not fixed** (this plan must not change Pull; it is in `deferred-items.md`): after a Pull that was ended in the middle of one file, the next Pulls can stay stuck where `core.autocrlf` is true and that file had Unix line ends, as the app writes them. No content is lost. The cure is the call from deviation 2 at two places.
+**A fault of Pull itself, found here and fixed afterwards** (see Follow-up): after a Pull that was ended in the middle of one file, the next Pulls can stay stuck where `core.autocrlf` is true and that file had Unix line ends, as the app writes them. No content is lost.
 
 ## What remains
 
@@ -238,7 +238,27 @@ None.
 
 ## Next Phase Readiness
 
-Plan 22-23 can be repeated: its Task 1 (full suite, scan, build) on this code, then the owner's check. Its step list has no undo step yet; after step 12 it would be: Git > Push, then Git > History..., **Undo This Commit...**, **Undo Commit**, the part is in the Symbols list again, Git > Push. `tests/test_owner_steps.py` plays exactly that.
+Plan 22-23 can be repeated: its Task 1 (full suite, scan, build) on this code, then the owner's check. Its step list has the undo as step 13 since the follow-up (15 steps): Git > Push, then Git > History..., **Undo This Commit...**, **Undo Commit**, the part is in the Symbols list again, Git > Push. `tests/test_owner_steps.py` plays exactly that.
+
+## Follow-up (2026-12-09): the Pull that stayed stuck
+
+**Cause.** With `core.autocrlf` true, Git calls a file unchanged with Windows and with Unix line ends. But it notes the length the file had, and it lists a file of another length as changed without reading it. The app writes Unix line ends. After a Pull that was ended in the middle of such a file, the next Pull put it back with Windows line ends, because the disk no longer told which ones it had. From then on Git listed it, Pull asked for a commit, and Git refused that commit because nothing had changed.
+
+**The same state without a cut-off.** A program that saves a library again with the other line ends, and changes nothing else, leads to the same dead end: Pull refused, Commit Changes listed the file and its commit failed. The test played both directions.
+
+**Fix** (`4eda735`):
+- `UpdateFiles.redo` takes the length from Git's own list and then puts the files back. It is what the undo had, now in one place, and the next Pull (`gitsync._take_over`), a commit and an undo use it.
+- `gitops.other_line_ends` finds files that differ only in this way. Commit Changes does not list them, and a Pull or an undo renews their entry in Git's list, so that Git reads the file. Nothing is written to the file before the update replaces it.
+- Where Git keeps line ends as they are (`core.autocrlf` false), other line ends are still a change of the user, and are named.
+
+**Tests.** Six new ones in `tests/test_pull_cut_off.py`, two of them with a really ended process. Four failed before the fix; the other two guard the user's work, and one of them caught a first version of the fix that went too far.
+- The seven modules asked for, with `--full`: 457 passed.
+- Quick gate: 8924 passed, 4 skipped. A run before it stopped at `test_markers.py`, whose child process reached its limit of 120 s under load; alone it passed in 23 s.
+- Not run with this fix, by the order to leave them to 22-23: the slow tests of `test_pending_git`, `test_correct_and_commit_git`, `test_line_ends_git`, `test_commit_changes_git` and the migration.
+
+**Plan 22-23** has the undo as step 13, and 15 steps. Its check of `dist/OWNER-CHECK.md`, its acceptance criterion and 22-VALIDATION.md count 15. The file in `dist/` still has the old 14 steps until Task 1 of 22-23 writes it again.
+
+**Left open** (in `deferred-items.md`): the migration still refuses to start for such a file. It was seen in the code, not played.
 
 ## Self-Check: PASSED
 

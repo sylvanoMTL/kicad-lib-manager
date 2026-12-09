@@ -85,7 +85,7 @@ All four are fixed in plan 22-25.
   in About.
   status: open
 
-## Found in plan 22-31 (not fixed there: that plan must not change Pull)
+## Found in plan 22-31
 
 - **After a Pull that was ended in the middle of one file, Pull can stay stuck where `core.autocrlf` is true** (the default of Git for
   Windows) and the file had Unix line ends, as the app writes its libraries. Played once with a throwaway test: the next Pull puts the
@@ -93,4 +93,10 @@ All four are fixed in plan 22-25.
   (`These files have changes that are not committed ...`). No content is lost. It needs a process ended within the fraction of a second
   in which Git replaces that file. The undo of a commit has the cure: `pullfiles.UpdateFiles.sizes_from_the_list()` before the files go
   back; `gitsync._take_over` (before `put_back(only=arrived.redo)`) and `pullfiles.cut_off_pull` need the same call and a test.
+  status: resolved
+  **Fixed in:** the follow-up of 22-31 (22-31-SUMMARY.md, Follow-up)
+- **The migration still refuses to start for files that hold nothing to commit** (only other line ends, or only an entry of Git's
+  list). Its precheck reads `gitops.status_entries`, while Commit Changes and Pull leave such files out
+  (`gitops.without_empty_entries`), so it asks for a commit that cannot be made. Seen in the code, not played; it matters only for a
+  collection that still has old-style libraries.
   status: open
