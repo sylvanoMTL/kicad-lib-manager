@@ -80,15 +80,15 @@ Research: `.planning/research/SUMMARY.md` (and STACK, FEATURES, ARCHITECTURE, PI
 
 ### Git for the own libraries (GIT)
 
-- [ ] **GIT-01**: Commit Changes... lists every uncommitted change of `Custom` by part (also files left from earlier imports), with a tick per part, an editable message built from the parts and the atomic check that blocks a failing part
-- [ ] **GIT-02**: A Commit Changes (n) button in the action bar shows while something in `Custom` is not committed
-- [ ] **GIT-03**: The user can set, change and remove the remote of `Custom` by its https address, check it on request, and Push and Pull with Git's own sign-in; Pull never leaves a conflict in a library file
-- [ ] **GIT-04**: The user can see the history of `Custom`, undo one commit of it as a new commit, and set the name and email Git signs commits with
+- [x] **GIT-01**: Commit Changes... lists every uncommitted change of `Custom` by part (also files left from earlier imports), with a tick per part, an editable message built from the parts and the atomic check that blocks a failing part
+- [x] **GIT-02**: A Commit Changes (n) button in the action bar shows while something in `Custom` is not committed
+- [x] **GIT-03**: The user can set, change and remove the remote of `Custom` by its https address, check it on request, and Push and Pull with Git's own sign-in; Pull never leaves a conflict in a library file
+- [x] **GIT-04**: The user can see the history of `Custom`, undo one commit of it as a new commit, and set the name and email Git signs commits with
 
 ### Correcting parts (PART)
 
-- [ ] **PART-01**: Importing a part that is already installed offers to replace it, with the differences shown, a keep-mine choice per field and unused old files removed
-- [ ] **PART-02**: A part of `Custom` can be deleted with a confirmation that names everything that goes; its footprint and 3D model go only when no other part uses them, and an emptied library goes too
+- [x] **PART-01**: Importing a part that is already installed offers to replace it, with the differences shown, a keep-mine choice per field and unused old files removed
+- [x] **PART-02**: A part of `Custom` can be deleted with a confirmation that names everything that goes; its footprint and 3D model go only when no other part uses them, and an emptied library goes too
 
 ### Build and installer (PKG)
 
@@ -185,12 +185,12 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-05 | Phase 21 | Pending |
 | PKG-06 | Phase 21 | Pending |
 | PKG-07 | Phase 21 | Complete |
-| GIT-01 | Phase 22 | Pending |
-| GIT-02 | Phase 22 | Pending |
-| GIT-03 | Phase 22 | Pending |
-| GIT-04 | Phase 22 | Pending |
-| PART-01 | Phase 22 | Pending |
-| PART-02 | Phase 22 | Pending |
+| GIT-01 | Phase 22 | Complete |
+| GIT-02 | Phase 22 | Complete |
+| GIT-03 | Phase 22 | Complete |
+| GIT-04 | Phase 22 | Complete |
+| PART-01 | Phase 22 | Complete |
+| PART-02 | Phase 22 | Complete |
 
 **Coverage:**
 - v3.0 requirements: 62 total (TEST 6, ROOT 12, SPLIT 8, CAT 12, TBL 5, MENU 3, PY 3, PKG 7, GIT 4, PART 2)

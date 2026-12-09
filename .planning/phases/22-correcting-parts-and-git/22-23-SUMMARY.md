@@ -22,11 +22,11 @@ actuals:
   commits: 1
 
 key-decisions:
-  - "The plan is NOT complete: Task 2 (the owner's check in the installed app, with a real GitHub account) is open, so the status is halted, no requirement is marked complete and ROADMAP progress is not advanced"
+  - "The owner passed the second round on 2026-12-09 with the third installer: the plan is complete and GIT-01 to GIT-04, PART-01 and PART-02 are met"
   - "The first and the second gate and installer are superseded; this SUMMARY describes only the third one, made from the final code of the phase (base efe851a)"
   - "The stale test found by the first run (tests/test_history.py, commit 44dc29b) is still the only code change of this plan; the third run needed no fix"
 
-requirements-completed: []
+requirements-completed: [GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02]
 
 coverage:
   - id: D1
@@ -57,7 +57,7 @@ coverage:
 
 duration: about 40 minutes of machine time (one full run of 19 min 20 s, the scan of 91 s, one build of 5 min 27 s)
 completed: 2026-12-09
-status: halted
+status: complete
 ---
 
 # Phase 22 Plan 23: the phase gate Summary
@@ -68,7 +68,7 @@ Two earlier gates and installers of this plan are superseded. The first (built b
 
 ## Status: the owner check is open
 
-Task 2 (`checkpoint:human-verify`, `gate="blocking"`) has not been answered. This SUMMARY records only Task 1. The plan stays open: no requirement (GIT-01 to GIT-04, PART-01, PART-02) is marked complete, ROADMAP progress is not advanced (22-23 stays unticked), `nyquist_compliant` stays `false` in 22-VALIDATION.md, and `status: halted` above tells the orchestrator the plan stopped at its designed checkpoint. The executor started no installer, no uninstaller and no normal start of the app; the only start of the compiled app was the build's own `--selftest`. Nothing was pushed, tagged or released.
+Task 2 (`checkpoint:human-verify`, `gate="blocking"`) was answered by the owner on 2026-12-09: pass (see Owner check).
 
 ## Task 1: gate and local build (final code)
 
@@ -109,7 +109,9 @@ Two points the owner may meet and that are not faults: step 12 deletes the last 
 
 ## Owner check
 
-**OPEN. A second round with this build follows.** The 15 steps are in `dist/OWNER-CHECK.md` beside the installer.
+**PASS (2026-12-09).** Second round with the third installer, in the same Windows test account and test collection, from a short list of 10 steps beside it (`SECOND-TEST.md`): the undo of the delete left from the first round; the GitHub sign-in removed in the Windows Credential Manager; Push with Cancel during the sign-in; Push with the sign-in; replace; Pull with changes on both sides and Push; Pull with a change on GitHub only; delete with Keep Part, then Delete Part, its commit, its undo and Push; the User Guide pictures and console windows. The owner's answer: "I completed the tests and everything seems alright." Their screenshots show `Undone: Remove LM324N from Atomic_Amplifier_Operational. LM324N is back in Atomic_Amplifier_Operational.`, Git's own `Connect to GitHub` window over the Push step, then `Cancelled. Nothing was sent.` with that window gone, `Pushed 2 commits to github.com (branch main).` and `Nothing to pull: Custom already has everything from github.com.`. Checked from outside: the installed exe has the SHA-256 of this build's exe, and the Git record of the test collection holds both undos, the replace, the combining Pull and the pushes.
+
+The owner's wishes for a later version: Pull above Push in the Git menu, and branches and merging.
 
 **First round, 2026-12-08, with the superseded first installer (by mistake).** Read from the Git record of the test collection afterwards: the commit of the forgotten parts, the push to a new private repository with a real GitHub sign-in (Research Assumption A1), the replace, a Pull with changes on both sides and the push after it, and the delete with its commit all worked. The owner does not remember whether Cancel ended the sign-in (Assumption A2 stays open). They asked for the undo of a commit, which became plan 22-31 and step 13.
 
@@ -119,7 +121,7 @@ When the owner answers the second round, record here for each step whether it wo
 |------|--------|
 | 1 to 15 | open (the first round saw the commit of the forgotten parts, the push, the replace, the Pull on both sides and the delete work; no round has seen step 13) |
 | A1 | worked in the first round (a real sign-in and a push to a new private repository); the second round confirms it with this build |
-| A2 | open (the owner does not remember whether Cancel ended the sign-in) |
+| A2 | confirmed in the second round: Cancel during Git's `Connect to GitHub` window closed it and sent nothing (owner's screenshot) |
 
 ## Task Commits
 
