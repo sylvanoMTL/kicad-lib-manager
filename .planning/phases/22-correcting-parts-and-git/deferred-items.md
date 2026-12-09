@@ -84,3 +84,13 @@ All four are fixed in plan 22-25.
 - **Test builds of one version look the same.** The first hand test was made with the superseded installer: same file name, same version
   in About.
   status: open
+
+## Found in plan 22-31 (not fixed there: that plan must not change Pull)
+
+- **After a Pull that was ended in the middle of one file, Pull can stay stuck where `core.autocrlf` is true** (the default of Git for
+  Windows) and the file had Unix line ends, as the app writes its libraries. Played once with a throwaway test: the next Pull puts the
+  file back with Windows line ends, Git takes the other length for a change, and every later Pull names the file as not committed
+  (`These files have changes that are not committed ...`). No content is lost. It needs a process ended within the fraction of a second
+  in which Git replaces that file. The undo of a commit has the cure: `pullfiles.UpdateFiles.sizes_from_the_list()` before the files go
+  back; `gitsync._take_over` (before `put_back(only=arrived.redo)`) and `pullfiles.cut_off_pull` need the same call and a test.
+  status: open
