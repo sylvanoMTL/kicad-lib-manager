@@ -366,3 +366,71 @@ def test_entries_without_work_of_the_user_stop_no_pull(tmp_path, tmp_path_factor
     assert outcome.kind == gitsync.PULLED, outcome.text
     assert world.files_of_the_update() == new_files(world)
     assert (world.custom / "3DModels/mine.step").read_bytes() == b"mine\n"
+
+
+# -- line ends: the app writes Unix ones, Git for Windows checks out Windows ones (follow-up of plan 22-31) --------------------------
+
+
+def unix_world(tmp_path, factory) -> World:
+    """core.autocrlf is true, and the libraries are on the disk with the Unix line ends the app wrote: Git calls them unchanged."""
+    world = World(tmp_path / "world", factory, combine=False)
+    world.repos.git(world.custom, "config", "core.autocrlf", "true")
+    for rel in (CHANGED, TRIGGER):
+        (world.custom / rel).write_bytes(world.old_files[rel])
+    time.sleep(1.1)  # Git notes the length of a file only when it was not written in the same moment
+    world.repos.git(world.custom, "add", "--", CHANGED, TRIGGER)
+    assert b"\r" not in world.old_files[CHANGED] and world.status() == OWN
+    return world
+
+
+def test_a_library_with_unix_line_ends_goes_back_as_it_was_and_the_next_pull_goes_on(tmp_path, tmp_path_factory):
+    """Put back with Windows line ends it had another length, which Git takes for a change: every later Pull named it."""
+    world = unix_world(tmp_path, tmp_path_factory)
+    cut_off(world, HALF_A_FILE, tree=True)
+    time_passes(world)
+    check_finished(world, pull(world))
+
+
+def test_the_same_when_a_commit_comes_before_the_next_pull(tmp_path, tmp_path_factory):
+    world = unix_world(tmp_path, tmp_path_factory)
+    cut_off(world, HALF_A_FILE, tree=True)
+    time_passes(world)
+    assert commit_all(world, only={"my_notes.txt"}).committed
+    assert (world.custom / CHANGED).read_bytes() == world.old_files[CHANGED] and CHANGED not in world.status()
+    outcome = pull(world)
+    assert outcome.kind == gitsync.PULLED, outcome.text
+    assert world.status() == {"notes/kept.txt"} and world.files_of_the_update() == new_files(world)
+
+
+@pytest.mark.parametrize("now", ["windows", "unix"])
+def test_a_file_that_differs_only_in_its_line_ends_stops_nothing(tmp_path, tmp_path_factory, now):
+    """However it came to be (another program saved it again): Git lists it, and refuses a commit of it."""
+    world = unix_world(tmp_path, tmp_path_factory)
+    unix = world.old_files[CHANGED]
+    windows = unix.replace(b"\n", b"\r\n")
+    if now == "unix":  # Git knows the file with Windows line ends, as after a checkout
+        (world.custom / CHANGED).write_bytes(windows)
+        world.repos.git(world.custom, "add", "--", CHANGED)
+        time.sleep(1.1)
+        world.repos.git(world.custom, "update-index", "-q", "--refresh", check=False)
+    (world.custom / CHANGED).write_bytes(windows if now == "windows" else unix)
+    assert CHANGED in world.status()
+    listed = read_pending(world.repos.parent)
+    assert {file.rel for file in listed.other_files} == OWN and not listed.parts
+    check_finished(world, pull(world))
+
+
+@pytest.mark.parametrize("edit", ["a real change", "line ends Git keeps"])
+def test_other_line_ends_hide_no_work_of_the_user(tmp_path, tmp_path_factory, edit):
+    world = unix_world(tmp_path, tmp_path_factory)
+    saved = world.old_files[CHANGED].replace(b"\n", b"\r\n")
+    if edit == "a real change":
+        saved = saved.replace(b"kicad_symbol_lib", b"kicad_symbol_LIB", 1)  # the same length as with line ends alone
+    else:
+        world.repos.git(world.custom, "config", "core.autocrlf", "false")  # now they are a change for Git too
+    (world.custom / CHANGED).write_bytes(saved)
+    listed = read_pending(world.repos.parent)
+    assert CHANGED in {file.rel for file in listed.other_files} | {file.rel for part in listed.parts for file in part.files}
+    outcome = pull(world)
+    assert outcome.kind == gitsync.UNCOMMITTED and outcome.files == (CHANGED,)
+    assert (world.custom / CHANGED).read_bytes() == saved

@@ -738,13 +738,14 @@ def without_empty_entries(ctx: GitContext, repo: Path, entries: list[StatusEntry
 
     Left out: a file that was marked for a commit and then deleted (`AD`: neither the last commit nor the folder has it),
     and a file that holds exactly what the last commit holds while only git's list says otherwise: it was taken out of the
-    list (`D ` and `??`), or a change was marked for a commit and then undone in the folder (`MM`).
+    list (`D ` and `??`), a change was marked for a commit and then undone in the folder (`MM`), or only its line ends are
+    others than those git noted (` M`, other_line_ends; git itself refuses a commit of it).
     Commit Changes does not list them, so no other step may ask for a commit of them.
     """
     by_path: dict[str, list[StatusEntry]] = {}
     for entry in entries:
         by_path.setdefault(entry.path.casefold(), []).append(entry)
-    empty: set[str] = set()
+    empty = other_line_ends(ctx, repo, [entry.path for entry in entries if entry.code == " M"])
     for folded, found in by_path.items():
         if all(entry.code == "AD" for entry in found):
             empty.add(folded)
@@ -761,6 +762,28 @@ def without_empty_entries(ctx: GitContext, repo: Path, entries: list[StatusEntry
         if head_matches(ctx, repo, known, data):
             empty.add(folded)
     return [entry for entry in entries if entry.path.casefold() not in empty] if empty else entries
+
+
+def other_line_ends(ctx: GitContext, repo: Path, rels: list[str]) -> set[str]:
+    """Which of rels (changed files, nothing marked for a commit) hold what the last commit holds, casefolded.
+
+    Under core.autocrlf=true git calls a file unchanged with Windows and with Unix line ends, but it notes the length the
+    file had, and it lists a file of another length as changed without reading it. So a library that a program saved again
+    with the other line ends is listed and cannot be committed. The length tells which files can be such a case, with one
+    git process for all; only those are compared with the last commit.
+    """
+    sizes = listed_sizes(ctx, repo) if rels else {}
+    found = set()
+    for rel in rels:
+        size = sizes.get(rel, ("", 0))[1]
+        try:
+            data = (Path(repo) / rel).read_bytes() if size else b""
+        except OSError:
+            continue
+        unix = len(data) - data.count(b"\r\n")
+        if {len(data), size} == {unix, unix + data.count(b"\n")} and len(data) != size and head_matches(ctx, repo, rel, data):
+            found.add(rel.casefold())
+    return found
 
 
 def drop_empty_entries(ctx: GitContext, repo: Path, rels) -> None:

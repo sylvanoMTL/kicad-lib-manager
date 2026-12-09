@@ -230,7 +230,9 @@ class UpdateFiles:
 
         `git merge --ff-only` leaves a file as it is when Git's list holds the new version for it, whatever is on the disk,
         and refuses a file that is only on the disk. So a file that holds the new version gets the new entry and is kept as
-        it is; one that holds the old version (or that nobody has) gets the old entry and is written as usual. Content that
+        it is; one that holds the old version (or that nobody has) gets the old entry and is written as usual, also when it
+        has that entry already and only its line ends are others (gitops.other_line_ends): Git reads the file once the entry is
+        new. Content that
         is neither version stays in the way, unless Git's list already holds the new version: then the update has nothing
         to write there and the content stays as a change on top of it. An entry that is neither version is somebody's own
         mark for a commit and is left alone, unless the file itself is as it was before the update (the mark was undone).
@@ -246,6 +248,9 @@ class UpdateFiles:
         if isinstance(ids, Issue):
             return Arrived()  # nothing is known: every file is in the way, as it is
         free, redo, taken, entries = set(), set(), set(), []
+        ours = {key for item in found for key in self._keys(item)}
+        marked = [entry.path for entry in status if entry.code == " M" and entry.path.casefold() in ours]
+        same = gitops.other_line_ends(self._ctx, self._custom, marked)
         for item in found:
             before = {} if item.old is None else {item.old.path: (item.old.old_mode, item.old.old_id)}
             after = {} if item.new is None else {item.new.path: (item.new.new_mode, item.new.new_id)}
@@ -269,6 +274,9 @@ class UpdateFiles:
                 wanted = after
             elif state is State.OLD and not has_old:
                 wanted = before
+            elif state is State.OLD and item.old is not None and item.old.path.casefold() in same:
+                wanted = before
+                entries.append((*before[item.old.path], item.old.path))
             else:
                 continue
             free |= self._keys(item)
@@ -325,13 +333,18 @@ class UpdateFiles:
                 left.append(item.path)
         return PutBack(tuple(sorted(left, key=sort_key)), tuple(sorted(kept, key=sort_key)))
 
-    def sizes_from_the_list(self) -> None:
-        """Take the length each file had from Git's list: after a cut-off the disk does not tell it any more."""
+    def redo(self, paths: frozenset[str]) -> PutBack:
+        """Give files a cut-off step had begun (or replaced) their old version again: put_back for a step of an earlier run.
+
+        The disk does not tell any more with which line ends each file was there, and Git takes another length for a change,
+        so the length comes from Git's list: the app writes Unix line ends where Git checks out Windows ones.
+        """
         known = gitops.listed_sizes(self._ctx, self._custom)
         for item in self.files:
             if item.old is not None:
                 blob, size = known.get(item.old.path, ("", 0))
                 item.size = size if blob == item.old.old_id else None
+        return self.put_back(unfinished=True, only=paths)
 
     def clear_entries(self, paths) -> None:
         """Give these paths the entry of the last commit in Git's list again where the file holds nothing else; best effort."""
@@ -415,7 +428,7 @@ class CutOff:
 
     def put_back(self) -> tuple[str, ...]:
         """Give those files their old version again; the ones that could not be written. Do it before the lock goes."""
-        left = self.files.put_back(unfinished=True, only=self.redo).left
+        left = self.files.redo(self.redo).left
         if self.undo:
             self.files.clear_entries(self.redo)
         return left
@@ -470,7 +483,6 @@ def cut_off_undo(ctx: GitContext, custom: Path, locks: gitops.Locks) -> CutOff |
     if found is None:
         return None
     files = found.files
-    files.sizes_from_the_list()  # the files on the disk are no longer the old ones
     replaced = {
         item.path for item in files.files
         if item.old is not None and files.look(item, unfinished=True) in (State.NEW, State.GONE)

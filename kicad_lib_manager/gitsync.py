@@ -1359,7 +1359,7 @@ def _take_over(git: SyncGit, prepared: Prepared, rec: _Record, kept, locks: gito
     if in_the_way:
         return _uncommitted(prepared, kept, in_the_way)
     if arrived.redo:
-        back = rec.files.put_back(unfinished=True, only=arrived.redo)
+        back = rec.files.redo(arrived.redo)
         if back.kept:
             return _uncommitted(prepared, kept, back.kept)
         if back.left:
