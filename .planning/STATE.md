@@ -6,16 +6,16 @@ current_phase: 22
 current_phase_name: Correcting Parts and Git
 current_plan: 23
 status: executing
-stopped_at: Completed 22-31; next is 22-23 again (its Task 1 on the final code, then the owner check)
-last_updated: "2026-12-09T01:09:54.378Z"
+stopped_at: Completed 22-32; next is 22-23 again (its Task 1 on the final code, then the owner check)
+last_updated: "2026-12-09T02:43:04.125Z"
 last_activity: 2026-12-09
-last_activity_desc: "Completed plan 22-31 (Undo This Commit in the History window, D-17)"
-state_head: c839108bafa5c7d52fec075d36d5203b4e29321c
+last_activity_desc: "Completed plan 22-32 (the findings of the third review)"
+state_head: 4dd5cbcafd072ebe19f9b0c9e12b4110948766b0
 progress:
   total_phases: 9
   completed_phases: 7
-  total_plans: 171
-  completed_plans: 170
+  total_plans: 172
+  completed_plans: 171
   percent: 78
 ---
 
@@ -31,10 +31,10 @@ See: .planning/PROJECT.md (updated 2026-11-26)
 ## Current Position
 
 Phase: 22 (Correcting Parts and Git) — EXECUTING
-Current Plan: 22-23 again (22-31 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
-Total Plans in Phase: 31
+Current Plan: 22-23 again (22-32 is done; the SUMMARY of 22-23 is halted: its Task 1 is repeated on the final code, then the owner checks)
+Total Plans in Phase: 32
 Status: Ready to execute
-Last activity: 2026-12-09 — Completed plan 22-31
+Last activity: 2026-12-09 — Completed plan 22-32
 
 Progress: [████████░░] 78%
 
@@ -213,6 +213,7 @@ Progress: [████████░░] 78%
 | Phase 22 P29 | 85 min | 2 tasks | 20 files |
 | Phase 22 P30 | 85min | 2 tasks | 28 files |
 | Phase 22 P31 | 60 min | 2 tasks | 38 files |
+| Phase 22 P32 | 45 min | 2 tasks | 30 files |
 
 ## Accumulated Context
 
@@ -425,6 +426,7 @@ The full decision log is in the PROJECT.md Key Decisions table. The v1.0 per-pha
 - [Phase 22]: A Pull that was cut off is finished by the next one without a note: files that hold the incoming version get the incoming entry in Git's list; a lock Git left behind is cleared only when it is 3 minutes old, unchanged, open in no program and no older git.exe runs
 - [Phase 22]: 22-31: an undo of a commit is one new commit, written with the move forward of Pull (gitsync.move_to); whole files only, and only while no later commit changed them (D-17)
 - [Phase 22]: 22-31: the new commit of a running undo is noted in Git's folder of Custom; with a left-over lock the next Pull, commit or undo puts back what the undo had begun, replaced or removed
+- [Phase 22]: 22-32: Git itself is asked (hash-object) whether a listed file differs from the last commit; Commit Changes, Pull, the undo and the migration share that answer
 
 ### Pending Todos
 
@@ -488,8 +490,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T01:09:51.913Z
-Stopped at: Completed 22-31; next is 22-23 again (its Task 1 on the final code, then the owner check)
+Last session: 2026-12-09T02:43:01.569Z
+Stopped at: Completed 22-32; next is 22-23 again (its Task 1 on the final code, then the owner check)
 Resume file: None
 
 ## Operator Next Steps
