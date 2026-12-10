@@ -118,3 +118,13 @@ All four are fixed in plan 22-25.
 - **After Switch to main in the Commit Changes window the trees show the old commit's parts** until a Rescan, when main is ahead of it.
   Read in the code; the import window's Commit step has the same.
   status: open
+
+## Found in the UI review (22-UI-REVIEW.md, 2026-12-10; 18/24, nothing blocks the release)
+
+- Part Deleted cuts the file name of a deleted footprint (the folders should give way); the `: Deleted` suffix can go.
+- The step window's open Show/Hide button is drawn in the accent colour beside the default Close.
+- `Added · 1 rule` in Commit Changes reads better as `Added · breaks 1 rule`; a disabled Commit button could carry its reason as a tooltip.
+- Git's own output box of the step window is open after a success and shows Git's words.
+- Table headers are centred in some windows and left-aligned in others; the Undo question leaves much empty room; the Files deleted rows are spaced wider than Files kept.
+- The owner's wishes after the hand test: Pull above Push in the Git menu; branches and merging.
+  status: open
