@@ -539,6 +539,24 @@ def _desktop_screen_area(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_wait_cursor():
+    """Give back a wait cursor a test left on the shared application, so the next test on this worker starts without one.
+
+    A test that ends while a job of the window still runs (a delete, the Finishing state of the import window) leaves
+    the app-wide override cursor set; the real app waits for such a job when it closes. A test that checks the cursor
+    pairing checks it itself. Nothing is imported here, so a Qt-free test stays Qt-free.
+    """
+    yield
+    gui = sys.modules.get("PySide6.QtGui")
+    if gui is None or gui.QGuiApplication.instance() is None:
+        return
+    for _ in range(20):
+        if gui.QGuiApplication.overrideCursor() is None:
+            break
+        gui.QGuiApplication.restoreOverrideCursor()
+
+
+@pytest.fixture(autouse=True)
 def _no_addon_list_network(monkeypatch):
     """A read of KiCad's add-on list without an opener answers as offline: the suite never reaches the network.
 
