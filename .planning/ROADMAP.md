@@ -51,7 +51,7 @@ The phases follow the owner's fixed order, one phase per area. Phase 14 speeds u
 - [x] **Phase 19: Menu Regroup** - Menus regrouped into File / Libraries / KiCad / Settings / Help with the new actions placed and every shortcut unchanged (completed 2026-12-04)
 - [x] **Phase 20: Python 3.14 Minimum** - Python 3.14 declared in pyproject, README and constraints, with a clear message on an older Python (completed 2026-12-05)
 - [ ] **Phase 21: Windows Installer and Release** - Per-user NSIS installer with a Git check, built by one local command and on `v*` tags, attached to GitHub releases
-- [ ] **Phase 22: Correcting Parts and Git**
+- [x] **Phase 22: Correcting Parts and Git** (completed 2026-12-10)
 
 ## Phase Details
 
@@ -548,7 +548,7 @@ Phases execute in numeric order: 14 → 15 → 16 → 17 → 18 → 19 → 20 �
 | 19. Menu Regroup | v3.0 | 10/10 | Complete    | 2026-12-04 |
 | 20. Python 3.14 Minimum | v3.0 | 5/5 | Complete    | 2026-12-05 |
 | 21. Windows Installer and Release | v3.0 | 14/15 | In Progress | - |
-| 22. Correcting Parts and Git | v3.0 | 32/32 | In Progress | - |
+| 22. Correcting Parts and Git | v3.0 | 32/32 | Complete    | 2026-12-10 |
 
 ## Backlog
 
@@ -577,7 +577,7 @@ The later backlog 999.1 (Phase 13 UAT Test 4, menu regroup) is now MENU-01..MENU
 **Origin:** the 21-14 hand test (2026-12-07). The owner decided it is built before the v3.0.0 release: plan 21-15 (the release) runs after this phase.
 **Requirements**: GIT-01, GIT-02, GIT-03, GIT-04, PART-01, PART-02
 **Depends on:** Phase 21 plans 21-01 to 21-14 (21-15, the release, depends on this phase)
-**Plans:** 32/32 plans executed
+**Plans:** 32/32 plans complete
 
 Plans:
 **Wave 1**
