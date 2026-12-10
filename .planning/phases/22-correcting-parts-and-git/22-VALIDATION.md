@@ -3,8 +3,8 @@ phase: "22"
 slug: "correcting-parts-and-git"
 # status lifecycle: draft (seeded by plan-phase) → validated (set by validate-phase §6)
 # audit-milestone §5.5 distinguishes NOT-VALIDATED (draft) from PARTIAL (validated + nyquist_compliant: false) (#2117)
-status: draft
-nyquist_compliant: false
+status: validated
+nyquist_compliant: true
 wave_0_complete: false
 created: "2026-12-07"
 ---
@@ -110,7 +110,7 @@ created: "2026-12-07"
 | 22-32-01 | 22-32 | 26 | GIT-01, GIT-03 | T-22-79 | no line-end setting blocks a step, no edit is hidden | slow real git | `env/Scripts/python.exe -m pytest tests/test_line_ends_git.py tests/test_pending_git.py tests/test_migration_precheck.py --full -q -p no:cacheprovider` | ✅ (earlier task) | ✅ green |
 | 22-32-02 | 22-32 | 26 | GIT-04, PART-02 | T-22-80 | the undo names every part it changes and gives advice that works | slow real git, offscreen | `env/Scripts/python.exe -m pytest tests/test_git_undo.py tests/test_history_undo.py --full -q -p no:cacheprovider` | ✅ (earlier task) | ✅ green |
 | 22-23-01 | 22-23 | 25 | GIT-01 to GIT-04, PART-01, PART-02 | T-22-53 | tree and history scanned; nothing is pushed or downloaded | gate | `env/Scripts/python.exe -m pytest --full -q -p no:cacheprovider --junitxml=junit.xml && env/Scripts/python.exe scripts/check_skip_budget.py junit.xml --max-skips 10 --min-passed 5300 && env/Scripts/python.exe scripts/prepublish_scan.py --tree --history --deny-emails-from-repo . --deny-terms-file "$(git config --get prepublish.denyTermsFile)"`<br>`env/Scripts/python.exe -c "import hashlib,pathlib,sys; sys.path.insert(0,'scripts'); import build_installer as b; z=pathlib.Path(b.NUITKA_CACHE).joinpath(*b.DEPENDS_PARTS,b.DEPENDS_ZIP); s=pathlib.Path('build-env',b.STAMP_NAME); sys.exit(0 if z.is_file() and hashlib.sha256(z.read_bytes()).hexdigest()==b.DEPENDS_SHA256 and s.is_file() and s.read_text().strip()==hashlib.sha256(pathlib.Path(b.BUILD_PINS).read_bytes()).hexdigest() else 'the build would download: the pinned Dependency Walker zip or build-env/ is missing or changed')" && env/Scripts/python.exe scripts/build_installer.py && env/Scripts/python.exe -c "import pathlib,sys; sys.exit(0 if all(pathlib.Path('build',n).read_text(encoding='utf-8').strip().startswith('selftest passed') for n in ('selftest-1.txt','selftest-2.txt')) else 1)"`<br>`env/Scripts/python.exe -c "import pathlib,re,sys; t=pathlib.Path('dist/OWNER-CHECK.md').read_text(encoding='utf-8'); sys.exit(0 if len(re.findall(r'(?m)^\d+\. \*\*',t))==14 and not re.search('(?<![A-Za-z])[A-Za-z]:[/'+chr(92)*2+']',t) else 1)"` | ✅ | ✅ green |
-| 22-23-02 | 22-23 | 25 | GIT-01, GIT-02, GIT-03, PART-01, PART-02 | T-22-54 | a test collection, the owner's own hands | manual (owner) | checkpoint: the 15 steps of plan 22-23 Task 2 (`dist/OWNER-CHECK.md`) | — | ⏳ owner check open |
+| 22-23-02 | 22-23 | 25 | GIT-01, GIT-02, GIT-03, PART-01, PART-02 | T-22-54 | a test collection, the owner's own hands | manual (owner) | checkpoint: the 15 steps of plan 22-23 Task 2 (`dist/OWNER-CHECK.md`) | — | ✅ green (owner pass 2026-12-09) |
 
 *Filled by the planner, statuses set by plan 22-23 (2026-12-09) from the plans' SUMMARY files and the full run of that day on the final code (base efe851a, after plans 22-31 and 22-32): 9712 passed, 5 skipped, 43 corpus tests deselected, 1160 s; skip budget, scan of tree and history (1008 files, 3454 blobs, 874 commits) and the local build (two self checks, 11 checks each) green. Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky · ⏳ waits for the owner*
 
@@ -164,6 +164,6 @@ There is no separate Wave 0 plan. Every task is written test first (`tdd="true"`
 - [x] Wave 0 covers all MISSING references
 - [x] No watch-mode flags
 - [x] Feedback latency < 140s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending. Every automated row is green (22-23, 2026-12-09, final code efe851a). `nyquist_compliant` stays false until the owner's check (row 22-23-02, the 15 steps of `dist/OWNER-CHECK.md`) is answered, because that row is not green yet.
+**Approval:** approved 2026-12-10. Every automated row is green (full run on efe851a: 9712 passed) and the owner passed the hand test of the final installer on 2026-12-09 (22-23-SUMMARY.md, Owner check).

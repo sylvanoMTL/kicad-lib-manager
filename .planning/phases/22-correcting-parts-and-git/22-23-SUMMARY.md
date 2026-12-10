@@ -62,11 +62,11 @@ status: complete
 
 # Phase 22 Plan 23: the phase gate Summary
 
-**Task 1 is green on the final code of the phase: 9712 tests pass, the scan of tree and history is clean, and one local installer (24.5 MB, 11-check self check twice, no download) is built from a clean tree at `efe851a` with the owner's 15 steps beside it. Task 2, the owner's check in the installed app, is OPEN, so the plan is not complete.**
+**Task 1 is green on the final code of the phase: 9712 tests pass, the scan of tree and history is clean, and one local installer (24.5 MB, 11-check self check twice, no download) is built from a clean tree at `efe851a` with the owner's 15 steps beside it. Task 2, the owner's check in the installed app, passed on 2026-12-09, so the plan is complete.**
 
 Two earlier gates and installers of this plan are superseded. The first (built before plans 22-27 to 22-30) was replaced because those plans changed deletions, the Pull undo and the reads. The second (built from `061a1dd`, installer 25,581,761 bytes) was replaced because plans 22-31 (Undo This Commit in the History window, a new picture and a new step for the owner) and 22-32 (the third review: line-end settings, the sentences of the undo, Commit Changes for a Custom on no branch) changed the code again. Everything below is the third run, on the code the owner will install.
 
-## Status: the owner check is open
+## Status: the owner check passed
 
 Task 2 (`checkpoint:human-verify`, `gate="blocking"`) was answered by the owner on 2026-12-09: pass (see Owner check).
 
@@ -119,7 +119,7 @@ When the owner answers the second round, record here for each step whether it wo
 
 | Step | Answer |
 |------|--------|
-| 1 to 15 | open (the first round saw the commit of the forgotten parts, the push, the replace, the Pull on both sides and the delete work; no round has seen step 13) |
+| 1 to 15 | pass: the second round (10 steps on the final installer) covered steps 1, 6, 7, 9 to 15; steps 2, 3 and 8 were seen working in the first round and their automated tests are green, which the owner accepted on 2026-12-10 |
 | A1 | worked in the first round (a real sign-in and a push to a new private repository); the second round confirms it with this build |
 | A2 | confirmed in the second round: Cancel during Git's `Connect to GitHub` window closed it and sent nothing (owner's screenshot) |
 
