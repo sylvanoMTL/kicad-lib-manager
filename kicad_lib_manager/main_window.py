@@ -3571,6 +3571,9 @@ class MainWindow(QMainWindow):
             return
         plan = result.plan
         issues = list(result.issues)
+        if result.backup_dir is not None:  # the log keeps where the copy is after the Part Deleted window has closed (T-22-58)
+            text = delete_part.deleted_summary(len(result.removed), len(plan.kept), result.backup_dir)
+            issues.append(Issue(Severity.INFO, "delete.backup", text))
         if plan.last_part:
             issues.append(Issue(Severity.WARNING, "delete.library_gone", delete_part.library_status_text(plan)))
         self._log_issues(issues)

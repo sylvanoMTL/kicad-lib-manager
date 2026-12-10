@@ -279,6 +279,8 @@ def test_delete_without_git_removes_the_files_keeps_the_backup_and_the_commit_st
     assert next(lib for lib in window._scan_result.symbol_libs if lib.nickname == SHARED_LIB).selected
     # the log and the result window
     assert f"Deleted LM324N from {LIB}" in log_lines(window)
+    # the log keeps where the copy is, also after the result window has closed (T-22-58)
+    assert any(" kept for other parts. Backup: " in line and line.endswith(folders[0].name) for line in log_lines(window))
     assert result_window.windowTitle() == "Part Deleted - KiCad Library Manager"
     assert result_window.isModal() is True
     qtbot.waitUntil(lambda: result_window.commit_panel().state() == "unavailable", timeout=30000)
